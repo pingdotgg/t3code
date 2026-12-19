@@ -170,6 +170,8 @@ interface Job {
 }
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
+  readonly hubModel?: string;
+  readonly confirmedAt?: number;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -272,6 +274,8 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      ...(hold.hubModel !== undefined && { hubModel: hold.hubModel }),
+      ...(hold.confirmedAt !== undefined && { confirmedAt: hold.confirmedAt }),
     };
   }
   return next;
@@ -332,10 +336,11 @@ function holdMatchesModel(id: string, hold: QuotaHold, model: string | undefined
 }
 
 function quotaMatchesModel(hold: QuotaHold, model: string | undefined): boolean {
-  if (hold.model === undefined) return true;
+  const scope = hold.model ?? hold.hubModel;
+  if (scope === undefined) return true;
   if (!model) return false;
-  if (typeof hold.model === "string") return hold.model === model;
-  return hold.model.modelIds?.includes(model) ?? windowLimitsModel(hold.model, model);
+  if (typeof scope === "string") return scope === model;
+  return scope.modelIds?.includes(model) ?? windowLimitsModel(scope, model);
 }
 
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
@@ -376,45 +381,19 @@ function windowMatchesHoldObject(
   );
 }
 
-function routedHubAccounts(
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  driver: ProviderDriverKind,
-  model: QuotaHold["model"],
-): ReadonlyArray<UsageLimitSourceAccount> {
-  const accounts = sources.flatMap((source) => source.accounts);
-  if (typeof model === "object") {
-    if (model.modelIds?.length) {
-      const matchers = model.modelIds.map((modelId) => hubRoutes(sources, driver, modelId));
-      return accounts.filter((account) => matchers.some((match) => match(account)));
-    }
-    const listsMatching = (account: UsageLimitSourceAccount) =>
-      account.models?.some((candidate) => windowLimitsModel(model, candidate)) === true;
-    const serving = new Set(accounts.filter(listsMatching).map((account) => account.driver));
-    if (serving.size > 0) {
-      return accounts.filter((account) =>
-        account.models
-          ? listsMatching(account)
-          : serving.has(account.driver) || account.driver === driver,
-      );
-    }
-    return accounts.filter(hubRoutes(sources, driver, null));
-  }
-  return accounts.filter(hubRoutes(sources, driver, model ?? null));
-}
-
-function reconcileHubHold(
+function reconcileHubRoute(
   hold: QuotaHold,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  driver: ProviderDriverKind,
-  endpoint: string,
+  routed: ReadonlyArray<UsageLimitSourceAccount>,
+  target: string | Pick<ServerProviderUsageWindow, "id" | "modelIds"> | null,
   now: number,
-): QuotaHold | undefined {
-  const matching = sources.filter((source) => source.origin === endpoint);
-  if (matching.length === 0) return hold;
-  const routed = routedHubAccounts(matching, driver, hold.model);
-  if (routed.length === 0) return hold;
+):
+  | { readonly status: "open" }
+  | { readonly status: "blocked"; readonly earliestReset: number; readonly checkedAt: number }
+  | { readonly status: "unknown" } {
+  if (routed.length === 0) return { status: "unknown" };
   let allFresh = true;
   let earliestReset: number | undefined;
+  let latestCheckedAt = hold.at;
   for (const account of routed) {
     if (account.usageLimits.unavailable || account.usageLimits.windows.length === 0) {
       allFresh = false;
@@ -431,8 +410,7 @@ function reconcileHubHold(
       continue;
     }
     let relevant: ReadonlyArray<ServerProviderUsageWindow>;
-    if (typeof hold.model === "object") {
-      const target = hold.model;
+    if (target !== null && typeof target === "object") {
       const matched = windows.filter((window) => windowMatchesHoldObject(window, target));
       if (matched.length === 0) {
         allFresh = false;
@@ -444,7 +422,7 @@ function reconcileHubHold(
           (!window.modelIds && !window.providerIds && windowLimitsModel(window, null)),
       );
     } else {
-      const model = hold.model ?? null;
+      const model = target;
       relevant = windows.filter(
         (window) =>
           windowLimitsModel(window, model) &&
@@ -466,30 +444,119 @@ function reconcileHubHold(
           !Number.isFinite(Date.parse(window.resetsAt)) ||
           Date.parse(window.resetsAt) > now),
     );
-    if (spent.length === 0) return undefined;
+    if (spent.length === 0) return { status: "open" };
     const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
     if (!resets.every(Number.isFinite)) {
       allFresh = false;
       continue;
     }
     const recoversAt = Math.max(...resets);
-    if (recoversAt <= now) return undefined;
+    if (recoversAt <= now) return { status: "open" };
+    if (checked > latestCheckedAt) latestCheckedAt = checked;
     earliestReset = earliestReset === undefined ? recoversAt : Math.min(earliestReset, recoversAt);
   }
-  if (allFresh && earliestReset !== undefined && earliestReset > now) {
-    if (
-      earliestReset === hold.reset &&
-      hold.candidateUntil === undefined &&
-      hold.probeUntil === undefined
-    ) {
-      return hold;
+  return allFresh && earliestReset !== undefined && earliestReset > now
+    ? { status: "blocked", earliestReset, checkedAt: latestCheckedAt }
+    : { status: "unknown" };
+}
+
+function reconcileHubHold(
+  hold: QuotaHold,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  endpoint: string,
+  now: number,
+): QuotaHold | undefined {
+  const matching = sources.filter(
+    (source) =>
+      source.kind === "cliproxy" && (source.endpoint === endpoint || source.origin === endpoint),
+  );
+  if (matching.length === 0) return hold;
+  const distinctEndpoints = new Set(matching.map((source) => source.endpoint ?? source.origin));
+  if (distinctEndpoints.size > 1) return hold;
+  const accounts = matching.flatMap((source) => source.accounts);
+  const outcomes: Array<ReturnType<typeof reconcileHubRoute>> = [];
+  if (typeof hold.model === "object") {
+    const target = hold.model;
+    if (target.modelIds?.length) {
+      for (const modelId of target.modelIds) {
+        outcomes.push(
+          reconcileHubRoute(
+            hold,
+            accounts.filter(hubRoutes(matching, driver, modelId)),
+            target,
+            now,
+          ),
+        );
+      }
+    } else {
+      const affectedModels = new Set<string>();
+      const servingDrivers = new Set<ProviderDriverKind>();
+      for (const account of accounts) {
+        if (!account.models) continue;
+        for (const candidate of account.models) {
+          if (windowLimitsModel(target, candidate)) {
+            affectedModels.add(candidate);
+            servingDrivers.add(account.driver);
+          }
+        }
+      }
+      if (affectedModels.size === 0) {
+        outcomes.push(
+          reconcileHubRoute(hold, accounts.filter(hubRoutes(matching, driver, null)), target, now),
+        );
+      } else {
+        for (const modelId of affectedModels) {
+          outcomes.push(
+            reconcileHubRoute(
+              hold,
+              accounts.filter(hubRoutes(matching, driver, modelId)),
+              target,
+              now,
+            ),
+          );
+        }
+        const unlisted = accounts.filter(
+          (account) =>
+            !account.models && (servingDrivers.has(account.driver) || account.driver === driver),
+        );
+        if (unlisted.length > 0) {
+          outcomes.push(reconcileHubRoute(hold, unlisted, target, now));
+        }
+      }
     }
-    return {
-      at: hold.at,
-      auth: hold.auth,
-      reset: earliestReset,
-      ...(hold.model !== undefined ? { model: hold.model } : {}),
-    };
+  } else {
+    const model = hold.model ?? hold.hubModel ?? null;
+    outcomes.push(
+      reconcileHubRoute(hold, accounts.filter(hubRoutes(matching, driver, model)), model, now),
+    );
+  }
+  if (outcomes.length === 0) return hold;
+  if (outcomes.every((outcome) => outcome.status === "open")) return undefined;
+  const pending = outcomes.filter((outcome) => outcome.status !== "open");
+  if (pending.every((outcome) => outcome.status === "blocked")) {
+    const nextReset = Math.max(...pending.map((outcome) => outcome.earliestReset));
+    if (nextReset > now) {
+      if (
+        nextReset === hold.reset &&
+        hold.candidateUntil === undefined &&
+        hold.probeUntil === undefined
+      ) {
+        return hold;
+      }
+      const confirmedAt =
+        nextReset > hold.reset
+          ? Math.max(hold.confirmedAt ?? hold.at, ...pending.map((outcome) => outcome.checkedAt))
+          : hold.confirmedAt;
+      return {
+        at: hold.at,
+        auth: hold.auth,
+        reset: nextReset,
+        ...(hold.model !== undefined ? { model: hold.model } : {}),
+        ...(hold.hubModel !== undefined ? { hubModel: hold.hubModel } : {}),
+        ...(confirmedAt !== undefined ? { confirmedAt } : {}),
+      };
+    }
   }
   return hold;
 }
@@ -1171,7 +1238,7 @@ const make = Effect.gen(function* () {
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
-        ...(endpoint && !modelCooldown && observedModel ? { model: observedModel } : {}),
+        ...(endpoint && !modelCooldown && observedModel ? { hubModel: observedModel } : {}),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -1180,8 +1247,18 @@ const make = Effect.gen(function* () {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
-        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        const existing = account.modelResets.get(id);
+        if (end > Math.max(now, existing?.reset ?? 0)) {
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            ...(endpoint && windowId && model ? { hubModel: model } : {}),
+            reset: end,
+            at,
+            auth,
+          });
+        } else if (existing && end > now && at > existing.at) {
+          account.modelResets.set(id, { ...existing, at });
+        }
       }
       if (current) reconcileModels(account, current, now, at);
       if (checkQuota) {
@@ -1189,7 +1266,9 @@ const make = Effect.gen(function* () {
         if (quota) {
           const previous = account.quota;
           if (!previous || quota.reset > previous.reset) account.quota = quota;
-          else if (!previous.reset && !quota.reset) {
+          else if (previous.reset && quota.reset && quota.at > previous.at) {
+            account.quota = { ...previous, at: quota.at };
+          } else if (!previous.reset && !quota.reset) {
             account.quota = {
               ...(previous.at > quota.at ? previous : quota),
               ...(restoring &&
@@ -1245,7 +1324,8 @@ const make = Effect.gen(function* () {
         if (
           account.quota &&
           quotaMatchesModel(account.quota, target.model) &&
-          (target.startedAt === undefined || target.startedAt > account.quota.at)
+          (target.startedAt === undefined ||
+            target.startedAt > Math.max(account.quota.at, account.quota.confirmedAt ?? 0))
         ) {
           now ??= yield* Clock.currentTimeMillis;
           delete account.quota;
@@ -1256,7 +1336,8 @@ const make = Effect.gen(function* () {
           for (const [id, hold] of account.modelResets) {
             if (
               holdMatchesModel(id, hold, target.model) &&
-              (target.startedAt === undefined || target.startedAt > hold.at)
+              (target.startedAt === undefined ||
+                target.startedAt > Math.max(hold.at, hold.confirmedAt ?? 0))
             ) {
               account.modelResets.delete(id);
               if (account.pending.size) {

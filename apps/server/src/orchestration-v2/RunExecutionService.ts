@@ -1349,6 +1349,7 @@ export const layer: Layer.Layer<
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
+        let providerSubmittedAt: number | undefined;
         const analyticsContext = {
           runId: input.run.id,
           modelSelection: input.modelSelection,
@@ -2296,14 +2297,30 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            const latestRootTurn = yield* Ref.get(latestRootProviderTurn);
+            const localCommand =
+              (event.status === "completed" && event.localCommand === true) ||
+              latestRootTurn?.turnTokenUsage?.localCommand === true;
+            const modelSucceeded = event.status === "completed" && !localCommand;
             const attemptStartedAt = input.attempt.startedAt ?? input.run.startedAt;
-            yield* launches.finish(input.attempt.id, event.status === "completed", {
-              instanceId: input.run.providerInstanceId,
-              model: input.run.modelSelection.model,
-              ...(attemptStartedAt === null
-                ? {}
-                : { startedAt: DateTime.toEpochMillis(attemptStartedAt) }),
-            });
+            const startedAt =
+              latestRootTurn?.startedAt != null
+                ? DateTime.toEpochMillis(latestRootTurn.startedAt)
+                : (providerSubmittedAt ??
+                  (attemptStartedAt === null
+                    ? undefined
+                    : DateTime.toEpochMillis(attemptStartedAt)));
+            yield* launches.finish(
+              input.attempt.id,
+              modelSucceeded,
+              localCommand
+                ? undefined
+                : {
+                    instanceId: input.run.providerInstanceId,
+                    model: input.run.modelSelection.model,
+                    ...(startedAt === undefined ? {} : { startedAt }),
+                  },
+            );
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2644,6 +2661,7 @@ export const layer: Layer.Layer<
         );
         if (prepared === null) return;
         const { providerEventFiber, appContext, shouldStart } = prepared;
+        providerSubmittedAt = DateTime.toEpochMillis(yield* DateTime.now);
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

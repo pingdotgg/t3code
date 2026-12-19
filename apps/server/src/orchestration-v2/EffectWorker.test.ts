@@ -35,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -279,6 +280,12 @@ it.effect(
       );
       const publishHub = (snapshots: ReadonlyArray<UsageLimitSourceSnapshot>) =>
         Ref.set(currentHub, snapshots).pipe(Effect.andThen(PubSub.publish(hubChanges, snapshots)));
+      const providerChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+      const currentProviders = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+      const publishProviders = (snapshots: ReadonlyArray<ServerProvider>) =>
+        Ref.set(currentProviders, snapshots).pipe(
+          Effect.andThen(PubSub.publish(providerChanges, snapshots)),
+        );
       const testLayer = DelegateLaunches.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -294,6 +301,10 @@ it.effect(
                 }),
               ),
             ),
+            Layer.succeed(ProviderRegistry.ProviderRegistry, {
+              getProviders: Ref.get(currentProviders),
+              streamChanges: Stream.fromPubSub(providerChanges),
+            } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
             Layer.succeed(
               UsageLimitSources.UsageLimitSources,
               UsageLimitSources.UsageLimitSources.of({
@@ -368,6 +379,66 @@ it.effect(
         assert.isUndefined(waitingForHub.pollUnsafe());
 
         yield* TestClock.adjust("1 minute");
+        const multiHubCheckedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* publishHub([
+          {
+            id: UsageLimitSourceId.make("opad-a"),
+            kind: "cliproxy",
+            label: "opad-a",
+            origin: endpoint,
+            endpoint: `${endpoint}/hub-a`,
+            checkedAt: multiHubCheckedAt,
+            accounts: [
+              {
+                id: "acct-a",
+                driver: codexDriver,
+                usageLimits: {
+                  checkedAt: multiHubCheckedAt,
+                  windows: [
+                    {
+                      id: "weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: 100,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          {
+            id: UsageLimitSourceId.make("opad-b"),
+            kind: "cliproxy",
+            label: "opad-b",
+            origin: endpoint,
+            endpoint: `${endpoint}/hub-b`,
+            checkedAt: multiHubCheckedAt,
+            accounts: [
+              {
+                id: "acct-b",
+                driver: codexDriver,
+                usageLimits: {
+                  checkedAt: multiHubCheckedAt,
+                  windows: [
+                    {
+                      id: "weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: 10,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]);
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, [[codexInstanceId, codexModel]]);
+        assert.isUndefined(waitingForHub.pollUnsafe());
+
+        yield* TestClock.adjust("1 minute");
         yield* publishHub(
           hubSnapshot(codexDriver, yield* DateTime.now, [
             {
@@ -382,6 +453,59 @@ it.effect(
         yield* TestClock.adjust("5 seconds");
         assert.deepEqual(yield* launches.quotaBlocks, []);
         assert.isTrue(yield* Fiber.join(waitingForHub));
+
+        const accountQuotaAt = yield* DateTime.now;
+        yield* launches.observe(
+          codexInstanceId,
+          {
+            id: TurnItemId.make("limit-account-window"),
+            providerThreadId,
+            startedAt: accountQuotaAt,
+            status: "failed",
+            updatedAt: accountQuotaAt,
+            failure: {
+              class: "usage_limit",
+              code: "responseStreamDisconnected",
+              message: "Usage limit reached: exceeded retry limit, last status: 429",
+              retryable: false,
+              resetAt,
+            },
+          },
+          {
+            ...context,
+            model: codexModel,
+            rateLimited: true,
+          },
+        );
+        const waitingForProviderWindow = yield* parkedAcquire(
+          codexInstanceId,
+          "wait-provider-window",
+          codexModel,
+        );
+        yield* TestClock.adjust("1 minute");
+        const providerCheckedAt = DateTime.formatIso(yield* DateTime.now);
+        const codexSnapshot = yield* codexInstance.snapshot.getSnapshot;
+        yield* publishProviders([
+          {
+            ...codexSnapshot,
+            checkedAt: providerCheckedAt,
+            usageLimits: {
+              checkedAt: providerCheckedAt,
+              windows: [
+                {
+                  id: "primary",
+                  kind: "session",
+                  label: "5-hour",
+                  usedPercent: 10,
+                  resetsAt: resetAt,
+                },
+              ],
+            },
+          },
+        ]);
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, []);
+        assert.isTrue(yield* Fiber.join(waitingForProviderWindow));
 
         yield* observeLimit(codexInstanceId, "limit-fg", yield* DateTime.now, codexModel);
         const waitingForForeground = yield* parkedAcquire(codexInstanceId, "wait-fg", codexModel);
@@ -437,6 +561,58 @@ it.effect(
             },
           ]),
         );
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, [[claudeInstanceId, claudeModel]]);
+        assert.isUndefined(waitingForOpus.pollUnsafe());
+
+        yield* TestClock.adjust("1 minute");
+        const splitOpusCheckedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* publishHub([
+          {
+            id: UsageLimitSourceId.make("opad"),
+            kind: "cliproxy",
+            label: "opad",
+            origin: endpoint,
+            endpoint,
+            checkedAt: splitOpusCheckedAt,
+            accounts: [
+              {
+                id: "acct-opus-45",
+                driver: claudeDriver,
+                models: ["claude-opus-4-5"],
+                usageLimits: {
+                  checkedAt: splitOpusCheckedAt,
+                  windows: [
+                    {
+                      id: "seven_day_opus",
+                      kind: "weekly",
+                      label: "7-day Opus",
+                      usedPercent: 10,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              },
+              {
+                id: "acct-opus-46",
+                driver: claudeDriver,
+                models: [claudeModel],
+                usageLimits: {
+                  checkedAt: splitOpusCheckedAt,
+                  windows: [
+                    {
+                      id: "seven_day_opus",
+                      kind: "weekly",
+                      label: "7-day Opus",
+                      usedPercent: 100,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]);
         yield* TestClock.adjust("5 seconds");
         assert.deepEqual(yield* launches.quotaBlocks, [[claudeInstanceId, claudeModel]]);
         assert.isUndefined(waitingForOpus.pollUnsafe());
