@@ -15442,6 +15442,7 @@
   "89db2c7440f09a28": "Corriger les remarques dans ce fil",
   "de362c885cc0eb94": "Corriger les remarques dans un fil",
   "1e4cf3ff5b623253": [["pending"], " sur ", ["total"], " en cours"],
+  "017bc5badf1cf28e": [["queued"], " sur ", ["total"], " en file d’attente"],
   "d9d94f6262580527": [["actionRequired"], " sur ", ["total"], " en attente d’action"],
   "e9b143ff56fcc911": [["failed"], " en échec"],
   "65188586054eb059": [["failed"], " sur ", ["total"], " en échec"],
@@ -15514,6 +15515,7 @@
   "3c49349959e8c1d3": "Annulée",
   "2f58184a4d874f06": "Ignorée",
   "5bce0f9d1eb41c39": "Neutre",
+  "a6e002475b3f291c": "En file d’attente",
   "0b232608131cc08f": "En attente d’approbation",
   "573791b020560b33": "Tous les checks sont passés",
   "0e5132973ebc16b0": "Certains checks ont échoué",
@@ -15555,6 +15557,16 @@
       {
         "one": [["count"], " en cours"],
         "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "57f87e6a2df20104": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en file d’attente"],
+        "other": [["count"], " en file d’attente"]
       }
     ]
   ],

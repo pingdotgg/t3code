@@ -15175,6 +15175,7 @@
   "89db2c7440f09a28": "Fix findings in this thread",
   "de362c885cc0eb94": "Fix findings in a thread",
   "1e4cf3ff5b623253": [["pending"], " of ", ["total"], " running"],
+  "017bc5badf1cf28e": [["queued"], " of ", ["total"], " queued"],
   "d9d94f6262580527": [["actionRequired"], " of ", ["total"], " awaiting action"],
   "e9b143ff56fcc911": [["failed"], " failed"],
   "65188586054eb059": [["failed"], " of ", ["total"], " failing"],
@@ -15247,6 +15248,7 @@
   "3c49349959e8c1d3": "Cancelled",
   "2f58184a4d874f06": "Skipped",
   "5bce0f9d1eb41c39": "Neutral",
+  "a6e002475b3f291c": "Queued",
   "0b232608131cc08f": "Awaiting approval",
   "573791b020560b33": "All checks have passed",
   "0e5132973ebc16b0": "Some checks were not successful",
@@ -15288,6 +15290,16 @@
       {
         "one": [["count"], " running"],
         "other": [["count"], " running"]
+      }
+    ]
+  ],
+  "57f87e6a2df20104": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued"],
+        "other": [["count"], " queued"]
       }
     ]
   ],

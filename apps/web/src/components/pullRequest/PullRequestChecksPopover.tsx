@@ -19,7 +19,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { groupPullRequestChecks } from "./pullRequestDetail.logic";
+import { groupPullRequestChecks, isRunningCheck } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
@@ -96,7 +96,7 @@ function ChecksBody({
                 key={`${index}:${check.name}`}
                 className="col-span-full grid grid-cols-subgrid items-center text-xs"
               >
-                <PullRequestCheckStatusIcon status={check.status} />
+                <PullRequestCheckStatusIcon status={check.status} queued={check.queued} />
                 <SharedTooltipTrigger
                   render={<span className="min-w-0 truncate">{check.name}</span>}
                   label={check.description ?? check.name}
@@ -222,6 +222,7 @@ export function PullRequestChecksPopover({
         checksState === "pending" &&
         !stale &&
         checks !== undefined &&
+        checks.some(isRunningCheck) &&
         !checks.some((check) => check.status === "action-required") ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (

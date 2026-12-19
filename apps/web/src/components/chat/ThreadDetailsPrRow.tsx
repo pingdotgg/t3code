@@ -40,6 +40,7 @@ import {
   classifyPullRequestChecks,
   describePullRequestChecks,
   isPullRequestConflicting,
+  isRunningCheck,
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
@@ -380,6 +381,7 @@ export function ThreadDetailsPrRow({
                             ? "pending"
                             : "success"
                       }
+                      queued={!detail.checks.some(isRunningCheck)}
                     />
                     <div className="min-w-0 truncate text-foreground/75">
                       {describePullRequestChecks(detail.checks, m)}

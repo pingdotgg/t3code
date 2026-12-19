@@ -15429,6 +15429,7 @@
   "89db2c7440f09a28": "Befunde in diesem Thread beheben",
   "de362c885cc0eb94": "Befunde in einem Thread beheben",
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
+  "017bc5badf1cf28e": [["queued"], " von ", ["total"], " in Warteschlange"],
   "d9d94f6262580527": [["actionRequired"], " von ", ["total"], " warten auf Aktion"],
   "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
@@ -15508,6 +15509,7 @@
   "3c49349959e8c1d3": "Abgebrochen",
   "2f58184a4d874f06": "Übersprungen",
   "5bce0f9d1eb41c39": "Neutral",
+  "a6e002475b3f291c": "In Warteschlange",
   "0b232608131cc08f": "Wartet auf Genehmigung",
   "573791b020560b33": "Alle Checks wurden bestanden",
   "0e5132973ebc16b0": "Einige Checks waren nicht erfolgreich",
@@ -15549,6 +15551,16 @@
       {
         "one": [["count"], " läuft"],
         "other": [["count"], " laufen"]
+      }
+    ]
+  ],
+  "57f87e6a2df20104": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " in Warteschlange"],
+        "other": [["count"], " in Warteschlange"]
       }
     ]
   ],
