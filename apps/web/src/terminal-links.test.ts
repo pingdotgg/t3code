@@ -451,6 +451,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "my app/bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a",
+      "my app/bad.xml:3",
+    ],
+    [
+      "/tmp/my app/ok.xml:2: element b: Schemas validity error : Element 'b': This element is not expected.",
+      "/tmp/my app/ok.xml:2",
+    ],
+  ])("opens the spaced document path of the xmllint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line, "/work")).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
     ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
   ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
