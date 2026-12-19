@@ -51,6 +51,7 @@ describe("time-of-day fields", () => {
 
   it.each([
     ["ja", "12-hour"],
+    ["ja-JP", "12-hour"],
     ["ko", "12-hour"],
     ["ar-EG", "12-hour"],
     ["en-US", "12-hour"],

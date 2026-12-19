@@ -559,7 +559,8 @@ export function parseTimeOfDay(
     isPm = options.fallbackPm;
   }
   if (isPm !== null) {
-    if (hour < 1 || hour > 12) return null;
+    // h11 locales such as ja-JP show "0:05 AM" and "0:05 PM".
+    if (hour > 12) return null;
     hour = (hour % 12) + (isPm ? 12 : 0);
   }
   if (hour > 23) return null;
