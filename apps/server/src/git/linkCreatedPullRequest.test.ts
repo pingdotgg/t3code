@@ -25,7 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
-import { linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
+import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -160,6 +160,117 @@ describe("linkCreatedPullRequest", () => {
         url: "https://ghe.internal/x/7",
         source: "created",
       });
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it("keeps non-default ports in createdPullRequestKey hosts", () => {
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 7,
+          url: "http://forge.example:3000/acme/web/pulls/7",
+        }),
+        null,
+      ),
+    ).toEqual({
+      host: "forge.example:3000",
+      repository: "acme/web",
+      number: 7,
+      url: "http://forge.example:3000/acme/web/pulls/7",
+    });
+
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 12,
+          url: "https://azure.internal:8443/org/proj/_git/web/pullrequest/12",
+        }),
+        null,
+      ),
+    ).toEqual({
+      host: "azure.internal:8443",
+      repository: "org/proj/_git/web",
+      number: 12,
+      url: "https://azure.internal:8443/org/proj/_git/web/pullrequest/12",
+    });
+
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 42,
+          url: "https://github.com/t3tools/t3code/pull/42",
+        }),
+        null,
+      ),
+    ).toEqual({
+      host: "github.com",
+      repository: "t3tools/t3code",
+      number: 42,
+      url: "https://github.com/t3tools/t3code/pull/42",
+    });
+  });
+
+  it.effect("dispatches port-bearing hosts when linking created pull requests", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const dispatchedHosts: Array<{ readonly url: string; readonly host: string }> = [];
+      const recordingOrchestrator: typeof orchestrator = {
+        ...orchestrator,
+        dispatch: (command) => {
+          if (command.type === "thread.pull-request.link") {
+            dispatchedHosts.push({ url: command.url, host: command.host });
+          }
+          return orchestrator.dispatch(command);
+        },
+      };
+
+      yield* projects.create({
+        commandId: CommandId.make("command:project:create:ports"),
+        projectId: PROJECT_ID,
+        title: "Project",
+        workspaceRoot: "/workspace/project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:thread:create:ports"),
+        threadId: THREAD_ID,
+        projectId: PROJECT_ID,
+        title: "Thread",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const urls = [
+        { number: 7, url: "http://forge.example:3000/acme/web/pulls/7" },
+        { number: 12, url: "https://azure.internal:8443/org/proj/_git/web/pullrequest/12" },
+        { number: 42, url: "https://github.com/t3tools/t3code/pull/42" },
+      ] as const;
+      for (const [index, entry] of urls.entries()) {
+        yield* linkCreatedPullRequest({
+          threadId: THREAD_ID,
+          result: prResult({ status: "created", ...entry }),
+          cwd: "/work/project",
+          commandId: Effect.succeed(CommandId.make(`server:pr-created-link:port:${index}`)),
+        }).pipe(Effect.provideService(Orchestrator.OrchestratorV2, recordingOrchestrator));
+      }
+
+      expect(dispatchedHosts).toEqual([
+        { url: "http://forge.example:3000/acme/web/pulls/7", host: "forge.example:3000" },
+        {
+          url: "https://azure.internal:8443/org/proj/_git/web/pullrequest/12",
+          host: "azure.internal:8443",
+        },
+        { url: "https://github.com/t3tools/t3code/pull/42", host: "github.com" },
+      ]);
     }).pipe(Effect.provide(makeTestLayer())),
   );
 });
