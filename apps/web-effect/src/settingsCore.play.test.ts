@@ -202,6 +202,19 @@ it.effect("keybindings record a shortcut, build a when clause, and reset to defa
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("keybindings stay read-only while a project is selected, as apps/web (#59776)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, {
+      ...props("keybindings"),
+      projectScope: "github.com/acme/app",
+    });
+    yield* play
+      .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Add keybinding" })).toBeDisabled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect(
   "Labs asks first-time visitors to accept that its features are unstable, as apps/web",
   () =>
