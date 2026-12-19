@@ -78,6 +78,7 @@ import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
@@ -240,10 +241,13 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = yield* withVendorCliInstallPath(
-      yield* resolveCodexProviderEnvironment(
-        environment,
-        yield* HostProcess.Environment,
+      withCodexSqliteHome(
         homeLayout,
+        yield* resolveCodexProviderEnvironment(
+          environment,
+          yield* HostProcess.Environment,
+          homeLayout,
+        ),
       ),
     );
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };

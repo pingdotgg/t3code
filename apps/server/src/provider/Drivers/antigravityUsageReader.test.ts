@@ -2,10 +2,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
 
@@ -260,6 +263,48 @@ describe("readAntigravityUsage", () => {
   );
 
   it.effect(
+    "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        yield* seedDatabase(path.join(dir, "neon-b.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-4-neon", "gemini-4-neon-b"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1532),
+                    ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `named-${idx}`)]),
+                  ]),
+                ),
+              ]);
+            }
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              5,
+              new Uint8Array(
+                protoBytes(9, [
+                  ...protoNumber(1, 1532),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "unnamed"),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        assert.deepStrictEqual(
+          records(result).map((record) => record.rateModel ?? record.model),
+          ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
       Effect.gen(function* () {
@@ -286,8 +331,18 @@ describe("readAntigravityUsage", () => {
           }),
         );
         yield* fileSystem.writeFileString(path.join(dir, "broken.db"), "not a sqlite database");
+        // Integer 1 must stay rejected as non-blob rather than colliding with the oversized sentinel.
+        yield* seedDatabase(path.join(dir, "non-blob.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, 1]);
+          }),
+        );
         const result = yield* readAntigravityUsage(dir, 0);
-        assert.deepStrictEqual(result.errors, [path.join(dir, "broken.db")]);
+        assert.deepStrictEqual(result.errors, [
+          path.join(dir, "broken.db"),
+          path.join(dir, "non-blob.db"),
+        ]);
         assert.strictEqual(records(result)[0]?.model, "gemini-2.5-pro");
         assert.strictEqual(records(result)[0]?.totals.outputTokens, 5);
       }).pipe(Effect.provide(NodeServices.layer)),
@@ -419,6 +474,20 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
+        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
+        const staleModels = {
+          ...encodedPayload.databases[corruptedKey],
+          m: [[1532, null]],
+        };
+        assert.strictEqual(
+          decodeAntigravityUsageCache({
+            ...encodedPayload,
+            version: 2,
+            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
+          }).size,
+          0,
+        );
+
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(
             readAntigravityUsageFromCache([dir], 1780400000000, reloadedCache),
@@ -485,6 +554,92 @@ describe("readAntigravityUsage", () => {
           afterRemoval.result.files,
           (yield* readAntigravityUsage([dir, emptyRoot], 1780400000000)).files,
         );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "streams metadata in bounded turns with oversized blobs, nulls, reversed idx and mid-scan interruption",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const padding = protoBytes(2, Array(200 * 1024).fill(7));
+        const usage = (key: string, tokens: number) =>
+          protoBytes(4, [...protoNumber(2, tokens), ...protoText(11, key)]);
+        const generation = (idx: number, key: string, large: boolean) =>
+          new Uint8Array([...protoBytes(1, usage(key, 1000 + idx)), ...(large ? padding : [])]);
+        const step = (idx: number, large: boolean) =>
+          new Uint8Array([
+            ...protoBytes(9, [...protoNumber(2, 10 + idx), ...protoText(11, `s-${idx}`)]),
+            ...(large ? padding : []),
+          ]);
+        yield* seedDatabase(path.join(dir, "large.db"), (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("PRAGMA journal_mode=WAL");
+            yield* createTables(db);
+            // Reverse insertion order with two consecutive oversized blobs.
+            for (const [position, idx] of Array.from(
+              { length: 500 },
+              (_, i) => 499 - i,
+            ).entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                generation(idx, `g-${idx}`, position === 40 || position === 41),
+              ]);
+            }
+            for (let idx = 0; idx < 20; idx += 1) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+                idx === 8 ? null : idx,
+                idx >= 5 && idx <= 12 ? null : step(idx, idx === 15 || idx === 16),
+              ]);
+            }
+            // Null steps still count toward the row limit even though they consume no blob bytes.
+            yield* db.exec(`
+              WITH RECURSIVE padding(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM padding WHERE i < 1800)
+              INSERT INTO steps SELECT i+20, NULL FROM padding
+            `);
+          }),
+        );
+        // Interrupt mid-scan at the first yield and verify the scan stops cleanly without blocking subsequent reads.
+        const yielded = yield* Deferred.make<void>();
+        const interruptScheduler = new Scheduler.MixedScheduler("async", (task) => {
+          Deferred.doneUnsafe(yielded, Effect.void);
+          const timer = setImmediate(task);
+          return () => clearImmediate(timer);
+        });
+        const fiber = yield* readAntigravityUsage(dir, 0).pipe(
+          Effect.provideService(Scheduler.Scheduler, interruptScheduler),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(yielded);
+        yield* Fiber.interrupt(fiber);
+        assert.isTrue((yield* Fiber.await(fiber))._tag === "Failure");
+
+        let turns = 0;
+        const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+          turns += 1;
+          const timer = setImmediate(task);
+          return () => clearImmediate(timer);
+        });
+        const result = yield* readAntigravityUsage(dir, 0).pipe(
+          Effect.provideService(Scheduler.Scheduler, scheduler),
+        );
+        assert.deepStrictEqual(result.errors, []);
+        const steps = Array.from({ length: 20 }, (_, idx) => idx).filter(
+          (idx) => idx < 5 || idx > 12,
+        );
+        const generations = Array.from({ length: 500 }, (_, idx) => `g-${idx}`);
+        assert.deepStrictEqual(
+          records(result).map((record) => record.dedupeKey),
+          [
+            ...steps.map((idx) => `antigravity:11:s-${idx}`),
+            ...generations.map((key) => `antigravity:11:${key}`),
+          ],
+        );
+        assert.strictEqual(records(result)[0]?.totals.uncachedInputTokens, 10);
+        // Expect 24 yields. Removing either row cap loses seven, and yielding per row adds hundreds.
+        assert.isAtLeast(turns, 22);
+        assert.isBelow(turns, 32);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

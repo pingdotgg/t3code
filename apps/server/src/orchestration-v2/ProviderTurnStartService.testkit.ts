@@ -66,7 +66,7 @@ export const layerRealGit = GitWorkflow.layer.pipe(
       Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       Layer.mock(ProjectStore.ProjectStoreV2)({}),
-      Layer.mock(PullRequestService.PullRequestService)({}),
+      Layer.mock(PullRequestService.PullRequestService)({ pollsChecks: () => false }),
       ServerSettings.layerTest(),
     ),
   ),

@@ -196,6 +196,13 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [159, "LiveRunForkIndex"],
   [160, "ProjectSettledThreadsIndex"],
   [161, "TimelineHistoryReadIndexes"],
+  [162, "LegacyCommandReceiptsIndex"],
+  [163, "ThreadMessageCjkSearch"],
+  [164, "ProviderThreadNativeIdIndex"],
+  [165, "ProviderTurnUsageIndex"],
+  [166, "PendingMergeBackTransferIndex"],
+  [167, "RemoteDelegatedTaskIndex"],
+  [168, "TurnPlanningIndexes"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);

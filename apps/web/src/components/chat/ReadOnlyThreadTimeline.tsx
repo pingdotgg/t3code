@@ -15,6 +15,7 @@ import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
@@ -116,6 +117,7 @@ export function ReadOnlyThreadTimeline(
     timelineAnchorMessageId: null,
     setTimelineAnchor: ignore,
   });
+  const scrollToEnd = useStableCallback(() => follow.scrollToEnd(true));
   return (
     <>
       <div className="relative min-h-0 flex-1">
@@ -160,14 +162,10 @@ export function ReadOnlyThreadTimeline(
           />
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
+          <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
         ) : null}
       </div>
-      {children({ activeRunId: runningRunId, scrollToEnd: () => follow.scrollToEnd(true) })}
+      {children({ activeRunId: runningRunId, scrollToEnd })}
     </>
   );
 }

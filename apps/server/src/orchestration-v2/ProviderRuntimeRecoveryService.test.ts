@@ -151,7 +151,10 @@ it.effect(
                   status: "running",
                 },
               ] as never),
-            reconcileAfterProcessLoss: Effect.succeed({ requeued: 1, cancelled: 0 }),
+            reconcileAfterProcessLoss: Effect.succeed({
+              requeued: 1,
+              cancelledIds: new Set<string>(),
+            }),
           }),
         ),
       ),
@@ -426,7 +429,10 @@ it.effect.each([
                 ? ([1, 1, 1].map((attemptCount) => ({ attemptCount })) as never)
                 : [],
             ),
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          reconcileAfterProcessLoss: Effect.succeed({
+            requeued: 0,
+            cancelledIds: new Set<string>(),
+          }),
         }),
       ),
     ),

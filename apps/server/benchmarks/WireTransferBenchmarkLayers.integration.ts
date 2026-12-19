@@ -53,7 +53,9 @@ import * as ServerConfigModule from "../src/config.ts";
 import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import { EnvironmentControl } from "../src/environmentControl/EnvironmentControl.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
+import { notHomeLayer } from "../src/home/HomeTestkit.ts";
 import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as Keybindings from "../src/keybindings.ts";
@@ -226,8 +228,43 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ),
   ).pipe(Layer.provideMerge(stageRoot));
 
+  const noCloudOperation = () => Effect.die("Unexpected cloud operation in wire benchmark");
   const stagePlatform = Layer.mergeAll(
     DesktopTelemetryReceiver.layerTest(),
+    notHomeLayer,
+    Layer.succeed(
+      EnvironmentControl,
+      EnvironmentControl.of({
+        namespaceProxyOrigin: Effect.fn("wireBench.EnvironmentControl.namespaceProxyOrigin")(() =>
+          Effect.succeed(null),
+        ),
+        list: Effect.succeed([]),
+        controlConfig: Effect.succeed(null),
+        modalForkSource: Effect.fn("wireBench.EnvironmentControl.modalForkSource")(() =>
+          Effect.succeed(null),
+        ),
+        modalBoxes: Effect.succeed(null),
+        provisionProviders: Effect.succeed([]),
+        provisionedSkills: Effect.undefined,
+        listProvisioned: Effect.fn("wireBench.EnvironmentControl.listProvisioned")(() =>
+          Effect.succeed([]),
+        ),
+        start: noCloudOperation,
+        stop: noCloudOperation,
+        provision: noCloudOperation,
+        attach: noCloudOperation,
+        dispose: noCloudOperation,
+        pause: noCloudOperation,
+        claim: noCloudOperation,
+        resume: noCloudOperation,
+        touch: noCloudOperation,
+        keep: noCloudOperation,
+        upgrade: noCloudOperation,
+        switchAccount: noCloudOperation,
+        restore: noCloudOperation,
+        presence: noCloudOperation,
+      }),
+    ),
     ProcessRunner.layer,
     WorkspacePaths.layer,
     T3ProjectFileLoader.layer,

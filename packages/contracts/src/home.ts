@@ -39,6 +39,7 @@ import {
   ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { Project } from "./project.ts";
+import { ThreadPullRequestKey } from "./threadPullRequest.ts";
 import { ThreadMetadataMcpUpdateResult } from "./threadMetadataMcp.ts";
 import {
   ProviderApprovalDecision,
@@ -160,6 +161,9 @@ export const FleetThreadLaunchInput = Schema.Struct({
     }),
   ),
   title: TrimmedNonEmptyString,
+  reviewPullRequest: Schema.optional(
+    Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
+  ),
   modelSelection: Schema.optional(ModelSelection),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
@@ -404,7 +408,13 @@ const operation = <const Op extends string, S extends Schema.Top>(op: Op, input:
 export const FleetRequest = Schema.Union([
   operation("capabilities", OrchestratorMcpCapabilitiesInput),
   operation("projects.list", FleetProjectListInput),
-  operation("threads.list", OrchestratorMcpThreadListInput),
+  operation(
+    "threads.list",
+    Schema.Struct({
+      ...OrchestratorMcpThreadListInput.fields,
+      launchedThreadId: Schema.optional(ThreadId),
+    }),
+  ),
   operation("threads.read", OrchestratorMcpThreadReadInput),
   operation("threads.launch", FleetThreadLaunchInput),
   operation("threads.send", OrchestratorMcpThreadSendInput),

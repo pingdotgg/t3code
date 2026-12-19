@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  HOME_LAUNCHED_THREAD_ID_PREFIX,
+  OrchestratorMcpFailure,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -10,7 +14,7 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { launchCommandId, readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
@@ -223,9 +227,20 @@ const handlers = {
     viaFleet(
       McpToolAccess.readsHistory((input) =>
         Effect.gen(function* () {
-          const routed = yield* routeHome(input.environmentId, "threads.list", input);
-          if (Option.isSome(routed)) return routed.value;
           const scope = yield* McpInvocationContext.McpInvocationContext;
+          const routed = yield* routeHome(
+            input.environmentId,
+            "threads.list",
+            input.clientRequestId === undefined
+              ? input
+              : {
+                  ...input,
+                  launchedThreadId: ThreadId.make(
+                    `${HOME_LAUNCHED_THREAD_ID_PREFIX}${yield* launchCommandId(scope.requestNamespace, input.clientRequestId)}`,
+                  ),
+                },
+          );
+          if (Option.isSome(routed)) return routed.value;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.listThreads(scope, input);
         }),

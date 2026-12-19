@@ -29,6 +29,25 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   );
 });
 
+it("skips unreferenced footnotes without shifting the source of the following words", () => {
+  const markdown = "Ship on Friday.\n\n[^old]: Ship on Monday.\n\nNotify the team.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("Ship on Friday.\nNotify the team.");
+  expect(speech.sources[speech.text.indexOf("Notify")]).toBe(markdown.indexOf("Notify"));
+});
+
+it("reads only the first definition of each footnote reached from the reply", () => {
+  const markdown = [
+    "Ship on Friday[^date].",
+    "[^old]: Old plan[^unused].",
+    "[^unused]: Monday.",
+    "[^DATE]: Confirmed[^time].",
+    "[^date]: Superseded.",
+    "    [^time]: Noon[^date].",
+  ].join("\n\n");
+  expect(readAloudText(markdown, false)).toBe("Ship on Friday.\nConfirmed.\nNoon.");
+});
+
 it("never reads diagram source, and reads formulas as the words it is given for them", () => {
   const diagram = "Flow:\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nDone.";
   expect(readAloudText(diagram, false)).toBe("Flow:\nDone.");
@@ -482,6 +501,11 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   for (const [spoken, word, sentence] of [
     ['It says "Done." Restart the server.', "server", "Restart"],
     ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
+    ["Fue «¿Listo?» Después seguimos.", "seguimos", "Después"],
+    ["„Fertig!“ Danach läuft der Test.", "Test", "Danach"],
+    ["Il dit « Terminé ! » Reprenez le test.", "test", "Reprenez"],
+    ["Il dit « Terminé !\u202f» Reprenez.", "Reprenez", "Reprenez"],
+    ["Done. “Next now.”", "now", "“Next"],
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],

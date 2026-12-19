@@ -120,13 +120,16 @@ const claudeDriver = (
           yield* Deferred.succeed(rebuild.started, undefined);
           yield* Deferred.await(rebuild.release);
         }
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = path.join(cwd, ".claude");
         const orchestrationAdapter = yield* ClaudeAdapter.makeClaudeAdapter({
           instanceId,
           settings: config,
-          environment: env,
+          environment: { ...env, CLAUDE_CONFIG_DIR: configDir },
           attachmentsDir: cwd,
-          fileSystem: yield* FileSystem.FileSystem,
-          path: yield* Path.Path,
+          fileSystem,
+          path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           queryRunner: {
@@ -134,6 +137,14 @@ const claudeDriver = (
             subagentModel: () => Effect.succeed(null),
             open: ({ options }) =>
               Effect.gen(function* () {
+                const project = path.join(configDir, "projects", "account-switch");
+                yield* fileSystem.makeDirectory(project, { recursive: true }).pipe(Effect.orDie);
+                yield* fileSystem
+                  .writeFileString(
+                    path.join(project, `${nativeSession}.jsonl`),
+                    '{"type":"user"}\n',
+                  )
+                  .pipe(Effect.orDie);
                 const messages = yield* Queue.unbounded<SDKMessage>();
                 yield* Ref.update(opened, (all) => [
                   ...all,

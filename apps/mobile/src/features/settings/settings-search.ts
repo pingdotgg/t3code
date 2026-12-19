@@ -213,7 +213,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`background compaction`,
     msg({ context: "settings search keyword" })`guest links`,
     msg({ context: "settings search keyword" })`share with guest`,
-    msg({ context: "settings search keyword" })`agent feedback`,
     msg({ context: "settings search keyword" })`suggest next prompt`,
     msg({ context: "settings search keyword" })`prompt suggestions`,
   ],
@@ -241,6 +240,7 @@ const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
 export interface SettingsSearchRow {
   readonly id: string;
   readonly label: string;
+  readonly terms?: readonly (string | Msg)[];
 }
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {
@@ -269,6 +269,7 @@ export function filterSettingsSections<
               row.label,
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
+              ...(row.terms ?? []).map((term) => resolve(term)),
             ],
             options,
           ),
