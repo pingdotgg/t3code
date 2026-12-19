@@ -103,6 +103,51 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
+/** Names of the sheet's @keyframes that move a background, which repaints the layer every frame. */
+function backgroundKeyframes(rules: CSSRuleList, names = new Set<string>()): Set<string> {
+  for (const rule of rules) {
+    if (rule instanceof CSSKeyframesRule) {
+      const moves = Array.from(rule.cssRules).some(
+        (frame) =>
+          frame instanceof CSSKeyframeRule &&
+          Array.from({ length: frame.style.length }, (_, i) => frame.style.item(i)).some(
+            (property) => property.startsWith("background-position"),
+          ),
+      );
+      if (moves) names.add(rule.name);
+    } else if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
+      backgroundKeyframes(rule.cssRules, names);
+    }
+  }
+  return names;
+}
+
+/** An endless background move keeps a focused, idle window repainting, so it plays once. */
+function limitEndlessAnimations(rules: CSSRuleList, moving: Set<string>): void {
+  for (const rule of rules) {
+    if (rule instanceof CSSKeyframesRule) continue;
+    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
+      limitEndlessAnimations(rule.cssRules, moving);
+    }
+    if (!(rule instanceof CSSStyleRule)) continue;
+    const style = rule.style;
+    const counts = style.getPropertyValue("animation-iteration-count");
+    if (!counts.includes("infinite")) continue;
+    const names = style.getPropertyValue("animation-name").split(",");
+    const each = counts.split(",").map((count) => count.trim());
+    const limited = names.map((name, index) => {
+      const count = each[index % each.length] ?? "1";
+      return count === "infinite" && moving.has(name.trim()) ? "1" : count;
+    });
+    if (limited.join(", ") === each.join(", ")) continue;
+    style.setProperty(
+      "animation-iteration-count",
+      limited.join(", "),
+      style.getPropertyPriority("animation-iteration-count"),
+    );
+  }
+}
+
 const themeCssListeners = new Set<() => void>();
 
 /**
@@ -130,6 +175,7 @@ export function applyThemeCss(css: string | undefined): void {
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));
     stripFetches(themeSheet);
+    limitEndlessAnimations(themeSheet.cssRules, backgroundKeyframes(themeSheet.cssRules));
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
