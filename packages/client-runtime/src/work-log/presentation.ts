@@ -265,6 +265,7 @@ function resolveT3McpToolPresentation(
 }
 
 export function liveActivityToolStatus(status: string | undefined, presentTense: boolean) {
+  if (status === "completed") return status;
   if (status === "failed" || status === "declined" || status === "stopped" || status === "idle") {
     return status;
   }
