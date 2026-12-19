@@ -189,6 +189,7 @@ const make = Effect.gen(function* () {
       const expiredBefore = DateTime.formatIso(
         DateTime.subtract(now, { milliseconds: MAX_AGENT_ACTIVITY_ROW_TTL_MS }),
       );
+      const retainedBefore = DateTime.formatIso(DateTime.subtract(now, { hours: 25 }));
       yield* Effect.annotateCurrentSpan({
         "relay.agent_activity_prune.terminal_before": terminalBefore,
         "relay.agent_activity_prune.expired_before": expiredBefore,
@@ -199,9 +200,17 @@ const make = Effect.gen(function* () {
           or(
             and(
               sql`${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed')`,
+              sql`COALESCE(${relayAgentActivityRows.stateJson} ->> 'retained', 'false') != 'true'`,
               lt(relayAgentActivityRows.updatedAt, terminalBefore),
             ),
-            lt(relayAgentActivityRows.updatedAt, expiredBefore),
+            and(
+              sql`COALESCE(${relayAgentActivityRows.stateJson} ->> 'retained', 'false') != 'true'`,
+              lt(relayAgentActivityRows.updatedAt, expiredBefore),
+            ),
+            and(
+              sql`${relayAgentActivityRows.stateJson} ->> 'phase' IN ('completed', 'failed')`,
+              lt(relayAgentActivityRows.updatedAt, retainedBefore),
+            ),
           ),
         );
     }).pipe(

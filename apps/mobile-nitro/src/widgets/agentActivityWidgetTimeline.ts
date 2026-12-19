@@ -12,7 +12,8 @@ export type AgentActivityPhase =
   | "waiting_for_input"
   | "completed"
   | "failed"
-  | "stale";
+  | "stale"
+  | "woke";
 
 export interface AgentActivityRowProps {
   readonly environmentId: string;

@@ -858,6 +858,7 @@ export interface ProjectionStoreV2Shape {
     options?: {
       /** Limits catch-up scans to active listed threads that may be live or completed after this UTC ISO cutoff, plus live subagent children. */
       readonly completedAfter?: string;
+      readonly includeRetainedResults?: boolean;
     },
   ) => Effect.Effect<
     { readonly threads: ReadonlyArray<AgentAwarenessThread> },
@@ -13021,6 +13022,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId?: ThreadId,
         options?: {
           readonly completedAfter?: string;
+          readonly includeRetainedResults?: boolean;
         },
       ) {
         const { threadRows, providerThreadRows, pendingTurnItemRows } = yield* sql.withTransaction(
@@ -13037,6 +13039,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE ${activeListedShellSql}
                   AND (
                     ${mayBeLiveSql}
+                    OR (${options.includeRetainedResults ?? false}
+                      AND (
+                        ${indexedField("$.snoozedUntil")} > ${completedAfter}
+                        OR EXISTS (
+                          SELECT 1 FROM orchestration_v2_projection_runs r
+                          WHERE r.thread_id = t.thread_id
+                            AND r.completed_at IS NOT NULL
+                            AND r.completed_at > COALESCE(${indexedField("$.lastVisitedAt")}, '')
+                            AND r.status NOT IN ('queued', 'cancelled')
+                        )
+                      )
+                    )
                     OR EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_runs r
                       WHERE r.thread_id = t.thread_id
