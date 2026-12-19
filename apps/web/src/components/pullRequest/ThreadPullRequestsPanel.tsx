@@ -7,6 +7,7 @@ import type {
   ScopedThreadRef,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -33,16 +34,16 @@ import {
   MoreHorizontalIcon,
   PlusIcon,
 } from "lucide-react";
-import { LegendList } from "@legendapp/list/react";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import type { Unresolved } from "~/i18n/messages";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
@@ -63,6 +64,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { Button } from "../ui/button";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
@@ -103,6 +105,44 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
 
 const SORT_STORAGE_KEY = "t3code.linkedPullRequestsSort";
 const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
+const COLLAPSED_SECTIONS_STORAGE_KEY = "t3code:linked-items-collapsed:v1";
+const MAX_COLLAPSED_LINKED_THREADS = 200;
+const CollapsedSectionsSchema = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    issues: Schema.optional(Schema.Boolean),
+    pullRequests: Schema.optional(Schema.Boolean),
+  }),
+);
+type LinkedItemsSection = "issues" | "pullRequests";
+type CollapsedLinkedSectionsByThread = typeof CollapsedSectionsSchema.Type;
+const EMPTY_COLLAPSED_SECTIONS: CollapsedLinkedSectionsByThread = {};
+const EMPTY_LINES: ReadonlyArray<PullRequestListLine> = [];
+
+function setLinkedSectionCollapsed(
+  current: CollapsedLinkedSectionsByThread,
+  threadKey: string,
+  section: LinkedItemsSection,
+  collapsed: boolean,
+): CollapsedLinkedSectionsByThread {
+  const previous = current[threadKey];
+  const nextEntry: { issues?: boolean; pullRequests?: boolean } = {
+    ...(previous?.issues ? { issues: true } : {}),
+    ...(previous?.pullRequests ? { pullRequests: true } : {}),
+  };
+  if (collapsed) nextEntry[section] = true;
+  else delete nextEntry[section];
+
+  const entries = Object.entries(current).filter(([key]) => key !== threadKey);
+  if (nextEntry.issues || nextEntry.pullRequests) {
+    entries.push([threadKey, nextEntry]);
+  }
+  const trimmed =
+    entries.length > MAX_COLLAPSED_LINKED_THREADS
+      ? entries.slice(entries.length - MAX_COLLAPSED_LINKED_THREADS)
+      : entries;
+  return Object.fromEntries(trimmed);
+}
 const [readySort, blockedSort, updatedSort] = SORT_OPTIONS;
 const LINKED_SORT_OPTIONS = [
   readySort,
@@ -544,14 +584,35 @@ const linkedLiveStatusesAtom = Atom.family((key: string) => {
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
+  const listRef = useRef<LegendListRef | null>(null);
+  const lastHeaderSizeRef = useRef<number | null>(null);
   const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
+  const [collapsedSections] = useLocalStorage(
+    COLLAPSED_SECTIONS_STORAGE_KEY,
+    EMPTY_COLLAPSED_SECTIONS,
+    CollapsedSectionsSchema,
+  );
+  const threadKey = scopedThreadKey(threadRef);
+  const threadCollapsed = collapsedSections[threadKey];
+  const toggleSection = (section: LinkedItemsSection, nextCollapsed: boolean) => {
+    writeLocalStorageValue(
+      COLLAPSED_SECTIONS_STORAGE_KEY,
+      (current) => setLinkedSectionCollapsed(current, threadKey, section, nextCollapsed),
+      EMPTY_COLLAPSED_SECTIONS,
+      CollapsedSectionsSchema,
+      { keepRejected: true },
+    );
+  };
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
+  const canCollapse = issues.length > 0 && linkCount > 0;
+  const issuesCollapsed = canCollapse && threadCollapsed?.issues === true;
+  const pullRequestsCollapsed = canCollapse && threadCollapsed?.pullRequests === true;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
   // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
   const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
@@ -599,6 +660,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     const live = liveStatuses[linkKey(link)];
     return live ? { ...link.snapshot, ...live } : link.snapshot;
   });
+  const visibleLines = pullRequestsCollapsed ? EMPTY_LINES : lines;
   const openCount = useAtomValue(
     linkedOpenCountAtom(
       JSON.stringify([
@@ -665,6 +727,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     });
   };
 
+  const focusDefault = issues.length === 0 || issuesCollapsed;
+
   // Legend rows update only for data/extraData changes; include all external inputs.
   const rowInputs = {
     speedMode,
@@ -673,6 +737,23 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     thread,
     opensInApp,
     primaryEnvironmentId,
+    focusDefault,
+  };
+
+  const handleMetricsChange = (metrics: { headerSize: number; footerSize: number }) => {
+    const previous = lastHeaderSizeRef.current;
+    lastHeaderSizeRef.current = metrics.headerSize;
+    const scroll = listRef.current?.getState().scroll ?? 0;
+    if (
+      previous !== null &&
+      previous > 0 &&
+      metrics.headerSize < previous &&
+      scroll < previous &&
+      !pullRequestsCollapsed
+    ) {
+      // LegendList shrinks headerSize without recalculating which data rows entered the viewport.
+      listRef.current?.clearCaches({ mode: "sizes" });
+    }
   };
 
   const sortMenu =
@@ -717,44 +798,74 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
         <LegendList<PullRequestListLine>
-          data={lines}
+          ref={listRef}
+          data={visibleLines}
           keyExtractor={lineKey}
           extraData={rowInputs}
+          onMetricsChange={handleMetricsChange}
           ListHeaderComponent={
-            issues.length > 0 ? (
+            canCollapse ? (
               <>
                 <section aria-label={gt`Linked issues`} className="flex flex-col">
-                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    <T>Issues</T>
+                  <h2>
+                    <CollapsibleSectionHeader
+                      variant="panel"
+                      expanded={!issuesCollapsed}
+                      onClick={() => toggleSection("issues", !issuesCollapsed)}
+                      accessory={<span className="font-normal tabular-nums">{issues.length}</span>}
+                    >
+                      <T>Issues</T>
+                    </CollapsibleSectionHeader>
                   </h2>
-                  <ThreadDetailsIssueRows
-                    links={issues}
-                    threadRef={threadRef}
-                    compact={false}
-                    mountScope="linked-items"
-                  />
+                  {issuesCollapsed ? null : (
+                    <ThreadDetailsIssueRows
+                      links={issues}
+                      threadRef={threadRef}
+                      compact={false}
+                      mountScope="linked-items"
+                    />
+                  )}
                 </section>
-                {linkCount > 0 ? (
-                  <div
-                    className={cn(
-                      "mt-2 flex min-w-0 items-center gap-2 border-t border-border/60 pr-1 pb-1 pl-3",
-                      sortMenu === null ? "pt-2" : "pt-1",
-                    )}
-                  >
-                    <h2 className="flex min-w-0 flex-1 items-baseline justify-between gap-3 text-xs font-medium text-muted-foreground">
-                      <span className="shrink-0">
-                        <T>Pull requests</T>
-                      </span>
-                      {sharedRepositoryLabel}
-                    </h2>
-                    {sortMenu}
-                  </div>
-                ) : null}
+                <div
+                  className={cn(
+                    "mt-1.5 flex min-w-0 items-center gap-1 border-t border-border/60 pt-1",
+                    sortMenu !== null && "pe-1",
+                  )}
+                >
+                  <h2 className="min-w-0 flex-1">
+                    <CollapsibleSectionHeader
+                      variant="panel"
+                      expanded={!pullRequestsCollapsed}
+                      onClick={() => toggleSection("pullRequests", !pullRequestsCollapsed)}
+                      accessory={
+                        <>
+                          {sharedRepositoryLabel}
+                          <span className="shrink-0 font-normal tabular-nums">{linkCount}</span>
+                        </>
+                      }
+                    >
+                      <T>Pull requests</T>
+                    </CollapsibleSectionHeader>
+                  </h2>
+                  {sortMenu}
+                </div>
               </>
+            ) : issues.length > 0 ? (
+              <section aria-label={gt`Linked issues`} className="flex flex-col">
+                <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                  <T>Issues</T>
+                </h2>
+                <ThreadDetailsIssueRows
+                  links={issues}
+                  threadRef={threadRef}
+                  compact={false}
+                  mountScope="linked-items"
+                />
+              </section>
             ) : sharedRepositoryLabel !== null || sortMenu !== null ? (
               <div
                 className={cn(
-                  "flex min-w-0 items-center justify-end gap-2 pr-1 pl-2",
+                  "flex min-w-0 items-center justify-end gap-2 pe-1 ps-2",
                   sortMenu === null ? "pt-0.5 pb-1" : "pb-0.5",
                 )}
               >
@@ -778,7 +889,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               onIntent={intendLink}
               canStartWatch={canStartWatch}
               showRepository={showRepository}
-              focusDefault={issues.length === 0}
+              focusDefault={focusDefault}
             />
           )}
           estimatedItemSize={44}
