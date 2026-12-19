@@ -6,7 +6,8 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+const { disk, writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+  disk: { failing: false },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
@@ -19,8 +20,9 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
-    readCacheFile: async () =>
-      JSON.stringify({
+    readCacheFile: async () => {
+      if (disk.failing) throw new Error("unreadable");
+      return JSON.stringify({
         version: 1,
         drafts: {
           "env:idle~queued-edit~run-1": {
@@ -29,7 +31,8 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
-      }),
+      });
+    },
     writeCacheFile,
     removeCacheFiles,
   }),
@@ -40,6 +43,7 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
@@ -47,8 +51,25 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+const { appAtomRegistry } = await import("./registry.ts");
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
+it("never overwrites saved drafts it could not read, and reads them on the next try", async () => {
+  disk.failing = true;
+  setComposerDraftText("env:early", "Typed early");
+  await flushComposerDrafts();
+  await expect(waitForComposerDraftsLoaded()).rejects.toThrow("unreadable");
+  expect(writeCacheFile).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(false);
+
+  disk.failing = false;
+  setComposerDraftText("env:early", "Typed early, then more");
+  await flushComposerDrafts();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(true);
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Unsent draft");
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Typed early, then more");
+});
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");

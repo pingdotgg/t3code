@@ -97,10 +97,14 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+/** A failed read rejects and the next load retries, so the saved file is never overwritten unread. */
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch((cause) => {
+      loading = undefined;
+      throw cause;
+    })
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -165,7 +169,7 @@ function save() {
       );
       return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
+    // A failed read or write leaves the draft in memory; the next edit writes again.
     .catch(() => undefined);
 }
 
@@ -188,7 +192,7 @@ export function flushComposerDrafts(): Promise<void> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void load().catch(() => undefined);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -201,14 +205,14 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory; rejects when it could not be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  void load().catch(() => undefined);
   return useAtomValue(composerDraftsReadyAtom);
 }
 
