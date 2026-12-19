@@ -14,27 +14,17 @@ export interface BotCapsuleTone {
 export function resolveBotCapsuleTone(input: {
   readonly state: BotCapsuleState;
   readonly dotClass?: string;
-  readonly joined?: boolean;
 }): BotCapsuleTone {
   switch (input.state) {
     case "idle":
-      return input.joined
-        ? {
-            surfaceClass: "bg-card",
-            ringClass: "ring-foreground/20",
-            hoverRingClass: "group-hover/bot-band:ring-foreground/35",
-            hoverTintClass: "bg-foreground/4",
-            auraClass: null,
-            pingClass: null,
-          }
-        : {
-            surfaceClass: "bg-card/85 group-hover/bot-band:bg-card",
-            ringClass: "ring-border/80",
-            hoverRingClass: "group-hover/bot-band:ring-foreground/25",
-            hoverTintClass: "bg-foreground/3",
-            auraClass: null,
-            pingClass: null,
-          };
+      return {
+        surfaceClass: "bg-card/85 group-hover/bot-band:bg-card",
+        ringClass: "ring-border/80",
+        hoverRingClass: "group-hover/bot-band:ring-foreground/25",
+        hoverTintClass: "bg-foreground/3",
+        auraClass: null,
+        pingClass: null,
+      };
     case "working":
     case "preparing":
       return {
