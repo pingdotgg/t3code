@@ -725,6 +725,12 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
   });
 
+  it("opens the Scala file in a scalac error at its line", () => {
+    expect(extractTerminalLinks("b.scala:2: error: type mismatch;")).toEqual([
+      { kind: "path", text: "b.scala:2", start: 0, end: 9 },
+    ]);
+  });
+
   it("leaves a Java file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
   });
