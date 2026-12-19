@@ -300,9 +300,9 @@ export class VimHost {
   getRange(from: VimPosition, to: VimPosition) {
     return this.buffer.text.slice(this.indexFromPos(from), this.indexFromPos(to));
   }
-  replaceRange(text: string, from: VimPosition, to?: VimPosition) {
+  replaceRange(text: string, from: VimPosition, to?: VimPosition, origin?: string) {
     const start = this.indexFromPos(from);
-    this.buffer.replace(start, to ? this.indexFromPos(to) : start, text);
+    this.buffer.replace(start, to ? this.indexFromPos(to) : start, text, origin === "deleteLine");
   }
 
   getLineHandle(row: number) {
@@ -697,6 +697,11 @@ export class VimHost {
   static findEnclosingTag() {
     return undefined;
   }
+  static clipboardText(text: string, data?: RichRegisterEntry) {
+    // A full atom pool leaves placeholders that only the captured selection can expand.
+    if (data && text.includes("\ufffc")) return data.markdown + (text.endsWith("\n") ? "\n" : "");
+    return expandComposerVimAtoms(text);
+  }
   static writeClipboard(text: string) {
     const failed = async () => {
       const m = await getMessages();
@@ -709,10 +714,10 @@ export class VimHost {
     };
     const clipboard = focusedClipboard();
     if (!clipboard?.writeText) void failed();
-    else void clipboard.writeText(expandComposerVimAtoms(text)).catch(failed);
+    else void clipboard.writeText(text).catch(failed);
   }
   static readClipboard(): Promise<string> {
-    return (navigator.clipboard?.readText() ?? Promise.resolve("")).then(
+    return (focusedClipboard()?.readText() ?? Promise.resolve("")).then(
       // External text must never be interpreted as a chip from another draft.
       (text) => text.replace(COMPOSER_VIM_ATOM, "\ufffd"),
       () => "",
