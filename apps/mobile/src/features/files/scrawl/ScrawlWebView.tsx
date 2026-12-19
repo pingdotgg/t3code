@@ -48,11 +48,9 @@ function maskFields(id: string, closedShadowToken: string) {
       yield scope;
       if (scope.nodeType === 9) {
         const readClosed = scope.defaultView?.["${closedShadowToken}"];
-        if (typeof readClosed !== "function") {
-          yield null;
-          return;
+        if (typeof readClosed === "function") {
+          for (const closedRoot of readClosed()) yield* scopes(closedRoot, seen);
         }
-        for (const closedRoot of readClosed()) yield* scopes(closedRoot, seen);
       }
       for (const element of scope.querySelectorAll("*")) {
         if (element.shadowRoot) yield* scopes(element.shadowRoot, seen);

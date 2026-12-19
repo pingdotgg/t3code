@@ -415,7 +415,7 @@ export function DictationMarkupOverlay(props: {
             contentFit="fill"
             cachePolicy="none"
             transition={0}
-            onLoad={() => {
+            onDisplay={() => {
               if (screenRef.current === snapshot) setLoadedSnapshotId(snapshot.id);
             }}
             onError={() => {
