@@ -620,8 +620,9 @@ function hasOuterMathFence(base: XmlNode) {
       else if (")]}".includes(char)) {
         if (closers.pop() !== char) return false;
       } else if (char === "|" || char === "‖") {
+        // Inside brackets a bar is a separator, as in {x|x>0}, not a fence.
         if (closers.at(-1) === char) closers.pop();
-        else closers.push(char);
+        else if (!started) closers.push(char);
       } else if (!started) return false;
       started = true;
     }
