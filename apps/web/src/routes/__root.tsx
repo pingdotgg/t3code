@@ -4,7 +4,6 @@ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/envir
 import {
   Outlet,
   Link,
-  redirect,
   createRootRoute,
   type ErrorComponentProps,
   useLocation,
@@ -45,6 +44,7 @@ import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcome
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
+import { SidebarInset } from "../components/ui/sidebar";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
@@ -56,10 +56,14 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
+import { rememberPrimaryEnvironment } from "../connection/platform";
 import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
-import { GUEST_PAGE_PATH } from "../guestPage";
-import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import {
+  isTransientBootstrapError,
+  resolveInitialServerAuthGateState,
+} from "../environments/primary";
+import { clearRejectedPrimaryCache, rootBeforeLoad } from "../rootBeforeLoad";
+import { useEnvironmentShellStatus } from "../state/shell";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
@@ -67,64 +71,10 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
 import { readProject } from "../state/entities";
 
-import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
-import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
-
-// Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
-// page must stay on its result instead of falling through to the hosted app.
-let hostedPairingPageOpened = false;
 
 export const Route = createRootRoute({
-  beforeLoad: async ({ location }) => {
-    if (location.pathname !== "/pair") hostedPairingPageOpened = false;
-    // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
-    // not trigger pairing or an environment connection.
-    if (location.pathname === GUEST_PAGE_PATH) {
-      return {
-        authGateState: {
-          status: "guest",
-        } as const,
-      };
-    }
-
-    if (
-      location.pathname === "/pair" &&
-      (hostedPairingPageOpened || hasHostedPairingRequest(new URL(window.location.href)))
-    ) {
-      hostedPairingPageOpened = true;
-      return {
-        authGateState: {
-          status: "hosted-pairing",
-        } as const,
-      };
-    }
-
-    if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
-      return {
-        authGateState: {
-          status: "hosted-static",
-        } as const,
-      };
-    }
-
-    const authGateState = await resolveInitialServerAuthGateState();
-    if (authGateState.status === "authenticated") {
-      // Idempotent, so every navigation can ask for it.
-      void configureClientTracing();
-    }
-    if (
-      authGateState.status === "authenticated" &&
-      getDesktopSnapShotBridge() &&
-      shouldResumeSnapShotSetupOnStartup() &&
-      location.pathname !== "/settings/snap-shot"
-    ) {
-      throw redirect({ to: "/settings/snap-shot", replace: true });
-    }
-    return {
-      authGateState,
-    };
-  },
+  beforeLoad: ({ location, matches }) => rootBeforeLoad({ location, matches }),
   component: RootRouteView,
   errorComponent: RootRouteErrorView,
   notFoundComponent: RootRouteNotFoundView,
@@ -171,9 +121,36 @@ function RootRouteView() {
   );
 }
 
+function RememberAuthenticatedPrimary() {
+  const config = useAtomValue(primaryServerConfigAtom);
+  const writtenIdRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the primary environment id once per authenticated transition
+  useEffect(() => {
+    const env = config?.environment;
+    if (!env || writtenIdRef.current === env.environmentId) return;
+    writtenIdRef.current = env.environmentId;
+    rememberPrimaryEnvironment({ environmentId: env.environmentId, label: env.label });
+  }, [config?.environment]);
+  return null;
+}
+
 function RootRouteBranch() {
+  const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { authGateState } = Route.useRouteContext();
+  const routeContext = Route.useRouteContext();
+  const { authGateState } = routeContext;
+  const authConfirmation =
+    "authConfirmation" in routeContext ? routeContext.authConfirmation : null;
+  const isUnconfirmed = authGateState.status === "unconfirmed";
+  const unconfirmedPrimaryStatus = useEnvironmentShellStatus(
+    isUnconfirmed ? authGateState.primaryEnvironmentId : null,
+  );
+  const [authConfirmationError, setAuthConfirmationError] = useState<unknown>(null);
+  const [transientAuthError, setTransientAuthError] = useState<Error | null>(null);
+  const [authRetryTick, setAuthRetryTick] = useState(0);
+  if (authConfirmationError !== null) {
+    throw authConfirmationError;
+  }
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
@@ -185,6 +162,47 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles the in-flight primary auth check and promotes, rejects, retries, or surfaces non-transient errors
+  useEffect(() => {
+    if (!isUnconfirmed) return;
+    const pendingCheck =
+      authRetryTick > 0 || unconfirmedPrimaryStatus === "live"
+        ? resolveInitialServerAuthGateState()
+        : authConfirmation;
+    if (!pendingCheck) return;
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    const scheduleRetry = () => !cancelled && setAuthRetryTick((n) => n + 1);
+    void pendingCheck.then(
+      async (state) => {
+        if (cancelled) return;
+        if (state.status === "authenticated") {
+          setTransientAuthError(null);
+          void configureClientTracing();
+          void router.invalidate();
+          return;
+        }
+        await clearRejectedPrimaryCache();
+        if (!cancelled) void router.navigate({ to: "/pair", replace: true });
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        if (!isTransientBootstrapError(error)) {
+          setAuthConfirmationError(error);
+          return;
+        }
+        setTransientAuthError(error instanceof Error ? error : new Error(String(error)));
+        retryTimer = window.setTimeout(scheduleRetry, 5_000);
+        window.addEventListener("online", scheduleRetry, { once: true });
+      },
+    );
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.removeEventListener("online", scheduleRetry);
+    };
+  }, [authConfirmation, authRetryTick, isUnconfirmed, router, unconfirmedPrimaryStatus]);
+
   if (isShellLessPage(pathname)) return <Outlet />;
 
   // Handle links before onboarding redirects lose them.
@@ -192,14 +210,19 @@ function RootRouteBranch() {
     return hostedPromptLinkLanding;
   }
 
-  if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
+  if (
+    authGateState.status !== "authenticated" &&
+    authGateState.status !== "hosted-static" &&
+    !isUnconfirmed
+  ) {
     return <Outlet />;
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
-  const appHosts = (
+  const appHosts = isUnconfirmed ? null : (
     <>
+      {primaryEnvironmentAuthenticated && !isElectron ? <RememberAuthenticatedPrimary /> : null}
       {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
         <DesktopWebLinkCoordinator />
@@ -226,22 +249,34 @@ function RootRouteBranch() {
     </>
   );
   const appShell = (
-    <CommandPalette>
+    <CommandPalette enabled={!isUnconfirmed}>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
-        <Outlet />
+      <AppSidebarLayout showSidebar={!isWelcome} unconfirmed={isUnconfirmed}>
+        {isUnconfirmed && transientAuthError !== null ? (
+          <SidebarInset className="h-dvh">
+            <RootRouteErrorView
+              error={transientAuthError}
+              reset={() => {
+                setTransientAuthError(null);
+                setAuthRetryTick((n) => n + 1);
+              }}
+            />
+          </SidebarInset>
+        ) : (
+          <Outlet />
+        )}
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
-      <ThreadPopoutHost />
+      {isUnconfirmed ? null : <ThreadPopoutHost />}
     </CommandPalette>
   );
 
   return (
     <>
-      <ChatGptWelcomeCoordinator />
+      {isUnconfirmed ? null : <ChatGptWelcomeCoordinator />}
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+      {!isUnconfirmed && (primaryEnvironmentAuthenticated || localEnvironmentDisabled) ? (
         <DesktopAppActivationCoordinator />
       ) : null}
       {isWelcome ? (
@@ -262,12 +297,12 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      {isUnconfirmed ? null : <ThemeEditorHost />}
     </>
   );
 }
 
-function RootRouteErrorView({ error }: ErrorComponentProps) {
+function RootRouteErrorView({ error, reset }: ErrorComponentProps) {
   useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
@@ -287,7 +322,7 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
         <Button
           size="sm"
           onClick={() =>
-            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
+            isChunkLoadError(error) ? window.location.reload() : (reset(), void router.invalidate())
           }
         >
           <T>Try again</T>

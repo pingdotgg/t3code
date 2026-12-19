@@ -30,7 +30,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
-import { environmentShell } from "./shell";
+import {
+  displayCatalogValueAtom,
+  displayShellStateValueAtom,
+  environmentShell,
+  environmentSnapshotAtom,
+} from "./shell";
 import { environmentPresentations } from "./presentation";
 
 export const threadFamilies = createThreadFamilyAtoms(
@@ -83,11 +88,19 @@ export const startComposerTurn: typeof threadEnvironment.startTurn = {
   },
 };
 
+const displayThreadSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(threadEnvironment.snapshotAtom(environmentId)) ??
+      get(environmentSnapshotAtom(environmentId)),
+  ),
+);
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
-  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  catalogValueAtom: displayCatalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
-  snapshotAtom: threadEnvironment.snapshotAtom,
-  shellStateAtom: environmentShell.stateValueAtom,
+  snapshotAtom: displayThreadSnapshotAtom,
+  shellStateAtom: displayShellStateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,

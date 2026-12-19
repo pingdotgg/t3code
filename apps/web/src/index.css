@@ -2921,3 +2921,8 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+[data-app-sidebar] [data-thread-stale] [data-sidebar-row],
+[data-app-sidebar][data-auth-unconfirmed="true"] [data-sidebar-row] {
+  opacity: 0.75;
+}

@@ -381,3 +381,78 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
   });
 });
+
+describe("unconfirmed returning-visit auth gate", () => {
+  it("gates allowlisted routes via root beforeLoad, awaits cache clear on rejection, and keeps old cache/draft when primary id changes", async () => {
+    const uuid = "d909b67b-cf7d-4bd2-bf3b-3c27f9b643dc";
+    const storage = new Map<string, string>();
+    Object.assign(installTestBrowser("http://localhost/"), {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => void storage.set(k, v),
+        removeItem: (k: string) => void storage.delete(k),
+      },
+    });
+    const { EnvironmentId, ThreadId } = await import("@t3tools/contracts");
+    const { scopeThreadRef } = await import("@t3tools/client-runtime/environment");
+    const { rememberPrimaryEnvironment, readRememberedPrimaryForCurrentOrigin } =
+      await import("./connection/platform");
+    const shellModule = await import("./state/shell");
+    const { useComposerDraftStore } = await import("./composerDraftStore");
+    const { rootBeforeLoad } = await import("./rootBeforeLoad");
+    const { __resetServerAuthBootstrapForTests } = await import("./environments/primary");
+
+    await installAuthApi({ session: () => authenticatedSession(LOOPBACK_AUTH) });
+    rememberPrimaryEnvironment({ environmentId: EnvironmentId.make(uuid), label: "Primary" });
+    vi.spyOn(shellModule, "waitForInitialConnectionDials").mockResolvedValue(undefined);
+    for (const [pathname, match, expected] of [
+      ["/", { routeId: "/_chat/" }, "unconfirmed"],
+      [
+        `/${uuid}/t1`,
+        { routeId: "/_chat/$environmentId/$threadId", params: { environmentId: uuid } },
+        "unconfirmed",
+      ],
+      ["/settings/access", { routeId: "/_chat/settings/access" }, "authenticated"],
+      [
+        "/pair/x",
+        { routeId: "/_chat/$environmentId/$threadId", params: { environmentId: "pair" } },
+        "authenticated",
+      ],
+    ] as const) {
+      __resetServerAuthBootstrapForTests();
+      const res = await rootBeforeLoad({ location: { pathname }, matches: [match] });
+      expect(res.authGateState.status).toBe(expected);
+    }
+
+    await disposeHttpTest?.();
+    await installAuthApi({ session: () => unauthenticatedSession(LOOPBACK_AUTH) });
+    __resetServerAuthBootstrapForTests();
+    const events: string[] = [];
+    const clearGate = createSignal();
+    vi.spyOn(shellModule, "clearEnvironmentCache").mockImplementation(async () => {
+      events.push("clear-start");
+      await clearGate.promise;
+      events.push("clear-done");
+    });
+    const rejected = rootBeforeLoad({
+      location: { pathname: "/settings/access" },
+      matches: [{ routeId: "/_chat/settings/access" }],
+    }).then((result) => (events.push(result.authGateState.status), result));
+    await vi.waitFor(() => expect(events).toEqual(["clear-start"]));
+    clearGate.resolve();
+    await rejected;
+    expect(events).toEqual(["clear-start", "clear-done", "requires-auth"]);
+    expect(readRememberedPrimaryForCurrentOrigin()).toBeNull();
+
+    const oldRef = scopeThreadRef(EnvironmentId.make(uuid), ThreadId.make("t-unsent"));
+    rememberPrimaryEnvironment({ environmentId: EnvironmentId.make(uuid), label: "Old" });
+    useComposerDraftStore.getState().setPrompt(oldRef, "unsent draft text");
+    rememberPrimaryEnvironment({
+      environmentId: EnvironmentId.make("11111111-1111-4111-8111-111111111111"),
+      label: "New",
+    });
+    expect(useComposerDraftStore.getState().draftsByThreadKey[`${uuid}:t-unsent`]?.prompt).toBe(
+      "unsent draft text",
+    );
+  });
+});

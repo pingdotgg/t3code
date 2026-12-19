@@ -1,4 +1,6 @@
 export {
+  isTransientBootstrapError,
+  peekAuthenticatedServerAuthGateState,
   peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,

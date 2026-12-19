@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -33,6 +34,8 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { displayCatalogValueAtom, liveShellEnvironmentIdsAtom } from "../state/shell";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
@@ -420,12 +423,41 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+// One subscriber marks non-live rows via data-thread-stale so rows never re-render on sync transitions.
+function StaleSidebarSync() {
+  const liveIds = useAtomValue(liveShellEnvironmentIdsAtom);
+  const catalog = useAtomValue(displayCatalogValueAtom);
+  const hasStale = [...enabledEnvironmentIds(catalog)].some((id) => !liveIds.has(id));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles data-thread-stale on rendered sidebar rows without per-row subscriptions
+  useLayoutEffect(() => {
+    const sidebar = document.querySelector("[data-app-sidebar]");
+    if (!sidebar) return;
+    const sync = () => {
+      for (const el of sidebar.querySelectorAll("[data-thread-item]")) {
+        const key = el.getAttribute("data-thread-item") ?? "";
+        el.toggleAttribute(
+          "data-thread-stale",
+          hasStale && !liveIds.has(key.slice(0, key.indexOf(":")) as never),
+        );
+      }
+    };
+    sync();
+    if (!hasStale) return;
+    const observer = new MutationObserver(sync);
+    observer.observe(sidebar, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [hasStale, liveIds]);
+  return null;
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
+  unconfirmed = false,
 }: {
   children: ReactNode;
   showSidebar?: boolean;
+  unconfirmed?: boolean;
 }) {
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
@@ -490,6 +522,7 @@ export function AppSidebarLayout({
               side="left"
               collapsible="offcanvas"
               data-app-sidebar=""
+              data-auth-unconfirmed={unconfirmed ? "true" : undefined}
               {...sidebarArea}
               role="navigation"
               aria-label={gt`Threads`}
@@ -505,15 +538,18 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              <StaleSidebarSync />
+              <div className="contents" inert={unconfirmed || undefined}>
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              </div>
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>
         ) : null}
         {children}
-        <BackgroundThreadAnnouncer />
-        <RecentThreadSwitcher />
-        <SidebarControl showSidebar={showSidebar} />
+        {unconfirmed ? null : <BackgroundThreadAnnouncer />}
+        {unconfirmed ? null : <RecentThreadSwitcher />}
+        {unconfirmed ? null : <SidebarControl showSidebar={showSidebar} />}
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

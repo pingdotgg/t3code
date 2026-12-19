@@ -125,7 +125,11 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     event.stopPropagation();
   };
 
+  const isUnconfirmed = () =>
+    document.querySelector('[data-app-sidebar][data-auth-unconfirmed="true"]') !== null;
+
   const startNewLocal: CommandHandler = (event) => {
+    if (isUnconfirmed()) return false;
     claim(event);
     // With no current or open project, such as when every project is archived, pick one.
     void startNewThreadFromContext(readThreadContext()).then((started) => {
@@ -146,6 +150,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
+        if (isUnconfirmed()) return false;
         const { activeThread, activeDraftThread } = readThreadContext();
         const environmentId = scratch.scratchEnvironmentId(
           activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
