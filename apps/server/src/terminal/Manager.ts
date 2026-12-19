@@ -1466,7 +1466,7 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
     const idleTail = history.slice(lineEditorStart);
     if (
       lineEditorStart >= 0 &&
-      /(?:\$|#) $/u.test(idleTail) &&
+      /(?:\$|#) (?:\u001b\[[0-9;]*m)*$/u.test(idleTail) &&
       !/\u001b\[\?2004l/u.test(idleTail) &&
       history.indexOf(idleTail) < lineEditorStart
     ) {

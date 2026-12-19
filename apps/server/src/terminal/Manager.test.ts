@@ -1959,6 +1959,12 @@ it.layer(
       expect(yield* reopenHistory(gitBashDraft)).toContain(
         `On branch main\r\n${gitBashPrompt}draft line\r\nsecond line$ `,
       );
+
+      const sgrPrompt = "\u001b[?2004huser@host$ \u001b[0m";
+      const sgrIdle = `${sgrPrompt}echo hi\r\nhi\r\n${sgrPrompt}`;
+      const sgrHistory = yield* reopenHistory(sgrIdle);
+      expect(sgrHistory).toContain("echo hi\r\nhi\r\n");
+      expect(sgrHistory).not.toContain(`hi\r\n${sgrPrompt}`);
     }),
   );
 
