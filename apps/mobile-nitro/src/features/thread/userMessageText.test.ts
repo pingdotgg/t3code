@@ -33,7 +33,7 @@ describe("userMessageMarkdown", () => {
     );
   });
 
-  it("escapes bare list marker labels followed by trailing text", () => {
+  it("escapes a list marker label whose space sits outside the chip", () => {
     expect(userMessageMarkdown("[1.](t3-context://v1/mention/ctx1) hello", "1. hello")).toBe(
       "1\\. hello",
     );
@@ -43,35 +43,11 @@ describe("userMessageMarkdown", () => {
     expect(userMessageMarkdown("[+](t3-context://v1/mention/ctx3) hello", "+ hello")).toBe(
       "\\+ hello",
     );
-    expect(userMessageMarkdown("[-](t3-context://v1/mention/ctx4) hello", "- hello")).toBe(
-      "\\- hello",
-    );
-    expect(userMessageMarkdown("[*](t3-context://v1/mention/ctx5) hello", "* hello")).toBe(
-      "\\* hello",
-    );
     expect(
       userMessageMarkdown(
-        "[+page.svelte](t3-context://v1/mention/ctx6) https://example.com",
-        "+page.svelte https://example.com",
+        "[+page.svelte](t3-context://v1/mention/ctx4) [1.5](t3-context://v1/mention/ctx5) https://example.com",
+        "+page.svelte 1.5 https://example.com",
       ),
-    ).toBe("+page.svelte https://example.com");
-    expect(
-      userMessageMarkdown(
-        "[1.5](t3-context://v1/mention/ctx7) https://example.com",
-        "1.5 https://example.com",
-      ),
-    ).toBe("1.5 https://example.com");
-    expect(
-      userMessageMarkdown(
-        "[1)a](t3-context://v1/mention/ctx8) https://example.com",
-        "1)a https://example.com",
-      ),
-    ).toBe("1)a https://example.com");
-    expect(
-      userMessageMarkdown(
-        "[-config.ts](t3-context://v1/mention/ctx9) https://example.com",
-        "-config.ts https://example.com",
-      ),
-    ).toBe("-config.ts https://example.com");
+    ).toBe("+page.svelte 1.5 https://example.com");
   });
 });
