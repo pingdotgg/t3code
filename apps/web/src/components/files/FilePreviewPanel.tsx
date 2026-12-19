@@ -84,7 +84,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -1588,11 +1588,7 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useLocalStorage(
-    FILE_EXPLORER_STORAGE_KEY,
-    true,
-    Schema.Boolean,
-  );
+  const [explorerOpen] = useLocalStorage(FILE_EXPLORER_STORAGE_KEY, true, Schema.Boolean);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1839,7 +1835,11 @@ function FilePreviewPanelContent({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
   }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
-  const toggleExplorer = () => setExplorerOpen((current) => !current);
+  const toggleExplorer = () =>
+    // A choice storage rejects still applies for this session.
+    writeLocalStorageValue(FILE_EXPLORER_STORAGE_KEY, !explorerOpen, true, Schema.Boolean, {
+      keepRejected: true,
+    });
 
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
