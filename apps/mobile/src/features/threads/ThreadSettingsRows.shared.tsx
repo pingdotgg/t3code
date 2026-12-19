@@ -14,6 +14,10 @@ export type ModelRowProps = {
   readonly isFavorite: boolean;
   readonly favoritesLoaded: boolean;
   readonly onToggleFavorite: () => void;
+  /** When set, the row shows an eye that hides or restores this model instead of selecting it. */
+  readonly onToggleHidden?: (() => void) | undefined;
+  /** In manage-hidden mode a row press manages visibility; it never selects a model. */
+  readonly manageHidden?: boolean | undefined;
   readonly showProvider?: boolean;
 };
 
@@ -32,7 +36,9 @@ export function ModelRowContent(
   const gt = useGT();
   const badge = props.option.providerBadge;
   const disabled =
-    props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
+    props.manageHidden === true ||
+    props.option.isUnavailable === true ||
+    (props.option.isHidden === true && !props.selected);
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
   return (
@@ -149,6 +155,26 @@ export function ModelRowContent(
           type="monochrome"
         />
       </Pressable>
+      {props.onToggleHidden ? (
+        <Pressable
+          accessibilityLabel={
+            props.option.isHidden
+              ? gt`Show model: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
+              : gt`Hide model: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
+          }
+          accessibilityRole="button"
+          accessibilityState={{ selected: props.option.isHidden === true }}
+          className="min-h-[46px] min-w-[46px] items-center justify-center android:min-h-[48px] android:min-w-[48px]"
+          onPress={props.onToggleHidden}
+        >
+          <SymbolView
+            name={props.option.isHidden ? "eye.slash" : "eye"}
+            size={18}
+            tintColorClassName={props.option.isHidden ? "accent-icon-subtle" : "accent-icon"}
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
     </View>
   );
 }

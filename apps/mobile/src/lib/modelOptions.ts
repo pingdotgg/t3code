@@ -52,6 +52,8 @@ export type ModelOption = {
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
   readonly isHidden?: boolean;
+  /** Built-in models can be hidden and restored; custom models are always shown. */
+  readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
   readonly providerUpdateRequired?: ProviderUpdateRequired;
@@ -492,6 +494,7 @@ function computeModelOptions(
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
+        canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
@@ -523,7 +526,9 @@ function computeModelOptions(
         ),
       });
     } else if (
-      // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      // A hidden model adds no row unless hidden rows are being managed. Hidden models are
+      // saved by slug, also for a saved alias.
+      includeHidden ||
       model?.isCustom ||
       !config?.settings?.providerModelPreferences?.[
         fallbackModelSelection.instanceId
@@ -554,6 +559,13 @@ function computeModelOptions(
         providerDriver,
         providerBadge,
         isDefault: false,
+        ...(model?.isCustom === false &&
+        config?.settings?.providerModelPreferences?.[
+          fallbackModelSelection.instanceId
+        ]?.hiddenModels?.includes(slug)
+          ? { isHidden: true }
+          : {}),
+        canHide: model?.isCustom === false,
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||

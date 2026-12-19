@@ -276,9 +276,15 @@ function SwitchRow(props: {
   readonly label: string;
   readonly value: boolean;
   readonly onValueChange: (value: boolean) => void;
+  readonly isLast?: boolean;
 }) {
   return (
-    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
+    <View
+      className={cn(
+        "ml-4 min-h-[48px] flex-row items-center justify-between gap-2 pr-3.5 py-2",
+        !props.isLast && "border-b border-border-subtle",
+      )}
+    >
       <Text className="shrink text-base text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
@@ -323,6 +329,9 @@ type ThreadSettingsSessionValue = {
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
+  readonly manageHidden: boolean;
+  readonly setManageHidden: (value: boolean) => void;
+  readonly toggleHidden: (option: ModelOption) => void;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
@@ -360,16 +369,21 @@ function ThreadSettingsSessionProvider(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
+  const [manageHidden, setManageHidden] = useState(false);
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
+  );
+  const pendingHidden = useRef(
+    new Map<string, { hidden: boolean; settings: ServerSettings; pending: boolean }>(),
   );
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
+  const includeHiddenModels = manageHidden || needsHiddenSelection;
   const providerGroups =
-    needsHiddenSelection && config
+    includeHiddenModels && config
       ? groupByProvider(
           buildModelOptions(
             serverConfigForCwd(config, props.cwd),
@@ -377,7 +391,7 @@ function ThreadSettingsSessionProvider(
             props.lockedProviderInstanceId,
             props.projectId,
             true,
-          ).filter((model) => !model.isHidden || isApplied(model)),
+          ).filter((model) => manageHidden || !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
   const legacyFavorites = AsyncResult.isSuccess(preferences)
@@ -483,6 +497,52 @@ function ThreadSettingsSessionProvider(
       }
     }
   };
+  const toggleHidden = async (option: ModelOption) => {
+    const environmentId = props.environmentId;
+    if (!environmentId || !option.canHide) return;
+    const currentConfig = registry.get(environmentServerConfigsAtom).get(environmentId);
+    const currentSettings = currentConfig?.settings;
+    if (!currentSettings) return;
+    const instanceId = option.selection.instanceId;
+    const slug = option.slug;
+    const serverHidden =
+      currentSettings.providerModelPreferences?.[instanceId]?.hiddenModels.includes(slug) ?? false;
+    const key = JSON.stringify([environmentId, instanceId, slug]);
+    const previous = pendingHidden.current.get(key);
+    const previousHidden =
+      previous && (previous.pending || previous.settings === currentSettings)
+        ? previous.hidden
+        : serverHidden;
+    const pending = { hidden: !previousHidden, settings: currentSettings, pending: true };
+    pendingHidden.current.set(key, pending);
+    void Haptics.selectionAsync();
+    const result = await saveSettings({
+      environmentId,
+      input: {
+        patch: {
+          setModelsHidden: [{ provider: instanceId, model: slug, hidden: pending.hidden }],
+        },
+      },
+    });
+    if (
+      AsyncResult.isSuccess(result) &&
+      registry.get(environmentServerConfigsAtom).get(environmentId)?.settings === currentSettings
+    ) {
+      pending.pending = false;
+    }
+    if (pending.pending && pendingHidden.current.get(key) === pending) {
+      if (
+        previous &&
+        !previous.pending &&
+        registry.get(environmentServerConfigsAtom).get(environmentId)?.settings ===
+          previous.settings
+      ) {
+        pendingHidden.current.set(key, previous);
+      } else {
+        pendingHidden.current.delete(key);
+      }
+    }
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -550,6 +610,7 @@ function ThreadSettingsSessionProvider(
   };
 
   const pressModel = (option: ModelOption) => {
+    if (manageHidden) return;
     const selection = pendingModelAfterPress({
       pressed: option,
       pressedIsApplied: isApplied(option),
@@ -596,6 +657,9 @@ function ThreadSettingsSessionProvider(
     reportedModelSelection: props.reportedModelSelection ?? null,
     favoriteKeys,
     favoritesLoaded,
+    manageHidden,
+    setManageHidden,
+    toggleHidden,
     providerExpansionOverrides,
     searchQuery,
     applyOptionChange,
@@ -687,6 +751,10 @@ function ThreadSettingsModelListRow(props: {
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
       onToggleFavorite={() => session.toggleFavorite(props.option)}
+      manageHidden={session.manageHidden}
+      {...(session.manageHidden && props.option.canHide
+        ? { onToggleHidden: () => session.toggleHidden(props.option) }
+        : {})}
       option={props.option}
       showProvider={props.showProvider === true}
       selected={session.isApplied(props.option)}
@@ -795,10 +863,10 @@ function buildThreadSettingsCatalogItems(
       const older = models.filter(isOlder);
       const visible = [
         ...models.filter((model) => !isOlder(model)),
-        ...older.filter((model) => expanded || session.isApplied(model)),
+        ...older.filter((model) => expanded || session.manageHidden || session.isApplied(model)),
       ];
       items.push(...(subProviderCatalogItems(session, group, visible) ?? modelItems(visible)));
-      if (older.some((model) => !session.isApplied(model))) {
+      if (!session.manageHidden && older.some((model) => !session.isApplied(model))) {
         items.push({ kind: "legacy", key, expanded });
       }
     }
@@ -934,6 +1002,22 @@ function ThreadSettingsOptionsItem(props: {
             }))}
           />
         </Animated.View>
+      </Animated.View>
+      <View className="mb-1.5 mt-3 flex-row items-center gap-1.5 pl-1.5">
+        <Text className="text-xs font-t3-semibold text-foreground-muted">
+          {gt({ context: "section heading for the model catalog" })`Catalog`}
+        </Text>
+      </View>
+      <Animated.View
+        className="overflow-hidden rounded-2xl bg-grouped-card"
+        layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+      >
+        <SwitchRow
+          isLast
+          label={gt`Manage hidden models`}
+          value={session.manageHidden}
+          onValueChange={session.setManageHidden}
+        />
       </Animated.View>
     </View>
   );

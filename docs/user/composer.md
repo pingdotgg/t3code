@@ -59,6 +59,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 - **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
 - **Custom models**: Add unlisted models in **Settings → Providers → Models** (web and desktop; not supported for Antigravity, which uses its account catalog).
+- **Hidden models**: Hide a built-in model so it leaves the model picker and the models offered for subagents. On web/desktop, use the eye toggle in **Settings → Providers → Models**. On mobile, open a thread's model settings, scroll to **Catalog**, turn on **Manage hidden models**, then tap a model's eye button to hide or restore it. Custom models always stay visible.
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
 ```json
