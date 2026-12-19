@@ -1,3 +1,5 @@
+#include <android/log.h>
+#include <dlfcn.h>
 #include <jni.h>
 
 #include <algorithm>
@@ -9,6 +11,67 @@
 #include <ghostty/vt.h>
 
 namespace {
+
+// libghostty-vt is opened on first terminal use instead of being a DT_NEEDED of
+// NitroUIRuntime, so app launch does not map and relocate it.
+#define T3_GHOSTTY_FUNCTIONS(X) \
+  X(formatter_format_alloc) \
+  X(formatter_free) \
+  X(formatter_set) \
+  X(formatter_terminal_new) \
+  X(free) \
+  X(render_state_free) \
+  X(render_state_get) \
+  X(render_state_new) \
+  X(render_state_row_cells_free) \
+  X(render_state_row_cells_get) \
+  X(render_state_row_cells_new) \
+  X(render_state_row_cells_next) \
+  X(render_state_row_get) \
+  X(render_state_row_iterator_free) \
+  X(render_state_row_iterator_new) \
+  X(render_state_row_iterator_next) \
+  X(render_state_update) \
+  X(terminal_free) \
+  X(terminal_get) \
+  X(terminal_grid_ref) \
+  X(terminal_new) \
+  X(terminal_resize) \
+  X(terminal_scroll_viewport) \
+  X(terminal_select_all) \
+  X(terminal_select_word) \
+  X(terminal_set) \
+  X(terminal_vt_write)
+
+struct GhosttyApi {
+#define T3_GHOSTTY_FIELD(name) decltype(&ghostty_##name) name = nullptr;
+  T3_GHOSTTY_FUNCTIONS(T3_GHOSTTY_FIELD)
+#undef T3_GHOSTTY_FIELD
+};
+
+GhosttyApi vt;
+
+bool LoadGhostty() {
+  static const bool loaded = [] {
+    void* library = dlopen("libghostty-vt.so", RTLD_NOW | RTLD_LOCAL);
+    if (library == nullptr) {
+      __android_log_print(ANDROID_LOG_ERROR, "T3Terminal", "dlopen failed: %s", dlerror());
+      return false;
+    }
+    GhosttyApi api;
+#define T3_GHOSTTY_RESOLVE(name)                                                           \
+  api.name = reinterpret_cast<decltype(api.name)>(dlsym(library, "ghostty_" #name));       \
+  if (api.name == nullptr) {                                                                \
+    __android_log_print(ANDROID_LOG_ERROR, "T3Terminal", "missing ghostty_%s", #name);     \
+    return false;                                                                          \
+  }
+    T3_GHOSTTY_FUNCTIONS(T3_GHOSTTY_RESOLVE)
+#undef T3_GHOSTTY_RESOLVE
+    vt = api;
+    return true;
+  }();
+  return loaded;
+}
 
 constexpr uint32_t kSnapshotMagic = 0x54563354;  // "T3VT" in little endian.
 constexpr uint16_t kSnapshotVersion = 1;
@@ -131,18 +194,18 @@ void ApplyTheme(Session* session, jint foreground, jint background, jint cursor,
   auto foreground_rgb = RgbFromArgb(foreground);
   auto background_rgb = RgbFromArgb(background);
   auto cursor_rgb = RgbFromArgb(cursor);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND,
                        &foreground_rgb);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND,
                        &background_rgb);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor_rgb);
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor_rgb);
 
   if (palette_array == nullptr) return;
   const auto palette_length = env->GetArrayLength(palette_array);
   if (palette_length <= 0) return;
 
   GhosttyColorRgb palette[256];
-  if (ghostty_terminal_get(session->terminal,
+  if (vt.terminal_get(session->terminal,
                            GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT,
                            palette) != GHOSTTY_SUCCESS) {
     return;
@@ -154,15 +217,15 @@ void ApplyTheme(Session* session, jint foreground, jint background, jint cursor,
   for (jsize index = 0; index < copied_length; ++index) {
     palette[index] = RgbFromArgb(colors[index]);
   }
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette);
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette);
 }
 
 void FreeSession(Session* session) {
   if (session == nullptr) return;
-  ghostty_render_state_row_cells_free(session->row_cells);
-  ghostty_render_state_row_iterator_free(session->row_iterator);
-  ghostty_render_state_free(session->render_state);
-  ghostty_terminal_free(session->terminal);
+  vt.render_state_row_cells_free(session->row_cells);
+  vt.render_state_row_iterator_free(session->row_iterator);
+  vt.render_state_free(session->render_state);
+  vt.terminal_free(session->terminal);
   delete session;
 }
 
@@ -178,7 +241,7 @@ bool ViewportGridRef(Session* session, jint x, jint y, GhosttyGridRef* out) {
   point.tag = GHOSTTY_POINT_TAG_VIEWPORT;
   point.value.coordinate.x = static_cast<uint16_t>(std::max<jint>(x, 0));
   point.value.coordinate.y = static_cast<uint32_t>(std::max<jint>(y, 0));
-  return ghostty_terminal_grid_ref(session->terminal, point, out) == GHOSTTY_SUCCESS;
+  return vt.terminal_grid_ref(session->terminal, point, out) == GHOSTTY_SUCCESS;
 }
 
 uint16_t StyleFlags(const GhosttyStyle& style, bool selected) {
@@ -201,26 +264,27 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeCreate(
     JNIEnv* env, jclass, jint cols, jint rows, jint cell_width, jint cell_height,
     jint foreground, jint background, jint cursor, jintArray palette) {
+  if (!LoadGhostty()) return 0;
   auto* session = new Session();
   const auto terminal_cols = static_cast<uint16_t>(std::clamp(cols, 1, 65535));
   const auto terminal_rows = static_cast<uint16_t>(std::clamp(rows, 1, 65535));
   const size_t max_scrollback = kMaxScrollbackBytes;
-  if (ghostty_terminal_new(nullptr, &session->terminal, terminal_cols, terminal_rows) !=
+  if (vt.terminal_new(nullptr, &session->terminal, terminal_cols, terminal_rows) !=
           GHOSTTY_SUCCESS ||
-      ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+      vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
                            &max_scrollback) != GHOSTTY_SUCCESS ||
-      ghostty_render_state_new(nullptr, &session->render_state) != GHOSTTY_SUCCESS ||
-      ghostty_render_state_row_iterator_new(nullptr, &session->row_iterator) != GHOSTTY_SUCCESS ||
-      ghostty_render_state_row_cells_new(nullptr, &session->row_cells) != GHOSTTY_SUCCESS) {
+      vt.render_state_new(nullptr, &session->render_state) != GHOSTTY_SUCCESS ||
+      vt.render_state_row_iterator_new(nullptr, &session->row_iterator) != GHOSTTY_SUCCESS ||
+      vt.render_state_row_cells_new(nullptr, &session->row_cells) != GHOSTTY_SUCCESS) {
     FreeSession(session);
     return 0;
   }
 
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, session);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, session);
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY,
                        reinterpret_cast<const void*>(OnWritePty));
   ApplyTheme(session, foreground, background, cursor, env, palette);
-  ghostty_terminal_resize(session->terminal, terminal_cols, terminal_rows,
+  vt.terminal_resize(session->terminal, terminal_cols, terminal_rows,
                           static_cast<uint32_t>(std::max(cell_width, 1)),
                           static_cast<uint32_t>(std::max(cell_height, 1)));
   return static_cast<jlong>(reinterpret_cast<intptr_t>(session));
@@ -241,7 +305,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeFeed(JNIEnv* env, jcla
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
   if (length > 0) {
     env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
-    ghostty_terminal_vt_write(session->terminal, bytes.data(), bytes.size());
+    vt.terminal_vt_write(session->terminal, bytes.data(), bytes.size());
   }
   return ToJavaBytes(env, DrainResponses(session));
 }
@@ -252,7 +316,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeResize(
   auto* session = FromHandle(handle);
   if (session == nullptr) return env->NewByteArray(0);
   std::lock_guard<std::mutex> lock(session->mutex);
-  ghostty_terminal_resize(session->terminal,
+  vt.terminal_resize(session->terminal,
                           static_cast<uint16_t>(std::clamp(cols, 1, 65535)),
                           static_cast<uint16_t>(std::clamp(rows, 1, 65535)),
                           static_cast<uint32_t>(std::max(cell_width, 1)),
@@ -270,7 +334,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass
       .tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
       .value = {.delta = rows},
   };
-  ghostty_terminal_scroll_viewport(session->terminal, scroll);
+  vt.terminal_scroll_viewport(session->terminal, scroll);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -294,11 +358,11 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSelectWordAt(JNIEnv*, 
   options.size = sizeof(options);
   if (!ViewportGridRef(session, x, y, &options.ref)) return JNI_FALSE;
   GhosttySelection selection{};
-  if (ghostty_terminal_select_word(session->terminal, &options, &selection) !=
+  if (vt.terminal_select_word(session->terminal, &options, &selection) !=
       GHOSTTY_SUCCESS) {
     return JNI_FALSE;
   }
-  return ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION,
+  return vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION,
                               &selection) == GHOSTTY_SUCCESS
              ? JNI_TRUE
              : JNI_FALSE;
@@ -313,7 +377,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeExtendSelection(
   GhosttySelection selection{};
   if (!ViewportGridRef(session, anchor_x, anchor_y, &selection.start)) return;
   if (!ViewportGridRef(session, x, y, &selection.end)) return;
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &selection);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -323,10 +387,10 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSelectAll(JNIEnv*, jcl
   if (session == nullptr) return JNI_FALSE;
   std::lock_guard<std::mutex> lock(session->mutex);
   GhosttySelection selection{};
-  if (ghostty_terminal_select_all(session->terminal, &selection) != GHOSTTY_SUCCESS) {
+  if (vt.terminal_select_all(session->terminal, &selection) != GHOSTTY_SUCCESS) {
     return JNI_FALSE;
   }
-  return ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION,
+  return vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION,
                               &selection) == GHOSTTY_SUCCESS
              ? JNI_TRUE
              : JNI_FALSE;
@@ -338,7 +402,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeClearSelection(JNIEnv*
   auto* session = FromHandle(handle);
   if (session == nullptr) return;
   std::lock_guard<std::mutex> lock(session->mutex);
-  ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr);
+  vt.terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, nullptr);
 }
 
 // Returns the active selection as UTF-8 bytes (soft-wrapped lines unwrapped,
@@ -350,12 +414,12 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeGetSelectionText(JNIEn
   if (session == nullptr) return nullptr;
   std::lock_guard<std::mutex> lock(session->mutex);
   GhosttySelection selection{};
-  if (ghostty_terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) !=
+  if (vt.terminal_get(session->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) !=
       GHOSTTY_SUCCESS) {
     return nullptr;
   }
   GhosttyFormatter formatter = nullptr;
-  if (ghostty_formatter_terminal_new(nullptr, &formatter, session->terminal) !=
+  if (vt.formatter_terminal_new(nullptr, &formatter, session->terminal) !=
       GHOSTTY_SUCCESS) {
     return nullptr;
   }
@@ -363,20 +427,20 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeGetSelectionText(JNIEn
   uint8_t* bytes = nullptr;
   size_t len = 0;
   const auto result_code =
-      ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) ==
+      vt.formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) ==
                   GHOSTTY_SUCCESS &&
-              ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) ==
+              vt.formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) ==
                   GHOSTTY_SUCCESS
-          ? ghostty_formatter_format_alloc(formatter, nullptr, &bytes, &len)
+          ? vt.formatter_format_alloc(formatter, nullptr, &bytes, &len)
           : GHOSTTY_INVALID_VALUE;
-  ghostty_formatter_free(formatter);
+  vt.formatter_free(formatter);
   if (result_code != GHOSTTY_SUCCESS || bytes == nullptr) return nullptr;
   auto result = env->NewByteArray(static_cast<jsize>(len));
   if (result != nullptr && len > 0) {
     env->SetByteArrayRegion(result, 0, static_cast<jsize>(len),
                             reinterpret_cast<const jbyte*>(bytes));
   }
-  ghostty_free(nullptr, bytes, len);
+  vt.free(nullptr, bytes, len);
   return result;
 }
 
@@ -387,7 +451,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, 
   if (session == nullptr) return env->NewByteArray(0);
   std::lock_guard<std::mutex> lock(session->mutex);
 
-  if (ghostty_render_state_update(session->render_state, session->terminal) != GHOSTTY_SUCCESS) {
+  if (vt.render_state_update(session->render_state, session->terminal) != GHOSTTY_SUCCESS) {
     return env->NewByteArray(0);
   }
 
@@ -399,26 +463,26 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, 
   uint16_t cursor_x = 0xFFFF;
   uint16_t cursor_y = 0xFFFF;
   GhosttyCursorStyle cursor_style = GHOSTTY_CURSOR_STYLE_BLOCK;
-  ghostty_render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
-  ghostty_render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
-  ghostty_render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE,
+  vt.render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
+  vt.render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
+  vt.render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE,
                            &cursor_visible);
-  ghostty_render_state_get(session->render_state,
+  vt.render_state_get(session->render_state,
                            GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE,
                            &cursor_in_viewport);
-  ghostty_render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_CURSOR_BLINKING,
+  vt.render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_CURSOR_BLINKING,
                            &cursor_blinking);
-  ghostty_render_state_get(session->render_state,
+  vt.render_state_get(session->render_state,
                            GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, &cursor_style);
   if (cursor_in_viewport) {
-    ghostty_render_state_get(session->render_state,
+    vt.render_state_get(session->render_state,
                              GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X, &cursor_x);
-    ghostty_render_state_get(session->render_state,
+    vt.render_state_get(session->render_state,
                              GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y, &cursor_y);
   }
 
   auto colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
-  if (ghostty_render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_COLORS,
+  if (vt.render_state_get(session->render_state, GHOSTTY_RENDER_STATE_DATA_COLORS,
                                &colors) != GHOSTTY_SUCCESS) {
     return env->NewByteArray(0);
   }
@@ -439,7 +503,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, 
   writer.U32(ArgbFromRgb(colors.background));
   writer.U32(ArgbFromRgb(cursor_color));
 
-  if (ghostty_render_state_get(session->render_state,
+  if (vt.render_state_get(session->render_state,
                                GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
                                &session->row_iterator) != GHOSTTY_SUCCESS) {
     return env->NewByteArray(0);
@@ -447,36 +511,36 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, 
 
   uint16_t written_rows = 0;
   while (written_rows < rows &&
-         ghostty_render_state_row_iterator_next(session->row_iterator)) {
-    if (ghostty_render_state_row_get(session->row_iterator,
+         vt.render_state_row_iterator_next(session->row_iterator)) {
+    if (vt.render_state_row_get(session->row_iterator,
                                      GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
                                      &session->row_cells) != GHOSTTY_SUCCESS) {
       break;
     }
 
     uint16_t written_cols = 0;
-    while (written_cols < cols && ghostty_render_state_row_cells_next(session->row_cells)) {
+    while (written_cols < cols && vt.render_state_row_cells_next(session->row_cells)) {
       GhosttyStyle style{};
       bool selected = false;
       GhosttyColorRgb foreground = colors.foreground;
       GhosttyColorRgb background = colors.background;
-      ghostty_render_state_row_cells_get(session->row_cells,
+      vt.render_state_row_cells_get(session->row_cells,
                                          GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
                                          &style);
-      ghostty_render_state_row_cells_get(session->row_cells,
+      vt.render_state_row_cells_get(session->row_cells,
                                          GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_SELECTED,
                                          &selected);
-      ghostty_render_state_row_cells_get(session->row_cells,
+      vt.render_state_row_cells_get(session->row_cells,
                                          GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR,
                                          &foreground);
-      ghostty_render_state_row_cells_get(session->row_cells,
+      vt.render_state_row_cells_get(session->row_cells,
                                          GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR,
                                          &background);
       if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) std::swap(foreground, background);
       if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) foreground = Blend(foreground, background, 155);
 
       uint32_t grapheme_count = 0;
-      ghostty_render_state_row_cells_get(
+      vt.render_state_row_cells_get(
           session->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN,
           &grapheme_count);
       std::vector<uint8_t> utf8;
@@ -485,7 +549,7 @@ Java_com_margelo_nitro_app_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, 
         GhosttyCodepointBuffer buffer{};
         buffer.ptr = codepoints.data();
         buffer.cap = codepoints.size();
-        if (ghostty_render_state_row_cells_get(
+        if (vt.render_state_row_cells_get(
                 session->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF,
                 &buffer) == GHOSTTY_SUCCESS) {
           utf8.reserve(grapheme_count * 4);

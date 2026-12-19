@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CAMERA" />
@@ -58,6 +59,28 @@
         android:name="android.support.FILE_PROVIDER_PATHS"
         android:resource="@xml/file_paths" />
     </provider>
+
+    <!-- Cronet reads these on its first request. Skipping the HttpFlags file and telemetry
+         saves the flags lookup on the launch fetch path; the holder only carries meta-data. -->
+    <service
+      android:name="android.net.http.MetaDataHolder"
+      android:enabled="false"
+      android:exported="false">
+      <meta-data android:name="android.net.http.ReadHttpFlags" android:value="false" />
+      <meta-data android:name="android.net.http.EnableTelemetry" android:value="false" />
+    </service>
+
+    <!-- Both run on the main thread before Application.onCreate. HybridQrScannerView initializes
+         ML Kit before its first scan; T3FirebaseMessagingService and registerForPushNotifications
+         initialize Firebase before they use it. -->
+    <provider
+      android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+      android:authorities="${applicationId}.mlkitinitprovider"
+      tools:node="remove" />
+    <provider
+      android:name="com.google.firebase.provider.FirebaseInitProvider"
+      android:authorities="${applicationId}.firebaseinitprovider"
+      tools:node="remove" />
 
     <service
       android:name="com.margelo.nitro.app.t3platform.T3FirebaseMessagingService"

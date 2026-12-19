@@ -7,11 +7,19 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONObject
 
 class T3FirebaseMessagingService : FirebaseMessagingService() {
+  // The manifest removes FirebaseInitProvider, so a push that cold-starts the process initializes
+  // Firebase here, before FirebaseMessagingService reads FirebaseApp.
+  override fun onCreate() {
+    if (FirebaseApp.getApps(this).isEmpty()) FirebaseApp.initializeApp(this)
+    super.onCreate()
+  }
+
   override fun onNewToken(token: String) {
     super.onNewToken(token)
     HybridT3Platform.handlePushToken(token)

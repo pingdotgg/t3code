@@ -24,6 +24,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.findViewTreeLifecycleOwner
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -206,6 +207,8 @@ private class QrScannerHostView(context: Context) : FrameLayout(context) {
         val options = BarcodeScannerOptions.Builder()
           .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
           .build()
+        // The manifest removes ML Kit's launch-time init provider, so the first scanner initializes it.
+        MlKitContext.initializeIfNeeded(context.applicationContext)
         val barcodeScanner = BarcodeScanning.getClient(options)
         scanner = barcodeScanner
 
