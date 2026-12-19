@@ -121,6 +121,21 @@ export function computeFloatingBotPanelBounds(
 }
 
 /**
+ * The room a shown panel's window keeps above its box, so the box's top edge can be dragged up to
+ * the placement area's top without resizing the window. With another display connected the room
+ * is at most the box's height, so the box always fills most of the window wherever it is moved:
+ * macOS may draw a window that lies mostly on another display only there.
+ */
+export function floatingBotShownHeadroom(
+  box: FloatingBotRect,
+  area: FloatingBotRect,
+  otherDisplays: boolean,
+): number {
+  const room = Math.max(0, box.y - area.y);
+  return otherDisplays ? Math.min(room, box.height) : room;
+}
+
+/**
  * Resizes the panel for the height toggle. Growing extends upward from the composer when there is
  * room, downward when the panel sits near the menu bar, and otherwise takes the space the screen
  * has. Shrinking returns to `collapsedY`, the top the panel had before it grew, so an expansion
@@ -450,7 +465,11 @@ interface MacObjcRuntime {
 
 const NS_WINDOW_ABOVE = 1;
 const NS_WINDOW_BELOW = -1;
-const NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE = 2n | 16n;
+// A resized window shows its previous web frame pinned to the top-left until the new one arrives,
+// so the glass keeps its distance from the top as well: NSViewMinYMargin, with NSViewWidthSizable
+// for the feed container.
+const NS_VIEW_TOP_PINNED = 8n;
+const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
@@ -596,7 +615,7 @@ export async function attachFloatingBotNativeGlass(
     rt.msgSendVoidUInt64(
       feedContainer,
       rt.sel("setAutoresizingMask:"),
-      NS_VIEW_WIDTH_AND_HEIGHT_SIZABLE,
+      NS_VIEW_WIDTH_SIZABLE_TOP_PINNED,
     );
     rt.msgSendVoidBool(feedContainer, rt.sel("setHidden:"), true);
     rt.msgSendAddSubview(
@@ -659,7 +678,7 @@ export async function attachFloatingBotNativeGlass(
       if (!glassView) return null;
 
       rt.msgSendVoidBool(glassView, rt.sel("setWantsLayer:"), true);
-      rt.msgSendVoidUInt64(glassView, rt.sel("setAutoresizingMask:"), 0n);
+      rt.msgSendVoidUInt64(glassView, rt.sel("setAutoresizingMask:"), NS_VIEW_TOP_PINNED);
       rt.msgSendVoidDouble(glassView, rt.sel("setAlphaValue:"), 0);
       rt.msgSendVoidBool(glassView, rt.sel("setHidden:"), true);
 

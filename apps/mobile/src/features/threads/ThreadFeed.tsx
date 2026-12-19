@@ -344,6 +344,7 @@ import {
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
+import { useThreadFeedPositionMemory } from "./thread-feed-position-memory";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
@@ -4592,6 +4593,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionMemory = useThreadFeedPositionMemory({
+    listRef,
+    threadKey: feedThreadKey,
+    ready: props.feed.length > 0 && loadedListKey === feedThreadKey,
+    overridden: !!props.jumpToMessageId,
+    onSettled: (restored) => {
+      if (restored) setLandedListKey(feedThreadKey);
+      // Opening at the end after all: land as any feed does, with the fallback onReady skipped.
+      else landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+    },
+  });
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4600,6 +4612,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       settling &&
       ready &&
       !jumpsToOpenAnchor &&
+      !positionMemory.restoring &&
       (state.distanceFromEnd <= 2 || !state.isFollowingEnd || jumpToMessageId)
     ) {
       setLandedListKey(feedThreadKey);
@@ -4644,9 +4657,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
-  if (openAnchorMessageId === undefined && props.feed.length > 0) {
+  if (openAnchorMessageId === undefined && props.feed.length > 0 && !positionMemory.restoring) {
     const lastUserMessage =
-      props.openAtLastUserMessage && !props.jumpToMessageId
+      props.openAtLastUserMessage && !props.jumpToMessageId && !positionMemory.restored
         ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
@@ -4923,6 +4936,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    if (!settling) positionMemory.remember();
     readAloudFeedScrolled();
     const dragOrigin = keyboardDismissDragOriginRef.current;
     if (
@@ -5566,7 +5580,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || positionMemory.restoring || props.sendingWithKeyboard
+                ? false
+                : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition
@@ -5612,7 +5628,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              // A restore shows the feed itself; showing it here first would show the jump.
+              if (!positionMemory.restoring) {
+                landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              }
             }}
             onLayout={handleMetricsChange}
             onMetricsChange={({ headerSize }) => {
