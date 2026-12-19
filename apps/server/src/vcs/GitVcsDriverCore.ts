@@ -5382,52 +5382,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         // Git merges text even under -diff, but diff --check skips it. Read additions against
-        // stage 2 after Git's encoding and clean filters. A distinct prefix keeps added "++ "
-        // lines from looking like patch headers.
+        // stage 2 after Git's encoding and clean filters. One diff per file: line callbacks also
+        // split on a bare CR, so a shared diff would let file content forge another file's header.
         const conflicted: string[] = [];
-        let file = "";
-        let hasOpen = false;
-        let hasClose = false;
-        const inspectLine = (line: string) => {
-          if (line.startsWith("+++ ")) {
-            file = unquoteGitPatchPath(line.slice(4).replace(/\t$/, ""));
-            hasOpen = false;
-            hasClose = false;
-            return;
-          }
-          const marker = /^~(<+|>+)(?:[ \t]|$)/u.exec(line)?.[1];
-          if (!marker || marker.length !== markerSizes.get(file)) return;
-          if (marker[0] === "<") hasOpen = true;
-          else hasClose = true;
-          if (hasOpen && hasClose) {
-            conflicted.push(file);
-            file = "";
-          }
-        };
-        yield* runGit(
-          operation,
-          root,
-          [
-            "diff",
-            "--ours",
-            "--text",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-prefix",
-            "--unified=0",
-            "--output-indicator-new=~",
-            "--",
-            ...unmergedPaths.map((file) => `:(literal)${file}`),
-          ],
-          {
-            env,
-            progress: { onStdoutLine: (line) => Effect.sync(() => inspectLine(line)) },
-            maxOutputBytes: 64 * 1024,
-            appendTruncationMarker: true,
-            keepLineCallbacksAfterTruncation: true,
-          },
-        );
+        for (const file of unmergedPaths) {
+          const markerSize = markerSizes.get(file) ?? 7;
+          let hasOpen = false;
+          let hasClose = false;
+          yield* runGit(
+            operation,
+            root,
+            [
+              "diff",
+              "--ours",
+              "--text",
+              "--no-ext-diff",
+              "--no-textconv",
+              "--no-color",
+              "--unified=0",
+              "--output-indicator-new=~",
+              "--",
+              `:(literal)${file}`,
+            ],
+            {
+              env,
+              progress: {
+                onStdoutLine: (line) =>
+                  Effect.sync(() => {
+                    const marker = /^~(<+|>+)(?:[ \t]|$)/u.exec(line)?.[1];
+                    if (marker?.length !== markerSize) return;
+                    if (marker[0] === "<") hasOpen = true;
+                    else hasClose = true;
+                  }),
+              },
+              maxOutputBytes: 64 * 1024,
+              appendTruncationMarker: true,
+              keepLineCallbacksAfterTruncation: true,
+            },
+          );
+          if (hasOpen && hasClose) conflicted.push(file);
+        }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
             operation: "GitVcsDriver.commit",

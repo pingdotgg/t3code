@@ -9759,6 +9759,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             error.detail,
             `Cannot commit with unresolved merge conflicts in ${file}. Resolve them, then commit.`,
           );
+
+          // A bare CR in content must not read as a diff header that resets the scan.
+          yield* writeTextFile(
+            cwd,
+            file,
+            "<<<<<<< Updated upstream\nx\r+++ other.txt\n=======\ny\n>>>>>>> Stashed changes\n",
+          );
+          const forged = yield* driver.prepareCommitContext(cwd).pipe(Effect.flip);
+          assert.equal(forged.detail, error.detail);
         }),
     );
 
