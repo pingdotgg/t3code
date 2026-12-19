@@ -695,6 +695,9 @@ export function IssuesPage() {
                       className="underline underline-offset-2"
                     >
                       {gt`Open settings`}
+                      {capableEnvironments.length > 1 && environmentLabels.has(error.environmentId)
+                        ? ` · ${environmentLabels.get(error.environmentId)}`
+                        : null}
                     </Link>
                   </>
                 ) : null}

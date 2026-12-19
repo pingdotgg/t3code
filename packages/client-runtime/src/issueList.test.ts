@@ -254,6 +254,10 @@ describe("groupIssues", () => {
     } as IssueTrackerSummary;
     const page = answer({
       trackers: [github],
+      errors: [
+        { projectId: api, projectTitle: "api", message: "Sign in", reason: "unauthenticated" },
+        { projectId: api, projectTitle: "api", message: "Rate limited" },
+      ],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
     });
     const held = holdIssuePages(
@@ -270,6 +274,11 @@ describe("groupIssues", () => {
       new Map(),
     );
     const [group] = groupIssues(held, "", []);
+    expect(group!.errors.map((error) => [error.message, error.environmentId])).toEqual([
+      ["Sign in", "env-1"],
+      ["Rate limited", "env-1"],
+      ["Sign in", "env-2"],
+    ]);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 });

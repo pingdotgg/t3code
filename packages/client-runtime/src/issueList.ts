@@ -294,7 +294,11 @@ export function groupIssues(
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
       const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
-      const reportedKey = `${repository}\n${error.message}`;
+      // Signing in fixes only the machine that reported the error.
+      const reportedKey =
+        error.reason === "unauthenticated"
+          ? `${environmentId}\n${repository}\n${error.message}`
+          : `${repository}\n${error.message}`;
       const reportedBy = reported.get(reportedKey) ?? environmentId;
       // One environment can fail a repository's scopes separately (a fork and its upstream).
       if (!group || reportedBy !== environmentId) continue;
