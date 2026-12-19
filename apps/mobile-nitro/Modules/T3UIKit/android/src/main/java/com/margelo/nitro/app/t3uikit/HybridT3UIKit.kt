@@ -318,8 +318,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         intArrayOf(colors.cursor, menu.border),
       ),
     )
-    layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
+    // setDefaultHintTextColor also replaces the focused hint color, so it goes first.
     layout.defaultHintTextColor = ColorStateList.valueOf(menu.muted)
+    layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
     layout.placeholderTextColor = ColorStateList.valueOf(colors.placeholder)
     layout.cursorColor = ColorStateList.valueOf(colors.cursor)
     layout.setEndIconTintList(ColorStateList.valueOf(menu.muted))
