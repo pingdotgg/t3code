@@ -6,10 +6,7 @@
 /* In forced colors, Chromium needs the highlight rule on the originating element. */
 ::highlight(broadcast),
 [data-broadcast-highlight]::highlight(broadcast),
-:is(
-  [contenteditable]:not([contenteditable="false"]),
-  [contenteditable]:not([contenteditable="false"]) *
-)::highlight(broadcast) {
+:is(.ProseMirror, .ProseMirror *)::highlight(broadcast) {
   color: transparent;
   background-color: #808080;
   text-shadow: none;
@@ -27,8 +24,8 @@
   }
 
   /* Editors redraw an element whose attributes change, so their text gets no marker attribute. */
-  [contenteditable]:not([contenteditable="false"]),
-  [contenteditable]:not([contenteditable="false"]) * {
+  .ProseMirror,
+  .ProseMirror * {
     forced-color-adjust: none;
     color: CanvasText;
     background-color: Canvas;

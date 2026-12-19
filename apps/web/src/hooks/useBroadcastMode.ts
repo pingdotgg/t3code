@@ -4,7 +4,8 @@ import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
-const editable = '[contenteditable]:not([contenteditable="false"])';
+// Not [contenteditable]: dictation makes the composer read-only, and the mask must not change then.
+const editor = ".ProseMirror";
 
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
@@ -81,7 +82,7 @@ export function maskBroadcastText(doc: Document) {
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
           const matched = text.search(sensitive) >= 0;
-          const host = root.closest(editable);
+          const host = root.closest(editor);
           if (!host) {
             root.toggleAttribute("data-broadcast-mask", matched);
             continue;
@@ -117,7 +118,7 @@ export function maskBroadcastText(doc: Document) {
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
             // An editor redraws an element whose attributes change, and the redraw is masked again.
             // broadcast.css styles editor text in forced colors without the attribute.
-            const owner = parent?.closest(editable) ? null : parent;
+            const owner = parent?.closest(editor) ? null : parent;
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }
