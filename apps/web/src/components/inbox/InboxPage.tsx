@@ -24,6 +24,7 @@ import {
   Suspense,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -316,6 +317,8 @@ export function InboxPage() {
   const shownGroup = filled.find(({ group }) => group.id === groupId);
   const shown = shownGroup ? [shownGroup] : filled;
   const groupTabs = [null, ...filled.map(({ group }) => group.id)];
+  const tabsId = useId();
+  const shownTab = groupTabs.indexOf(shownGroup?.group.id ?? null);
   const showGroup = (id: string | null) => {
     setGroupId(id);
     setCursor(null);
@@ -325,7 +328,7 @@ export function InboxPage() {
   const items = shown.flatMap(({ items }) => items);
   const index = items.findIndex((item) => item.id === cursor?.id);
   const current = index === -1 ? Math.min(cursor?.index ?? 0, items.length - 1) : index;
-  const byId = new Map(items.map((item) => [item.id, item]));
+  const byId = new Map(filled.flatMap(({ items }) => items).map((item) => [item.id, item]));
   const openTabs = tabs.filter((tab) => byId.has(tab.id));
   if (!loading && !error && !loadMore && !partial && tabs.length !== openTabs.length) {
     setTabs(openTabs);
@@ -568,16 +571,40 @@ export function InboxPage() {
               role="tablist"
               aria-label={gt`Inbox groups`}
               className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1"
+              onKeyDown={(event) => {
+                const last = groupTabs.length - 1;
+                const next =
+                  event.key === "ArrowRight"
+                    ? shownTab === last
+                      ? 0
+                      : shownTab + 1
+                    : event.key === "ArrowLeft"
+                      ? shownTab === 0
+                        ? last
+                        : shownTab - 1
+                      : event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? last
+                          : -1;
+                if (next < 0) return;
+                event.preventDefault();
+                showGroup(groupTabs[next]!);
+                document.getElementById(`${tabsId}-tab-${next}`)?.focus();
+              }}
             >
-              {groupTabs.map((id) => {
+              {groupTabs.map((id, index) => {
                 const section = filled.find(({ group }) => group.id === id);
-                const selectedTab = (shownGroup?.group.id ?? null) === id;
+                const selectedTab = index === shownTab;
                 return (
                   <button
                     key={id ?? ""}
+                    id={`${tabsId}-tab-${index}`}
                     type="button"
                     role="tab"
                     aria-selected={selectedTab}
+                    aria-controls={`${tabsId}-panel`}
+                    tabIndex={selectedTab ? 0 : -1}
                     className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2"
                     onClick={() => showGroup(id)}
                   >
@@ -585,7 +612,10 @@ export function InboxPage() {
                       {section ? section.group.name : gt`All`}
                     </span>
                     <span className="tabular-nums opacity-70">
-                      {section ? section.items.length : count}
+                      {(section ? [section] : filled).reduce(
+                        (total, { items }) => total + items.length,
+                        0,
+                      )}
                       {loadMore || partial ? "+" : null}
                     </span>
                   </button>
@@ -593,7 +623,15 @@ export function InboxPage() {
               })}
             </div>
           ) : null}
-          <div ref={list} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div
+            ref={list}
+            {...(filled.length > 1 && {
+              id: `${tabsId}-panel`,
+              role: "tabpanel",
+              "aria-labelledby": `${tabsId}-tab-${shownTab}`,
+            })}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+          >
             <WorkspacePageContainer className="min-h-full gap-4">
               {rateLimited ? (
                 <Alert variant="warning" size="compact" role="status">
