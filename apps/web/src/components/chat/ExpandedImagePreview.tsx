@@ -175,6 +175,8 @@ export function buildExpandedImagePreview(
   selectedImageId: string,
   onCopySnapshot?: (id: string) => Promise<void>,
   onSaveImageEdit?: (id: string, file: File) => Promise<EditedImage | null>,
+  /** Where sent attachments are stored, so saving one reaches it by identity. */
+  attachmentEnvironmentId?: EnvironmentId,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
@@ -201,6 +203,8 @@ export function buildExpandedImagePreview(
             name: image.name,
             mimeType,
             source: "source" in image ? image.source : undefined,
+            // A draft or a message still sending shows local bytes the server may not have.
+            stored: !("file" in image) && !/^(blob|data):/.test(image.previewUrl),
             file:
               "file" in image &&
               image.file instanceof File &&
@@ -223,6 +227,26 @@ export function buildExpandedImagePreview(
       src: image.src,
       name: image.name,
       mimeType: image.mimeType,
+      ...(attachmentEnvironmentId && image.stored
+        ? {
+            actionsSource: {
+              kind: "image" as const,
+              name: image.name,
+              src: image.src,
+              copyImageSrc: image.src,
+              asset: {
+                environmentId: attachmentEnvironmentId,
+                resource: {
+                  _tag: "attachment" as const,
+                  attachmentId: image.id,
+                  fileName: image.name,
+                  mimeType: image.mimeType,
+                  disposition: "attachment" as const,
+                },
+              },
+            },
+          }
+        : {}),
       ...(onSaveImageEdit && image.file
         ? {
             edit: {

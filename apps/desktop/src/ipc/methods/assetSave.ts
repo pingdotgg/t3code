@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Electron from "electron";
@@ -71,7 +72,11 @@ const streamToFile = Effect.fn("desktop.ipc.assetSave.streamToFile")(function* (
     window.setProgressBar(percent / 100);
   };
   // A failed save must not leave a truncated file, or destroy the one the user chose to replace.
-  const partPath = `${savePath}.t3download`;
+  // Created exclusively under a name of its own: the folder is the user's, and so is any file in it.
+  const partPath = `${savePath}.${yield* Random.nextIntBetween(0, 0xffffff)}.t3download`;
+  yield* fs
+    .writeFile(partPath, new Uint8Array(), { flag: "wx" })
+    .pipe(Effect.mapError((cause) => new AssetSaveError({ cause })));
   yield* Stream.fromReadableStream({
     evaluate: () => body,
     onError: (cause) => new AssetSaveError({ cause }),

@@ -12,6 +12,8 @@ function assetSaveKey(environmentId: EnvironmentId, resource: AssetResource): st
       return `${environmentId}:file:${resource.path}`;
     case "draft-workspace-file":
       return `${environmentId}:file:${isHostPath(resource.path) ? resource.path : joinHostPath(resource.cwd, resource.path)}`;
+    case "attachment":
+      return `${environmentId}:attachment:${resource.attachmentId}`;
     default:
       return `${environmentId}:${JSON.stringify(resource)}`;
   }

@@ -18,6 +18,9 @@ it.effect("streams an asset to the chosen path once, only for the app window", (
     const directory = yield* fs.makeTempDirectoryScoped();
     const savePath = path.join(directory, "clip.mp4");
     const chosen = yield* Deferred.make<Option.Option<string>>();
+    // The folder is the user's: a file of theirs with our temporary suffix is not ours to touch.
+    const sibling = path.join(directory, "clip.mp4.t3download");
+    yield* fs.writeFileString(sibling, "theirs");
     const dialogs: string[] = [];
     const fetched: string[] = [];
     const progress: number[] = [];
@@ -30,8 +33,13 @@ it.effect("streams an asset to the chosen path once, only for the app window", (
         session: {
           fetch: async (url: string) => {
             fetched.push(url);
-            return url.includes("missing")
-              ? new Response("Not Found", { status: 404 })
+            if (url.includes("missing")) return new Response("Not Found", { status: 404 });
+            return url.includes("broken")
+              ? new Response(
+                  new ReadableStream<Uint8Array>({
+                    pull: (controller) => controller.error(new Error("connection lost")),
+                  }),
+                )
               : new Response(new Uint8Array([1, 2, 3, 4]), { headers: { "content-length": "4" } });
           },
         },
@@ -81,6 +89,15 @@ it.effect("streams an asset to the chosen path once, only for the app window", (
       yield* run("https://host.example/api/assets/missing/clip.mp4", "other"),
       "failed",
     );
-    assert.deepEqual(yield* fs.readDirectory(directory), ["clip.mp4"]);
+    assert.strictEqual(
+      yield* run("https://host.example/api/assets/broken/clip.mp4", "other"),
+      "failed",
+    );
+    assert.deepEqual((yield* fs.readDirectory(directory)).toSorted(), [
+      "clip.mp4",
+      "clip.mp4.t3download",
+    ]);
+    assert.deepEqual(yield* fs.readFile(savePath), new Uint8Array([1, 2, 3, 4]));
+    assert.strictEqual(yield* fs.readFileString(sibling), "theirs");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
