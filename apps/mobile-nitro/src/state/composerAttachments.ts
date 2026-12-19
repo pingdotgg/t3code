@@ -79,7 +79,9 @@ export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
 // A canceled edit and its replacement can use the same key while native copies are still running.
-const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
+export const pendingImportsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<symbol>>([]),
+);
 
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends { readonly key: string }, Result>(
