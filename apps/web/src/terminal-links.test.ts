@@ -262,6 +262,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+    ["app: my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "my app/main.c:3"],
+    ["app: /tmp/my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "/tmp/my app/main.c:3"],
   ])("opens the source file of the failed assert %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
