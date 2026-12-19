@@ -251,7 +251,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
         text={markdown}
         streamingId="reply"
         isStreaming={isStreaming}
-        speechOffsets={!isStreaming}
+        speechOffsets
       />
     </div>
   );
