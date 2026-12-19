@@ -10,10 +10,11 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { Text, View } from "nitro-ui-renderer";
 
 import {
   preferencesAtom,
@@ -170,6 +171,7 @@ function LabsWarningPoint(props: {
 
 function LabsSettings() {
   const m = useMessages();
+  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
@@ -197,15 +199,24 @@ function LabsSettings() {
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
         />
+        <ToggleRow
+          title={m(msg("Group color background"))}
+          value={groupTint}
+          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
           footer={m(
-            msg(
-              "In the web or desktop sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-            ),
+            Platform.OS === "ios"
+              ? msg(
+                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
+                )
+              : msg(
+                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
+                ),
           )}
         >
           {threadGroups.map((entry) => (
