@@ -2296,7 +2296,14 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            const attemptStartedAt = input.attempt.startedAt ?? input.run.startedAt;
+            yield* launches.finish(input.attempt.id, event.status === "completed", {
+              instanceId: input.run.providerInstanceId,
+              model: input.run.modelSelection.model,
+              ...(attemptStartedAt === null
+                ? {}
+                : { startedAt: DateTime.toEpochMillis(attemptStartedAt) }),
+            });
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {

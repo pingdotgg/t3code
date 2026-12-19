@@ -3,14 +3,20 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
   ThreadId,
   TurnItemId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -20,14 +26,17 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -184,6 +193,292 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "hub-backed delegate quota holds clear on hub refill and foreground success while respecting empty windows and scoped holds",
+  () =>
+    Effect.gen(function* () {
+      const endpoint = "http://opad.test";
+      const codexInstanceId = ProviderInstanceId.make("codex_opad");
+      const codexDriver = ProviderDriverKind.make("codex");
+      const codexModel = "gpt-6.1-sol";
+      const claudeInstanceId = ProviderInstanceId.make("claude_opad");
+      const claudeDriver = ProviderDriverKind.make("claudeAgent");
+      const claudeModel = "claude-opus-4-6";
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { days: 3 }));
+      const makeInstance = (
+        instanceId: ProviderInstanceId,
+        driver: ProviderDriverKind,
+        model: string,
+      ) => {
+        const snapshot: ServerProvider = {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: "0.179.0",
+          status: "ready",
+          auth: { status: "authenticated", type: "customEndpoint", endpoint },
+          checkedAt: DateTime.formatIso(now),
+          models: [{ slug: model, name: model, isCustom: true, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        };
+        return {
+          instanceId,
+          driverKind: driver,
+          snapshot: {
+            getSnapshot: Effect.succeed(snapshot),
+            isAwaitingFirstCheck: Effect.succeed(false),
+          },
+        } as unknown as ProviderInstance;
+      };
+      const codexInstance = makeInstance(codexInstanceId, codexDriver, codexModel);
+      const claudeInstance = makeInstance(claudeInstanceId, claudeDriver, claudeModel);
+      const fakeInstances = new Map<ProviderInstanceId, ProviderInstance>([
+        [codexInstanceId, codexInstance],
+        [claudeInstanceId, claudeInstance],
+      ]);
+      const hubSnapshot = (
+        driver: ProviderDriverKind,
+        checkedAt: DateTime.Utc,
+        windows: ReadonlyArray<ServerProviderUsageWindow>,
+      ): ReadonlyArray<UsageLimitSourceSnapshot> => [
+        {
+          id: UsageLimitSourceId.make("opad"),
+          kind: "cliproxy",
+          label: "opad",
+          origin: endpoint,
+          endpoint,
+          checkedAt: DateTime.formatIso(checkedAt),
+          accounts: [
+            {
+              id: "acct-1",
+              driver,
+              usageLimits: {
+                checkedAt: DateTime.formatIso(checkedAt),
+                windows,
+              },
+            },
+          ],
+        },
+      ];
+      const hubChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+      const currentHub = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>(
+        hubSnapshot(codexDriver, now, [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            resetsAt: resetAt,
+          },
+        ]),
+      );
+      const publishHub = (snapshots: ReadonlyArray<UsageLimitSourceSnapshot>) =>
+        Ref.set(currentHub, snapshots).pipe(Effect.andThen(PubSub.publish(hubChanges, snapshots)));
+      const testLayer = DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              Effect.map(PubSub.unbounded<void>(), (changes) =>
+                ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                  getInstance: (id) => Effect.succeed(fakeInstances.get(id)),
+                  listInstances: Effect.succeed([...fakeInstances.values()]),
+                  listUnavailable: Effect.succeed([]),
+                  streamChanges: Stream.fromPubSub(changes),
+                  subscribeChanges: PubSub.subscribe(changes),
+                }),
+              ),
+            ),
+            Layer.succeed(
+              UsageLimitSources.UsageLimitSources,
+              UsageLimitSources.UsageLimitSources.of({
+                current: Ref.get(currentHub),
+                streamChanges: Stream.fromPubSub(hubChanges),
+                refresh: Effect.void,
+                consumeResetCredit: () => Effect.die("unused"),
+              }),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const context = { timedRetries: new Map<string, number>() };
+        const observeLimit = (
+          instanceId: ProviderInstanceId,
+          itemId: string,
+          at: DateTime.Utc,
+          model: string,
+          windowId?: string,
+        ) =>
+          launches.observe(
+            instanceId,
+            {
+              id: TurnItemId.make(itemId),
+              providerThreadId,
+              startedAt: at,
+              status: "failed",
+              updatedAt: at,
+              failure: {
+                class: "usage_limit",
+                code: "responseStreamDisconnected",
+                message: "Usage limit reached: exceeded retry limit, last status: 429",
+                retryable: false,
+                resetAt,
+              },
+            },
+            {
+              ...context,
+              model,
+              rateLimited: true,
+              modelCooldown: { model, resetAt, ...(windowId ? { windowId } : {}) },
+            },
+          );
+        const parkedAcquire = (instanceId: ProviderInstanceId, attemptId: string, model: string) =>
+          Effect.gen(function* () {
+            const parked = yield* Deferred.make<void>();
+            const fiber = yield* launches
+              .acquire(
+                instanceId,
+                threadId,
+                RunAttemptId.make(attemptId),
+                { capacity: 1, release: Deferred.succeed(parked, undefined) },
+                model,
+              )
+              .pipe(
+                Effect.flatMap((admission) => admission.valid),
+                Effect.scoped,
+                Effect.forkScoped,
+              );
+            yield* Deferred.await(parked);
+            return fiber;
+          });
+
+        yield* observeLimit(codexInstanceId, "limit-hub", now, codexModel);
+        const waitingForHub = yield* parkedAcquire(codexInstanceId, "wait-hub", codexModel);
+        yield* TestClock.adjust("1 minute");
+        yield* publishHub(hubSnapshot(codexDriver, yield* DateTime.now, []));
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, [[codexInstanceId, codexModel]]);
+        assert.isUndefined(waitingForHub.pollUnsafe());
+
+        yield* TestClock.adjust("1 minute");
+        yield* publishHub(
+          hubSnapshot(codexDriver, yield* DateTime.now, [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 10,
+              resetsAt: resetAt,
+            },
+          ]),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, []);
+        assert.isTrue(yield* Fiber.join(waitingForHub));
+
+        yield* observeLimit(codexInstanceId, "limit-fg", yield* DateTime.now, codexModel);
+        const waitingForForeground = yield* parkedAcquire(codexInstanceId, "wait-fg", codexModel);
+        yield* TestClock.adjust("30 seconds");
+        const foregroundStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* TestClock.adjust("60 seconds");
+        yield* publishHub(
+          hubSnapshot(codexDriver, yield* DateTime.now, [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+          ]),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(waitingForForeground.pollUnsafe());
+        yield* launches.finish(RunAttemptId.make("foreground-attempt"), true, {
+          instanceId: codexInstanceId,
+          model: codexModel,
+          startedAt: foregroundStartedAt,
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, []);
+        assert.isTrue(yield* Fiber.join(waitingForForeground));
+
+        yield* observeLimit(
+          claudeInstanceId,
+          "limit-opus",
+          yield* DateTime.now,
+          claudeModel,
+          "seven_day_opus",
+        );
+        const waitingForOpus = yield* parkedAcquire(claudeInstanceId, "wait-opus", claudeModel);
+        yield* TestClock.adjust("1 minute");
+        yield* publishHub(
+          hubSnapshot(claudeDriver, yield* DateTime.now, [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "5-hour",
+              usedPercent: 10,
+              resetsAt: resetAt,
+            },
+            {
+              id: "seven_day",
+              kind: "weekly",
+              label: "7-day",
+              usedPercent: 20,
+              resetsAt: resetAt,
+            },
+          ]),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, [[claudeInstanceId, claudeModel]]);
+        assert.isUndefined(waitingForOpus.pollUnsafe());
+
+        yield* TestClock.adjust("1 minute");
+        yield* publishHub(
+          hubSnapshot(claudeDriver, yield* DateTime.now, [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "5-hour",
+              usedPercent: 10,
+              resetsAt: resetAt,
+            },
+            {
+              id: "seven_day",
+              kind: "weekly",
+              label: "7-day",
+              usedPercent: 20,
+              resetsAt: resetAt,
+            },
+            {
+              id: "seven_day_opus",
+              kind: "weekly",
+              label: "7-day Opus",
+              usedPercent: 10,
+              resetsAt: resetAt,
+            },
+            {
+              id: "monthly_spend",
+              kind: "monthly",
+              label: "Monthly spend",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+          ]),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, []);
+        assert.isTrue(yield* Fiber.join(waitingForOpus));
+      }).pipe(Effect.provide(testLayer));
+    }),
 );
 
 const lockedIndexMessage =
