@@ -533,6 +533,21 @@ describe("pull request detail decoding", () => {
     expect(detail.checksState).toBe("pending");
   });
 
+  it("keeps a nameless failure visible alongside a cancellation and a similarly named job", () => {
+    const detail = detailOf([
+      inWorkflow({ name: " ", workflowName: "CI", conclusion: "FAILURE" }),
+      inWorkflow({ name: "CI", workflowName: "CI", conclusion: "SUCCESS" }),
+      check({ name: "deploy", conclusion: "CANCELLED" }),
+    ]);
+
+    expect(detail.checksState).toBe("failing");
+    expect(detail.checks.map((check) => check.status).sort()).toEqual([
+      "cancelled",
+      "failure",
+      "success",
+    ]);
+  });
+
   it("keeps a check pending while another run of it on the same commit is still going", () => {
     const finished = {
       name: "check",

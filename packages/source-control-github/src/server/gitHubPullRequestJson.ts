@@ -42,6 +42,7 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   dedupeChecks,
   rollupCheckStatuses,
+  sortChecks,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
 
@@ -676,8 +677,18 @@ function realTimestamp(value: string | null | undefined): string | null {
   return at === null || at === UNSET_TIMESTAMP ? null : at;
 }
 
-function isNamelessCheck(raw: CheckFields): boolean {
-  return trimmed(raw.name) === null && trimmed(raw.context) === null;
+function toCheck(
+  check: CheckFields,
+  name: string,
+  status: PullRequestCheckStatus,
+): PullRequestCheck {
+  return {
+    name,
+    status,
+    description: trimmed(check.description),
+    url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+    ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+  };
 }
 
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
@@ -718,13 +729,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     }
     return [
       {
-        check: {
-          name,
-          status,
-          description: trimmed(check.description),
-          url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
-          ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
-        },
+        check: toCheck(check, name, status),
         workflowName: trimmed(check.workflowName),
         at:
           status === "pending"
@@ -738,16 +743,18 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksState | null {
-  return rollupCheckStatuses([
-    ...toChecks(raw).map((check) => check.status),
-    ...(raw ?? []).filter(isNamelessCheck).map((check) => toCheckStatus(check)),
-  ]);
+  return rollupCheckStatuses(toChecks(raw).map((check) => check.status));
 }
 
 function toChecks(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): ReadonlyArray<PullRequestCheck> {
-  return dedupeChecks(toCheckEntries(raw));
+  const named = dedupeChecks(toCheckEntries(raw));
+  // A fallback label is not a job identity. Deduplicating on it could hide a failure.
+  const unnamed = (raw ?? [])
+    .filter((check) => trimmed(check.name) === null && trimmed(check.context) === null)
+    .map((check) => toCheck(check, trimmed(check.workflowName) ?? "GitHub", toCheckStatus(check)));
+  return unnamed.length === 0 ? named : sortChecks([...named, ...unnamed]);
 }
 
 function isReviewVerdict(reviewState: string | null): boolean {

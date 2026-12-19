@@ -29,34 +29,6 @@ import {
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Fetch only on open to avoid per-row requests.
-function LazyChecksBody({
-  environmentId,
-  reference,
-  threadRef,
-}: {
-  environmentId: EnvironmentId;
-  reference: PullRequestRef;
-  threadRef: ScopedThreadRef | null;
-}) {
-  const gt = useGT();
-  const detailQuery = useEnvironmentQuery(
-    pullRequestEnvironment.detail({ environmentId, input: reference }),
-    useMessages(),
-  );
-  if (detailQuery.error !== null) {
-    return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
-  }
-  if (detailQuery.data === null) {
-    return (
-      <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
-      </p>
-    );
-  }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
-}
-
 function ChecksBody({
   checks,
   threadRef,
@@ -143,7 +115,7 @@ function ChecksBody({
 
 export function PullRequestChecksPopover({
   checksState,
-  checks,
+  checks: providedChecks,
   stale = false,
   environmentId,
   reference,
@@ -170,6 +142,20 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
+  const [open, setOpen] = useState(false);
+  // List rows only fetch details while their popover is open.
+  const detailQuery = useEnvironmentQuery(
+    open &&
+      !stale &&
+      providedChecks === undefined &&
+      environmentId !== undefined &&
+      reference !== undefined
+      ? pullRequestEnvironment.detail({ environmentId, input: reference })
+      : null,
+    resolve,
+  );
+  const checks =
+    providedChecks ?? (detailQuery.error === null ? detailQuery.data?.checks : undefined);
   const displayState =
     !stale && checksState === "failing" && checks?.some((check) => check.status === "cancelled")
       ? classifyPullRequestChecks(checks)
@@ -189,6 +175,7 @@ export function PullRequestChecksPopover({
   return (
     <Popover
       onOpenChange={(open, details) => {
+        setOpen(open);
         if (!open || !details.trigger) return;
         // The initial loading row can fit below the trigger even when the expanded checks cannot.
         const view = details.trigger.ownerDocument.defaultView;
@@ -242,7 +229,7 @@ export function PullRequestChecksPopover({
         )}
         {label !== undefined && variant === "icon" ? (
           <>
-            {label}
+            {displayState === checksState ? label : <span className="truncate">{summary}</span>}
             <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
           </>
         ) : null}
@@ -266,11 +253,10 @@ export function PullRequestChecksPopover({
         ) : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
-          <LazyChecksBody
-            environmentId={environmentId}
-            reference={reference}
-            threadRef={threadRef}
-          />
+          <p className="text-muted-foreground text-xs">
+            {detailQuery.error ??
+              (detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`)}
+          </p>
         ) : null}
       </PopoverPopup>
     </Popover>
