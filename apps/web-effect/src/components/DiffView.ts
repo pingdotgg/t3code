@@ -179,6 +179,8 @@ const IssueTarget = Schema.Struct({
   host: Schema.String,
   scope: Schema.String,
   key: Schema.String,
+  /** apps/web's surface url: the link it was opened from, kept for a failed load. */
+  url: Schema.optional(Schema.String),
 });
 type IssueTarget = typeof IssueTarget.Type;
 export const DiffViewProps = Schema.Struct({
@@ -682,16 +684,19 @@ const surfaceCopyTarget = (
 
 const issuePath = (issue: IssueTarget) =>
   [issue.projectId, issue.tracker, issue.host.toLowerCase(), issue.scope, issue.key].join("\n");
+// The link rides after the issue's identity in the path, so the tab's id stays one per issue.
 const issueSurface = (issue: IssueTarget): Surface => ({
   id: `issue:${issuePath(issue)}`,
   kind: "issue",
-  path: issuePath(issue),
+  path: issue.url ? `${issuePath(issue)}\n${issue.url}` : issuePath(issue),
   revealLine: 0,
 });
 const decodeIssueTarget = Schema.decodeUnknownOption(IssueTarget);
 const issueOf = (surface: Surface) => {
-  const [projectId, tracker, host, scope, key] = surface.path.split("\n");
-  return Option.getOrNull(decodeIssueTarget({ projectId, tracker, host, scope, key }));
+  const [projectId, tracker, host, scope, key, url] = surface.path.split("\n");
+  return Option.getOrNull(
+    decodeIssueTarget({ projectId, tracker, host, scope, key, ...(url ? { url } : {}) }),
+  );
 };
 
 /** apps/web's visible links: the branch's pull request first, then the rest. */
@@ -1542,8 +1547,10 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
         ...(detailTab === undefined ? {} : { detailTab }),
         ...(revealUrl === undefined ? {} : { revealUrl }),
       }),
-    OpenIssue: ({ projectId, tracker, host, scope, key }) =>
-      DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
+    OpenIssue: ({ projectId, tracker, host, scope, key, url }) =>
+      DiffViewMessage.RequestedOpenIssue({
+        issue: { projectId, tracker, host, scope, key, ...(url === undefined ? {} : { url }) },
+      }),
     OpenPreviewTab: ({ tabId }) => DiffViewMessage.ReceivedOpenPreviewTab({ tabId }),
   });
 
@@ -1849,8 +1856,11 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedOpenIssue: ($, { issue }) => {
       const next = issueSurface(issue);
+      // apps/web: a reopen with a link keeps that link; one without leaves the tab's own.
       const surfaces = $.model.surfaces.some((surface) => surface.id === next.id)
-        ? $.model.surfaces
+        ? issue.url
+          ? $.model.surfaces.map((surface) => (surface.id === next.id ? next : surface))
+          : $.model.surfaces
         : [...$.model.surfaces, next];
       const activeId = next.id;
       return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
@@ -3423,10 +3433,12 @@ export const DiffViewNoDeps = Html.component({
           if (issue === null) {
             return Empty(h, { size: "compact", title: m(msg("Issues")) });
           }
+          const { url, ...reference } = issue;
           return LazyIssueDetailPanel(h, {
             key: surface.id,
             props: {
-              reference: { environmentId: props.environmentId, ...issue },
+              reference: { environmentId: props.environmentId, ...reference },
+              ...(url === undefined ? {} : { url }),
               theme: props.theme,
               ...(model.copyRequest?.surfaceId === surface.id
                 ? { copyRequest: model.copyRequest.seq }

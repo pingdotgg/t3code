@@ -135,6 +135,8 @@ export const IssueDetailPanelProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(IssueListEntry)),
+  /** The link this issue was opened from, which a failed load offers on the tracker. */
+  url: Schema.optional(Schema.String),
   /** Counts the right panel's Cmd+Shift+C presses for this tab, which copy the issue's link. */
   copyRequest: Schema.optional(Schema.Number),
 });
@@ -943,7 +945,7 @@ export const IssueDetailPanel = Html.component({
       const detail = issueOf(result);
       const error = failureOf(result);
       if (detail === null) {
-        const hostUrl = h.props.seed?.url;
+        const hostUrl = h.props.url ?? h.props.seed?.url;
         return !AsyncResult.isFailure(result) || result.waiting
           ? IssueDetailGhost(h, h.props.seed ?? null, m)
           : Empty(h, {

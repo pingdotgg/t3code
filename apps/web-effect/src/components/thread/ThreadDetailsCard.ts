@@ -1357,6 +1357,7 @@ export const ThreadDetailsCard = Html.component({
               host: link.host,
               scope: link.scope,
               key: link.key,
+              url: link.url,
             }),
             external,
           }),

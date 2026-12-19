@@ -59,6 +59,7 @@ const AppsWebSurface = Schema.Union([
     scope: Schema.String,
     key: Schema.String,
     environmentId: OptionalString,
+    url: OptionalString,
   }),
   // Builds before subagents opened in the panel saved a side chat as `side-chat`.
   Schema.Struct({ kind: Schema.Literals(["thread", "side-chat"]), threadId: ThreadId }),
@@ -76,7 +77,7 @@ const decodeSurface = Schema.decodeUnknownOption(AppsWebSurface);
 
 const nonEmpty = (value: string) => value.length > 0;
 
-/** DiffView's issue tab path: `projectId\ntracker\nhost\nscope\nkey`. */
+/** DiffView's issue tab path: `projectId\ntracker\nhost\nscope\nkey`, then any `\nurl`. */
 const issuePath = (issue: {
   readonly projectId: string;
   readonly tracker: string;
@@ -151,7 +152,12 @@ const toSurface = (surface: AppsWebSurface): PanelSurface | null => {
       );
     case "issue": {
       const path = issuePath({ ...surface, host: (surface.host ?? "").toLowerCase() });
-      return { id: `issue:${path}`, kind: "issue", path, revealLine: 0 };
+      return {
+        id: `issue:${path}`,
+        kind: "issue",
+        path: surface.url ? `${path}\n${surface.url}` : path,
+        revealLine: 0,
+      };
     }
     case "thread":
     case "side-chat":
