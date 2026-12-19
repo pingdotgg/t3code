@@ -281,7 +281,7 @@ describe("DocumentText", () => {
           "character-style",
           String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}` +
             String.raw`{\*\cs10\sbasedon8\i Draft;}{\*\cs11\sbasedon10\v0 Published;}}` +
-            String.raw`Status: {\b\*\cs7 Ready}{\*\cs11  now}{\*\cs8 draft}{\*\cs9 old}{\*\cs10 comment}` +
+            String.raw`Status: {\b\*\cs7 Ready{\cs10 comment}{\cs9 old}\cs8 draft\cs11  now}{\*\cs8 hidden}` +
             String.raw`{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
           "Status: Ready now.",
         ],

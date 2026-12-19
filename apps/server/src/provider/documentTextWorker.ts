@@ -3230,6 +3230,8 @@ function* rtfParts(
     skip: false,
     deleted: false,
     hiddenText: false,
+    styleHidden: false,
+    styleDeleted: false,
     inTable: false,
     uc: 1,
     font: 0,
@@ -3253,7 +3255,8 @@ function* rtfParts(
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
-  const hidden = () => state.skip || state.deleted || state.hiddenText;
+  const hidden = (run = state) =>
+    run.skip || run.deleted || run.hiddenText || run.styleHidden || run.styleDeleted;
   let encoded: Uint8Array | undefined;
   let encodedLength = 0;
   function* flushBytes(): Generator<string, void> {
@@ -3283,7 +3286,7 @@ function* rtfParts(
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
-  const characterStyle = /\*[\r\n]*\\cs(-?\d+)/y;
+  const characterStyle = /\*[\r\n]*\\cs-?\d/y;
   const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
@@ -3374,15 +3377,20 @@ function* rtfParts(
               source.slice(i + 1, i + 4097),
             );
           const field = stack.at(-1);
-          if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
           }
         }
         if (control === "stylesheet") state.stylesheet = true;
-        else if (state.stylesheet && control === "cs" && Number.isSafeInteger(value)) {
-          state.definedStyle = {};
-          characterStyles.set(value, state.definedStyle);
+        else if (control === "cs" && Number.isSafeInteger(value)) {
+          if (state.stylesheet) {
+            state.definedStyle = {};
+            characterStyles.set(value, state.definedStyle);
+          } else {
+            state.styleHidden = rtfStyleFlag(characterStyles, value, "hiddenText");
+            state.styleDeleted = rtfStyleFlag(characterStyles, value, "deleted");
+          }
         } else if (state.definedStyle && control === "sbasedon" && Number.isSafeInteger(value))
           state.definedStyle.basedOn = value;
         if (control === "fonttbl") state.fontTable = true;
@@ -3415,11 +3423,17 @@ function* rtfParts(
               : false;
         else if (control === "nosupersub") state.script = false;
         const visibility = state.definedStyle ?? state;
-        if (control === "deleted") visibility.deleted = value !== 0;
-        else if (control === "v") visibility.hiddenText = value !== 0;
-        else if (control === "plain") {
+        if (control === "deleted") {
+          visibility.deleted = value !== 0;
+          state.styleDeleted = false;
+        } else if (control === "v") {
+          visibility.hiddenText = value !== 0;
+          state.styleHidden = false;
+        } else if (control === "plain") {
           visibility.deleted = false;
           visibility.hiddenText = false;
+          state.styleDeleted = false;
+          state.styleHidden = false;
           state.font = defaultFont;
           state.script = false;
         }
@@ -3455,16 +3469,9 @@ function* rtfParts(
           yield* flushBytes();
           // Shape instructions can contain a text box. OpenOffice also stars character styles in body runs.
           shapeInstructions.lastIndex = i;
-          if (rest[0] === "*" && !shapeInstructions.test(source)) {
-            characterStyle.lastIndex = i;
-            const style = characterStyle.exec(source);
-            if (!style) state.skip = true;
-            else if (!state.stylesheet) {
-              const id = Number(style[1]);
-              state.hiddenText ||= rtfStyleFlag(characterStyles, id, "hiddenText");
-              state.deleted ||= rtfStyleFlag(characterStyles, id, "deleted");
-            }
-          }
+          characterStyle.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
+            state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
