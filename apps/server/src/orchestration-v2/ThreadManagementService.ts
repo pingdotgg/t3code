@@ -1655,19 +1655,22 @@ const make = Effect.gen(function* () {
       }
       const latest = latestRun(records);
       if (latest === undefined) return true;
-      return yield* dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
-        threadId: input.threadId,
-        expectedLatestRunId: latest.id,
-      }).pipe(
-        Effect.as(true),
-        // A notification can start between the projection read and the guarded dispatch.
-        Effect.catchTags({
-          OrchestratorDispatchError: () => Effect.succeed(false),
-          OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
-        }),
-      );
+      return yield* orchestrator
+        .settleThreadIfUnchanged({
+          commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
+          threadId: input.threadId,
+          expectedLatestRunId: latest.id,
+          requestedAt,
+          requestedSequence,
+        })
+        .pipe(
+          Effect.as(true),
+          // A notification can start between the projection read and the guarded dispatch.
+          Effect.catchTags({
+            OrchestratorDispatchError: () => Effect.succeed(false),
+            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
+          }),
+        );
     });
     yield* Stream.fromEffect(trySettle).pipe(
       Stream.concat(
