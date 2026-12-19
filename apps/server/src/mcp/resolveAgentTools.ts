@@ -15,7 +15,7 @@ import {
   isSkillDisabled,
   isT3McpServer,
 } from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings, skillNameKey } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
@@ -49,7 +49,10 @@ export function agentTools(
   skills: ReadonlyArray<string>,
   agentServersOff: ReadonlyArray<string> = [],
 ): McpProviderSessionTools {
-  const disabledSkills = [...new Set(skills)].toSorted();
+  // Agents match skill names literally, so an off switch covers both Unicode forms.
+  const disabledSkills = [
+    ...new Set(skills.flatMap((name) => [name, name.normalize("NFC"), name.normalize("NFD")])),
+  ].toSorted();
   const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
   const fingerprint =
     servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0
@@ -105,7 +108,7 @@ export function listAgentTools(input: {
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
       if (!skill.enabled) continue;
-      const key = skill.name.toLowerCase();
+      const key = skillNameKey(skill.name);
       const entry = skills.get(key) ?? {
         name: skill.name,
         ...(skill.description === undefined ? {} : { description: skill.description }),
