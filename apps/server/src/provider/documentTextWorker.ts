@@ -3257,6 +3257,7 @@ function* rtfParts(
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
+  const characterStyle = /\*[\r\n]*\\cs-?\d/y;
   let footnoteDepth: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
@@ -3420,7 +3421,9 @@ function* rtfParts(
           yield* flushBytes();
           // Shape instructions are an optional destination, but a text box keeps its text there.
           shapeInstructions.lastIndex = i;
-          if (rest[0] === "*" && !shapeInstructions.test(source)) state.skip = true;
+          characterStyle.lastIndex = i;
+          if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
+            state.skip = true;
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
