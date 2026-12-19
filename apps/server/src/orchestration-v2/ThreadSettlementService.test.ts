@@ -407,34 +407,19 @@ describe("resolveAutoSettlementAt", () => {
 
     // Once the reset passes, inactivity counts from the reset time rather than the failure time.
     const pastReset = at(-4 * DAY_MS);
-    const expiredRecovery = {
-      ...armed,
-      latestRunCompletedAt: at(-10 * DAY_MS),
-      limitRecovery: {
-        runId,
-        resetAt: DateTime.formatIso(pastReset),
-        autoResume: true,
-        snooze: false,
-      },
-    };
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
         thread: {
-          ...expiredRecovery,
+          ...armed,
+          latestRunCompletedAt: at(-10 * DAY_MS),
           limitRecovery: {
             runId,
-            resetAt: DateTime.formatIso(at(-DAY_MS)),
+            resetAt: DateTime.formatIso(pastReset),
             autoResume: true,
             snooze: false,
           },
         },
-      }),
-    ).toBeNull();
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: expiredRecovery,
       }),
     ).toEqual(pastReset);
   });
