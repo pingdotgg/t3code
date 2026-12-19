@@ -1196,7 +1196,11 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         paddingRight: 16,
       }}
     >
-      <ShimmerWorkContent active label={label} icon="brain" />
+      <ShimmerWorkContent
+        active
+        label={label}
+        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+      />
     </View>
   );
 });

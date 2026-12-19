@@ -15,6 +15,7 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { botCleanViewAtom } from "../../state/bot";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadDeliveryStatusRefresh } from "@t3tools/client-runtime/state/thread-delivery-status-refresh";
@@ -94,7 +95,11 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  isBotThreadId,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -201,6 +206,7 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  botCleanViewOf,
   buildThreadFeed,
   createThreadFeedCache,
   threadFeedEntryMatchesSource,
@@ -528,6 +534,11 @@ function ThreadTimelineFeed(
       : environmentThreadDetails.sequenceAtom(feedProps.detailRef),
   );
   const [feedCache] = useState(createThreadFeedCache);
+  const botCleanViewOn = useAtomValue(botCleanViewAtom);
+  const botCleanView =
+    botCleanViewOn && isBotThreadId(feedProps.threadId)
+      ? botCleanViewOf(structure?.projection ?? null)
+      : undefined;
   const projectedMessages = structure?.projection.messages;
   const pendingCreation =
     pendingCreationMessage !== null &&
@@ -553,7 +564,7 @@ function ThreadTimelineFeed(
     pendingAcknowledgments,
     pendingCreation.length > 0 ? pendingCreationMessage : null,
   );
-  return <ThreadFeed {...feedProps} feed={feed} />;
+  return <ThreadFeed {...feedProps} botCleanView={botCleanView} feed={feed} />;
 }
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
@@ -691,7 +702,8 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
+  // The turn still names an archived child; the agents sheet leaves it out.
+  const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);

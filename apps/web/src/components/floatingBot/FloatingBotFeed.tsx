@@ -745,12 +745,17 @@ export function FloatingBotFeed({
             : "pointer-events-none",
         )}
       >
-        <div className="floating-bot-feed-glide-clip flex shrink-0 grow flex-col">
+        <div
+          className={cn(
+            "floating-bot-feed-glide-clip flex shrink-0 grow flex-col",
+            pane && "chat-composer-lane",
+          )}
+        >
           <div
             ref={contentRef}
             className={cn(
               "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
-              pane ? "chat-composer-lane gap-3" : "gap-1.5",
+              pane ? "chat-content-lane gap-3" : "gap-1.5",
             )}
           >
             <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />

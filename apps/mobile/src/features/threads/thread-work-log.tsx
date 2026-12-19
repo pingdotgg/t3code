@@ -1135,7 +1135,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         accessibilityLabel={
           warning
             ? label
-            : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
+            : row.repeatCount === undefined
+              ? gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}`
+              : gt`${{ summary: row.summary }}: ${{ message: failureItem.failure.message }}, ${{ count: row.repeatCount }} times in a row`
         }
         accessibilityHint={gt`Long press to copy.`}
         onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
@@ -1157,6 +1159,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               }
             >
               {label}
+              {row.repeatCount === undefined ? null : (
+                <Text className="tabular-nums opacity-70"> ×{row.repeatCount}</Text>
+              )}
             </Text>
             {props.copied ? (
               <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
@@ -1835,6 +1840,7 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
+  readonly waitingOnSubagents?: boolean | undefined;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
@@ -1863,7 +1869,7 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
-        icon="brain"
+        icon={props.waitingOnSubagents ? "robot" : "brain"}
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>

@@ -1930,6 +1930,11 @@ body {
   overscroll-behavior: none;
 }
 
+/* Chromium applies the root overscroll policy to nested scroll bounce. */
+html.electron {
+  overscroll-behavior-y: contain;
+}
+
 body {
   height: 100%;
   overflow: hidden;
@@ -3216,8 +3221,8 @@ html[data-floating-bot-window="true"] body {
 
   /*
    * In a pane of the main window the feed scrolls across the whole pane with the timeline's
-   * scrollbar at the pane's edge, kept out of the fade by `virtualized-scroll-fade`, and its
-   * bubbles keep to the chat's column, as wide as the composer below.
+   * scrollbar at the pane's edge, kept out of the fade by `virtualized-scroll-fade`. Both gutters
+   * stay reserved, so the centered bubble column does not shift when the scrollbar appears.
    */
   .floating-bot-feed[data-pane] {
     --floating-bot-feed-overscan: 0px;
@@ -3227,12 +3232,6 @@ html[data-floating-bot-window="true"] body {
     scrollbar-gutter: stable both-edges;
     scrollbar-width: auto;
     scrollbar-color: auto;
-
-    & > .floating-bot-feed-glide-clip > * {
-      box-sizing: content-box;
-      max-width: var(--chat-content-max-width);
-      margin-inline: auto;
-    }
   }
 
   /*

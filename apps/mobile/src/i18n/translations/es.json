@@ -14643,5 +14643,7 @@
   "ce2f21ed64fe7c82": "La lista de tareas tiene un formato que esta versión no puede leer.",
   "8e0d3ef2d381d5f3": "Carpeta del bot",
   "4fc83d1c1f8d08dc": "Carpeta predeterminada",
-  "a146667c98003bd7": "La carpeta en la que trabaja el bot. Déjala vacía para usar la carpeta predeterminada."
+  "a146667c98003bd7": "La carpeta en la que trabaja el bot. Déjala vacía para usar la carpeta predeterminada.",
+  "037392339fe1d1d1": [["summary"], ": ", ["message"], ", ", ["count"], " veces seguidas"],
+  "85f4633df91c9002": "Solo mensajes"
 }
