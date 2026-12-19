@@ -488,6 +488,50 @@ describe("t3 pair", () => {
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("suggests the mncode GitHub installer for incompatible fork/PR servers", () =>
+    withDescriptorServer(
+      (origin) =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(
+            NodePath.join(NodeOS.tmpdir(), "t3-pair-protocol-pr-test-"),
+          );
+          yield* persistLiveServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+            }),
+            withoutDatabase: true,
+          });
+
+          const exit = yield* provideCliTestLayers(
+            runCli(["pair", "--base-dir", baseDir]).pipe(
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.exit,
+            ),
+          );
+
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            const message = String(Cause.squash(exit.cause));
+            assert.include(
+              message,
+              "https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh",
+            );
+            assert.include(message, "T3CODE_VERSION=0.1.17-pr.16076.71");
+            assert.include(message, "~/.local/bin/t3 pair --base-dir");
+            assert.notInclude(message, "npx t3@0.1.17-pr.16076.71");
+          }
+        }),
+      "127.0.0.1",
+      {
+        ...testDescriptor,
+        serverVersion: "0.1.17-pr.16076.71",
+        orchestrationProtocolVersion: 1,
+      },
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   // Without the capability `tailscale serve` blocks on an enablement URL, so
   // pairing must stop at status instead of spawning it.
   it.effect("explains a tailnet without HTTPS serve instead of running tailscale serve", () =>

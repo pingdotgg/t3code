@@ -8,7 +8,7 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
+import { CLI_INSTALL_SCRIPT_URL, cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -608,7 +608,7 @@ if ! t3_runtime_ready; then
   if [ "$T3_ARCHIVE_FETCHED" -eq 0 ]; then
     T3_INSTALLED="$(t3_installed_runtime || true)"
     if [ -z "$T3_INSTALLED" ]; then
-      printf 'Could not download t3 %s from %s, and this host has no installed runtime to reuse. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      printf 'Could not download t3 %s from %s, and this host has no installed runtime to reuse. If this host cannot reach it, install t3 %s on it with ${CLI_INSTALL_SCRIPT_URL} (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
       exit 1
     fi
     printf 'No t3 %s release archive is published; reusing the runtime installed at %s.\\n' "$T3_ARCHIVE_VERSION" "$T3_INSTALLED" >&2

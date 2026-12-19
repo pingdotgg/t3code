@@ -155,6 +155,8 @@ vi.mock("../state/queries", async (original) => ({
   ...(await original<typeof import("../state/queries")>()),
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
+    archivedMatches: [],
+    archivedThreads: [],
     query,
     isPending: false,
     isSettled: true,
