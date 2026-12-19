@@ -172,6 +172,10 @@ describe("parseElicitationForm", () => {
       threshold: 0.5,
     });
     assert.isUndefined(form.content({ retries: "1e-400", threshold: "0.5" }));
+    assert.deepStrictEqual(
+      form.content({ retries: `1${"0".repeat(10001)}e-10001`, threshold: "0.5" }),
+      { retries: 1, threshold: 0.5 },
+    );
   });
 
   it("lets optional boolean and single-choice fields be skipped", () => {

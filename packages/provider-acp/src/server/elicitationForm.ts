@@ -3,8 +3,6 @@ import type {
   ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import * as BigDecimal from "effect/BigDecimal";
-import * as Option from "effect/Option";
 
 import { unknownRecord } from "./clientPolicy.ts";
 
@@ -166,6 +164,21 @@ function optionValue(option: Option): string {
   return option.value ?? option.label;
 }
 
+// Number() already accepted the text, so it is a finite decimal or 0x/0o/0b literal.
+function exactInteger(text: string): bigint | undefined {
+  if (/^0[xob]/i.test(text)) return BigInt(text);
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(text);
+  if (!match) return undefined;
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
+  const digits = whole + fraction;
+  const trimmed = digits.replace(/0+$/, "");
+  const significant = trimmed.replace(/^0+/, "");
+  if (significant === "") return 0n;
+  // Dropping trailing zeros bounds the scale: a finite double is below 1e309.
+  const scale = Number(exponent) - fraction.length + (digits.length - trimmed.length);
+  return scale < 0 ? undefined : BigInt(`${sign}${significant}${"0".repeat(scale)}`);
+}
+
 function typedAnswer(
   field: Field,
   answer: unknown,
@@ -190,20 +203,9 @@ function typedAnswer(
       if (!Number.isFinite(parsed)) return undefined;
       if (!field.integer) return parsed;
       if (!Number.isInteger(parsed)) return undefined;
-      if (typeof input === "string" && input !== String(parsed)) {
-        const radixPrefixed = /^0[xob]/i.test(input);
-        // BigDecimal rejects scales beyond 10,000 even for zero (e.g. "0e-10001").
-        if (!radixPrefixed && !/[1-9]/.test(input.replace(/e.*$/i, ""))) return parsed;
-        // Check the number as JSON will print it, not just the rounded double.
-        const exact = radixPrefixed
-          ? Option.some(BigDecimal.fromBigInt(BigInt(input)))
-          : BigDecimal.fromString(input);
-        if (
-          Option.isNone(exact) ||
-          !BigDecimal.equals(exact.value, BigDecimal.fromNumberUnsafe(parsed))
-        ) {
-          return undefined;
-        }
+      // Compare with the number as JSON will print it, not just the rounded double.
+      if (typeof input === "string" && exactInteger(input) !== exactInteger(String(parsed))) {
+        return undefined;
       }
       return parsed;
     }
