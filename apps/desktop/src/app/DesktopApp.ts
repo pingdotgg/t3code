@@ -153,7 +153,7 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
   const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
-      m(msg("T3 Code failed to start")),
+      m(msg("ThronNIL failed to start")),
       `Stage: ${stage}\n${message}${detail}`,
     );
   }
@@ -250,7 +250,7 @@ const startLocalBackend = Effect.gen(function* () {
       owner: Option.getOrNull(owner),
     });
     yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("This T3 home is unavailable")),
+      m(msg("This ThronNIL data directory is unavailable")),
       DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
     );
     yield* (yield* ElectronApp.ElectronApp).quit;
