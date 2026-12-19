@@ -14,7 +14,11 @@ import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  planAutoSettleSettingsSync,
+  type AutoSettleSettings,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -23,7 +27,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import {
   managedSettingReason,
@@ -164,19 +167,11 @@ export function AutoSettleSettingsRows(props: {
     },
   ) => props.write(patch);
 
-  const { patch: autoSettlePatch, mismatches } = planAutoSettleSettingsSync(
-    {
-      environmentId: reference.environment.environmentId,
-      projectId: reference.projectId,
-      settings: referenceSettings,
-    },
-    displayTargets.map((target) => ({
-      environmentId: target.environment.environmentId,
-      projectId: target.projectId,
-      label: target.environment.label,
-      settings: target.settings,
-    })),
-  );
+  const {
+    patch: autoSettlePatch,
+    mismatches,
+    supportsPinnedOnMerge,
+  } = planAutoSettleSettingsSync(referenceSettings, displayTargets);
 
   const disabled = !canWriteSettings || props.pending;
   const disabledFor = (...keys: string[]) =>
@@ -213,6 +208,19 @@ export function AutoSettleSettingsRows(props: {
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
+        {supportsPinnedOnMerge ? (
+          <SettingsSwitchRow
+            icon="pin"
+            label={gt`Auto-settle pinned threads on merge`}
+            subtitle={gt`Merging a pull request unpins and settles the thread. Inactivity and closing without merging leave it pinned.`}
+            value={referenceSettings.sidebarAutoSettlePinnedOnMerge}
+            disabled={
+              !referenceSettings.sidebarAutoSettleOnMerge ||
+              disabledFor("sidebarAutoSettlePinnedOnMerge")
+            }
+            onValueChange={(value) => writeToAll({ sidebarAutoSettlePinnedOnMerge: value })}
+          />
+        ) : null}
         <SettingsSwitchRow
           icon="clock"
           label={gt`Auto-settle inactive threads`}
@@ -243,12 +251,12 @@ export function AutoSettleSettingsRows(props: {
               <T>Auto-settle defaults differ</T>
             </Text>
             <Text className="text-sm text-foreground-muted">
-              {mismatches.map((mismatch) => mismatch.label).join(", ")}
+              {mismatches.map((mismatch) => mismatch.environment.label).join(", ")}
             </Text>
             <Button
               label={gt`Apply auto-settle defaults`}
               tone="secondary"
-              disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
+              disabled={disabledFor(...Object.keys(autoSettlePatch))}
               onPress={() => writeToAll(autoSettlePatch)}
             />
           </View>

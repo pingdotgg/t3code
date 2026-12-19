@@ -157,6 +157,52 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
+  it("settles a pin only for an eligible merge with both merge settings enabled", () => {
+    const merged = persistedLink("merged", at(-DAY_MS));
+    const thread = shell({
+      pinnedAt: at(-10 * DAY_MS),
+      pullRequests: [merged],
+      latestRunCompletedAt: at(-8 * DAY_MS),
+    });
+    const input = {
+      thread,
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 7,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    const enabled = { ...input, autoSettlePinnedOnMerge: true };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(enabled)).toEqual(
+      thread.latestRunCompletedAt,
+    );
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...enabled, autoSettleOnMerge: false }),
+    ).toBeNull();
+    for (const overrides of [
+      { pullRequests: [] },
+      { pullRequests: [merged, { ...persistedLink("open", at(-DAY_MS)), number: 43 }] },
+      { pullRequests: [{ ...merged, source: "agent" as const }] },
+      { latestResumingMessageAt: at(-500) },
+      { autoSettleDisabledAt: at(-DAY_MS) },
+      { activityRunStatus: "running" as const },
+    ]) {
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...enabled,
+          thread: { ...thread, ...overrides },
+        }),
+      ).toBeNull();
+    }
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...enabled,
+        thread: { ...thread, pullRequests: [] },
+        pullRequest: { state: "closed", closedAt: DateTime.formatIso(at(-1)) },
+      }),
+    ).toBeNull();
+  });
+
   it("keeps a planning thread active when the agent merges a PR from another checkout", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
     const thread = shell({

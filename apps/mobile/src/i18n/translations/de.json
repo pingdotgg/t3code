@@ -1823,6 +1823,8 @@
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
   "c3f360650bc87130": "Automatisch erledigen",
   "b30df6c651944a20": "Gemergte Threads automatisch erledigen",
+  "21cf40155c41e4a5": "Angeheftete Threads beim Mergen automatisch erledigen",
+  "e5aac29b805e623c": "Beim Mergen eines Pull Requests wird der Thread losgelöst und erledigt. Bei Inaktivität oder Schließen ohne Merge bleibt er angeheftet.",
   "2cbe9321e5d8acd4": "Inaktive Threads automatisch erledigen",
   "0aa9a814847ee5cd": "Inactive days",
   "330452831840724c": "Umgebungsübergreifend",

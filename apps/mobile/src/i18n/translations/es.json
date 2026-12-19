@@ -1795,6 +1795,8 @@
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "c3f360650bc87130": "Resolver automáticamente",
   "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
+  "21cf40155c41e4a5": "Resolver los hilos fijados automáticamente al fusionar",
+  "e5aac29b805e623c": "Al fusionar una pull request, el hilo se desfija y se resuelve. Si no hay actividad o se cierra sin fusionar, el hilo sigue fijado.",
   "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
   "0aa9a814847ee5cd": "Días de inactividad",
   "330452831840724c": "Entre entornos",

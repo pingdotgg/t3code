@@ -84,23 +84,37 @@ describe("mobile project settings scope", () => {
 
     const writes = planMobileScopedSettingsPatch(targets, true, {
       responseStreamingMode: "turn",
+      sidebarAutoSettlePinnedOnMerge: true,
     });
     expect(writes).toEqual([
       {
         environmentId: firstId,
         patch: {
           projectSettingsOverrides: {
-            [firstProject]: { defaultAutoPull: true, responseStreamingMode: "turn" },
+            [firstProject]: {
+              defaultAutoPull: true,
+              responseStreamingMode: "turn",
+              sidebarAutoSettlePinnedOnMerge: true,
+            },
           },
         },
       },
       {
         environmentId: secondId,
-        patch: { projectSettingsOverrides: { [secondProject]: { responseStreamingMode: "turn" } } },
+        patch: {
+          projectSettingsOverrides: {
+            [secondProject]: {
+              responseStreamingMode: "turn",
+              sidebarAutoSettlePinnedOnMerge: true,
+            },
+          },
+        },
       },
     ]);
     expect(firstSettings.responseStreamingMode).toBe("paragraph");
     expect(secondSettings.responseStreamingMode).toBe("turn");
+    expect(firstSettings.sidebarAutoSettlePinnedOnMerge).toBe(false);
+    expect(secondSettings.sidebarAutoSettlePinnedOnMerge).toBe(false);
   });
 
   it("resets only the selected page's override and rejects environment-wide writes", () => {

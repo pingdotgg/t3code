@@ -554,6 +554,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? [gt`Auto-settle merged threads`]
       : []),
+    ...(settings.sidebarAutoSettlePinnedOnMerge !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettlePinnedOnMerge
+      ? [gt`Auto-settle pinned threads on merge`]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
@@ -763,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      sidebarAutoSettlePinnedOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettlePinnedOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2149,6 +2154,10 @@ export function ThreadsSettingsPanel() {
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const supportsPinnedOnMerge = connectedEnvironments.every(
+    (target) =>
+      target.serverConfig?.environment.capabilities.threadAutoSettlePinnedOnMerge === true,
+  );
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
@@ -2306,7 +2315,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}
             {...setting("auto-settle-merged-threads")}
-            description={gt`Settle a thread when its pull request merges. Closed pull requests still settle automatically.`}
+            description={gt`Settle a thread when its pull request merges. Closing without merging still settles unpinned threads.`}
             resetAction={
               settings.sidebarAutoSettleOnMerge !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge ? (
@@ -2331,6 +2340,40 @@ export function ThreadsSettingsPanel() {
               />
             }
           />
+
+          {supportsPinnedOnMerge ? (
+            <SettingsRow
+              serverScoped
+              settingKeys={["sidebarAutoSettlePinnedOnMerge"]}
+              {...setting("auto-settle-pinned-on-merge")}
+              description={gt`Merging a pull request unpins and settles the thread. Inactivity and closing without merging leave it pinned.`}
+              resetAction={
+                settings.sidebarAutoSettlePinnedOnMerge !==
+                DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettlePinnedOnMerge ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset auto-settle on merge for pinned threads to default`}
+                    onClick={() =>
+                      updateSettings({
+                        sidebarAutoSettlePinnedOnMerge:
+                          DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettlePinnedOnMerge,
+                      })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <ScopedSwitch
+                  settingKeys={["sidebarAutoSettlePinnedOnMerge"]}
+                  checked={settings.sidebarAutoSettlePinnedOnMerge}
+                  disabled={!settings.sidebarAutoSettleOnMerge}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ sidebarAutoSettlePinnedOnMerge: checked })
+                  }
+                  aria-label={gt`Auto-settle pinned threads on merge`}
+                />
+              }
+            />
+          ) : null}
 
           <SettingsRow
             serverScoped

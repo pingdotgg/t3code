@@ -83,6 +83,7 @@
     "sidebarAutoSettleAfterDays": { "value": 7, "locked": true },
     "sidebarAutoSettleKeepPullRequests": { "value": false, "locked": true },
     "sidebarAutoSettleOnMerge": { "value": true, "locked": true },
+    "sidebarAutoSettlePinnedOnMerge": { "value": false, "locked": true },
     "simlockDeviceHosts": { "value": [], "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
     "snoozePresets": {

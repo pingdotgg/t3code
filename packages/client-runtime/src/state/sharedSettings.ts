@@ -59,6 +59,46 @@ export function isSettingsScopeConfigPending(
   return isSettingsConfigPending(inScope);
 }
 
+export type AutoSettleSettings = Pick<
+  ServerSettings,
+  "sidebarAutoSettleAfterDays" | "sidebarAutoSettleOnMerge" | "sidebarAutoSettlePinnedOnMerge"
+>;
+
+export function planAutoSettleSettingsSync(
+  reference: AutoSettleSettings,
+  targets: readonly {
+    readonly environment: {
+      readonly label: string;
+      readonly serverConfig: {
+        readonly environment: {
+          readonly capabilities: { readonly threadAutoSettlePinnedOnMerge?: boolean };
+        };
+      };
+    };
+    readonly settings: AutoSettleSettings;
+  }[],
+) {
+  const supportsPinnedOnMerge = targets.every(
+    ({ environment }) =>
+      environment.serverConfig.environment.capabilities.threadAutoSettlePinnedOnMerge === true,
+  );
+  const patch = {
+    sidebarAutoSettleAfterDays: reference.sidebarAutoSettleAfterDays,
+    sidebarAutoSettleOnMerge: reference.sidebarAutoSettleOnMerge,
+    ...(supportsPinnedOnMerge && {
+      sidebarAutoSettlePinnedOnMerge: reference.sidebarAutoSettlePinnedOnMerge,
+    }),
+  };
+  const mismatches = targets.filter(
+    ({ settings }) =>
+      settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
+      settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge ||
+      (supportsPinnedOnMerge &&
+        settings.sidebarAutoSettlePinnedOnMerge !== patch.sidebarAutoSettlePinnedOnMerge),
+  );
+  return { patch, mismatches, supportsPinnedOnMerge };
+}
+
 export const T3_TOOLS_TITLE = msg("T3 Code tools");
 export const alwaysAllowedCount = (count: number) => msg`${{ count }} always allowed`;
 

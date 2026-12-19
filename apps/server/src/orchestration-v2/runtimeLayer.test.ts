@@ -3565,7 +3565,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("runtime-layer-lifecycle-pin-before-merge"),
+        threadId,
+        orderKey: "a0",
+      });
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      assert.isEmpty(yield* store.getSettlementCandidates(threadId));
+      const [pinned] = yield* store.getSettlementCandidates(threadId, { includePinned: true });
+      assert.isDefined(pinned);
+      const mergeTime = yield* DateTime.now;
+      const pinnedSettledAt = resolveAutoSettlementAt({
+        thread: pinned,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(mergeTime) },
+        nowMs: DateTime.toEpochMillis(mergeTime),
+        autoSettleOnMerge: true,
+        autoSettlePinnedOnMerge: true,
+        autoSettleAfterDays: null,
+      });
+      assert.isNotNull(pinnedSettledAt);
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(preAutoProjection.thread.pinOrderKey, "a0");
       const staleAutoSettle = yield* orchestrator
         .dispatch({
           type: "thread.auto-settle",
@@ -3582,9 +3603,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-lifecycle-auto-settle"),
         threadId,
         snapshotAt: preAutoProjection.thread.updatedAt,
+        settledAt: pinnedSettledAt,
       });
       const autoSettledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(autoSettledProjection.thread.settledOverride, "settled");
+      assert.isNull(autoSettledProjection.thread.pinnedAt);
+      assert.isNull(autoSettledProjection.thread.pinOrderKey);
       assert.isNull(autoSettledProjection.thread.activeOrderKey);
       yield* orchestrator.dispatch({
         type: "thread.unsettle",
