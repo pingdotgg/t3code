@@ -9,6 +9,18 @@ describe("scheduleDraftForTask", () => {
     expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
   });
 
+  it("keeps an interval's time window on save", () => {
+    const window = { start: "10:00", end: "20:00", weekdays: [1, 5] };
+    const draft = scheduleDraftForTask({
+      schedule: { type: "interval", everyMs: 3_600_000, window },
+    });
+    expect(scheduleFromDraft({ ...draft, intervalMinutes: "30" })).toEqual({
+      type: "interval",
+      everyMs: 1_800_000,
+      window,
+    });
+  });
+
   it("sends dedupe settings only when edited and rejects invalid windows", () => {
     const dedupe = {
       replayKey: "{{headers.delivery-id}}",
