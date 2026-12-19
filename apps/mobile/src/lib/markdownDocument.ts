@@ -347,14 +347,20 @@ export function markdownHtmlContent(
   return result.join("");
 }
 
-/** `bangBefore` at the end of the joined parts, reading only the parts it needs. */
+/** `bangBefore` at the end of the joined parts, without joining them. */
 function partsEndInBang(parts: readonly string[]): boolean {
-  let suffix = "";
+  if (parts.at(-1)?.at(-1) !== "!") return false;
+  let backslashes = 0;
   for (let index = parts.length - 1; index >= 0; index -= 1) {
-    suffix = parts[index] + suffix;
-    if (suffix.at(-1) !== "!" || /[^\\][\s\S]/.test(suffix)) break;
+    const part = parts[index]!;
+    let position = part.length - (index === parts.length - 1 ? 2 : 1);
+    while (position >= 0 && part[position] === "\\") {
+      backslashes += 1;
+      position -= 1;
+    }
+    if (position >= 0) break;
   }
-  return bangBefore(suffix, suffix.length);
+  return backslashes % 2 === 0;
 }
 
 function htmlTagMarkdown(
