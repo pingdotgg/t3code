@@ -236,7 +236,11 @@ const makeHandler = Effect.gen(function* () {
     /** Runs `work` unless the route ends first; undefined when it did. */
     const whileRouted = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.raceFirst(
-        work.pipe(Effect.map((value) => ({ value }))),
+        route.active.pipe(
+          Effect.flatMap((active) =>
+            active ? work.pipe(Effect.map((value) => ({ value }))) : Effect.undefined,
+          ),
+        ),
         route.ended.pipe(Effect.as(undefined)),
       );
 
@@ -267,6 +271,7 @@ const makeHandler = Effect.gen(function* () {
       });
       return refuse(502, "mcp_upstream_redirect", `${name} answered with a redirect.`);
     }
+    if (!(yield* route.active)) return revokedResponse;
     const issued = response.headers[SESSION_HEADER];
     if (issued !== undefined && response.status < 300) route.claimSession(issued);
     if (response.status < 300) route.setSignInRequired(false);
