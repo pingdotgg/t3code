@@ -24,7 +24,7 @@ import {
 } from "@t3tools/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
-import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+import { createHeadingIdAssigner } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
@@ -65,6 +65,8 @@ export interface MarkdownExtensions {
 }
 
 export interface WordsHastOptions {
+  /** Leave bare paths as text and let the clipboard assign heading IDs across pieces. */
+  readonly forClipboard?: boolean;
   /** `$…$`, `$$…$$` and `math` code blocks render as SVG. */
   readonly math: boolean;
   /** Soft line breaks render as `<br>`, as remark-breaks does. */
@@ -934,7 +936,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
         child.value = expandGithubEmojiAliases(child.value);
       }
-      if (inLink) continue;
+      if (inLink || walk.options.forClipboard) continue;
       const parts = linkText(child.value, walk);
       if (!parts) continue;
       if (parts.length === 1) children[index] = parts[0]!;
@@ -981,12 +983,14 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       props.id = `user-content-${props.id}`;
     } else if (tagName === "section" && props.dataFootnotes !== undefined) {
       child.properties = { dataFootnotes: "", className: ["footnotes"] };
-      child.children.unshift({
-        type: "element",
-        tagName: "h2",
-        properties: { className: ["sr-only"], id: "footnote-label" },
-        children: [{ type: "text", value: "Footnotes" }],
-      });
+      if (!walk.options.forClipboard) {
+        child.children.unshift({
+          type: "element",
+          tagName: "h2",
+          properties: { className: ["sr-only"], id: "footnote-label" },
+          children: [{ type: "text", value: "Footnotes" }],
+        });
+      }
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
@@ -1284,7 +1288,6 @@ function restoreMath(node: Root | Element, math: Map<string, Element>) {
   }
 }
 
-const addHeadingIds = rehypeHeadingIds();
 const addTextDirection = rehypeTextDirection();
 const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
@@ -1667,7 +1670,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
-  addHeadingIds(hast);
+  if (!options.forClipboard) createHeadingIdAssigner()(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
   return hast;

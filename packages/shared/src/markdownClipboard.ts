@@ -942,7 +942,7 @@ const HTML_CELL_BLOCK_TAGS = new Set([
 // Inline and theme-independent: mail clients and editors drop stylesheets, and a
 // copy from the dark theme must still read on a white page. Header cells set their
 // own text color so the light band stays readable in a dark paste target.
-const HTML_TABLE_STYLE = "border-collapse:collapse";
+export const HTML_TABLE_STYLE = "border-collapse:collapse";
 const HTML_CELL_STYLE = "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top";
 const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;color:#1f2328;font-weight:600`;
 
@@ -981,12 +981,13 @@ function elementScriptNumber(element: Element, text: string): string | null {
   return element.children.length ? null : scriptNumber(element.tagName, text);
 }
 
+export function nonBreakingSpaces(text: string): string {
+  return text.replaceAll("\t", "\u00a0".repeat(4)).replaceAll(" ", "\u00a0");
+}
+
 /** Preformatted text keeps its lines and spacing as breaks and nonbreaking spaces. */
 function preformattedCellText(text: string): string {
-  return text
-    .replace(/\r\n?|\n/g, CELL_LINE_BREAK)
-    .replaceAll("\t", "\u00a0".repeat(4))
-    .replaceAll(" ", "\u00a0");
+  return nonBreakingSpaces(text.replace(/\r\n?|\n/g, CELL_LINE_BREAK));
 }
 
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
@@ -1126,13 +1127,17 @@ function htmlSpanAttributes(cell: Element): string {
   return attributes;
 }
 
+export function htmlCellStyle(tag: "th" | "td", align: string, rtl: boolean) {
+  // Header cells default to the start side like the chat; paste targets would center them.
+  const textAlign = htmlCellAlignment(align || (tag === "th" ? "start" : ""), rtl);
+  return `${tag === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${textAlign ? `;text-align:${textAlign}` : ""}`;
+}
+
 function htmlTableCell(cell: Element, rtl: boolean): string {
   const tag = cell.tagName === "TH" ? "th" : "td";
   // An absent inline style reads as "", so fall back to the align attribute on any falsy value.
   const align = (cell as HTMLElement).style?.textAlign || cell.getAttribute("align") || "";
-  // Header cells default to the start side like the chat; paste targets would center them.
-  const textAlign = htmlCellAlignment(align || (tag === "th" ? "start" : ""), rtl);
-  const style = `${tag === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${textAlign ? `;text-align:${textAlign}` : ""}`;
+  const style = htmlCellStyle(tag, align, rtl);
   // Bare text, no <p>: Word would drop its 8pt gap but switch to its web font.
   return `<${tag} style="${style}"${htmlSpanAttributes(cell)}>${htmlCellContent(cell)}</${tag}>`;
 }
