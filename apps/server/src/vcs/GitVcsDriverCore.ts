@@ -196,8 +196,9 @@ const STATUS_UPSTREAM_REFRESH_INTERVAL = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(5);
 const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
-// Asking the remote for its HEAD is one more round trip, so the background poll does it less often.
-const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
+// Asking the remote for its HEAD is one more round trip, and default branches rarely change,
+// so the background poll checks it infrequently while explicit fetches still always check.
+const REMOTE_HEAD_REFRESH_INTERVAL = Duration.hours(6);
 const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
 // As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
 const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);

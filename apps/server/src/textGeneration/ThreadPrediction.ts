@@ -40,6 +40,9 @@ export class ThreadPrediction extends Context.Service<
 
 // Predictions are a best-effort hint: a slow model answer loses its value once the user types.
 const PREDICTION_GENERATION_TIMEOUT = Duration.seconds(4);
+// Give native prompt suggestions a short head start before launching the fallback model in
+// parallel so silent providers do not delay fallback answers while late native frames can still win.
+const NATIVE_SUGGESTION_HEAD_START = Duration.millis(1_500);
 const PREDICTION_HARD_TIMEOUT = Duration.seconds(5);
 const NATIVE_FALLBACK_TIMEOUT = Duration.seconds(12);
 // Short-lived so an edited message or changed run re-predicts soon while repeated polls reuse work.
@@ -180,8 +183,10 @@ const make = Effect.gen(function* () {
       if (preference?.source === "native") {
         text = yield* Effect.scoped(
           Effect.gen(function* () {
-            const pending = yield* Effect.forkScoped(native);
-            const early = yield* Fiber.join(pending).pipe(Effect.timeoutOption("4 seconds"));
+            const pending = yield* Effect.forkScoped(native, { startImmediately: true });
+            const early = yield* Fiber.join(pending).pipe(
+              Effect.timeoutOption(NATIVE_SUGGESTION_HEAD_START),
+            );
             if (Option.isSome(early)) return early.value ?? (yield* modelBestEffort);
             return yield* Effect.race(
               Fiber.join(pending).pipe(Effect.flatMap(Effect.fromNullishOr)),
@@ -190,7 +195,12 @@ const make = Effect.gen(function* () {
           }),
         );
       } else {
-        text = (yield* modelBestEffort) ?? (yield* native);
+        text =
+          (yield* modelBestEffort) ??
+          (yield* native.pipe(
+            Effect.timeoutOption(NATIVE_SUGGESTION_HEAD_START),
+            Effect.map(Option.getOrNull),
+          ));
       }
     } else {
       text = yield* model;

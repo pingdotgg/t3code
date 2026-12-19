@@ -17545,7 +17545,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           [thread.id],
         );
         const revisionQuery = snapshotTrace.statements.find((statement) =>
-          statement.includes("FROM orchestration_v2_projection_workspace_revisions wr"),
+          statement.includes("FROM orchestration_v2_workspace_checkout_roots wcr"),
         );
         assert.isDefined(revisionQuery);
         const revisionPlan = (yield* sql.unsafe<{ readonly detail: string }>(
@@ -17553,12 +17553,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ))
           .map((row) => row.detail)
           .join("\n");
-        assert.include(revisionPlan, "SEARCH wr");
+        assert.include(revisionPlan, "SEARCH wcr USING PRIMARY KEY");
         assert.include(
           revisionPlan,
-          "sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1",
+          "SEARCH t USING INDEX orchestration_v2_projection_threads_workspace_id_idx",
         );
-        assert.notInclude(revisionPlan, "SCAN wr");
+        assert.notInclude(revisionPlan, "SCAN wcr");
+        assert.notInclude(revisionPlan, "SCAN t");
 
         const settledAt = DateTime.makeUnsafe("2026-12-15T12:05:00.000Z");
         yield* store.apply({

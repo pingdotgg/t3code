@@ -2339,9 +2339,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "-o",
     "ControlPersist=no",
     "-o",
-    "ServerAliveInterval=15",
+    "ServerAliveInterval=10",
     "-o",
-    "ServerAliveCountMax=3",
+    "ServerAliveCountMax=2",
     "-n",
     "-N",
     "-L",
@@ -3055,6 +3055,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         !unverifiedTunnels.has(entry) &&
         (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
       if (keepSlowForward) {
+        // Allow at most one blind reuse of a silent forward: if the follow-up request fails
+        // (e.g. a zombie post-sleep socket), the next check sees it as unverified and rebuilds.
+        unverifiedTunnels.add(entry);
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
           ...sshTargetLogFields(resolvedTarget),
           key,

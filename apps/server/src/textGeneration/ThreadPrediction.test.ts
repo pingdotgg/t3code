@@ -401,3 +401,32 @@ it.effect("bounds the whole prediction with a hard timeout across fallback sourc
     }).pipe(Effect.provide(testLayer));
   }),
 );
+
+it.effect(
+  "completes a 2s fallback model call within the 5s hard timeout when native is silent",
+  () =>
+    Effect.gen(function* () {
+      const nativeStarted = yield* Deferred.make<void>();
+      const testLayer = layer(
+        makeShell,
+        () => Effect.sleep("2 seconds").pipe(Effect.as({ text: "Run the checks" })),
+        { enabled: true, source: "native" },
+        () =>
+          Stream.fromEffect(Deferred.succeed(nativeStarted, undefined)).pipe(
+            Stream.flatMap(() => Stream.never),
+          ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPrediction.ThreadPrediction;
+        const pending = yield* service
+          .predict(fallbackInput)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(nativeStarted);
+        yield* TestClock.adjust("3600 millis");
+        assert.deepEqual(yield* Fiber.join(pending), {
+          sourceRunId,
+          text: "Run the checks",
+        });
+      }).pipe(Effect.provide(testLayer));
+    }),
+);

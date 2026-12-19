@@ -2835,6 +2835,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // Tracks threads whose projection row was written since the last PR sweep decode so warm
+    // sweeps can walk the covering index and only fetch payload_json for modified threads.
+    const dirtyPullRequestThreads = new Set<string>();
     const encodeWorkspaceRevision = Schema.encodeEffect(
       Schema.fromJsonString(ThreadWorkspaceRevision),
     );
@@ -3243,6 +3246,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 deleted_at = excluded.deleted_at,
                 payload_json = excluded.payload_json
             `);
+              dirtyPullRequestThreads.add(event.payload.id);
               // EventSink applies committed events serially; retries retain the original membership.
               if (event.type === "thread.created" && event.payload.forkedFrom?.type === "run") {
                 const fork = event.payload.forkedFrom;
@@ -12297,103 +12301,217 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
+    // The minute sweeps reread mostly unchanged rows; once warm, walk the covering index
+    // (thread_id, updated_at) and only fetch payload_json for new, dirty, or timestamp-changed rows.
     const decodedPullRequestThreads = new Map<
       string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+      {
+        readonly updatedAt: string;
+        readonly digest: string;
+        readonly thread: ProjectionThreadPullRequests;
+      }
     >();
     const pullRequestSweepIds = {
       active: new Set<string>(),
       includeArchived: new Set<string>(),
     };
+    const pullRequestSweepWarm = {
+      active: false,
+      includeArchived: false,
+    };
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests", { attributes: routineSpan })(
         function* (threadId, options) {
-          // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that index.
-          const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
-          SELECT thread_id, payload_json
-          FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
-            ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
-            AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
-            ${
-              options?.watchedOnly === true
-                ? sql`AND EXISTS (
-                    SELECT 1 FROM json_each(
-                      CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END,
-                      '$.pullRequests'
-                    ) AS link
-                    WHERE json_type(link.value, '$.watch') = 'object'
-                      AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
-                  )`
-                : sql``
+          const variant = options?.includeArchived === true ? "includeArchived" : "active";
+          const useCoveringFastPath =
+            threadId === undefined &&
+            options?.watchedOnly !== true &&
+            pullRequestSweepWarm[variant];
+          const decodeRows = Effect.fnUntraced(function* (
+            rows: ReadonlyArray<{
+              readonly thread_id: string;
+              readonly updated_at: string;
+              readonly payload_json?: string;
+            }>,
+          ) {
+            const threads = new Array<ProjectionThreadPullRequests>(rows.length);
+            const staleRows: Array<{
+              readonly index: number;
+              readonly threadId: string;
+              readonly updatedAt: string;
+            }> = [];
+            const misses: Array<{
+              readonly index: number;
+              readonly threadId: string;
+              readonly updatedAt: string;
+              readonly digest: string;
+              readonly payloadJson: string;
+            }> = [];
+            let cacheHits = 0;
+
+            for (const [index, row] of rows.entries()) {
+              const cached = decodedPullRequestThreads.get(row.thread_id);
+              if (row.payload_json === undefined) {
+                if (
+                  cached !== undefined &&
+                  cached.updatedAt === row.updated_at &&
+                  !dirtyPullRequestThreads.has(row.thread_id)
+                ) {
+                  cacheHits++;
+                  threads[index] = cached.thread;
+                  continue;
+                }
+                staleRows.push({
+                  index,
+                  threadId: row.thread_id,
+                  updatedAt: row.updated_at,
+                });
+                continue;
+              }
+              const digest = NodeCrypto.createHash("sha256").update(row.payload_json).digest("hex");
+              dirtyPullRequestThreads.delete(row.thread_id);
+              if (cached?.digest === digest) {
+                cacheHits++;
+                if (cached.updatedAt !== row.updated_at) {
+                  decodedPullRequestThreads.set(row.thread_id, {
+                    updatedAt: row.updated_at,
+                    digest,
+                    thread: cached.thread,
+                  });
+                }
+                threads[index] = cached.thread;
+                continue;
+              }
+              misses.push({
+                index,
+                threadId: row.thread_id,
+                updatedAt: row.updated_at,
+                digest,
+                payloadJson: row.payload_json,
+              });
             }
-          ORDER BY updated_at ASC, thread_id ASC
-        `;
-          const threads = new Array<ProjectionThreadPullRequests>(rows.length);
-          const misses: Array<{
-            readonly index: number;
-            readonly threadId: string;
-            readonly digest: string;
-            readonly payloadJson: string;
-          }> = [];
-          let cacheHits = 0;
-          for (const [index, row] of rows.entries()) {
-            const digest = NodeCrypto.createHash("sha256").update(row.payload_json).digest("hex");
-            const cached = decodedPullRequestThreads.get(row.thread_id);
-            if (cached?.digest === digest) {
-              cacheHits++;
-              threads[index] = cached.thread;
-              continue;
+
+            if (staleRows.length > 0) {
+              const fetchedById = new Map<string, string>();
+              for (let offset = 0; offset < staleRows.length; offset += 250) {
+                const batchIds = staleRows
+                  .slice(offset, offset + 250)
+                  .map((entry) => entry.threadId);
+                const fetched = yield* sql<PayloadRow & { readonly thread_id: string }>`
+                  SELECT thread_id, payload_json
+                  FROM orchestration_v2_projection_threads
+                  WHERE thread_id IN ${sql.in(batchIds)}
+                `;
+                for (const row of fetched) {
+                  fetchedById.set(row.thread_id, row.payload_json);
+                }
+              }
+              for (const entry of staleRows) {
+                const payloadJson = fetchedById.get(entry.threadId);
+                if (payloadJson === undefined) continue;
+                const digest = NodeCrypto.createHash("sha256").update(payloadJson).digest("hex");
+                dirtyPullRequestThreads.delete(entry.threadId);
+                const cached = decodedPullRequestThreads.get(entry.threadId);
+                if (cached?.digest === digest) {
+                  cacheHits++;
+                  decodedPullRequestThreads.set(entry.threadId, {
+                    updatedAt: entry.updatedAt,
+                    digest,
+                    thread: cached.thread,
+                  });
+                  threads[entry.index] = cached.thread;
+                  continue;
+                }
+                misses.push({
+                  index: entry.index,
+                  threadId: entry.threadId,
+                  updatedAt: entry.updatedAt,
+                  digest,
+                  payloadJson,
+                });
+              }
             }
-            misses.push({
-              index,
-              threadId: row.thread_id,
-              digest,
-              payloadJson: row.payload_json,
-            });
-          }
-          if (misses.length > 0) {
-            yield* Effect.forEach(
-              misses,
-              (item) =>
-                decodeThreadPayload(item.payloadJson).pipe(
-                  Effect.map((decoded): ProjectionThreadPullRequests => ({
-                    id: decoded.id,
-                    projectId: decoded.projectId,
-                    lineage: decoded.lineage,
-                    settledOverride: decoded.settledOverride,
-                    settledAt: decoded.settledAt,
-                    ...(decoded.handoff === undefined ? {} : { handoff: decoded.handoff }),
-                    pullRequests: decoded.pullRequests ?? [],
-                  })),
-                  Effect.tap((thread) =>
-                    Effect.sync(() => {
-                      decodedPullRequestThreads.set(item.threadId, {
-                        digest: item.digest,
-                        thread,
-                      });
-                      threads[item.index] = thread;
-                    }),
+
+            if (misses.length > 0) {
+              yield* Effect.forEach(
+                misses,
+                (item) =>
+                  decodeThreadPayload(item.payloadJson).pipe(
+                    Effect.map((decoded): ProjectionThreadPullRequests => ({
+                      id: decoded.id,
+                      projectId: decoded.projectId,
+                      lineage: decoded.lineage,
+                      settledOverride: decoded.settledOverride,
+                      settledAt: decoded.settledAt,
+                      ...(decoded.handoff === undefined ? {} : { handoff: decoded.handoff }),
+                      pullRequests: decoded.pullRequests ?? [],
+                    })),
+                    Effect.tap((thread) =>
+                      Effect.sync(() => {
+                        decodedPullRequestThreads.set(item.threadId, {
+                          updatedAt: item.updatedAt,
+                          digest: item.digest,
+                          thread,
+                        });
+                        threads[item.index] = thread;
+                      }),
+                    ),
                   ),
-                ),
-              { discard: true },
+                { discard: true },
+              );
+            }
+            const resolved = threads.filter(
+              (thread): thread is ProjectionThreadPullRequests => thread !== undefined,
             );
-          }
-          yield* Effect.annotateCurrentSpan({
-            "orchestration_v2.projection_row_count": rows.length,
-            "orchestration_v2.decode_cache_hit_count": cacheHits,
-            "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
+            yield* Effect.annotateCurrentSpan({
+              "orchestration_v2.projection_row_count": resolved.length,
+              "orchestration_v2.decode_cache_hit_count": cacheHits,
+              "orchestration_v2.decode_cache_miss_count": resolved.length - cacheHits,
+            });
+            return resolved;
           });
+
+          // Keep the pull request filter identical to migration 143's WHERE so sweeps walk that index.
+          const rows = useCoveringFastPath
+            ? yield* sql<{ readonly thread_id: string; readonly updated_at: string }>`
+                SELECT thread_id, updated_at
+                FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL
+                  ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                ORDER BY updated_at ASC, thread_id ASC
+              `
+            : yield* sql<PayloadRow & { readonly thread_id: string; readonly updated_at: string }>`
+                SELECT thread_id, updated_at, payload_json
+                FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
+                  ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                  ${
+                    options?.watchedOnly === true
+                      ? sql`AND EXISTS (
+                          SELECT 1 FROM json_each(
+                            CASE WHEN json_valid(payload_json) THEN payload_json ELSE '{}' END,
+                            '$.pullRequests'
+                          ) AS link
+                          WHERE json_type(link.value, '$.watch') = 'object'
+                            AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+                        )`
+                      : sql``
+                  }
+                ORDER BY updated_at ASC, thread_id ASC
+              `;
+          const threads = yield* decodeRows(rows);
           if (threadId === undefined && options?.watchedOnly !== true) {
-            pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
-              new Set(rows.map((row) => row.thread_id));
+            pullRequestSweepWarm[variant] = true;
+            pullRequestSweepIds[variant] = new Set(rows.map((row) => row.thread_id));
             for (const id of decodedPullRequestThreads.keys()) {
               if (
                 !pullRequestSweepIds.active.has(id) &&
                 !pullRequestSweepIds.includeArchived.has(id)
               ) {
                 decodedPullRequestThreads.delete(id);
+                dirtyPullRequestThreads.delete(id);
               }
             }
           }
@@ -12708,27 +12826,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       let targetThreadRows = primaryThreadRows;
       if (worktreePath !== undefined && worktreeKey !== undefined) {
         // Multi-repository threads may share a secondary checkoutRoot that differs from worktreePath.
-        // Look up only each live thread's referenced revision instead of scanning every stored
-        // workspace revision and then scanning all live threads again.
+        // Walk the normalized checkout-root lookup table and the workspace-id partial index instead
+        // of scanning every live thread and workspace revision payload.
         const candidateRows = yield* sql<{ readonly thread_id: ThreadId }>`
           SELECT DISTINCT t.thread_id
-          FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL
-            AND json_valid(t.payload_json)
-            AND json_extract(t.payload_json, '$.workspace.id') IS NOT NULL
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_workspace_revisions wr
-                INDEXED BY sqlite_autoindex_orchestration_v2_projection_workspace_revisions_1
-              WHERE wr.revision_id = json_extract(t.payload_json, '$.workspace.id')
-                AND EXISTS (
-                  SELECT 1 FROM json_each(
-                    CASE WHEN json_valid(wr.payload_json) THEN wr.payload_json ELSE '{}' END,
-                    '$.resources'
-                  ) r
-                  WHERE lower(rtrim(replace(trim(json_extract(r.value, '$.checkoutRoot')), '\\', '/'), '/'))
-                    = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
-                )
-            )
+          FROM orchestration_v2_workspace_checkout_roots wcr
+          CROSS JOIN orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_workspace_id_idx
+          WHERE wcr.checkout_root_key = lower(rtrim(replace(trim(${worktreePath}), char(92), '/'), '/'))
+            AND t.deleted_at IS NULL
+            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.workspace.id') END IS NOT NULL
+            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.workspace.id') END = +wcr.revision_id
         `;
         if (candidateRows.length > 0) {
           const seenIds = new Set(primaryThreadRows.map((row) => row.thread_id));

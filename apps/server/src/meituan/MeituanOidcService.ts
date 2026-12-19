@@ -504,17 +504,22 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
     } else {
       const cached = audienceCache.get(target);
       if (cached && nowMs < cached.expiresAtMs) {
+        yield* Effect.annotateCurrentSpan("meituan.oidc.exchange_outcome", "cache_hit");
         return cached.token;
       }
       const retryAtMs = failedAudienceExchanges.get(target);
       if (retryAtMs !== undefined) {
-        if (nowMs < retryAtMs) return null;
+        if (nowMs < retryAtMs) {
+          yield* Effect.annotateCurrentSpan("meituan.oidc.exchange_outcome", "cooldown");
+          return null;
+        }
         failedAudienceExchanges.delete(target);
       }
     }
 
-    const recordFailure = () =>
-      Clock.currentTimeMillis.pipe(
+    const recordFailure = (reason: string) =>
+      Effect.annotateCurrentSpan("meituan.oidc.exchange_outcome", reason).pipe(
+        Effect.andThen(Clock.currentTimeMillis),
         Effect.map((failedAtMs) => {
           failedAudienceExchanges.set(target, failedAtMs + AUDIENCE_EXCHANGE_FAILURE_COOLDOWN_MS);
           return null;
@@ -522,19 +527,22 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       );
 
     const initialSession = yield* readStored();
-    if (!initialSession) return null;
+    if (!initialSession) {
+      yield* Effect.annotateCurrentSpan("meituan.oidc.exchange_outcome", "no_session");
+      return null;
+    }
 
     let exchanged = yield* exchangeOnce(target, initialSession);
     if (exchanged._tag === "needsRefresh") {
       const refreshed = yield* refreshRootSessionWithStaleCheck(
         initialSession.access_token?.trim() || undefined,
       );
-      if (!refreshed) return yield* recordFailure();
+      if (!refreshed) return yield* recordFailure("refresh_failed");
       const freshSession = yield* readStored();
-      if (!freshSession) return yield* recordFailure();
+      if (!freshSession) return yield* recordFailure("no_session_after_refresh");
       exchanged = yield* exchangeOnce(target, freshSession);
     }
-    if (exchanged._tag !== "ok") return yield* recordFailure();
+    if (exchanged._tag !== "ok") return yield* recordFailure("exchange_failed");
 
     const updatedNowMs = yield* Clock.currentTimeMillis;
     failedAudienceExchanges.delete(target);
@@ -542,6 +550,7 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
       token: exchanged.token,
       expiresAtMs: updatedNowMs + AUDIENCE_TOKEN_TTL_MS,
     });
+    yield* Effect.annotateCurrentSpan("meituan.oidc.exchange_outcome", "ok");
     return exchanged.token;
   });
 

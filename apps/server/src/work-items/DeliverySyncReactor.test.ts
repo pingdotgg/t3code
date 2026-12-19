@@ -1621,8 +1621,20 @@ it.effect(
         "Choose the completed state for this ONES workflow.",
       );
 
+      // Awaiting a user completion-state choice must settle its polling instead of re-reading
+      // ONES every minute, while a version bump from picking a state wakes the next drain.
+      const baselineReads = test.reads();
+      const gets = yield* Queue.unbounded<WorkItemId>();
+      test.onGet((id) => Queue.offer(gets, id));
+      for (let minute = 1; minute <= 14; minute++) {
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.take(gets)).toBe(test.item().id);
+      }
+      expect(test.reads()).toBe(baselineReads);
+
       yield* test.setDelivery({ completionState: "closed" });
-      yield* sync.drain();
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.take(gets)).toBe(test.item().id);
       expect(test.closed()).toBe(1);
       expect(test.item().status).toBe("done");
       expect(test.item().delivery?.syncedRevision).toBe(1);

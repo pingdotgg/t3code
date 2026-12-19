@@ -12,6 +12,14 @@ import {
 
 const DEFAULT_CATPAW_CONSOLE_BASE_URL = "https://console.catpaw.sankuai.com";
 const DEFAULT_FRIDAY_BASE_URL = "https://friday.sankuai.com";
+const FRIDAY_TENANT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Keyed per OIDC service instance so production caches across refreshes while isolated tests
+// never share tenant state.
+const fridayTenantCache = new WeakMap<
+  MeituanOidcServiceShape,
+  Map<string, { readonly tenantId: string; readonly expiresAtMs: number }>
+>();
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -271,55 +279,125 @@ const readFridayOidcAccount = Effect.fn("meituanOidcUsage.readFriday")(function*
   const id = "friday-personal";
   const label = "FRIDAY";
   const baseUrl = (input.baseUrl ?? DEFAULT_FRIDAY_BASE_URL).replace(/\/+$/u, "");
-
-  const tenantRes = yield* fetchAuthorizedJson({
-    http: input.http,
-    oidc: input.oidc,
-    audience: MEITUAN_OIDC_AUDIENCE_FRIDAY,
-    appName: "friday",
-    baseUrl,
-    url: `${baseUrl}/cockpit/personalTenant/personalInfo`,
-  });
-  if (tenantRes._tag === "needsAuth") return needsAuthAccount(id, label);
-  if (tenantRes._tag === "networkError") {
-    return unavailableAccount(id, label, "upstream_error", "Could not read FRIDAY tenant info.");
+  let tenantByBaseUrl = fridayTenantCache.get(input.oidc);
+  if (!tenantByBaseUrl) {
+    tenantByBaseUrl = new Map();
+    fridayTenantCache.set(input.oidc, tenantByBaseUrl);
   }
-  const tenant = yield* decodeFridayPersonalInfo(tenantRes.body).pipe(
-    Effect.orElseSucceed(() => null),
-  );
-  if (isAuthStatusOrCode(tenantRes.status, tenant?.code, tenant?.status)) {
+
+  // Untraced: runs inside meituanOidcUsage.readFriday's span.
+  const resolveTenantId = Effect.fnUntraced(function* (bypassCache: boolean) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (!bypassCache) {
+      const cached = tenantByBaseUrl.get(baseUrl);
+      if (cached && nowMs < cached.expiresAtMs) {
+        return { _tag: "ok" as const, tenantId: cached.tenantId, fromCache: true };
+      }
+    }
+    const tenantRes = yield* fetchAuthorizedJson({
+      http: input.http,
+      oidc: input.oidc,
+      audience: MEITUAN_OIDC_AUDIENCE_FRIDAY,
+      appName: "friday",
+      baseUrl,
+      url: `${baseUrl}/cockpit/personalTenant/personalInfo`,
+    });
+    if (tenantRes._tag === "needsAuth") {
+      tenantByBaseUrl.delete(baseUrl);
+      return { _tag: "account" as const, account: needsAuthAccount(id, label) };
+    }
+    if (tenantRes._tag === "networkError") {
+      return {
+        _tag: "account" as const,
+        account: unavailableAccount(
+          id,
+          label,
+          "upstream_error",
+          "Could not read FRIDAY tenant info.",
+        ),
+      };
+    }
+    const tenant = yield* decodeFridayPersonalInfo(tenantRes.body).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (isAuthStatusOrCode(tenantRes.status, tenant?.code, tenant?.status)) {
+      tenantByBaseUrl.delete(baseUrl);
+      return { _tag: "account" as const, account: needsAuthAccount(id, label) };
+    }
+    const tenantId = tenant?.data?.tenantId?.trim() ?? "";
+    if (
+      tenantRes.status !== 200 ||
+      !tenant ||
+      (tenant.code !== undefined && tenant.code !== 0 && tenant.code !== 200) ||
+      !tenantId
+    ) {
+      tenantByBaseUrl.delete(baseUrl);
+      return {
+        _tag: "account" as const,
+        account: unavailableAccount(
+          id,
+          label,
+          "invalid_response",
+          "FRIDAY returned unreadable tenant data.",
+        ),
+      };
+    }
+    tenantByBaseUrl.set(baseUrl, {
+      tenantId,
+      expiresAtMs: nowMs + FRIDAY_TENANT_CACHE_TTL_MS,
+    });
+    return { _tag: "ok" as const, tenantId, fromCache: false };
+  });
+
+  const readQuota = (tenantId: string) =>
+    fetchAuthorizedJson({
+      http: input.http,
+      oidc: input.oidc,
+      audience: MEITUAN_OIDC_AUDIENCE_FRIDAY,
+      appName: "friday",
+      baseUrl,
+      url: `${baseUrl}/cockpit/usage/user/info?tenantId=${encodeURIComponent(tenantId)}`,
+    });
+
+  let resolved = yield* resolveTenantId(false);
+  if (resolved._tag === "account") return resolved.account;
+
+  let quotaRes = yield* readQuota(resolved.tenantId);
+  if (quotaRes._tag === "needsAuth") {
+    tenantByBaseUrl.delete(baseUrl);
     return needsAuthAccount(id, label);
   }
-  const tenantId = tenant?.data?.tenantId?.trim() ?? "";
-  if (
-    tenantRes.status !== 200 ||
-    !tenant ||
-    (tenant.code !== undefined && tenant.code !== 0 && tenant.code !== 200) ||
-    !tenantId
-  ) {
-    return unavailableAccount(
-      id,
-      label,
-      "invalid_response",
-      "FRIDAY returned unreadable tenant data.",
-    );
-  }
-
-  const quotaRes = yield* fetchAuthorizedJson({
-    http: input.http,
-    oidc: input.oidc,
-    audience: MEITUAN_OIDC_AUDIENCE_FRIDAY,
-    appName: "friday",
-    baseUrl,
-    url: `${baseUrl}/cockpit/usage/user/info?tenantId=${encodeURIComponent(tenantId)}`,
-  });
-  if (quotaRes._tag === "needsAuth") return needsAuthAccount(id, label);
   if (quotaRes._tag === "networkError") {
     return unavailableAccount(id, label, "upstream_error", "Could not read FRIDAY quota.");
   }
-  const quota = yield* decodeFridayUsage(quotaRes.body).pipe(Effect.orElseSucceed(() => null));
+  let quota = yield* decodeFridayUsage(quotaRes.body).pipe(Effect.orElseSucceed(() => null));
   if (isAuthStatusOrCode(quotaRes.status, quota?.code, quota?.status)) {
+    tenantByBaseUrl.delete(baseUrl);
     return needsAuthAccount(id, label);
+  }
+  const quotaInvalid =
+    quotaRes.status !== 200 ||
+    !quota ||
+    (quota.code !== undefined && quota.code !== 0 && quota.code !== 200) ||
+    !quota.data;
+  if (quotaInvalid && resolved.fromCache) {
+    // Cached tenantId may have changed; refresh personalInfo once before reporting invalid data.
+    tenantByBaseUrl.delete(baseUrl);
+    resolved = yield* resolveTenantId(true);
+    if (resolved._tag === "account") return resolved.account;
+    quotaRes = yield* readQuota(resolved.tenantId);
+    if (quotaRes._tag === "needsAuth") {
+      tenantByBaseUrl.delete(baseUrl);
+      return needsAuthAccount(id, label);
+    }
+    if (quotaRes._tag === "networkError") {
+      return unavailableAccount(id, label, "upstream_error", "Could not read FRIDAY quota.");
+    }
+    quota = yield* decodeFridayUsage(quotaRes.body).pipe(Effect.orElseSucceed(() => null));
+    if (isAuthStatusOrCode(quotaRes.status, quota?.code, quota?.status)) {
+      tenantByBaseUrl.delete(baseUrl);
+      return needsAuthAccount(id, label);
+    }
   }
   if (
     quotaRes.status !== 200 ||

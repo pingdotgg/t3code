@@ -51,6 +51,9 @@ import {
 } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
+// Relay 502 (endpoint-unavailable) means the remote host's tunnel is offline; back off more
+// gently than transient socket drops so an unreachable host does not cause rapid-fire 502 bursts.
+const ENDPOINT_UNAVAILABLE_RETRY_BASE_DELAY_MS = 5_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
@@ -247,8 +250,12 @@ export interface EnvironmentSupervisorOptions {
   ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(
+  failureCount: number,
+  random: number,
+  baseDelayMs = RETRY_BASE_DELAY_MS,
+): number {
+  const ceiling = Math.min(RETRY_MAX_DELAY_MS, baseDelayMs * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -1889,6 +1896,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
+      const baseDelayMs =
+        error.reason === "endpoint-unavailable"
+          ? ENDPOINT_UNAVAILABLE_RETRY_BASE_DELAY_MS
+          : RETRY_BASE_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1898,7 +1909,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(
+                retryAfterWake ? 0 : backoffFailures - 1,
+                yield* Random.next,
+                baseDelayMs,
+              );
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1919,7 +1934,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       const applicationActivated = yield* waitForRetrySignal(delayMs);
       if (applicationActivated) {
-        resetRetryLadder();
+        if (error.reason === "endpoint-unavailable") {
+          // Retry immediately on focus, but keep a floor so repeated focus switches do not
+          // restart rapid-fire 502 bursts against an offline remote endpoint.
+          backoffFailures = Math.min(backoffFailures, 1);
+          retryAfterWake = false;
+        } else {
+          resetRetryLadder();
+        }
       }
     }
   });

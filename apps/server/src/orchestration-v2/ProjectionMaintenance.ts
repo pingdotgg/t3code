@@ -77,7 +77,10 @@ const AUTH_PAIRING_LINK_RETENTION = Duration.days(1);
 const RECLAIMABLE_VACUUM_THRESHOLD_BYTES = 64 * 1024 * 1024;
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
-const REFERENCE_SCAN_WINDOW = 1000;
+// Prompt references use the partial index idx_orchestration_events_prompt_sequence, so wide
+// sequence windows scan only the tiny subset of rows carrying promptSequence.
+const REFERENCE_SCAN_WINDOW = 25_000;
+const PAYLOAD_MEASURE_SCAN_WINDOW = 1000;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
@@ -181,8 +184,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const referenced = new Set<number>();
       for (let cursor = afterSequence; cursor < throughSequence;) {
         const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
+        // Predicate and projection match idx_orchestration_events_prompt_sequence.
         const rows = yield* sql<{ readonly prompt_sequence: number }>`
-          SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
+          SELECT
+            CASE
+              WHEN json_type(payload_json, '$.promptSequence') = 'integer'
+                THEN json_extract(payload_json, '$.promptSequence')
+            END AS prompt_sequence
           FROM orchestration_events
           WHERE sequence > ${cursor}
             AND sequence <= ${windowEnd}
@@ -203,7 +211,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       let markedPayloadBytes = 0;
       for (let cursor = afterSequence; cursor < throughSequence;) {
-        const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
+        const windowEnd = Math.min(cursor + PAYLOAD_MEASURE_SCAN_WINDOW, throughSequence);
         const volume = yield* sql<{ readonly payload_bytes: number }>`
           SELECT COALESCE(SUM(octet_length(payload_json)), 0) AS payload_bytes
           FROM orchestration_events

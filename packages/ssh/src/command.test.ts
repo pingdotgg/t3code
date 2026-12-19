@@ -232,8 +232,8 @@ describe("ssh command", () => {
         { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
         { preHostArgs: ["-F", "none", "-G"], timeoutMs: 900_000 },
       );
-      assert.match(stdout, /^serveraliveinterval 15\r?$/mu);
-      assert.match(stdout, /^serveralivecountmax 3\r?$/mu);
+      assert.match(stdout, /^serveraliveinterval 10\r?$/mu);
+      assert.match(stdout, /^serveralivecountmax 2\r?$/mu);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
