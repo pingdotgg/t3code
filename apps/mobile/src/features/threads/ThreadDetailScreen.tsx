@@ -430,11 +430,13 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
 function ThreadVisitTracking(props: { readonly threadRef: ScopedThreadRef }) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
-  const setShown = useAtomSet(shownThreadScreens(threadKey(props.threadRef)));
+  const setShownScreens = useAtomSet(shownThreadScreens(threadKey(props.threadRef)));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tracker runs outside React, so it hears from here whether the screen is in sight
   useEffect(() => {
-    setShown(screenIsFocused && appIsActive);
-  }, [appIsActive, screenIsFocused, setShown]);
+    if (!screenIsFocused || !appIsActive) return;
+    setShownScreens((count) => count + 1);
+    return () => setShownScreens((count) => count - 1);
+  }, [appIsActive, screenIsFocused, setShownScreens]);
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(threadVisitTracker(props.threadRef));
   return null;
@@ -483,16 +485,16 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-thread-visit-shell:${key}`));
 });
 
-// The native stack keeps covered screens mounted, so each screen says whether its thread is in
-// sight. Until it does, the thread is not viewed.
-const shownThreadScreens = Atom.family((_key: string) => Atom.make(false));
+// The native stack keeps covered screens mounted, so each screen of a thread counts itself here
+// while it is in sight. The thread is viewed only while one of its screens is.
+const shownThreadScreens = Atom.family((_key: string) => Atom.make(0));
 
 const threadVisitTracker = createThreadVisitTracker({
   threadOpens,
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
-  viewingAtom: (ref) => shownThreadScreens(threadKey(ref)),
+  viewingAtom: (ref) => Atom.map(shownThreadScreens(threadKey(ref)), (count) => count > 0),
 });
 
 const threadDeliveryStatusRefresh = createThreadDeliveryStatusRefresh({

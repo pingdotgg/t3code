@@ -19,9 +19,9 @@ import { HiddenThreadContext } from "./backgroundThread";
 // A thread pop-out is viewed through its own window, so each window has its own tracker.
 const threadVisitTrackers = new WeakMap<Window, ReturnType<typeof createThreadVisitTracker>>();
 
-// The page stays mounted under the bot pane, Settings and Usage, so each view says whether its
-// thread is in sight. Until it does, the thread is not viewed.
-const shownThreads = Atom.family((_key: string) => Atom.make(false));
+// The page stays mounted under the bot pane, Settings and Usage, so each view of a thread counts
+// itself here while it is in sight. The thread is viewed only while one of its views is.
+const shownViews = Atom.family((_key: string) => Atom.make(0));
 
 // A scheduled wake can take effect without a newer server update, so the
 // tracker is told when one does and can clear Woke at once.
@@ -63,7 +63,10 @@ function threadVisitTrackerFor(view: Window) {
     markLocalVisit: (ref, visitedAt) =>
       useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
     viewingAtom: (ref) =>
-      Atom.make((get) => get(documentViewed) && get(shownThreads(threadKey(ref)))),
+      Atom.make((get) => {
+        const shown = get(shownViews(threadKey(ref))) > 0;
+        return get(documentViewed) && shown;
+      }),
   });
   threadVisitTrackers.set(view, tracker);
   return tracker;
@@ -74,11 +77,13 @@ function threadVisitTrackerFor(view: Window) {
 // it outside React, so ChatView keeps reading the quiet shell.
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
   const hidden = use(HiddenThreadContext);
-  const setShown = useAtomSet(shownThreads(threadKey(props.threadRef)));
+  const setShownViews = useAtomSet(shownViews(threadKey(props.threadRef)));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tracker runs outside React, so it hears from here whether the page is out of sight
   useEffect(() => {
-    setShown(!hidden);
-  }, [hidden, setShown]);
+    if (hidden) return;
+    setShownViews((count) => count + 1);
+    return () => setShownViews((count) => count - 1);
+  }, [hidden, setShownViews]);
   useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
   useThreadHtmlPreviewTheme(props.threadRef);
   return null;

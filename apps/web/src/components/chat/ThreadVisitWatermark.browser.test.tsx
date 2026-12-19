@@ -150,3 +150,38 @@ it("does not mark a thread kept out of sight under the bot pane or Settings as s
     { threadId: "d", visitedAt: failedAt },
   ]);
 });
+
+it("counts a thread as viewed while any of its views is in sight", async () => {
+  mocks.visitRun.mockReset();
+  mocks.visitRun.mockReturnValue(Effect.void);
+  const threadE: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("e") };
+  const shownAt = "2026-01-02T00:00:00.000Z";
+  setShell(threadE, shownAt);
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
+
+  // The covered view reports after the shown one, as a covered screen does when another opens.
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadVisitWatermark threadRef={threadE} />
+      <HiddenThreadContext value>
+        <ThreadVisitWatermark threadRef={threadE} />
+      </HiddenThreadContext>
+    </AppAtomRegistryProvider>,
+  );
+  const doneAt = "2026-01-03T00:00:00.000Z";
+  appAtomRegistry.set(shellAtom(shellKey(threadE)), {
+    environmentId: threadE.environmentId,
+    id: threadE.threadId,
+    updatedAt: doneAt,
+    lastVisitedAt: shownAt,
+    latestRun: { completedAt: doneAt },
+  });
+
+  expect(visitInputs()).toEqual([
+    { threadId: "e", visitedAt: shownAt, opened: true },
+    { threadId: "e", visitedAt: doneAt },
+  ]);
+});
