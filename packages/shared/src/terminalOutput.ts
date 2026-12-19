@@ -733,6 +733,23 @@ class Terminal {
         }
         return;
       }
+      case "S":
+      case "T": {
+        // Only the single-parameter forms scroll; a five-parameter CSI T is mouse tracking.
+        if (numbers.length > 1) return;
+        const rows = Math.min(count, LIVE_LINES);
+        if (final === "S") this.lines.splice(0, rows);
+        else {
+          this.lines.unshift(...Array.from({ length: rows }, () => []));
+          this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        }
+        // Blanks below the cursor need not materialize. Neither scroll moves the cursor or
+        // appends the displaced rows to scrollback.
+        while (this.lines.length > this.row + 1 && this.lines.at(-1)!.length === 0)
+          this.lines.pop();
+        this.moveTo(this.row, this.col);
+        return;
+      }
       case "L":
         // Lines pushed past the live window fall off, as they do below a screen's bottom.
         this.lines.splice(
