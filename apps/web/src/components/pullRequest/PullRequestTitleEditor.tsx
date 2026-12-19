@@ -101,7 +101,10 @@ export function PullRequestTitleEditor({
     <div
       className="space-y-2"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) {
+        if (event.key !== "Escape") return;
+        // Unclaimed, an IME Escape would reach the pull requests page and leave it.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation();
           return;
         }
         event.preventDefault();
