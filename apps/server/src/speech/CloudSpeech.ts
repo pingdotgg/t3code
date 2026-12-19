@@ -131,6 +131,8 @@ const decodeElevenLabsVoices = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       voices: Schema.Array(Schema.Struct({ voice_id: Schema.String, name: Schema.String })),
+      has_more: Schema.optionalKey(Schema.Boolean),
+      next_page_token: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
 );
@@ -405,7 +407,7 @@ export const layer = Layer.effect(
             );
           });
           if (provider === "elevenlabs") {
-            const [models, { voices }] = yield* Effect.all([
+            let [models, page] = yield* Effect.all([
               get(`${ELEVENLABS_API}/v1/models`).pipe(
                 Effect.flatMap(decodeElevenLabsModels),
                 Effect.mapError(unavailable),
@@ -415,6 +417,23 @@ export const layer = Layer.effect(
                 Effect.mapError(unavailable),
               ),
             ]);
+            const voices = [...page.voices];
+            const tokens = new Set<string>();
+            while (page.has_more && page.next_page_token && !tokens.has(page.next_page_token)) {
+              tokens.add(page.next_page_token);
+              const current = (yield* credentials)[provider];
+              if (!current || !sameCredential(source, current))
+                return yield* new SpeechSynthesisError({ provider, reason: "key-changed" });
+              const query = new URLSearchParams({
+                page_size: "100",
+                next_page_token: page.next_page_token,
+              });
+              page = yield* get(`${ELEVENLABS_API}/v2/voices?${query}`).pipe(
+                Effect.flatMap(decodeElevenLabsVoices),
+                Effect.mapError(unavailable),
+              );
+              voices.push(...page.voices);
+            }
             const voiceIds = voices.map((voice) => voice.voice_id);
             const voiceNames = Object.fromEntries(
               voices.map((voice) => [voice.voice_id, voice.name]),
