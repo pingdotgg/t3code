@@ -98,6 +98,7 @@ import {
   LucideIcon,
   Menu,
   PlainButton,
+  Skeleton,
   Spinner,
   Toast,
   Tooltip,
@@ -1506,8 +1507,9 @@ export const ThreadDetailsCard = Html.component({
                 })),
           isRepo &&
             visible.changes &&
-            status !== null &&
-            changesRow(h, m, resolveChanges(status, model.branchChanges)),
+            (status !== null
+              ? changesRow(h, m, resolveChanges(status, model.branchChanges))
+              : !model.statusFailed && changesRow(h, m, null)),
         ],
         repositories: [
           density !== "essential" &&
@@ -2426,9 +2428,14 @@ function pullRequestRows(
   );
 }
 
-function changesRow(h: H, m: M, changes: VcsChanges) {
+/** Null while git status loads: placeholders stand in for the totals rather than +0 -0. */
+function changesRow(h: H, m: M, changes: VcsChanges | null) {
   const base =
-    changes.baseRef === null ? m(msg("Uncommitted")) : m(msg`vs ${{ ref: changes.baseRef }}`);
+    changes === null
+      ? null
+      : changes.baseRef === null
+        ? m(msg("Uncommitted"))
+        : m(msg`vs ${{ ref: changes.baseRef }}`);
   const row = (trigger?: Tooltip.TriggerPart) =>
     PlainButton(h, {
       onPress: ThreadDetailsCardMessage.PressedChanges(),
@@ -2440,35 +2447,54 @@ function changesRow(h: H, m: M, changes: VcsChanges) {
         h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
           h.span.class("shrink-0").children(m(msg("Changes"))),
           // A tooltip component nested in the row's button renders nothing, so the base names itself.
-          h.span
-            .attr("title", base)
-            .class("min-w-0 truncate font-normal text-muted-foreground")
-            .children(base),
-          h.span
-            .attr("role", "group")
-            .attr(
-              "aria-label",
-              diffCountsLabel(m, { additions: changes.insertions, deletions: changes.deletions }),
-            )
-            .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
-            .children(
-              h.span
-                .attr("aria-hidden", "true")
-                .class(
-                  changes.insertions ? "text-diff-addition-foreground" : "text-muted-foreground",
+          base !== null &&
+            h.span
+              .attr("title", base)
+              .class("min-w-0 truncate font-normal text-muted-foreground")
+              .children(base),
+          changes === null
+            ? h.span
+                .class("ml-auto flex shrink-0 items-center gap-2 self-center ps-2")
+                .children(
+                  Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
+                  Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
+                  h.span.class("sr-only").children(m(msg("Loading totals"))),
                 )
-                .children(`+${diffTotal(changes.insertions, localeOf(m))}`),
-              h.span
-                .attr("aria-hidden", "true")
-                .class(
-                  changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
+            : h.span
+                .attr("role", "group")
+                .attr(
+                  "aria-label",
+                  diffCountsLabel(m, {
+                    additions: changes.insertions,
+                    deletions: changes.deletions,
+                  }),
                 )
-                .children(`-${diffTotal(changes.deletions, localeOf(m))}`),
-            ),
+                .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
+                .children(
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class(
+                      changes.insertions
+                        ? "text-diff-addition-foreground"
+                        : "text-muted-foreground",
+                    )
+                    .children(`+${diffTotal(changes.insertions, localeOf(m))}`),
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class(
+                      changes.deletions ? "text-diff-deletion-foreground" : "text-muted-foreground",
+                    )
+                    .children(`-${diffTotal(changes.deletions, localeOf(m))}`),
+                ),
         ),
       );
-  const breakdown = changes.breakdown;
-  if (breakdown === null || (changes.insertions === 0 && changes.deletions === 0)) return row();
+  const breakdown = changes?.breakdown ?? null;
+  if (
+    changes === null ||
+    breakdown === null ||
+    (changes.insertions === 0 && changes.deletions === 0)
+  )
+    return row();
   return Tooltip.Trigger(h, {
     key: "changes",
     label: ChangeBreakdownGrid(h, m, breakdown, {

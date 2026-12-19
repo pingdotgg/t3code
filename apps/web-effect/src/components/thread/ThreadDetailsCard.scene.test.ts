@@ -555,6 +555,12 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       .keepPending("settings")
       .keepPending("relations")
       .keepPending("facts")
+      .keepPending("vcs")
+      // While git status loads, placeholders stand in for the totals, never +0 -0.
+      .expect(Locator.text("Loading totals"))
+      .toExist()
+      .expect(Locator.text("+0"))
+      .toBeAbsent()
       .loaded("vcs", {
         isRepo: true,
         hasPrimaryRemote: false,
