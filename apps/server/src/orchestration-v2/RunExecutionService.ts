@@ -2298,18 +2298,19 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            const rootTurn = yield* Ref.get(latestRootProviderTurn);
             // A local command completes without reaching the model.
             const servedByModel =
               event.status === "completed" &&
               event.localCommand !== true &&
-              (yield* Ref.get(latestRootProviderTurn))?.turnTokenUsage?.localCommand !== true;
+              rootTurn?.turnTokenUsage?.localCommand !== true;
             yield* launches.finish(
               input.attempt.id,
               event.status === "completed",
               servedByModel && submittedAt !== undefined
                 ? {
                     instanceId: input.run.providerInstanceId,
-                    model: input.run.modelSelection.model,
+                    model: rootTurn?.model ?? input.run.modelSelection.model,
                     startedAt: submittedAt,
                   }
                 : undefined,
