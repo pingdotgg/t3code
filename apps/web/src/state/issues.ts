@@ -9,7 +9,12 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import {
+  EXTERNAL_ISSUE_TRACKER,
+  type EnvironmentId,
+  type IssueState,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -55,7 +60,10 @@ export function useLinkedIssueDetail(
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
+  const mode = useLinkedIssueReadMode(
+    environmentId,
+    link !== undefined && link.tracker !== EXTERNAL_ISSUE_TRACKER,
+  );
   return useEnvironmentQueryData(
     link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   );
@@ -71,12 +79,14 @@ export function useSidebarLinkedIssueState(
   const aggregate =
     links?.length && mode
       ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
-              )?.state,
-          );
+          const states = links
+            .filter((link) => link.tracker !== EXTERNAL_ISSUE_TRACKER)
+            .map(
+              (link) =>
+                selectEnvironmentQueryData(
+                  get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
+                )?.state,
+            );
           const open = states.find((state) => state?.category === "open");
           if (open !== undefined) return open;
           if (states.includes(undefined)) return null;

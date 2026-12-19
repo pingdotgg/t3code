@@ -50,6 +50,8 @@ import {
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  EXTERNAL_ISSUE_TRACKER,
+  parseExternalIssueUrl,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ThreadGroup,
@@ -66,6 +68,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
@@ -1588,6 +1591,10 @@ function ThreadListRowView(props: ThreadRowData) {
       ? undefined
       : () => {
           if (thread.issues?.length !== 1) return openThread();
+          if (firstIssue.tracker === EXTERNAL_ISSUE_TRACKER) {
+            if (parseExternalIssueUrl(firstIssue.url) !== null) openUrl(firstIssue.url);
+            return;
+          }
           navigation.push("Issue", {
             environmentId: thread.environmentId,
             projectId: firstIssue.projectId,
