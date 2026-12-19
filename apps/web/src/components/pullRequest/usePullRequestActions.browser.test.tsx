@@ -102,7 +102,7 @@ it("blocks immediate actions when the window missed Shift being released", async
   });
   expect(state.runAction).not.toHaveBeenCalled();
   expect(onCloseSweepStart).not.toHaveBeenCalled();
-  expect(close).not.toBeVisible();
+  await expect.element(close).not.toBeVisible();
 });
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
