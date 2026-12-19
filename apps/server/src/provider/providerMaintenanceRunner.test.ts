@@ -1935,3 +1935,60 @@ it.effect("refuses incompatible latest versions and unapproved or unpinnable tar
     ),
   );
 });
+
+it.effect("fails an update when provider work stays busy", () => {
+  const calls: string[] = [];
+  return Effect.gen(function* () {
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const { registry } = yield* makeRegistry();
+    const waitingForDrain = yield* Deferred.make<void>();
+    const updater = yield* makeTestRunner({
+      ...registry,
+      setProviderMaintenanceActionState: (input) =>
+        registry
+          .setProviderMaintenanceActionState(input)
+          .pipe(
+            Effect.tap(() =>
+              input.state?.message === "Waiting for running provider work to finish."
+                ? Deferred.succeed(waitingForDrain, undefined)
+                : Effect.void,
+            ),
+          ),
+    });
+    const workStarted = yield* Deferred.make<void>();
+    const releaseWork = yield* Deferred.make<void>();
+    const activeWork = yield* gate
+      .execute(
+        CODEX_INSTANCE_ID,
+        Deferred.succeed(workStarted, undefined).pipe(Effect.andThen(Deferred.await(releaseWork))),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(workStarted);
+
+    const update = yield* updater
+      .updateProvider({ provider: CODEX_DRIVER })
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(waitingForDrain);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("5 seconds");
+    const state = (yield* Fiber.join(update)).providers[0]?.updateState;
+    assert.strictEqual(state?.status, "failed");
+    assert.match(state?.message ?? "", /Active turns or a running server/);
+    assert.deepStrictEqual(calls, []);
+
+    yield* Deferred.succeed(releaseWork, undefined);
+    yield* Fiber.join(activeWork);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        layerNonWindowsPlatform,
+        layerLatestVersionHttpClient("1.0.0"),
+        layerMockSpawner((_command, args) => {
+          calls.push(args.join(" "));
+          return { stdout: "updated" };
+        }),
+      ),
+    ),
+  );
+});
