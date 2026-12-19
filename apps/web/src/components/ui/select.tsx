@@ -113,7 +113,7 @@ function SelectPopup({
   sideOffset = 4,
   align = "start",
   alignOffset = 0,
-  alignItemWithTrigger = true,
+  alignItemWithTrigger = false,
   matchTriggerWidth = true,
   anchor,
   ...props
@@ -134,7 +134,7 @@ function SelectPopup({
         alignItemWithTrigger={alignItemWithTrigger}
         alignOffset={alignOffset}
         anchor={anchor}
-        className="z-[130] select-none"
+        className="z-[130] select-none data-anchor-hidden:invisible"
         data-slot="select-positioner"
         side={side}
         sideOffset={sideOffset}
