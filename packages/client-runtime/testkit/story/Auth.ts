@@ -10,10 +10,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
-import type {
-  ConnectionAttemptError,
-  ConnectionBlockedError,
-  ConnectionTransientError,
+import {
+  BearerConnectionTarget,
+  type ConnectionAttemptError,
+  type ConnectionBlockedError,
+  type ConnectionTransientError,
 } from "../../src/connection/model.ts";
 import * as ManagedRelay from "../../src/relay/managedRelay.ts";
 import { fetchEnvironmentSessionState } from "../../src/state/session.ts";
@@ -259,8 +260,26 @@ export const Auth = {
   ): StoryStep {
     return doStep(`seed direct DPoP credential for ${ref.environmentId}`, (state) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
+        const connectionId = options.connectionId ?? defaultConnectionId(ref);
+        const host = state.host(ref);
+        const existingRoutes = state.storage.targetsByEnv.get(ref.environmentId) ?? [];
+        if (
+          !existingRoutes.some(
+            (route) =>
+              route._tag !== "RelayConnectionTarget" && route.connectionId === connectionId,
+          )
+        ) {
+          state.storage.targetsByEnv.set(ref.environmentId, [
+            ...existingRoutes,
+            new BearerConnectionTarget({
+              environmentId: ref.environmentId,
+              label: host.descriptor.label,
+              connectionId,
+            }),
+          ]);
+        }
         state.storage.credentials.set(
-          options.connectionId ?? defaultConnectionId(ref),
+          connectionId,
           new DpopConnectionCredential({
             accessToken: options.accessToken,
             expiresAtEpochMs: now + options.expiresInMs,

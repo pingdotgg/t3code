@@ -2,6 +2,11 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.69] - 2026-12-19
+
+- Kept `SecretRequestCard` lazy-loaded by moving the pending secret paste registry into `pendingSecretRequests.ts`.
+- Aligned fork story tool-name expectations (`mn_thread_read`), registered direct DPoP test targets, and isolated host platform resolution in the simulated Windows path test.
+
 ## [0.1.17-pr.16076.68] - 2026-12-19
 
 - Synced with T3 Code 0.1.17 through upstream commit `29c2c3181f`.

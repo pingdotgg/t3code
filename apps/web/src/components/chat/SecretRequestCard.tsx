@@ -1,5 +1,4 @@
 import { pipe } from "effect/Function";
-import { type FillSecret, pendingSecretRequests } from "./pendingSecretRequests";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -51,6 +50,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
+import { registerPendingSecretRequest } from "./pendingSecretRequests";
 import { WorkLogRow } from "./WorkLog";
 
 export function SecretRequestCard(props: {
@@ -183,17 +183,11 @@ function PendingSecretRequestForm(props: {
     formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
     return true;
   });
-  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
-  useEffect(() => {
-    const requests = pendingSecretRequests.get(requestKey) ?? new Set<FillSecret>();
-    const take = (value: string) => fill(value);
-    pendingSecretRequests.set(requestKey, requests.add(take));
-    return () => {
-      requests.delete(take);
-      if (!requests.size) pendingSecretRequests.delete(requestKey);
-    };
-  }, [requestKey]);
+  useEffect(
+    () => registerPendingSecretRequest(props.environmentId, item.threadId, (value) => fill(value)),
+    [props.environmentId, item.threadId],
+  );
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
