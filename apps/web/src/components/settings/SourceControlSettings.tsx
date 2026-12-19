@@ -458,7 +458,7 @@ function EmptySourceControlDiscovery({
 export function SourceControlSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
@@ -586,7 +586,7 @@ export function SourceControlSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="source-control" />
-      {environmentId === null ? (
+      {environmentId === null && !configPending ? (
         <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
@@ -594,7 +594,7 @@ export function SourceControlSettingsPanel() {
             </T>
           </p>
         </SettingsSection>
-      ) : isInitialScanPending ? (
+      ) : environmentId === null || isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
             title={
@@ -603,7 +603,7 @@ export function SourceControlSettingsPanel() {
                 {environmentSuffix}
               </>
             }
-            headerAction={scanButton}
+            headerAction={environmentId === null ? undefined : scanButton}
           />
           <SourceControlSectionSkeleton title={gt`Source control providers`} />
         </>
