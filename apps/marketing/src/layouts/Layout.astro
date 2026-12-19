@@ -270,6 +270,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     scroll-behavior: smooth;
   }
 
+  /* Commands read left-to-right on RTL pages too; otherwise a leading "$" lands at the end. */
+  code,
+  pre {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
   body {
     background: var(--bg);
     color: var(--fg);
