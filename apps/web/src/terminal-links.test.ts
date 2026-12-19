@@ -136,6 +136,38 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  // A stack frame is offered as a candidate before the paths a pattern finds later on the same
+  // row, so one of those can start before it. It must still be dropped as overlapping the frame
+  // rather than becoming a second link over the same columns.
+  it.each([
+    [
+      "/tmp/https://h/p #0  main (argc=1) at src/main.c:3",
+      [
+        { kind: "url", text: "https://h/p", start: 5, end: 16 },
+        { kind: "path", text: "src/main.c:3", start: 38, end: 50 },
+      ],
+    ],
+    [
+      "a->/https://h/p #0  main (argc=1) at src/main.c:3",
+      [
+        { kind: "url", text: "https://h/p", start: 4, end: 15 },
+        { kind: "path", text: "src/main.c:3", start: 37, end: 49 },
+      ],
+    ],
+  ])("drops a path that overlaps a stack frame offered earlier in %j", (line, links) => {
+    expect(extractTerminalLinks(line)).toEqual(links);
+  });
+
+  // Rows this dense come from a progress bar or a minified line wrapped at 100k characters; the
+  // scan has to finish and keep every link, whatever the machine's speed.
+  it("links every path in a row of 100k characters", () => {
+    const row = "->/".repeat(100_000 / 3);
+    const links = extractTerminalLinks(row);
+    expect(links.length).toBeGreaterThan(1000);
+    for (let index = 1; index < links.length; index += 1)
+      expect(links[index]!.start).toBeGreaterThanOrEqual(links[index - 1]!.end);
+  });
+
   it("trims trailing punctuation from links", () => {
     const line = "(https://example.com/docs), ./src/main.ts:12.";
     expect(extractTerminalLinks(line)).toEqual([
