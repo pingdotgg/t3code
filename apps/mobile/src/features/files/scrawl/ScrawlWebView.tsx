@@ -9,7 +9,28 @@ import { captureScrawlScreen, DocumentFrame, type ScrawlCanvasProps } from "./Sc
 const ignore = () => {};
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
-function maskFields(id: string) {
+function trackClosedShadows(token: string) {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- WebView bootstrap script
+  return `(() => {
+    if (typeof window["${token}"] === "function") return;
+    const original = Element.prototype.attachShadow;
+    if (typeof original !== "function") return;
+    let closed = [];
+    Object.defineProperty(window, "${token}", {
+      configurable: false,
+      enumerable: false,
+      writable: false,
+      value: () => closed.filter((entry) => entry.host.isConnected).map((entry) => entry.root),
+    });
+    Element.prototype.attachShadow = function (init) {
+      const root = original.call(this, init);
+      if (init && init.mode === "closed") closed.push({ host: this, root });
+      return root;
+    };
+  })(); true;`;
+}
+
+function maskFields(id: string, closedShadowToken: string) {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- WebView script and stylesheet
   return `(() => {
     const root = document.documentElement;
@@ -21,14 +42,24 @@ function maskFields(id: string) {
       root.inert = inert;
       delete window["${id}"];
     };
-    function* scopes(scope) {
+    function* scopes(scope, seen = new Set()) {
+      if (seen.has(scope)) return;
+      seen.add(scope);
       yield scope;
+      if (scope.nodeType === 9) {
+        const readClosed = scope.defaultView?.["${closedShadowToken}"];
+        if (typeof readClosed !== "function") {
+          yield null;
+          return;
+        }
+        for (const closedRoot of readClosed()) yield* scopes(closedRoot, seen);
+      }
       for (const element of scope.querySelectorAll("*")) {
-        if (element.shadowRoot) yield* scopes(element.shadowRoot);
+        if (element.shadowRoot) yield* scopes(element.shadowRoot, seen);
         if (element.localName === "iframe") {
           const child = element.contentDocument;
           if (!child?.documentElement) yield null;
-          else yield* scopes(child);
+          else yield* scopes(child, seen);
         }
       }
     }
@@ -78,6 +109,7 @@ export function ScrawlWebView({
   const localRef = useRef<WebView<object>>(null);
   const viewRef = ref ?? localRef;
   const frameRef = scrawl?.frameRef;
+  const [closedShadowToken] = useState(() => `t3-scrawl-closed-${uuidv4()}`);
   const [document, setDocument] = useState<"loading" | "ready" | "unavailable">("loading");
   const original = (url: string) => withoutFragment(url) === withoutFragment(props.source.uri);
   const loaded = document === "ready" && !suspended;
@@ -118,7 +150,7 @@ export function ScrawlWebView({
       },
     };
     mask.current = cycle;
-    view.injectJavaScript(maskFields(id));
+    view.injectJavaScript(maskFields(id, closedShadowToken));
     return cycle;
   });
 
@@ -167,6 +199,12 @@ export function ScrawlWebView({
           {...props}
           ref={viewRef}
           contentInsetAdjustmentBehavior="never"
+          injectedJavaScriptBeforeContentLoaded={
+            props.injectedJavaScriptBeforeContentLoaded
+              ? `${trackClosedShadows(closedShadowToken)}\n${props.injectedJavaScriptBeforeContentLoaded}`
+              : trackClosedShadows(closedShadowToken)
+          }
+          injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
           {...(active && {
             // WebView opens non-whitelisted schemes in the OS before consulting the callback.
             originWhitelist: ["*"],

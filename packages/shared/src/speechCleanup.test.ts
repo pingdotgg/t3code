@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { cleanSpeechTranscript, speechCleanupPrompt, speechCleanupStyle } from "./speechCleanup.ts";
+import {
+  cleanSpeechFragments,
+  cleanSpeechTranscript,
+  speechCleanupPrompt,
+  speechCleanupStyle,
+} from "./speechCleanup.ts";
 
 describe("dictation cleanup", () => {
   it.each([
@@ -56,6 +61,19 @@ describe("dictation cleanup", () => {
     expect(cleanSpeechTranscript("I don't um can't do that", "clean", "en")).toBe(
       "I don't can't do that.",
     );
+    expect(cleanSpeechFragments(['Um, show "hello', 'um world".'], "clean", "en")).toEqual([
+      'Show "hello',
+      'um world".',
+    ]);
+    expect(cleanSpeechFragments(['Print "hello', "um", 'world".'], "clean", "en")).toEqual([
+      'Print "hello',
+      "um",
+      'world".',
+    ]);
+    expect(cleanSpeechFragments(["Use `const", "um = 1`"], "clean", "en")).toEqual([
+      "Use `const",
+      "um = 1`",
+    ]);
     expect(cleanSpeechTranscript("Where should we move this", "clean", "en")).toBe(
       "Where should we move this?",
     );

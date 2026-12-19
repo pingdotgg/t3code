@@ -99,14 +99,41 @@ export function cleanSpeechFragments(
     if (!cue) result = result.replace(stutter, "$1");
     return result.replace(/(?<!\S)i(?=\s|[’']|[,.!?](?:\s|$)|$)/g, "I");
   }
+  const joined = fragments.join(" ");
+  const protectedSpans: Array<readonly [number, number]> = [];
+  if (joined.includes("`") || joined.includes('"') || joined.includes("'")) {
+    const spanPattern = /`[^`]*`|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w)/g;
+    for (const match of joined.matchAll(spanPattern)) {
+      protectedSpans.push([match.index, match.index + match[0].length]);
+    }
+  }
+  let offset = 0;
   const parts = fragments.map((text) => {
-    const filtered =
-      text.includes("`") || text.includes('"') || text.includes("'")
-        ? text
-            .split(/(`[^`]*`|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w))/)
-            .map((part, index) => (index % 2 === 0 ? cleanPhrase(part) : part))
-            .join("")
-        : cleanPhrase(text);
+    const fragStart = offset;
+    const fragEnd = fragStart + text.length;
+    offset = fragEnd + 1;
+    let filtered: string;
+    if (protectedSpans.length === 0 || text.length === 0) {
+      filtered = cleanPhrase(text);
+    } else {
+      let cursor = fragStart;
+      const chunks: string[] = [];
+      for (const [spanStart, spanEnd] of protectedSpans) {
+        if (spanEnd <= fragStart) continue;
+        if (spanStart >= fragEnd) break;
+        const keepStart = Math.max(spanStart, fragStart);
+        const keepEnd = Math.min(spanEnd, fragEnd);
+        if (keepStart > cursor) {
+          chunks.push(cleanPhrase(text.slice(cursor - fragStart, keepStart - fragStart)));
+        }
+        chunks.push(text.slice(keepStart - fragStart, keepEnd - fragStart));
+        cursor = keepEnd;
+      }
+      if (cursor < fragEnd) {
+        chunks.push(cleanPhrase(text.slice(cursor - fragStart)));
+      }
+      filtered = chunks.join("");
+    }
     const result = filtered.trim();
     return filtered === text ? result : result.replace(/^[, ]+|[, ]+$/g, "");
   });

@@ -147,6 +147,8 @@ export function DictationMarkupOverlay(props: {
     readonly height: number;
   }>({ width: windowSize.width, height: windowSize.height });
   const [snapshot, setSnapshot] = useState<DictationMarkupScreen | null>(null);
+  const [loadedSnapshotId, setLoadedSnapshotId] = useState<string | null>(null);
+  const snapshotReady = snapshot !== null && loadedSnapshotId === snapshot.id;
   const [activeMark, setActiveMark] = useState<InkMark | null>(null);
   const [fadingStrokes, setFadingStrokes] = useState<readonly DictationMarkupStroke[]>([]);
   const activeMarkRef = useRef<InkMark | null>(null);
@@ -264,6 +266,7 @@ export function DictationMarkupOverlay(props: {
     point: { readonly x: number; readonly y: number },
     meta: { readonly t: number; readonly force?: number | undefined },
   ) => {
+    if (!snapshotReady) return;
     if (markup.strokes.length + pendingStrokeCountRef.current >= MAX_MARKS) return;
     strokeCounter.current += 1;
     activeStartMsRef.current = voice.session.elapsedMs;
@@ -412,6 +415,9 @@ export function DictationMarkupOverlay(props: {
             contentFit="fill"
             cachePolicy="none"
             transition={0}
+            onLoad={() => {
+              if (screenRef.current === snapshot) setLoadedSnapshotId(snapshot.id);
+            }}
             onError={() => {
               if (screenRef.current !== snapshot) return;
               store.failCapture(store.getSnapshot().origin);
@@ -457,7 +463,13 @@ export function DictationMarkupOverlay(props: {
       </View>
 
       {/* Transparent drawing surface stops above the dictation pill so toggles and composer stay live. */}
-      {TactileInkSurfaceView ? (
+      {!snapshotReady ? (
+        <View
+          className="absolute inset-x-0 top-0"
+          style={{ bottom: props.canvasBottom }}
+          onStartShouldSetResponder={() => true}
+        />
+      ) : TactileInkSurfaceView ? (
         <TactileInkSurfaceView
           enabled
           hapticsEnabled={markupPrefs.hapticsEnabled && !atStrokeLimit}
