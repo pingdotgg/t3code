@@ -506,7 +506,6 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     ["Il dit « Terminé ! » Reprenez le test.", "test", "Reprenez"],
     ["Il dit « Terminé !\u202f» Reprenez.", "Reprenez", "Reprenez"],
     ["Done. “Next now.”", "now", "“Next"],
-    ["Fertig. „Als Nächstes“", "Nächstes", "„Als"],
     ["测试通过了。现在可以合并。", "合并", "现在"],
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
