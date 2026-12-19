@@ -492,12 +492,13 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_TEXT_PATTERN.exec(trimmed)?.[0]
         : undefined;
-    // What follows `main.c:10` in `main.c:10:5` is its column, not text.
+    // What follows `main.c:10` in `main.c:10:5` is its column; after `:line:col`, digits are text.
     const fallback =
       (kind === "path" && quotedPath === undefined
         ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
         : undefined) ??
-      (cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
+      (cut !== undefined &&
+      (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) || /(?::\d+){2}$/u.test(cut))
         ? cut
         : undefined);
     const text =
