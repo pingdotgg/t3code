@@ -1263,9 +1263,7 @@ export const make = Effect.gen(function* () {
 
   const readHeadBranch = Effect.fn("VcsStatusBroadcaster.readHeadBranch")(function* (cwd: string) {
     const observation = ++branchObservation;
-    const refName = yield* workflow.currentBranch(cwd);
-    // A null branch is a detached HEAD or a checkout that is gone, such as a removed worktree.
-    const isRepo = refName !== null || (yield* workflow.repositoryRoot(cwd)) !== null;
+    const { refName, isRepo } = yield* workflow.headBranch(cwd);
     return { observation, refName, isRepo };
   });
 

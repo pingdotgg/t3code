@@ -513,6 +513,12 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           currentBranch: Effect.fn("wireBench.GitWorkflow.currentBranch")(() =>
             Effect.sync(() => input.getCurrentVcsLocalStatus().refName),
           ),
+          headBranch: Effect.fn("wireBench.GitWorkflow.headBranch")(() =>
+            Effect.sync(() => ({
+              refName: input.getCurrentVcsLocalStatus().refName,
+              isRepo: true,
+            })),
+          ),
           readStatusRefreshRefs: Effect.fn("wireBench.GitWorkflow.readStatusRefreshRefs")(() =>
             Effect.sync(input.getVcsRefStamp),
           ),
