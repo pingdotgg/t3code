@@ -21,6 +21,10 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type ProviderUploadFeedbackInput,
   type ThreadIssueLink,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -790,7 +794,26 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
 });
 
 it("retains each thread's diff selection when returning from another thread or Settings", async () => {
-  const a = threadWithHistory("diff-selection-a", 1);
+  const history = threadWithHistory("diff-selection-a", 1);
+  const a = {
+    ...history,
+    checkpoints: [
+      {
+        id: CheckpointId.make("diff-selection-a-checkpoint"),
+        threadId: history.id,
+        scopeId: CheckpointScopeId.make("diff-selection-a-scope"),
+        runId: history.runs[0]!.id,
+        nodeId: NodeId.make("diff-selection-a-node"),
+        parentCheckpointId: null,
+        ordinalWithinScope: 1,
+        appRunOrdinal: 1,
+        ref: CheckpointRef.make("refs/t3/checkpoints/diff-selection-a"),
+        status: "ready" as const,
+        files: [],
+        capturedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      },
+    ],
+  };
   const b = threadWithHistory("diff-selection-b", 1);
   using _environment = installFakeEnvironment([a, b]);
   __setClientSettingsForTests({
