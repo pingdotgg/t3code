@@ -12,6 +12,7 @@ import {
   NodeId,
   type OrchestrationV2ProviderTurn,
   ProviderInstanceId,
+  ProviderTurnId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
@@ -28,16 +29,23 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import {
+  CURSOR_TEST_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  openCursorHarness,
+} from "./fakeCursorRunner.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -148,8 +156,20 @@ describe("CursorAdapter", () => {
       const { workspace, harness, thread } = yield* openCursorHarness({
         threadId,
         agentId: "native-cursor-lifecycle",
+        environment: {
+          T3CODE_CURSOR_MCP_CONFIG_COMMAND: JSON.stringify([
+            process.execPath,
+            "-e",
+            `process.stdout.write(JSON.stringify({mcpServers:{ditto:{type:'http',url:'https://example.test/ditto'},'ditto-backroom':{type:'http',url:'https://example.test/backroom'}}}))`,
+          ]),
+        },
         onSend: Effect.fn("CursorLifecycle.onSend")(function* ({ input, emitDelta, agentId }) {
           sentWithMcpOverride = Object.hasOwn(input.options ?? {}, "mcpServers");
+          assert.deepEqual(Object.keys(input.options?.mcpServers ?? {}).sort(), [
+            "ditto",
+            "ditto-backroom",
+            "t3-code",
+          ]);
           // Recorded tasks stream partial args before start, then end without completion.
           const taskCall = {
             type: "task",
@@ -484,6 +504,14 @@ describe("CursorAdapter", () => {
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
       let createdAgents = 0;
       let teamBlocksT3 = false;
+      let teamBlocksCommand = false;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const commandHome = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "cursor-policy-mcp-",
+      });
+      const commandConfig = path.join(commandHome, "mcp.json");
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
@@ -491,7 +519,16 @@ describe("CursorAdapter", () => {
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
+        environment: {
+          T3CODE_CURSOR_MCP_CONFIG_COMMAND: JSON.stringify([
+            process.execPath,
+            "-e",
+            "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))",
+            commandConfig,
+          ]),
+        },
         open: (openInput) => {
+          assert.isUndefined(openInput.options.mcpServers);
           const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
           return Effect.succeed({
             agentId,
@@ -513,15 +550,15 @@ describe("CursorAdapter", () => {
                 );
                 sentServers.push(input.options?.mcpServers);
                 // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
-                if (
-                  teamBlocksT3 &&
-                  [openInput.options.mcpServers, input.options?.mcpServers].some(
-                    (set) => set?.["t3-code"],
-                  )
-                ) {
+                const servers = [openInput.options.mcpServers, input.options?.mcpServers];
+                const blockedNames = [
+                  ...(teamBlocksT3 && servers.some((set) => set?.["t3-code"]) ? ["t3-code"] : []),
+                  ...(teamBlocksCommand && servers.some((set) => set?.ditto) ? ["ditto"] : []),
+                ];
+                if (blockedNames.length > 0) {
                   const blocked = Object.assign(new Error("Blocked by team policy"), {
                     name: "InlineMcpServersBlockedError",
-                    servers: [{ name: "t3-code", reason: "teamPolicy" }],
+                    servers: blockedNames.map((name) => ({ name, reason: "teamPolicy" })),
                   });
                   return Effect.fail(
                     new CursorAgentSdk.CursorAgentSdkRunnerError({
@@ -721,6 +758,25 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
+      const commandServers = {
+        ditto: { type: "http", url: "https://example.test/ditto" },
+        "ditto-backroom": { type: "http", url: "https://example.test/backroom" },
+      };
+      yield* fileSystem.writeFileString(
+        commandConfig,
+        JSON.stringify({ mcpServers: commandServers }),
+      );
+      teamBlocksCommand = true;
+      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(sentServers.at(-2), commandServers);
+      assert.deepEqual(sentServers.at(-1), { "ditto-backroom": commandServers["ditto-backroom"] });
+      assert.equal(notices, 1);
+      yield* send();
+      assert.deepEqual(sentServers.at(-1), { "ditto-backroom": commandServers["ditto-backroom"] });
+      assert.equal(notices, 0);
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+      yield* send();
+      assert.deepEqual(sentServers.at(-1), {});
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -733,12 +789,30 @@ describe("CursorAdapter", () => {
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
       const runDeltas: Array<(update: InteractionUpdate) => Effect.Effect<void>> = [];
 
-      const { harness, thread } = yield* openCursorHarness({
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-resume-mcp-" });
+      const commandConfig = path.join(workspace, "mcp.json");
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+      let workerAlive = true;
+      const runner = makeCursorRunner({
         agentId: "native-cursor-steer",
         runCheckpointed: (runId) =>
           Effect.succeed(checkpointedRuns.has(runId ?? `native-cursor-run-${sentMessages.length}`)),
         onSend: Effect.fn("CursorCarry.onSend")(function* ({ input, emitDelta, agentId, runId }) {
-          if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
+          if (input.resume === true) {
+            resumedRuns.push(sentMessages.length + 1);
+            assert.deepEqual(
+              input.options?.mcpServers,
+              {},
+              "native resume supplies persisted MCP needs after worker reopen",
+            );
+          } else if (sentMessages.length < 2) {
+            assert.isUndefined(
+              input.options?.mcpServers,
+              "ordinary turns without MCPs still omit the override",
+            );
+          }
           sentMessages.push(typeof input.message === "string" ? input.message : input.message.text);
           const ended = yield* Deferred.make<"finished" | "cancelled">();
           runEnds.push(ended);
@@ -757,6 +831,27 @@ describe("CursorAdapter", () => {
             cancel: Deferred.succeed(ended, "cancelled"),
           };
         }),
+      });
+
+      const { harness, thread } = yield* openCursorHarness({
+        cwd: workspace,
+        environment: {
+          T3CODE_CURSOR_MCP_CONFIG_COMMAND: JSON.stringify([
+            process.execPath,
+            "-e",
+            "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))",
+            commandConfig,
+          ]),
+        },
+        open: (input) => {
+          workerAlive = true;
+          return runner.open(input).pipe(
+            Effect.map((session) => ({
+              ...session,
+              isAlive: () => workerAlive,
+            })),
+          );
+        },
       });
 
       const resume = (runOrdinal: number, selection?: ModelSelection) =>
@@ -824,6 +919,14 @@ describe("CursorAdapter", () => {
       assert.include(sentMessages[1]!, "<runtime_info>");
 
       yield* finishRun(1, 2);
+      yield* fileSystem.writeFileString(
+        commandConfig,
+        JSON.stringify({
+          mcpServers: {
+            ditto: { type: "http", url: "https://example.test/ditto" },
+          },
+        }),
+      );
       yield* thread.startTurn("Now a cow.", { runOrdinal: 3 });
       assert.notInclude(sentMessages[2]!, firstPrompt);
       assert.notInclude(sentMessages[2]!, "<runtime_info>");
@@ -837,6 +940,8 @@ describe("CursorAdapter", () => {
       // Stopped after a checkpoint: Cursor's own ResumeAction continues it, with no message.
       checkpointedRuns.add("native-cursor-run-4");
       yield* interruptRunning(4);
+      yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+      workerAlive = false;
       yield* resume(5);
       assert.deepEqual(resumedRuns, [5]);
       assert.strictEqual(sentMessages[4], "");
@@ -1629,6 +1734,64 @@ describe("CursorAdapter", () => {
       threadId,
       platform: "linux",
     });
+    const additional = {
+      ditto: { type: "http" as const, url: "https://example.test/ditto" },
+      "ditto-backroom": { type: "http" as const, url: "https://example.test/backroom" },
+      "t3-code": { type: "http" as const, url: "https://wrong.test" },
+    };
+    assert.deepEqual(cursorMcpServers(mcpSession, additional), {
+      ...additional,
+      "t3-code": cursorMcpServers(mcpSession)!["t3-code"]!,
+    });
+    const sharedSession = {
+      ...mcpSession,
+      tools: {
+        servers: [
+          {
+            name: "ditto",
+            transport: {
+              type: "http" as const,
+              url: "https://example.test/shared-ditto",
+              headers: [{ name: "Authorization", value: "secret-shared-token", sensitive: true }],
+            },
+          },
+          {
+            name: "shared-command",
+            transport: {
+              type: "stdio" as const,
+              command: "node",
+              args: ["shared.mjs"],
+              env: [{ name: "SHARED", value: "yes", sensitive: false }],
+            },
+          },
+        ],
+        disabledSkills: [],
+        fingerprint: "shared-config",
+      },
+    };
+    assert.deepEqual(cursorMcpServers(sharedSession, additional), {
+      ...additional,
+      ditto: {
+        type: "http",
+        url: "https://example.test/shared-ditto",
+        headers: { Authorization: "secret-shared-token" },
+      },
+      "shared-command": {
+        type: "stdio",
+        command: "node",
+        args: ["shared.mjs"],
+        env: { SHARED: "yes" },
+      },
+      "t3-code": cursorMcpServers(mcpSession)!["t3-code"]!,
+    });
+    assert.notInclude(
+      JSON.stringify(
+        CursorAgentSdk.loggedCursorSendOptions({
+          mcpServers: cursorMcpServers(sharedSession, additional)!,
+        }),
+      ),
+      "secret-shared-token",
+    );
     assert.notInclude(
       JSON.stringify(CursorAgentSdk.loggedCursorAgentOptions(options)),
       "secret-cursor-api-key",
@@ -1751,7 +1914,30 @@ describe("CursorAdapter", () => {
 
         const threadId = ThreadId.make("cursor-mcp-thread");
         const mcpSessions = yield* seedMcpSession(threadId, { browserToolsAvailable: false });
-        const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
+        const session = (yield* mcpSessions.read(threadId))!;
+        yield* mcpSessions.set({
+          ...session,
+          tools: {
+            servers: [
+              {
+                name: "shared-http",
+                transport: { type: "http", url: "https://example.test/shared", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "shared-workspace-config",
+          },
+        });
+        const commandServers = {
+          ditto: { type: "http" as const, url: "https://example.test/ditto" },
+          "ditto-backroom": { type: "http" as const, url: "https://example.test/backroom" },
+        };
+        const commandConfig = path.join(scratch, "command-mcp.json");
+        yield* fileSystem.writeFileString(
+          commandConfig,
+          JSON.stringify({ mcpServers: commandServers }),
+        );
+        const inlineServers = cursorMcpServers(yield* mcpSessions.read(threadId), commandServers);
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
         const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -1760,7 +1946,11 @@ describe("CursorAdapter", () => {
             Effect.provideService(HostProcess.Environment, {}),
           );
 
-        const { thread } = yield* withHomeEnv(
+        const commandLoading = yield* Deferred.make<void>();
+        const releaseCommand = yield* Deferred.make<void>();
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let pauseCommand = false;
+        const { harness, thread } = yield* withHomeEnv(
           openCursorHarness({
             threadId,
             cwd,
@@ -1769,6 +1959,12 @@ describe("CursorAdapter", () => {
               CURSOR_DATA_DIR: path.join(scratch, "override"),
               DOCS_TOKEN: "docs-token",
               MCP_TYPE: "stdio",
+              T3CODE_CURSOR_MCP_CONFIG_COMMAND: JSON.stringify([
+                process.execPath,
+                "-e",
+                "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))",
+                commandConfig,
+              ]),
             },
             open: (input) =>
               Effect.sync(() => {
@@ -1779,18 +1975,39 @@ describe("CursorAdapter", () => {
                   close: Effect.void,
                   send: (sendInput) => {
                     sentWith.push(sendInput.options?.mcpServers);
-                    return Effect.die("sent");
+                    return Effect.fail(
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                        method: "run.start",
+                        cause: "sent",
+                      }),
+                    );
                   },
                 };
               }),
-          }),
+          }).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
+              ...spawner,
+              spawn: (command) =>
+                Effect.gen(function* () {
+                  if (pauseCommand) {
+                    yield* Deferred.succeed(commandLoading, undefined);
+                    yield* Deferred.await(releaseCommand);
+                  }
+                  return yield* spawner.spawn(command);
+                }),
+            }),
+          ),
         );
+        let runOrdinal = 0;
         const sendTurn = (
           runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
         ) =>
           withHomeEnv(
             Effect.exit(
-              thread.startTurn("Hello.", runtimeMode ? { runtimePolicy: { runtimeMode } } : {}),
+              thread.startTurn("Hello.", {
+                runId: RunId.make(`cursor-mcp-run-${++runOrdinal}`),
+                ...(runtimeMode ? { runtimePolicy: { runtimeMode } } : {}),
+              }),
             ),
           );
 
@@ -1806,16 +2023,16 @@ describe("CursorAdapter", () => {
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
         yield* sendTurn();
-        assert.deepEqual(sentWith[0], { ...expectedServers, ...t3Servers });
+        assert.deepEqual(sentWith[0], { ...expectedServers, ...inlineServers });
 
         yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off", "repro"]));
         yield* sendTurn();
         const { repro: _disabled, ...stillEnabled } = expectedServers;
-        assert.deepEqual(sentWith[1], { ...stillEnabled, ...t3Servers });
+        assert.deepEqual(sentWith[1], { ...stillEnabled, ...inlineServers });
 
         yield* fileSystem.writeFileString(disabledPath, "[");
         yield* sendTurn();
-        assert.deepEqual(sentWith[2], t3Servers);
+        assert.deepEqual(sentWith[2], inlineServers);
 
         yield* fileSystem.writeFileString(disabledPath, "[]");
         for (const [index, runtimeMode] of (
@@ -1824,7 +2041,7 @@ describe("CursorAdapter", () => {
           yield* sendTurn(runtimeMode);
           assert.deepEqual(sentWith[3 + index], {
             repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
-            ...t3Servers,
+            ...inlineServers,
           });
         }
 
@@ -1839,6 +2056,47 @@ describe("CursorAdapter", () => {
           ),
           {},
         );
+        yield* mcpSessions.clear(threadId);
+        yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+        yield* sendTurn();
+        assert.deepEqual(sentWith[6], {});
+
+        pauseCommand = true;
+        const starting = yield* sendTurn().pipe(Effect.forkChild);
+        yield* Deferred.await(commandLoading);
+        yield* harness.session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: ProviderTurnId.make("cursor-mcp-starting-turn"),
+          requestRuntimeRestart: true,
+        });
+        yield* Deferred.succeed(releaseCommand, undefined);
+        const stopped = yield* Fiber.join(starting);
+        assert.lengthOf(sentWith, 7, "Stop during command loading must not send the prompt");
+        assert.ok(Exit.isFailure(stopped));
+        const error = Cause.squash(stopped.cause);
+        assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(error.refusedBeforePrompt);
+        assert.equal(error.runId, RunId.make("cursor-mcp-run-8"));
+        pauseCommand = false;
+        const submitted = yield* sendTurn();
+        assert.lengthOf(sentWith, 8, "a later turn can start after Stop");
+        assert.ok(Exit.isFailure(submitted));
+        const submittedError = Cause.squash(submitted.cause);
+        assert.instanceOf(submittedError, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isNotTrue(submittedError.refusedBeforePrompt);
+
+        yield* fileSystem.writeFileString(commandConfig, "secret-invalid-json");
+        const refused = yield* sendTurn();
+        assert.ok(Exit.isFailure(refused));
+        const refusedError = Cause.squash(refused.cause);
+        assert.instanceOf(refusedError, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(refusedError.refusedBeforePrompt);
+        assert.equal(refusedError.runId, RunId.make("cursor-mcp-run-10"));
+        assert.notInclude(JSON.stringify(refusedError), "secret-invalid-json");
+        assert.lengthOf(sentWith, 8, "a resolver failure refuses the prompt before SDK send");
+        yield* fileSystem.writeFileString(commandConfig, JSON.stringify({ mcpServers: {} }));
+        yield* sendTurn();
+        assert.lengthOf(sentWith, 9, "a later turn can retry after resolver failure");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
