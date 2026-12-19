@@ -10,5 +10,9 @@
     </service>
     <receiver android:name=".AgentActivityDismissReceiver" android:exported="false" />
     <receiver android:name=".AgentActivityExpiryReceiver" android:exported="false" />
+    <activity
+      android:name=".AgentAlertOpenActivity"
+      android:exported="false"
+      android:theme="@android:style/Theme.NoDisplay" />
   </application>
 </manifest>
