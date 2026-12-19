@@ -105,7 +105,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..23967ccd5656edca2267a10d657d0a5538704891 100644
 --- a/react.js
 +++ b/react.js
 @@ -6415,7 +6415,8 @@ function useOnLayoutSync({
@@ -159,7 +159,137 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7151,8 +7175,8 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+       const listPos = getExternalListPosition();
+       return horizontal ? scroll.x - listPos.left : scroll.y - listPos.top;
+     }
+-    return (_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0;
+-  }, [externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
++    return ((_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0) + getHeldScrollAdjust(ctx.state);
++  }, [ctx, externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
+   const clampScrollOffset2 = React3.useCallback(
+     (offset) => {
+       const maxOffset = getMaxScrollOffset();
+@@ -7175,6 +7199,7 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+       if (!target || typeof target.scrollTo !== "function") {
+         return;
+       }
++      flushTouchScrollHold(ctx.state);
+       const behavior = animated ? "smooth" : "instant";
+       const options = { behavior };
+       if (isExternalScroll) {
+@@ -7200,6 +7225,7 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+     },
+     [
+       clampScrollOffset2,
++      ctx,
+       externalTarget,
+       getExternalListPosition,
+       getMaxScrollOffset,
+@@ -7228,6 +7254,7 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+         if (!target || typeof target.scrollBy !== "function") {
+           return;
+         }
++        flushTouchScrollHold(ctx.state);
+         target.scrollBy({ behavior: "auto", left: x, top: y });
+       },
+       scrollTo: (options) => {
+@@ -7344,6 +7371,54 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+       scrollEventCoalescer.cancel();
+     };
+   }, [emitScrollEnd, getScrollTarget, handleScroll, scrollEventCoalescer]);
++  React3.useLayoutEffect(() => {
++    const el = scrollRef.current;
++    if (!el || horizontal || isExternalScroll || !("onscrollend" in el) || typeof CSS === "undefined" || !CSS.supports("-webkit-touch-callout", "none")) return;
++    let scrolled = false;
++    const hold = {
++      active: false,
++      held: 0,
++      add(delta) {
++        hold.held += delta;
++        if (contentRef.current) contentRef.current.style.translate = `0px ${-hold.held}px`;
++      },
++      flush() {
++        if (hold.held === 0) return;
++        const top = el.scrollTop + hold.held;
++        hold.held = 0;
++        if (contentRef.current) contentRef.current.style.translate = "";
++        el.scrollTo({ behavior: "instant", top });
++      }
++    };
++    const settle = () => {
++      hold.active = false;
++      hold.flush();
++    };
++    const onTouchEnd = (event) => {
++      if (event.touches.length === 0 && !scrolled) settle();
++    };
++    const onTouchStart = (event) => {
++      if (!hold.active) scrolled = false;
++      hold.active = true;
++      // touchend goes to the element the touch started on, which may have left the list by then.
++      event.target.addEventListener("touchend", onTouchEnd, { once: true, passive: true });
++      event.target.addEventListener("touchcancel", onTouchEnd, { once: true, passive: true });
++    };
++    const onScroll = () => {
++      if (hold.active) scrolled = true;
++    };
++    ctx.state.touchScrollHold = hold;
++    el.addEventListener("touchstart", onTouchStart, { passive: true });
++    el.addEventListener("scroll", onScroll, { passive: true });
++    el.addEventListener("scrollend", settle);
++    return () => {
++      el.removeEventListener("touchstart", onTouchStart);
++      el.removeEventListener("scroll", onScroll);
++      el.removeEventListener("scrollend", settle);
++      settle();
++      if (ctx.state.touchScrollHold === hold) ctx.state.touchScrollHold = void 0;
++    };
++  }, [ctx, horizontal, isExternalScroll]);
+   React3.useEffect(() => {
+     const target = getScrollTarget();
+     if (!target) return;
+@@ -7668,6 +7743,17 @@ function getScrollAdjustTarget(ctx, contentNode) {
+   }
+   return scrollElement ? { contentNode: resolvedContentNode, scrollElement } : null;
+ }
++// T3 patch: iOS WebKit scrolls overflow elements off the main thread, so a scroll write while a
++// finger drags or the momentum coasts is lost to the next native scroll update. From touchstart
++// until the scroll ends, ScrollAdjust holds its corrections in a translate instead.
++function getHeldScrollAdjust(state) {
++  var _a3;
++  return ((_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.held) || 0;
++}
++function flushTouchScrollHold(state) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.flush();
++}
+ function scrollAdjustBy(el, left, top) {
+   el.scrollBy({ behavior: "auto", left, top });
+ }
+@@ -7698,7 +7784,8 @@ function ScrollAdjust() {
+         const axis = getScrollAdjustAxis(horizontal);
+         const { contentNode, scrollElement: el } = target;
+         const scroller = ctx.state.refScroller.current;
+-        const parentScroll = horizontal ? el.scrollLeft : el.scrollTop;
++        const touchScrollHold = ctx.state.touchScrollHold;
++        const parentScroll = (horizontal ? el.scrollLeft : el.scrollTop) + getHeldScrollAdjust(ctx.state);
+         const isExternal = ctx.state.props.hasExternalScroll;
+         const currentScroll = (_b = isExternal ? (_a3 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a3.call(scroller) : void 0) != null ? _b : parentScroll;
+         const isOutsideList = ((_c = scroller == null ? void 0 : scroller.isScrollInRange) == null ? void 0 : _c.call(scroller)) === false;
+@@ -7715,7 +7802,10 @@ function ScrollAdjust() {
+           (_d2 = (_c2 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _d2.call(_c2, intendedScroll, after);
+         };
+         contentNodeRef.current = contentNode;
+-        if (shouldScroll && contentNode) {
++        if (shouldScroll && (touchScrollHold == null ? void 0 : touchScrollHold.active)) {
++          touchScrollHold.add(scrollDelta);
++          ctx.state.scrollAdjustHandler.recordWebAdjust(intendedScroll, parentScroll + scrollDelta);
++        } else if (shouldScroll && contentNode) {
+           const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
+           const viewportSize = el[axis.viewportSizeKey];
+           const nextScroll = parentScroll + scrollDelta;
+@@ -7842,10 +7932,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -172,7 +302,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +8012,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -189,7 +319,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8076,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -198,7 +328,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8100,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -207,7 +337,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +9009,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -221,7 +351,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9129,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -234,7 +364,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..dbf181ccd0be92a096963105cd87168063a8a5b8 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -6394,7 +6394,8 @@ function useOnLayoutSync({
@@ -288,7 +418,137 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7130,8 +7154,8 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+       const listPos = getExternalListPosition();
+       return horizontal ? scroll.x - listPos.left : scroll.y - listPos.top;
+     }
+-    return (_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0;
+-  }, [externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
++    return ((_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0) + getHeldScrollAdjust(ctx.state);
++  }, [ctx, externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
+   const clampScrollOffset2 = useCallback(
+     (offset) => {
+       const maxOffset = getMaxScrollOffset();
+@@ -7154,6 +7178,7 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+       if (!target || typeof target.scrollTo !== "function") {
+         return;
+       }
++      flushTouchScrollHold(ctx.state);
+       const behavior = animated ? "smooth" : "instant";
+       const options = { behavior };
+       if (isExternalScroll) {
+@@ -7179,6 +7204,7 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+     },
+     [
+       clampScrollOffset2,
++      ctx,
+       externalTarget,
+       getExternalListPosition,
+       getMaxScrollOffset,
+@@ -7207,6 +7233,7 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+         if (!target || typeof target.scrollBy !== "function") {
+           return;
+         }
++        flushTouchScrollHold(ctx.state);
+         target.scrollBy({ behavior: "auto", left: x, top: y });
+       },
+       scrollTo: (options) => {
+@@ -7323,6 +7350,54 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+       scrollEventCoalescer.cancel();
+     };
+   }, [emitScrollEnd, getScrollTarget, handleScroll, scrollEventCoalescer]);
++  useLayoutEffect(() => {
++    const el = scrollRef.current;
++    if (!el || horizontal || isExternalScroll || !("onscrollend" in el) || typeof CSS === "undefined" || !CSS.supports("-webkit-touch-callout", "none")) return;
++    let scrolled = false;
++    const hold = {
++      active: false,
++      held: 0,
++      add(delta) {
++        hold.held += delta;
++        if (contentRef.current) contentRef.current.style.translate = `0px ${-hold.held}px`;
++      },
++      flush() {
++        if (hold.held === 0) return;
++        const top = el.scrollTop + hold.held;
++        hold.held = 0;
++        if (contentRef.current) contentRef.current.style.translate = "";
++        el.scrollTo({ behavior: "instant", top });
++      }
++    };
++    const settle = () => {
++      hold.active = false;
++      hold.flush();
++    };
++    const onTouchEnd = (event) => {
++      if (event.touches.length === 0 && !scrolled) settle();
++    };
++    const onTouchStart = (event) => {
++      if (!hold.active) scrolled = false;
++      hold.active = true;
++      // touchend goes to the element the touch started on, which may have left the list by then.
++      event.target.addEventListener("touchend", onTouchEnd, { once: true, passive: true });
++      event.target.addEventListener("touchcancel", onTouchEnd, { once: true, passive: true });
++    };
++    const onScroll = () => {
++      if (hold.active) scrolled = true;
++    };
++    ctx.state.touchScrollHold = hold;
++    el.addEventListener("touchstart", onTouchStart, { passive: true });
++    el.addEventListener("scroll", onScroll, { passive: true });
++    el.addEventListener("scrollend", settle);
++    return () => {
++      el.removeEventListener("touchstart", onTouchStart);
++      el.removeEventListener("scroll", onScroll);
++      el.removeEventListener("scrollend", settle);
++      settle();
++      if (ctx.state.touchScrollHold === hold) ctx.state.touchScrollHold = void 0;
++    };
++  }, [ctx, horizontal, isExternalScroll]);
+   useEffect(() => {
+     const target = getScrollTarget();
+     if (!target) return;
+@@ -7647,6 +7722,17 @@ function getScrollAdjustTarget(ctx, contentNode) {
+   }
+   return scrollElement ? { contentNode: resolvedContentNode, scrollElement } : null;
+ }
++// T3 patch: iOS WebKit scrolls overflow elements off the main thread, so a scroll write while a
++// finger drags or the momentum coasts is lost to the next native scroll update. From touchstart
++// until the scroll ends, ScrollAdjust holds its corrections in a translate instead.
++function getHeldScrollAdjust(state) {
++  var _a3;
++  return ((_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.held) || 0;
++}
++function flushTouchScrollHold(state) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.flush();
++}
+ function scrollAdjustBy(el, left, top) {
+   el.scrollBy({ behavior: "auto", left, top });
+ }
+@@ -7677,7 +7763,8 @@ function ScrollAdjust() {
+         const axis = getScrollAdjustAxis(horizontal);
+         const { contentNode, scrollElement: el } = target;
+         const scroller = ctx.state.refScroller.current;
+-        const parentScroll = horizontal ? el.scrollLeft : el.scrollTop;
++        const touchScrollHold = ctx.state.touchScrollHold;
++        const parentScroll = (horizontal ? el.scrollLeft : el.scrollTop) + getHeldScrollAdjust(ctx.state);
+         const isExternal = ctx.state.props.hasExternalScroll;
+         const currentScroll = (_b = isExternal ? (_a3 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a3.call(scroller) : void 0) != null ? _b : parentScroll;
+         const isOutsideList = ((_c = scroller == null ? void 0 : scroller.isScrollInRange) == null ? void 0 : _c.call(scroller)) === false;
+@@ -7694,7 +7781,10 @@ function ScrollAdjust() {
+           (_d2 = (_c2 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _d2.call(_c2, intendedScroll, after);
+         };
+         contentNodeRef.current = contentNode;
+-        if (shouldScroll && contentNode) {
++        if (shouldScroll && (touchScrollHold == null ? void 0 : touchScrollHold.active)) {
++          touchScrollHold.add(scrollDelta);
++          ctx.state.scrollAdjustHandler.recordWebAdjust(intendedScroll, parentScroll + scrollDelta);
++        } else if (shouldScroll && contentNode) {
+           const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
+           const viewportSize = el[axis.viewportSizeKey];
+           const nextScroll = parentScroll + scrollDelta;
+@@ -7821,10 +7911,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -301,7 +561,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +7991,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -318,7 +578,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8055,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -327,7 +587,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8079,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -336,7 +596,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +8988,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -350,7 +610,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9108,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
