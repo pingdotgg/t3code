@@ -26,6 +26,9 @@ const isJsonStringSchema = (value: Json) =>
   value.type === "string" &&
   value.contentMediaType === "application/json";
 
+const isOpenObject = (value: Json) =>
+  JSON.stringify(value) === '{"type":"object","additionalProperties":{}}';
+
 const SAFE_INTEGER_BOUNDS: Record<string, number> = {
   maximum: Number.MAX_SAFE_INTEGER,
   minimum: Number.MIN_SAFE_INTEGER,
@@ -112,6 +115,8 @@ const compact = (
   let result: JsonObject = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === "additionalProperties" && value === true) continue;
+    // A `Schema.StructWithRest` of unknowns: it allows nothing an object does not already allow.
+    if (key === "allOf" && Array.isArray(value) && value.every(isOpenObject)) continue;
     if (SAFE_INTEGER_BOUNDS[key] === value) continue;
     if (isNonStringEnum(key, value)) continue;
     result[key] =
