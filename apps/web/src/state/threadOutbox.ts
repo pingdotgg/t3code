@@ -367,9 +367,14 @@ function compareOutboxOrder(left: WebQueuedThreadMessage, right: WebQueuedThread
   return left.createdAt.localeCompare(right.createdAt);
 }
 
+const EMPTY_THREAD_QUEUE: ReadonlyArray<WebQueuedThreadMessage> = [];
+const EMPTY_BY_THREAD: Readonly<Record<string, ReadonlyArray<WebQueuedThreadMessage>>> = {};
+const OUTBOX_VERSION_KEY = "t3code:thread-outbox:v";
+
 function groupWebOutboxMessages(
   messages: ReadonlyArray<WebQueuedThreadMessage>,
 ): Readonly<Record<string, ReadonlyArray<WebQueuedThreadMessage>>> {
+  if (messages.length === 0) return EMPTY_BY_THREAD;
   const byThread: Record<string, Array<WebQueuedThreadMessage>> = {};
   for (const message of messages) {
     const key = scopedThreadKey({
@@ -383,8 +388,6 @@ function groupWebOutboxMessages(
   }
   return byThread;
 }
-
-const EMPTY_THREAD_QUEUE: ReadonlyArray<WebQueuedThreadMessage> = [];
 
 const webOutboxMessagesAtom = Atom.make<ReadonlyArray<WebQueuedThreadMessage>>([]).pipe(
   Atom.keepAlive,
@@ -438,7 +441,49 @@ let activeStorage: WebOutboxStorage = createIndexedDbWebOutboxStorage();
 let loadPromise: Promise<void> | null = null;
 let mutationQueue: Promise<void> = Promise.resolve();
 let broadcastChannel: BroadcastChannel | null = null;
+let syncedStorageVersion: string | null = null;
 const tabId = randomUUID();
+
+function readStorageVersion(): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(OUTBOX_VERSION_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function bumpStorageVersion(): void {
+  const next = `${Date.now()}:${randomUUID()}`;
+  syncedStorageVersion = next;
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(OUTBOX_VERSION_KEY, next);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+function sameOutboxSnapshot(
+  left: ReadonlyArray<WebQueuedThreadMessage>,
+  right: ReadonlyArray<WebQueuedThreadMessage>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (
+      a.messageId !== b.messageId ||
+      a.status !== b.status ||
+      a.order !== b.order ||
+      a.draftText !== b.draftText ||
+      a.failureReason !== b.failureReason ||
+      a.claimedAt !== b.claimedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function serialize<T>(work: () => Promise<T>): Promise<T> {
   const next = mutationQueue.then(work, work);
@@ -450,6 +495,7 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function notifyOtherTabs(): void {
+  bumpStorageVersion();
   try {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes 1 argument
     broadcastChannel?.postMessage({ sender: tabId, type: "changed" });
@@ -459,6 +505,7 @@ function notifyOtherTabs(): void {
 }
 
 function setMessages(messages: ReadonlyArray<WebQueuedThreadMessage>): void {
+  if (sameOutboxSnapshot(appAtomRegistry.get(webOutboxMessagesAtom), messages)) return;
   appAtomRegistry.set(webOutboxMessagesAtom, messages);
 }
 
@@ -504,6 +551,7 @@ export function loadWebThreadOutbox(): Promise<void> {
         return { ...message, status: "queued" as const };
       }),
     );
+    syncedStorageVersion = readStorageVersion();
     setMessages(normalized);
   }).catch((error: unknown) => {
     loadPromise = null;
@@ -514,9 +562,19 @@ export function loadWebThreadOutbox(): Promise<void> {
 
 export function reloadWebThreadOutbox(): Promise<void> {
   return serialize(async () => {
+    const version = readStorageVersion();
     const loaded = await activeStorage.loadMessages();
+    syncedStorageVersion = version;
     setMessages(loaded);
   });
+}
+
+/** Fast-path cross-tab sync: 0 IndexedDB reads when already hydrated and no other tab wrote. */
+export async function ensureWebOutboxSynced(): Promise<void> {
+  await loadWebThreadOutbox();
+  if (readStorageVersion() !== syncedStorageVersion) {
+    await reloadWebThreadOutbox();
+  }
 }
 
 export async function enqueueWebOutboxMessage(
@@ -750,6 +808,7 @@ export function resetWebThreadOutboxForTest(storage: WebOutboxStorage): void {
   loadPromise = null;
   mutationQueue = Promise.resolve();
   pendingEnqueuesByThread.clear();
+  syncedStorageVersion = null;
   appAtomRegistry.set(webOutboxMessagesAtom, []);
   appAtomRegistry.set(webOutboxHeldIdsAtom, {});
 }

@@ -10,8 +10,8 @@ import {
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import {
   enqueueWebOutboxMessage,
+  ensureWebOutboxSynced,
   hasWebOutboxBacklog,
-  reloadWebThreadOutbox,
 } from "../../state/threadOutbox";
 import { triggerWebThreadOutboxDrain } from "../../state/threadOutboxDelivery";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -1318,7 +1318,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ...(draftBeforeHydration?.files ?? []),
       ].map((item) => item.id);
       try {
-        await reloadWebThreadOutbox();
+        await ensureWebOutboxSynced();
       } catch (error) {
         setThreadError(
           threadIdForSend,
