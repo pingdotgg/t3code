@@ -785,6 +785,7 @@ function McpGatewayServerRow({
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
   const projectId = project?.id;
   const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
@@ -873,6 +874,22 @@ function McpGatewayServerRow({
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          {onEdit && config.enabled === false && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!canEdit}
+              aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
+              onClick={() =>
+                void save({
+                  environmentId,
+                  input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
+                })
+              }
+            >
+              <T context="lets agents load an MCP server again">Turn on</T>
+            </Button>
+          )}
           {onEdit && (
             <Button
               size="icon-sm"
