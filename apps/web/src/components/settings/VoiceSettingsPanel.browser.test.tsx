@@ -24,12 +24,17 @@ import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/vo
 import { useEnvironmentScope } from "../../state/session";
 import { AppRouteModal } from "../AppRouteModal";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
+vi.mock(import("./SettingsScopeContext"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
@@ -988,4 +993,29 @@ it("keeps a newer microphone list when an older refresh finishes last", async ()
 
   await act(async () => olderScan.resolve([usb, internal]));
   expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
+});
+
+it("keeps device-only voice preferences read-only while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockReturnValue({
+    environmentId: null,
+    label: null,
+    grantId: "test",
+    prepared: null,
+    device: true,
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  for (const locator of [
+    screen.getByRole("switch", { name: "Clean up transcripts" }),
+    screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
+    screen.getByRole("combobox", { name: "Transcription language" }),
+  ])
+    expect(locator.element().closest("[inert]")).not.toBeNull();
 });
