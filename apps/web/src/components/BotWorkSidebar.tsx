@@ -38,12 +38,12 @@ import {
   CircleXIcon,
   PanelRightIcon,
   RefreshCwIcon,
-  XIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
+import { isElectron } from "../env";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
@@ -78,7 +78,7 @@ import { Toggle } from "./ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
 const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
-const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:tab";
+const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:last-tab";
 const CLOSED_LIST_LIMIT = 20;
 
 // A narrow window lays the sidebar over the chat, so there it opens only when asked and only
@@ -102,25 +102,55 @@ function useBotWorkSidebarOpen() {
   };
 }
 
-export function BotWorkSidebarToggle() {
-  const gt = useGT();
+/** The closed sidebar's tab on the chat's right edge, with how many agents wait on the user. */
+export function BotWorkSidebarRail({ target }: { readonly target: BotTarget }) {
   const { open, setOpen } = useBotWorkSidebarOpen();
+  if (open) return null;
+  return <BotWorkRailButton target={target} onOpen={() => setOpen(true)} />;
+}
+
+function BotWorkRailButton({
+  target,
+  onOpen,
+}: {
+  readonly target: BotTarget;
+  readonly onOpen: () => void;
+}) {
+  const gt = useGT();
+  const waiting = useBotAgents(target).agents.filter((agent) => agent.group === "needsYou").length;
   return (
     <SharedTooltipTrigger
-      render={<span className="flex shrink-0" />}
       label={gt`Agents and to-dos`}
-      side="bottom"
+      side="left"
+      render={
+        <button
+          type="button"
+          className="absolute top-2 right-0 z-10 flex w-7 cursor-pointer flex-col items-center gap-1.5 rounded-l-lg border border-r-0 border-border bg-popover py-2 text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          onClick={onOpen}
+        />
+      }
     >
-      <Toggle
-        variant="ghost"
-        size="sm"
-        pressed={open}
-        onPressedChange={setOpen}
-        aria-label={gt`Toggle agents and to-dos`}
-      >
-        <PanelRightIcon className="size-4" />
-      </Toggle>
+      <PanelRightIcon aria-hidden className="size-4" />
+      <span className="sr-only">{gt`Agents and to-dos`}</span>
+      {waiting > 0 ? (
+        <>
+          <WaitingCount count={waiting} />
+          <span aria-hidden className="text-2xs [writing-mode:vertical-rl]">
+            {gt`Waiting on you`}
+          </span>
+        </>
+      ) : null}
     </SharedTooltipTrigger>
+  );
+}
+
+function WaitingCount({ count }: { readonly count: number }) {
+  const gt = useGT();
+  return (
+    <span className="min-w-4 rounded-full bg-warning/16 px-1 text-center text-3xs leading-4 text-warning-foreground tabular-nums">
+      <span aria-hidden>{count}</span>
+      <span className="sr-only">{gt`${{ count }} waiting on you`}</span>
+    </span>
   );
 }
 
@@ -137,11 +167,7 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
-      <BotWorkBoard
-        key={target.environmentId}
-        target={target}
-        onClose={narrow ? () => setOpen(false) : null}
-      />
+      <BotWorkBoard key={target.environmentId} target={target} onClose={() => setOpen(false)} />
     </aside>
   );
 }
@@ -170,42 +196,14 @@ const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.
 const modelName = (slug: string | null | undefined) =>
   slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
 
-function BotWorkBoard({
-  target,
-  onClose,
-}: {
-  readonly target: BotTarget;
-  readonly onClose: (() => void) | null;
-}) {
-  const gt = useGT();
+/** The threads and tasks the bot started, newest first, and the lookups its to-dos link through. */
+function useBotAgents(target: BotTarget) {
   const m = useMessages();
-  const [tab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "todos", BotWorkTab);
   const botRef = scopeThreadRef(target.environmentId, target.threadId);
   const botShell = useQuietThreadShell(botRef);
   const shells = useQuietThreadShells();
   const projection = useQuietThreadProjection(botRef)?.projection ?? null;
   const subagentShells = useDescendantSubagentShells(botRef);
-  const identities = useEnvironmentIdentities();
-  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
-  // The bot is the only writer of its to-dos, so they are read again when one of its runs ends.
-  // A run that starts has no end yet, and keeps the last one.
-  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
-  const [revision, setRevision] = useState(runEndedAt);
-  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
-  const todoFile = useEnvironmentQuery(
-    workspaceRoot === null
-      ? null
-      : revisionedQuery(
-          projectEnvironment.readFile({
-            environmentId: target.environmentId,
-            input: { cwd: workspaceRoot, relativePath: BOT_TODO_FILE, allowMissing: true },
-          }),
-          revision,
-        ),
-  );
-
-  const machineOf = (environmentId: EnvironmentId) =>
-    identities.find((identity) => identity.environmentId === environmentId)?.label ?? null;
   const botGroupId = botShell?.group?.id ?? null;
   const agents: Agent[] = [];
   const threadsById = new Map<string, EnvironmentThreadShell>();
@@ -250,6 +248,40 @@ function BotWorkBoard({
     });
   }
   agents.sort((left, right) => right.at - left.at);
+  return { botRef, botShell, botGroupId, agents, threadsById, tasksById };
+}
+
+function BotWorkBoard({
+  target,
+  onClose,
+}: {
+  readonly target: BotTarget;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const [tab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
+  const { botRef, botShell, botGroupId, agents, threadsById, tasksById } = useBotAgents(target);
+  const identities = useEnvironmentIdentities();
+  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
+  // The bot is the only writer of its to-dos, so they are read again when one of its runs ends.
+  // A run that starts has no end yet, and keeps the last one.
+  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
+  const [revision, setRevision] = useState(runEndedAt);
+  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
+  const todoFile = useEnvironmentQuery(
+    workspaceRoot === null
+      ? null
+      : revisionedQuery(
+          projectEnvironment.readFile({
+            environmentId: target.environmentId,
+            input: { cwd: workspaceRoot, relativePath: BOT_TODO_FILE, allowMissing: true },
+          }),
+          revision,
+        ),
+  );
+
+  const machineOf = (environmentId: EnvironmentId) =>
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? null;
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
 
   const file = todoFile.data;
@@ -287,7 +319,13 @@ function BotWorkBoard({
 
   return (
     <>
-      <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 px-1.5">
+      <header
+        // Level with the pane header beside it, which also drags the window.
+        className={cn(
+          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b border-border/60 px-1.5 md:h-(--bot-tab-height)",
+          isElectron && "drag-region",
+        )}
+      >
         <ToggleGroup
           className="mr-auto"
           aria-label={gt`Agents and to-dos`}
@@ -297,19 +335,12 @@ function BotWorkBoard({
             if (value === "todos" || value === "coding") setTab(value);
           }}
         >
-          <ToggleGroupItem value="todos">
-            {gt({ context: "tab, the bot's to-do list" })`To-dos`}
-          </ToggleGroupItem>
           <ToggleGroupItem value="coding">
             {gt({ context: "tab, the threads and tasks the bot started" })`Coding`}
-            {needsYou.length > 0 ? (
-              <span
-                className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
-                aria-label={gt`${{ count: needsYou.length }} waiting on you`}
-              >
-                {needsYou.length}
-              </span>
-            ) : null}
+            {needsYou.length > 0 ? <WaitingCount count={needsYou.length} /> : null}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="todos">
+            {gt({ context: "tab, the bot's to-do list" })`To-dos`}
           </ToggleGroupItem>
         </ToggleGroup>
         {tab === "todos" ? (
@@ -331,64 +362,29 @@ function BotWorkBoard({
             </SharedTooltipTrigger>
           </>
         ) : null}
-        {onClose === null ? null : (
-          <Button
-            size="icon-xs"
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={gt`Agents and to-dos`}
+          side="bottom"
+        >
+          <Toggle
             variant="ghost"
-            aria-label={gt({ context: "button, closes the panel" })`Close`}
-            onClick={onClose}
+            size="xs"
+            pressed
+            onPressedChange={onClose}
+            aria-label={gt`Toggle agents and to-dos`}
           >
-            <XIcon />
-          </Button>
-        )}
+            <PanelRightIcon className="size-3.5" />
+          </Toggle>
+        </SharedTooltipTrigger>
       </header>
       <div className="min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
             "flex h-full w-[200%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
-            tab === "coding" && "-translate-x-1/2",
+            tab === "todos" && "-translate-x-1/2",
           )}
         >
-          <BoardTab shown={tab === "todos"}>
-            {todos !== null && todos.waiting.length > 0 ? (
-              <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
-                {todos.waiting.map((todo) => renderTodo(todo, true))}
-              </Section>
-            ) : null}
-            {todos !== null && todos.active.length > 0 ? (
-              <Section title={gt`To-dos in progress`} count={todos.active.length}>
-                {todos.active.map((todo) => renderTodo(todo, true))}
-              </Section>
-            ) : null}
-            {todos !== null && todos.closed.length > 0 ? (
-              <CappedSection
-                title={gt`Closed to-dos`}
-                items={todos.closed}
-                render={(todo) => renderTodo(todo, false)}
-              />
-            ) : null}
-            {todos !== null ? (
-              todos.waiting.length + todos.active.length + todos.closed.length === 0 ? (
-                <Note>
-                  <T>The to-do list is empty.</T>
-                </Note>
-              ) : null
-            ) : file === null ? (
-              todoFile.error === null ? null : (
-                <Note>
-                  <T>Could not read the to-do list.</T>
-                </Note>
-              )
-            ) : (
-              <Note>
-                {file.exists === false ? (
-                  <T>The bot folder has no to-do list.</T>
-                ) : (
-                  <T>The to-do list has a format this version cannot read.</T>
-                )}
-              </Note>
-            )}
-          </BoardTab>
           <BoardTab shown={tab === "coding"}>
             {needsYou.length > 0 ? (
               <Section title={gt`Waiting on you`} count={needsYou.length}>
@@ -428,6 +424,46 @@ function BotWorkBoard({
                 <T>The bot has started no agents yet.</T>
               </Note>
             ) : null}
+          </BoardTab>
+          <BoardTab shown={tab === "todos"}>
+            {todos !== null && todos.waiting.length > 0 ? (
+              <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
+                {todos.waiting.map((todo) => renderTodo(todo, true))}
+              </Section>
+            ) : null}
+            {todos !== null && todos.active.length > 0 ? (
+              <Section title={gt`To-dos in progress`} count={todos.active.length}>
+                {todos.active.map((todo) => renderTodo(todo, true))}
+              </Section>
+            ) : null}
+            {todos !== null && todos.closed.length > 0 ? (
+              <CappedSection
+                title={gt`Closed to-dos`}
+                items={todos.closed}
+                render={(todo) => renderTodo(todo, false)}
+              />
+            ) : null}
+            {todos !== null ? (
+              todos.waiting.length + todos.active.length + todos.closed.length === 0 ? (
+                <Note>
+                  <T>The to-do list is empty.</T>
+                </Note>
+              ) : null
+            ) : file === null ? (
+              todoFile.error === null ? null : (
+                <Note>
+                  <T>Could not read the to-do list.</T>
+                </Note>
+              )
+            ) : (
+              <Note>
+                {file.exists === false ? (
+                  <T>The bot folder has no to-do list.</T>
+                ) : (
+                  <T>The to-do list has a format this version cannot read.</T>
+                )}
+              </Note>
+            )}
           </BoardTab>
         </div>
       </div>
