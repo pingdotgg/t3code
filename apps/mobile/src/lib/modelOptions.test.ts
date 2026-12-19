@@ -399,6 +399,10 @@ describe("synchronized mobile model visibility", () => {
         .filter((option) => option.providerKey === other)
         .map((option) => option.selection.model),
     ).toEqual(["hidden", "first", "second", "custom"]);
+    const managed = buildModelOptions(config, null, undefined, null, true).filter(
+      (option) => option.providerKey === provider,
+    );
+    expect(managed.map((option) => option.canHide)).toEqual([true, true, true, false]);
   });
 
   it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
@@ -438,6 +442,7 @@ describe("synchronized mobile model visibility", () => {
     expect(buildModelOptions(hidden, saved, provider, null, true)[1]).toMatchObject({
       slug: "first",
       isHidden: true,
+      canHide: true,
       selection: saved,
     });
   });

@@ -12974,6 +12974,8 @@
   "d4c37d2d4ca7393d": "No disponible",
   "228a4d50a9bcd113": ["Quitar de favoritos: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Añadir a favoritos: ", ["provider"], ", ", ["model"]],
+  "ec8d146a2c411dc1": ["Show model: ", ["provider"], ", ", ["model"]],
+  "b574088365d63a31": ["Hide model: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
     ["provider"],
     ", ",
@@ -12991,6 +12993,8 @@
   "645c4ef157beeaf7": "No se pudieron actualizar los modelos",
   "8f650c2c0ab967fd": "Razonamiento controlado por el prompt",
   "0492d000917ad57f": "Tu prompt contiene \"ultrathink\" en el texto. Quítalo para cambiar esta opción.",
+  "eb063890f20c2cbb": "Catalog",
+  "a146ee1d9ef69ff7": "Manage hidden models",
   "cd31d4062208981f": "Todos los proveedores",
   "7e1628e78b2e4870": "Opciones",
   "33b3a991b631fde5": ["Abrir el chat lateral ", ["title"]],

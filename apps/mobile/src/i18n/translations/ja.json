@@ -12311,6 +12311,8 @@
   "d4c37d2d4ca7393d": "利用不可",
   "228a4d50a9bcd113": ["お気に入りから削除: ", ["provider"], "、", ["model"]],
   "aa1e4aeb8bc13a5c": ["お気に入りに追加: ", ["provider"], "、", ["model"]],
+  "ec8d146a2c411dc1": ["Show model: ", ["provider"], ", ", ["model"]],
+  "b574088365d63a31": ["Hide model: ", ["provider"], ", ", ["model"]],
   "fefa1d0b02f85541": [
     ["provider"],
     "、",
@@ -12327,6 +12329,8 @@
   "645c4ef157beeaf7": "モデルを更新できませんでした",
   "8f650c2c0ab967fd": "推論はプロンプトで制御",
   "0492d000917ad57f": "プロンプトのテキストに \"ultrathink\" が含まれています。このオプションを変更するには削除してください。",
+  "eb063890f20c2cbb": "Catalog",
+  "a146ee1d9ef69ff7": "Manage hidden models",
   "cd31d4062208981f": "すべてのプロバイダー",
   "7e1628e78b2e4870": "オプション",
   "33b3a991b631fde5": ["サイドチャット ", ["title"], " を開く"],
