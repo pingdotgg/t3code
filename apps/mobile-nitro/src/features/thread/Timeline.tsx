@@ -99,6 +99,7 @@ import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
+  citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -900,6 +901,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          onCite={
+            canQuote ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
+          }
           reply={message.projectedItem}
         />
       ) : null}
@@ -1381,8 +1385,8 @@ function WorkRowDetail(props: {
   const lines = call
     ? [
         call.command,
-        ...(call.args ?? []).map(({ key, text }) =>
-          isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
+        ...(call.args ?? []).map(({ key, text, inlineJson }) =>
+          !inlineJson && isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
         ),
         call.argsText,
       ].filter((line): line is string => Boolean(line))
@@ -1779,6 +1783,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          onCite={
+            canQuote
+              ? citeSelection({ ...threadRef, messageId: MessageId.make(props.planId) }, onQuote)
+              : undefined
+          }
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -2036,7 +2045,16 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
+      <MessageMarkdown
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        onCite={
+          canQuote
+            ? citeSelection({ ...threadRef, messageId: MessageId.make(props.itemId) }, onQuote)
+            : undefined
+        }
+        text={props.text}
+      />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={props.text} size={30} />
