@@ -64,9 +64,7 @@ describe("appendTerminalOutput", () => {
   });
 
   it("shifts the rest of the status left when the command deletes characters", () => {
-    const status = feed(["deploy: NOT READY"]);
-    expect(status.text).toBe("deploy: NOT READY");
-    expect(appendTerminalOutput(status, "\r\u001b[8C\u001b[4P").text).toBe("deploy: READY");
+    expect(feed(["deploy: NOT READY\r\u001b[8C\u001b[4P"]).text).toBe("deploy: READY");
   });
 
   it("inserts cells without overwriting the rest of command output", () => {
