@@ -488,7 +488,8 @@ const migrationEntries = [
     () => import("./Migrations/166_PendingMergeBackTransferIndex.ts"),
   ],
   [167, "RemoteDelegatedTaskIndex", () => import("./Migrations/167_RemoteDelegatedTaskIndex.ts")],
-  [168, "SearchPinnedDelegates", () => import("./Migrations/168_SearchPinnedDelegates.ts")],
+  [168, "TurnPlanningIndexes", () => import("./Migrations/168_TurnPlanningIndexes.ts")],
+  [169, "SearchPinnedDelegates", () => import("./Migrations/169_SearchPinnedDelegates.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -496,7 +497,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139, 149, 153,
-  161, 163, 165,
+  161, 163, 165, 168,
 ]);
 
 // SQLite skips overflow pages during index builds, defeating filesystem read-ahead.
