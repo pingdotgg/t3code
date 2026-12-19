@@ -10240,28 +10240,9 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10274,7 +10255,7 @@
       "i": 3,
       "v": "v"
     },
-    " Tokens"
+    " Tokens)"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
@@ -11293,6 +11274,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
   "46119b67f9a0235a": ["Wird ", ["time"], " fortgesetzt"],
   "d476966d0432c477": ["Wurde ", ["time"], " zurückgesetzt"],
   "48ccf4190b671dc7": ["Wird ", ["time"], " zurückgesetzt"],

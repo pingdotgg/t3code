@@ -2516,6 +2516,24 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               .schedule(
                 Effect.gen(function* () {
                   yield* ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" });
+                  const breakdown = (totalTokens: number, inputTokens = totalTokens) => ({
+                    totalTokens,
+                    inputTokens,
+                    cachedInputTokens: 0,
+                    outputTokens: 0,
+                    reasoningOutputTokens: 0,
+                  });
+                  const reportUsage = (last: ReturnType<typeof breakdown>) =>
+                    ctrl.emitNotification("thread/tokenUsage/updated", {
+                      threadId,
+                      turnId: "compact-turn",
+                      tokenUsage: {
+                        total: breakdown(2_000_000),
+                        last,
+                        modelContextWindow: 200_000,
+                      },
+                    });
+                  yield* reportUsage(breakdown(175_000));
                   const item = { type: "contextCompaction", id: "compact-item" };
                   yield* ctrl.emitItem({
                     phase: "started",
@@ -2523,6 +2541,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                     turnId: "compact-turn",
                     item,
                   });
+                  yield* reportUsage(breakdown(19_000, 0));
                   yield* ctrl.emitItem({
                     phase: "completed",
                     threadId,
@@ -2549,6 +2568,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         items.map((item) => item.status),
         ["running", "completed"],
       );
+      assert.equal(items[1]?.beforeTokenCount, 175_000);
+      assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
