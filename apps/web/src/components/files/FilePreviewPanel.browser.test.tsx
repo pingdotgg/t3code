@@ -17,6 +17,7 @@ import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/worksp
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
   readError: null as ProjectReadFileError | null,
+  missing: false,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   optimisticListeners: new Set<() => void>(),
@@ -175,11 +176,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     );
     return {
       data: optimistic ?? state.file,
-      error: null,
+      error: state.missing ? "The file does not exist." : null,
       isPending: false,
       readError: state.readError,
       isNotFile: false,
-      isFile: true,
+      isFile: !state.missing,
       refresh: state.fileRefresh,
     };
   },
@@ -211,6 +212,7 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
   state.readError = null;
+  state.missing = false;
   state.fileRefresh.mockReset();
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
@@ -775,6 +777,28 @@ describe("workspace image previews", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     await vi.waitFor(() => expect(image()).not.toBe(loaded));
+  });
+});
+
+describe("missing file actions", () => {
+  it("hides Save and the rendered toggle while a file is missing, and restores them once it exists", async () => {
+    using _settings = setup();
+    state.missing = true;
+    await using screen = await render(filePreview("notes.md"));
+    await expect
+      .element(screen.getByRole("alert").getByText("The file does not exist."))
+      .toBeVisible();
+    const actions = ["Save file", "Show markdown source"];
+    for (const name of actions) {
+      expect(screen.getByRole("button", { name }).query()).toBeNull();
+    }
+
+    state.missing = false;
+    markdownPreview(false, "# Notes\n", "notes.md");
+    await screen.rerender(filePreview("notes.md"));
+    for (const name of actions) {
+      await expect.element(screen.getByRole("button", { name })).toBeVisible();
+    }
   });
 });
 
