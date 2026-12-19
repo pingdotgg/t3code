@@ -17,32 +17,30 @@ import {
 } from "./useEnvironmentSpeechInput";
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
-export function useTextFieldSpeech(input: {
+type FieldSpeechOptions = {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
-  readonly text: string;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
-  readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
-}) {
+};
+
+export function useTextFieldSpeech(
+  input: FieldSpeechOptions & {
+    readonly text: string;
+    readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+    readonly onTextChange: (text: string) => void;
+  },
+) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
   useEffect(() => {
     latest.current = input;
   });
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const speech = useEnvironmentSpeechInput({
-    environmentId: input.environmentId,
-    projectId: input.projectId,
-    ownerKey: input.ownerKey,
-    label: input.label,
-    persistentDraft: input.persistentDraft,
-    disabled: input.disabled,
-    offerSetup: false,
-    readsActivity: false,
+  return useDraftSpeech({
+    ...input,
+    targetRef: input.textareaRef,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;
@@ -61,13 +59,26 @@ export function useTextFieldSpeech(input: {
       });
     },
   });
+}
+
+export function useDraftSpeech(
+  input: FieldSpeechOptions &
+    Pick<
+      Parameters<typeof useEnvironmentSpeechInput>[0],
+      "readDraft" | "commitDraft" | "waitForDraft"
+    > & {
+      targetRef: RefObject<HTMLElement | null>;
+    },
+) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const speech = useEnvironmentSpeechInput({ ...input, offerSetup: false, readsActivity: false });
   const shortcutLabel = useDictationShortcut({
     keybindings,
     speech,
     disabled: input.disabled ?? false,
     terminalOpen: false,
     modelPickerOpen: false,
-    targetRef: input.textareaRef,
+    targetRef: input.targetRef,
   });
   return { ...speech, ownerKey: input.ownerKey, shortcutLabel };
 }

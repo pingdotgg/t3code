@@ -116,6 +116,7 @@ import {
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
+  taskMarkerAttrs,
   type IsKnownModel,
   type RichDocMap,
   type RichRun,
@@ -169,6 +170,7 @@ import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
   ComposerContextRecordsContext,
+  EMPTY_COMPOSER_CONTEXT_RECORDS,
 } from "./composerContextPresentation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
@@ -220,8 +222,9 @@ export interface ComposerPromptEditorProps {
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
-  literalText?: boolean;
-  contextRecords: ComposerDraftContextRecords;
+  /** Chat supports prompt chips. Markdown keeps text offsets. Literal also disables formatting. */
+  mode?: "chat" | "markdown" | "literal";
+  contextRecords?: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
     | ((contextIds: ReadonlyArray<string>) => string | null)
     | undefined;
@@ -235,6 +238,8 @@ export interface ComposerPromptEditorProps {
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
   ariaLabel?: string | undefined;
+  ariaDescription?: string;
+  ariaInvalid?: boolean;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
   isPathQueryActive?: () => boolean;
@@ -295,6 +300,7 @@ type OpenCitationComment = {
 };
 
 const ComposerCitationCommentContext = createContext<{
+  richText: boolean;
   draftKey: string;
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
   openComment: OpenCitationComment | null;
@@ -306,6 +312,7 @@ const ComposerCitationCommentContext = createContext<{
   onDraftChange: (citeKey: string, comment: string) => void;
   onSubmitAndSend: () => boolean;
 }>({
+  richText: false,
   draftKey: "",
   openComment: null,
   onOpenChange: () => {},
@@ -749,6 +756,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
         citation={citation}
         commentEditor={{
           open: commentTarget !== null,
+          Editor: ComposerPromptEditorTiptap,
+          richTextEnabled: commentContext.richText,
           sourceAnchor: commentTarget?.sourceAnchor,
           speechTarget,
           onOpenChange: (open) => {
@@ -861,10 +870,9 @@ const bulletToTaskInputRule = new InputRule({
     const item = $from.node(-1);
     if ($from.parent.type.name !== "paragraph" || item?.type.name !== "listItem") return null;
     if (!["-", "*", "+"].includes((item.attrs as { marker?: string }).marker ?? "")) return null;
-    const checked = (match[1] ?? " ").toLowerCase() === "x";
     chain()
       .command(({ tr }) => {
-        convertBulletItemToTask(tr, range.from, range.to, checked);
+        convertBulletItemToTask(tr, range.from, range.to, match[1]);
         return true;
       })
       .run();
@@ -876,7 +884,7 @@ function taskInputRule(type: NodeType): InputRule {
   const rule = wrappingInputRule({
     find: /^- \[([ xX])\] $/,
     type,
-    getAttributes: (match) => ({ checked: match[1]?.toLowerCase() === "x" }),
+    getAttributes: (match) => taskMarkerAttrs(match[1]),
   });
   return new InputRule({
     find: rule.find,
@@ -1173,7 +1181,8 @@ function replaceSkillChips(
 
 export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   const restoreFocusRef = useRef(false);
-  const { onChange: onPromptChange, literalText = false } = props;
+  const { onChange: onPromptChange, mode = "chat" } = props;
+  const literalText = mode !== "chat";
   const [selection, setSelection] = useState<{
     value: string;
     cursor: number;
@@ -1200,7 +1209,7 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   // the exact Markdown offset here.
   return (
     <ComposerPromptEditorTiptapInner
-      key={literalText ? "literal" : props.richTextEnabled ? "rich" : "plain"}
+      key={mode === "literal" ? mode : mode + (props.richTextEnabled ? "-rich" : "-plain")}
       {...props}
       restoreFocusRef={restoreFocusRef}
       cursor={
@@ -1363,8 +1372,10 @@ function ComposerPromptEditorTiptapInner(
     value,
     cursor,
     richTextEnabled,
-    literalText = false,
-    contextRecords,
+    mode = "chat",
+    ariaDescription,
+    ariaInvalid,
+    contextRecords = EMPTY_COMPOSER_CONTEXT_RECORDS,
     buildContextClipboardFragment,
     importContextFragment,
     skills,
@@ -1392,8 +1403,10 @@ function ComposerPromptEditorTiptapInner(
     editorRef,
     restoreFocusRef,
   } = props;
-  const richText = !literalText && (richTextEnabled ?? false);
-  const editorMode: ComposerEditorMode = literalText ? "literal" : richText ? "rich" : "plain";
+  const literalText = mode !== "chat";
+  const richText = mode !== "literal" && (richTextEnabled ?? false);
+  const editorMode: ComposerEditorMode =
+    mode === "literal" ? "literal" : richText ? "rich" : "plain";
   const expandEditorCursor = (text: string, position: number) =>
     literalText ? position : expandCollapsedComposerCursor(text, position);
 
@@ -1448,6 +1461,7 @@ function ComposerPromptEditorTiptapInner(
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
   const citationCommentActions = {
+    richText,
     draftKey,
     citationVoiceDraft,
     openComment: openCitation,
@@ -1540,11 +1554,13 @@ function ComposerPromptEditorTiptapInner(
       "composer-tiptap -m-1 block max-h-52 min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
       className,
     ),
-    "data-testid": "composer-editor",
+    ...(mode !== "markdown" ? { "data-testid": "composer-editor" } : {}),
     "data-composer-rich-text": richText ? "true" : "false",
     role: "textbox",
     "aria-multiline": "true",
     ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
+    ...(ariaDescription ? { "aria-description": ariaDescription } : {}),
+    ...(ariaInvalid ? { "aria-invalid": "true" } : {}),
     ...(disabled ? { "aria-readonly": "true" } : {}),
     ...(workspaceUnavailable ? { "data-workspace-unavailable": "true" } : {}),
     ...(!disabled && suggestionListId
@@ -2543,6 +2559,7 @@ function ComposerPromptEditorTiptapInner(
     editorRef,
     () => ({
       focus: () => {
+        if (mode === "markdown") return editor?.view.focus();
         // The collapsed cursor cannot say where inside `$name` text a caret
         // sits, so restoring the caret passes along its exact offset.
         focusAt(snapshotRef.current.cursor, snapshotRef.current.expandedCursor);
@@ -2657,7 +2674,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, mode, readSnapshot],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
