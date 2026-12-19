@@ -67,7 +67,11 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
+import {
+  environmentThreadShells,
+  installIdleThreadPages,
+  threadEnvironment,
+} from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
@@ -329,6 +333,7 @@ export function startAppServices(): AppRouter {
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
   });
+  installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);
