@@ -27,7 +27,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
-  collectComposerContextReferences,
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -37,6 +36,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -285,24 +285,6 @@ function withoutAttachmentChips(
   );
 }
 
-const EMPTY_ATTACHMENT_IDS: ReadonlySet<string> = new Set();
-
-function attachmentIdsInText(
-  text: string,
-  context: OrchestrationMessageContext | undefined,
-): ReadonlySet<string> {
-  if (context === undefined || context.records.length === 0) return EMPTY_ATTACHMENT_IDS;
-  const referenced = new Set(
-    collectComposerContextReferences(text).map((reference) => reference.contextId),
-  );
-  if (referenced.size === 0) return EMPTY_ATTACHMENT_IDS;
-  return new Set(
-    context.records.flatMap((record) =>
-      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
-    ),
-  );
-}
-
 // The composer reads the kept list on every keystroke; the edit's own text never changes.
 const startedChipIds = new WeakMap<QueuedRunEdit, ReadonlySet<string>>();
 
@@ -316,11 +298,11 @@ export function keptQueuedEditAttachments(
 ): ReadonlyArray<ChatAttachment> {
   let started = startedChipIds.get(edit);
   if (started === undefined) {
-    started = attachmentIdsInText(edit.originalText, edit.context);
+    started = inlineReferencedAttachmentIds({ text: edit.originalText, context: edit.context });
     startedChipIds.set(edit, started);
   }
   if (started.size === 0) return edit.existingAttachments;
-  const live = attachmentIdsInText(text, edit.context);
+  const live = inlineReferencedAttachmentIds({ text, context: edit.context });
   const kept = edit.existingAttachments.filter(
     (attachment) =>
       attachment.type !== "file" || !started.has(attachment.id) || live.has(attachment.id),
