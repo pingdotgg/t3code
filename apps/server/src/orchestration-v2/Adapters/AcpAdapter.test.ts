@@ -53,6 +53,7 @@ import {
   normalizeDevinToolCall,
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -1495,6 +1496,92 @@ describe("AcpAdapter", () => {
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "applies an advertised custom agent and rejects an unavailable explicit agent instead of falling back",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-agent-validation");
+        const pickAgent = (value: string): ModelSelection => ({
+          instanceId,
+          model: "default",
+          options: [{ id: "agent", value }],
+        });
+
+        const withArchitect = yield* openAcpHarness({
+          instanceId,
+          modelSelection: pickAgent("architect"),
+          runtime: {
+            configOptions: [
+              selectOpt("agent", "Agent", "other", "", [
+                ["", "Default"],
+                ["architect", "Architect"],
+              ]),
+            ],
+          },
+        });
+        assert.deepStrictEqual(withArchitect.controller().configWrites(), [
+          { configId: "agent", value: "architect" },
+        ]);
+
+        const startFailure = yield* openAcpHarness({
+          instanceId,
+          modelSelection: pickAgent("architect"),
+          runtime: {
+            configOptions: [selectOpt("agent", "Agent", "other", "", [["", "Default"]])],
+          },
+        }).pipe(Effect.flip);
+        assert.equal(
+          makeProviderFailure({ cause: startFailure }).message,
+          'The session did not accept the agent "architect". Choose another agent for this provider, then retry.',
+        );
+
+        const defaultOnly = yield* openAcpHarness({
+          instanceId,
+          modelSelection: pickAgent(ACP_EMPTY_OPTION_VALUE),
+          runtime: {
+            configOptions: [selectOpt("agent", "Agent", "other", "", [["", "Default"]])],
+          },
+        });
+        const turnFailure = yield* defaultOnly.harness.session
+          .startTurn({
+            ...(yield* defaultOnly.turnInputFor(
+              defaultOnly.thread.currentProviderThread(),
+              "hello",
+            )),
+            modelSelection: pickAgent("architect"),
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(turnFailure, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(
+          (turnFailure as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt,
+        );
+        assert.equal(
+          makeProviderFailure({ cause: turnFailure }).message,
+          'The session did not accept the agent "architect". Choose another agent for this provider, then retry.',
+        );
+        assert.isEmpty(defaultOnly.controller().prompts());
+
+        const rejectedWrite = yield* openAcpHarness({
+          instanceId,
+          modelSelection: pickAgent("architect"),
+          runtime: {
+            configOptions: [
+              selectOpt("agent", "Agent", "other", "", [
+                ["", "Default"],
+                ["architect", "Architect"],
+              ]),
+            ],
+            onSetConfigOption: () =>
+              Effect.fail(acpRequestError({ code: -32602, message: "Unknown agent" })),
+          },
+        }).pipe(Effect.flip);
+        assert.equal(
+          makeProviderFailure({ cause: rejectedWrite }).message,
+          'The session did not accept the agent "architect". Choose another agent for this provider, then retry.',
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   // The agent declines a model change it must confirm and keeps reporting its own model.
