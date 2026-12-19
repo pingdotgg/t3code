@@ -1115,6 +1115,7 @@ const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot"
   const result = yield* processRunner
     .run({
       command: psCommand,
+      pollKey: "terminal-process-table",
       args: ["-eo", "pid=,ppid=,comm="],
       timeout,
       maxOutputBytes: 524_288,

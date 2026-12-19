@@ -115,6 +115,7 @@ const LSOF_TIMEOUT_MS = 5_000;
 // Node raises RLIMIT_NOFILE to the hard limit and children inherit it; macOS lsof closes every fd
 // up to that limit, so each run would make up to ~2M failed close() calls that auditd logs.
 const LSOF_PROBE = {
+  pollKey: "port-discovery-lsof",
   command: "/bin/sh",
   args: [
     "-c",

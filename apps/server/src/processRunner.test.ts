@@ -224,25 +224,42 @@ describe("runProcess", () => {
   );
 
   // macOS `U` and Linux `D` states survive SIGKILL, so the spawner's release never sees an exit.
-  it.effect("times out on time even when the child never exits after being killed", () =>
+  it.effect("returns on timeout but does not repeat a poll until the killed child exits", () =>
     Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
       const spawner = ChildProcessSpawner.make(() =>
-        Effect.acquireRelease(
-          Effect.succeed(makeHandle({ exitCode: Effect.never })),
-          () => Effect.never,
-        ),
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
       );
-
-      const fiber = yield* runWith(spawner)({
+      const runner = yield* ProcessRunner.make().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const poll = {
         command: "lsof",
         args: [],
         timeout: "1 second",
-      }).pipe(Effect.flip, Effect.forkDetach);
+        pollKey: "listeners",
+      } satisfies ProcessRunner.ProcessRunInput;
+      const fiber = yield* runner.run(poll).pipe(Effect.flip, Effect.forkDetach);
       yield* TestClock.adjust("30 seconds");
 
       const exit = fiber.pollUnsafe();
       expect(exit, "run returned within its timeout").toBeDefined();
       expect(exit && Exit.isSuccess(exit) ? exit.value._tag : exit).toBe("ProcessTimeoutError");
+      const retry = yield* runner.run({ ...poll, timeoutBehavior: "timedOutResult" });
+      expect(retry.timedOut).toBe(true);
+      expect(spawns).toBe(1);
+      expect((yield* runner.run({ ...poll, pollKey: "other" })).timedOut).toBe(false);
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* runner.run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(3);
     }),
   );
 });

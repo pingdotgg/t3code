@@ -30,6 +30,8 @@ export interface ProcessRunInput {
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
+  /** Repeat polls report a timeout until the previous child has finished cleanup. */
+  readonly pollKey?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
   /** Receives every stdout chunk, including bytes beyond the buffered output limit. */
@@ -237,13 +239,26 @@ const collectText = Effect.fnUntraced(function* (input: {
 function finalizeRunProcess<R>(
   effect: Effect.Effect<ProcessRunOutput, ProcessRunError, R | Scope.Scope>,
   input: ProcessRunInput,
+  activePolls: Set<string>,
 ): Effect.Effect<ProcessRunOutput, ProcessRunError, Exclude<R, Scope.Scope>> {
   const timeout = Duration.fromInputUnsafe(input.timeout ?? DEFAULT_TIMEOUT);
   const timeoutBehavior = input.timeoutBehavior ?? "error";
 
   const timed = Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
+      const { pollKey } = input;
+      if (pollKey !== undefined && activePolls.has(pollKey)) return Option.none<ProcessRunOutput>();
       const scope = yield* Scope.make();
+      if (pollKey !== undefined) {
+        activePolls.add(pollKey);
+        // Scopes close in reverse order. Keep the key while detached child cleanup is blocked.
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            activePolls.delete(pollKey);
+          }),
+        );
+      }
       const exit = yield* restore(
         effect.pipe(Scope.provide(scope), Effect.timeoutOption(timeout)),
       ).pipe(Effect.exit);
@@ -433,9 +448,10 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
 /** @public */
 export const make = Effect.fn("ProcessRunner.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const activePolls = new Set<string>();
 
   const run: ProcessRunner["Service"]["run"] = (input) =>
-    finalizeRunProcess(runProcessCore(spawner, input), input);
+    finalizeRunProcess(runProcessCore(spawner, input), input, activePolls);
 
   return ProcessRunner.of({
     run,
