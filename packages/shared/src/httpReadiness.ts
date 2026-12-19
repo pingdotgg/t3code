@@ -37,6 +37,8 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   readonly path?: string;
   readonly timeoutMs?: number;
   readonly intervalMs?: number;
+  /** Spacing after the server answered but was not ready, such as a 503 while it starts. */
+  readonly answeredIntervalMs?: number;
   readonly probeTimeoutMs?: number;
   /** Decides from the body of a successful response whether the listener counts as ready. */
   readonly accept?: (body: string) => Effect.Effect<boolean>;
@@ -49,8 +51,13 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
 }): Effect.fn.Return<void, E, HttpClient.HttpClient> {
   const timeoutMs = input.timeoutMs ?? 30_000;
   const intervalMs = input.intervalMs ?? 100;
+  const answeredIntervalMs = input.answeredIntervalMs ?? intervalMs;
   const probeTimeoutMs = input.probeTimeoutMs ?? DEFAULT_HTTP_READY_PROBE_TIMEOUT_MS;
+  let answered = false;
   const retryPolicy = Schedule.spaced(Duration.millis(intervalMs)).pipe(
+    Schedule.modifyDelay(({ duration }) =>
+      Effect.succeed(answered ? Duration.millis(answeredIntervalMs) : duration),
+    ),
     Schedule.upTo({ times: Math.max(0, Math.ceil(timeoutMs / intervalMs)) }),
   );
   const requestUrl = new URL(input.path ?? "/", input.baseUrl).toString();
@@ -79,10 +86,16 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   });
 
   const readinessClient = client.pipe(
+    HttpClient.tap(() =>
+      Effect.sync(() => {
+        answered = true;
+      }),
+    ),
     HttpClient.filterStatusOk,
     HttpClient.transform((effect) =>
       Effect.gen(function* () {
         attempt += 1;
+        answered = false;
         const responseOption = yield* effect.pipe(
           Effect.timeoutOption(Duration.millis(probeTimeoutMs)),
           Effect.mapError((cause) => fail(cause)),

@@ -383,6 +383,8 @@ const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
 const STAGGERED_READINESS_POLLERS = 4;
 const READINESS_POLLER_STAGGER = Duration.millis(250);
+// Matches the Retry-After of the server's 503 "starting" answer.
+const ANSWERED_READINESS_INTERVAL = Duration.seconds(1);
 
 interface HttpReadinessOptions extends BackendProcessContext {
   readonly timeout: Duration.Duration;
@@ -392,13 +394,31 @@ interface HttpReadinessOptions extends BackendProcessContext {
 const waitForHttpReady = (
   options: HttpReadinessOptions,
 ): Effect.Effect<void, BackendReadinessTimeoutError, HttpClient.HttpClient> => {
-  const poll = pollHttpReady(options);
-  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return poll;
-  return Effect.raceAll(
-    Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
-      Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(Effect.andThen(poll)),
-    ),
-  );
+  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return pollHttpReady(options);
+  return Effect.gen(function* () {
+    const answeredNotReady = yield* Deferred.make<void>();
+    const client = (yield* HttpClient.HttpClient).pipe(
+      HttpClient.tap((response) =>
+        response.status >= 200 && response.status < 300
+          ? Effect.void
+          : Deferred.succeed(answeredNotReady, undefined),
+      ),
+    );
+    const poll = pollHttpReady(options).pipe(Effect.provideService(HttpClient.HttpClient, client));
+    // Connects stop stalling once the server answers, so the extra pollers stop there.
+    const extraPollers = Effect.raceAll(
+      Array.from({ length: STAGGERED_READINESS_POLLERS - 1 }, (_, index) =>
+        Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index + 1)).pipe(
+          Effect.andThen(poll),
+        ),
+      ),
+    ).pipe(
+      Effect.asSome,
+      Effect.raceFirst(Deferred.await(answeredNotReady).pipe(Effect.as(Option.none<void>()))),
+      Effect.flatMap(Option.match({ onSome: () => Effect.void, onNone: () => Effect.never })),
+    );
+    return yield* Effect.raceFirst(poll, extraPollers);
+  });
 };
 
 const pollHttpReady = Effect.fnUntraced(function* (
@@ -413,6 +433,9 @@ const pollHttpReady = Effect.fnUntraced(function* (
     ...(probe === undefined ? {} : { accept: probe.accept }),
     timeoutMs: Duration.toMillis(options.timeout),
     intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
+    ...(LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)
+      ? {}
+      : { answeredIntervalMs: Duration.toMillis(ANSWERED_READINESS_INTERVAL) }),
     probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
     makeError: ({ cause }) =>
       new BackendReadinessTimeoutError({

@@ -990,12 +990,18 @@ describe("DesktopBackendManager", () => {
       const probes = yield* Ref.make(0);
       const serving = yield* Ref.make(false);
       const ready = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const instance = yield* makeTestInstance({
         config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3773") },
         onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
         spawnerLayer: Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+          ChildProcessSpawner.make(() =>
+            Effect.acquireRelease(
+              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
+              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+            ),
+          ),
         ),
         // The server listens early and answers 503 "starting" until startup finishes.
         httpClientLayer: layerHttpClient((request) =>
