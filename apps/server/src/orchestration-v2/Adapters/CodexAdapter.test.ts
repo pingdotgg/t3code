@@ -1268,6 +1268,67 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { reauth: false, runtimeMode: "full-access" as const },
+    { reauth: true, runtimeMode: "full-access" as const },
+    { reauth: true, runtimeMode: "approval-required" as const },
+  ])(
+    "cancels MCP URLs and warns once only for connector reauth ($runtimeMode, reauth=$reauth)",
+    ({ reauth, runtimeMode }) =>
+      Effect.gen(function* () {
+        const replies: unknown[] = [];
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "mcp-connector-reauth",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const failure = {
+                  is_auth_failure: true,
+                  auth_reason: "reauthentication_required",
+                  ...(runtimeMode === "full-access" ? { connector_name: "Calendar" } : {}),
+                  connector_id: "connector_calendar",
+                  account_email: "private-account@example.invalid",
+                };
+                for (const elicitationId of ["first", "retry"]) {
+                  const res = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                    threadId,
+                    turnId: runtimeMode === "full-access" ? turnId : null,
+                    elicitationId,
+                    serverName: "codex_apps",
+                    mode: "url",
+                    url: "https://auth.invalid/private-link",
+                    message: "Private provider instructions",
+                    _meta: reauth ? { _codex_apps: { connector_auth_failure: failure } } : {},
+                  });
+                  replies.push(res);
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const { terminal } = yield* thread.turn("Check my calendar.", {
+          runtimePolicy: { runtimeMode },
+        });
+        assert.deepEqual(replies, [{ action: "cancel" }, { action: "cancel" }]);
+        assert.isEmpty(harness.requests());
+        assert.notMatch(
+          JSON.stringify(harness.events()),
+          /auth\.invalid|private-link|provider instructions|private-account/i,
+        );
+        const notices = harness
+          .eventsOf("turn_item.updated")
+          .map((event) => event.turnItem)
+          .filter((item) => item.type === "system_notice");
+        assert.lengthOf(notices, reauth ? 1 : 0);
+        if (!reauth) return;
+        const notice = notices[0]!;
+        assert.equal(notice.providerTurnId, terminal.providerTurnId);
+        assert.equal(notice.level, "warning");
+        assert.match(notice.message, /reconnect/i);
+        assert.match(notice.message, /ChatGPT/i);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {
       name: "managed-network command",

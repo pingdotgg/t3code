@@ -156,6 +156,7 @@ import {
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
+  isCodexAppsReauthentication,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -1513,6 +1514,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
+  appReauthNoticeSent?: true;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -7279,9 +7281,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 serverName: payload.serverName,
                 mode: payload.mode,
               });
-              return {
-                action: "cancel",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
+              if (!isCodexAppsReauthentication(payload)) {
+                return {
+                  action: "cancel",
+                } satisfies CodexSchema.McpServerElicitationRequestResponse;
+              }
             }
             const context =
               payload.turnId === undefined || payload.turnId === null
@@ -7295,6 +7299,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return {
                 action: "cancel",
               } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
+
+            if (acceptance.action !== "accept") {
+              if (
+                context.providerThread.nativeThreadRef?.nativeId === payload.threadId &&
+                !context.appReauthNoticeSent
+              ) {
+                context.appReauthNoticeSent = true;
+                yield* emitSystemNotice(
+                  context,
+                  `codex-apps-reauth:${context.providerTurnId}`,
+                  "ChatGPT app sign-in required",
+                  "Reconnect the affected app in ChatGPT Settings > Plugins.",
+                  "warning",
+                );
+              }
+              return acceptance;
             }
 
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
