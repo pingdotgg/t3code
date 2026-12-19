@@ -37,6 +37,7 @@ import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -277,9 +278,12 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
   );
   const layerRealIssueService = IssueService.layer.pipe(
     Layer.provide(
-      Layer.succeed(
-        IssueTrackerRegistry.IssueTrackerRegistry,
-        IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
+      Layer.merge(
+        ServerSettings.layerTest(),
+        Layer.succeed(
+          IssueTrackerRegistry.IssueTrackerRegistry,
+          IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
+        ),
       ),
     ),
     Layer.provideMerge(layerProjects),

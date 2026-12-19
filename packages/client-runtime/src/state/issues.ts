@@ -23,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -32,7 +33,9 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { sameData } from "./sameData.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -345,9 +348,54 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
+  const sourceControlHostsChanges = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(
+        Stream.unwrap(
+          Effect.serviceOption(EnvironmentServers.EnvironmentServers).pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => Stream.empty,
+                onSome: (servers) =>
+                  servers.config(environmentId).pipe(
+                    Stream.filter(
+                      (config): config is NonNullable<typeof config> => config !== null,
+                    ),
+                    Stream.map((config) => config.settings.sourceControlHosts),
+                    Stream.changesWith(sameData),
+                    Stream.drop(1),
+                    Stream.scan(
+                      () => 0,
+                      (revision) => revision + 1,
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      )
+      .pipe(
+        Atom.setIdleTTL(5 * 60_000),
+        Atom.withLabel(`environment-data:issues:source-control-hosts:${environmentId}`),
+      ),
+  );
+  const sourceControlHostsSignals = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(sourceControlHostsChanges(environmentId), (result) =>
+      AsyncResult.getOrElse(result, () => 0),
+    ).pipe(
+      Atom.setIdleTTL(5 * 60_000),
+      Atom.withLabel(`environment-data:issues:source-control-hosts:revision:${environmentId}`),
+    ),
+  );
+  const refreshOnSourceControlHostsChange = ({
+    environmentId,
+  }: {
+    readonly environmentId: EnvironmentId;
+  }) => sourceControlHostsSignals(environmentId);
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
+    refreshTrigger: refreshOnSourceControlHostsChange,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
@@ -378,6 +426,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         }
       }),
     staleTimeMs: 30_000,
+    refreshTrigger: refreshOnSourceControlHostsChange,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<
@@ -414,6 +463,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
     staleTimeMs: 30_000,
+    refreshTrigger: refreshOnSourceControlHostsChange,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
     ): Effect.fn.Return<
@@ -486,12 +536,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       label: "environment-data:issues:templates",
       tag: WS_METHODS.issuesTemplates,
       staleTimeMs: 5 * 60_000,
+      refreshTrigger: refreshOnSourceControlHostsChange,
     }),
     /** Read when a label or assignee picker opens, not with every issue. */
     candidates: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:issues:candidates",
       tag: WS_METHODS.issuesCandidates,
       staleTimeMs: 60_000,
+      refreshTrigger: refreshOnSourceControlHostsChange,
     }),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:create",

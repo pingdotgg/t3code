@@ -25,6 +25,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { StepReferences } from "./runReferences.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
@@ -154,6 +155,7 @@ const makeForge = (workspaceRoot: string) =>
       const issueServiceLayer = IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            ServerSettings.layerTest(),
             IssueTrackerBindings.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
             Layer.succeed(
               IssueTrackerRegistry.IssueTrackerRegistry,

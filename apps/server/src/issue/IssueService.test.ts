@@ -250,6 +250,7 @@ function makeService(input: {
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly unreadableBindings?: boolean;
+  readonly settingsLayer?: Layer.Layer<ServerSettings.ServerSettingsService>;
 }) {
   return Effect.gen(function* () {
     const bindingsLayer = Layer.effect(
@@ -278,6 +279,7 @@ function makeService(input: {
       Layer.provide(
         Layer.mergeAll(
           bindingsLayer,
+          input.settingsLayer ?? ServerSettings.layerTest(),
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
             IssueTrackerRegistry.fromTrackers(input.trackers),
@@ -878,6 +880,36 @@ describe("IssueService with a standalone tracker", () => {
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops cached issue details when sourceControlHosts changes", () =>
+    Effect.gen(function* () {
+      let viewer = "alice";
+      const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+      const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: ({ key }) => Effect.succeed({ ...issue(key), viewer }),
+          }),
+        ],
+        settingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "1" };
+      expect((yield* service.detail(ref)).viewer).toBe("alice");
+
+      viewer = "bob";
+      expect((yield* service.detail(ref)).viewer).toBe("alice");
+
+      yield* settings.updateSettings({
+        sourceControlHosts: {
+          github: { hosts: { "github.com": { enabled: true, account: "bob" } } },
+        },
+      });
+      yield* Effect.yieldNow;
+      expect((yield* service.detail(ref)).viewer).toBe("bob");
     }).pipe(Effect.scoped),
   );
 });
