@@ -50,6 +50,8 @@ import {
   applyServerSettingsWirePatch,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  expandSnapshotUnchangedConfig,
+  serverConfigSnapshotDigest,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
@@ -4738,6 +4740,193 @@ it.effect(
         requestId: mismatchedRequestId,
         interruptors: [],
       });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "subscribeServerConfig replies with snapshotUnchanged when knownConfigDigest matches and resends full snapshot when settings change",
+  () =>
+    Effect.gen(function* () {
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const sharedOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning effort",
+          type: "select",
+          currentValue: "medium",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium", isDefault: true },
+            { id: "high", label: "High" },
+          ],
+        },
+      ];
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-04-12T12:00:00.000Z",
+          models: [
+            {
+              slug: "claude-a",
+              name: "Claude A",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+            {
+              slug: "claude-b",
+              name: "Claude B",
+              isCustom: false,
+              capabilities: { optionDescriptors: sharedOptions },
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ];
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("known-config-digest-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed(providers),
+          streamChanges: Stream.never,
+        }),
+      );
+      const coldRequestId = RpcMessage.RequestId("config-cold");
+      const unchangedRequestId = RpcMessage.RequestId("config-unchanged");
+      const changedRequestId = RpcMessage.RequestId("config-changed");
+      const coldEvents = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const unchangedEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const changedEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, CompactConfigRpcSuccess],
+        CompactConfigRpcError
+      >();
+      const streamQueues = new Map([
+        [coldRequestId, coldEvents],
+        [unchangedRequestId, unchangedEvents],
+        [changedRequestId, changedEvents],
+      ]);
+
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+      }).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("known-config-digest", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+
+      const compactOptions = {
+        keybindingsOverridesOnly: true,
+        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+        discoveryDeltas: true,
+      };
+
+      // 1. Cold subscribe without knownConfigDigest gets a full compactSnapshot.
+      yield* server.write(0, {
+        _tag: "Request",
+        id: coldRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: compactOptions,
+        headers: Headers.empty,
+      });
+      const coldBootstrap = yield* Queue.take(coldEvents);
+      assert.equal(coldBootstrap.type, "compactSnapshot");
+      if (coldBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Expected compactSnapshot on cold subscribe");
+      }
+      const heldConfig = {
+        ...expandCompactServerConfig(coldBootstrap.config),
+        keybindings: mergeWithDefaultKeybindings(coldBootstrap.config.keybindings),
+      };
+      const coldWireBytes = Buffer.byteLength(
+        JSON.stringify(encodeServerConfigEventJson(coldBootstrap)),
+      );
+      yield* server.write(0, { _tag: "Interrupt", requestId: coldRequestId, interruptors: [] });
+
+      // 2. Reconnect with matching knownConfigDigest gets a short snapshotUnchanged and still streams settingsPatched.
+      const digest = serverConfigSnapshotDigest(heldConfig);
+      yield* server.write(0, {
+        _tag: "Request",
+        id: unchangedRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { ...compactOptions, knownConfigDigest: digest },
+        headers: Headers.empty,
+      });
+      const unchangedBootstrap = yield* Queue.take(unchangedEvents);
+      assert.equal(unchangedBootstrap.type, "snapshotUnchanged");
+      if (unchangedBootstrap.type !== "snapshotUnchanged") {
+        return yield* Effect.die("Expected snapshotUnchanged on matching digest");
+      }
+      const unchangedWireBytes = Buffer.byteLength(
+        JSON.stringify(encodeServerConfigEventJson(unchangedBootstrap)),
+      );
+      assert.isBelow(unchangedWireBytes, 600);
+      assert.isBelow(unchangedWireBytes, coldWireBytes * 0.1);
+      const rebuilt = expandSnapshotUnchangedConfig(heldConfig, unchangedBootstrap);
+      assert.equal(rebuilt.environment.environmentId, heldConfig.environment.environmentId);
+      assert.equal(rebuilt.providers.length, heldConfig.providers.length);
+      yield* server.write(0, { _tag: "Ack", requestId: unchangedRequestId });
+
+      // Live settings change after snapshotUnchanged still emits a compact settingsPatched diff.
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-after-unchanged"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { defaultAutoPull: true },
+          sparseResult: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+      yield* takeSettingsUpdateReply(unaryReplies);
+      const liveSettingsEvent = yield* Queue.take(unchangedEvents);
+      assert.equal(liveSettingsEvent.type, "settingsPatched");
+      if (liveSettingsEvent.type === "settingsPatched") {
+        const applied = applyServerSettingsWirePatch(rebuilt.settings, liveSettingsEvent.payload);
+        assert.isTrue(applied.defaultAutoPull);
+      }
+      yield* server.write(0, {
+        _tag: "Interrupt",
+        requestId: unchangedRequestId,
+        interruptors: [],
+      });
+
+      // 3. Reconnect with the old digest after settings changed while away gets a full compactSnapshot.
+      yield* server.write(0, {
+        _tag: "Request",
+        id: changedRequestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { ...compactOptions, knownConfigDigest: digest },
+        headers: Headers.empty,
+      });
+      const changedBootstrap = yield* Queue.take(changedEvents);
+      assert.equal(changedBootstrap.type, "compactSnapshot");
+      if (changedBootstrap.type !== "compactSnapshot") {
+        return yield* Effect.die("Expected compactSnapshot when settings changed while away");
+      }
+      assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
+      yield* server.write(0, { _tag: "Interrupt", requestId: changedRequestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

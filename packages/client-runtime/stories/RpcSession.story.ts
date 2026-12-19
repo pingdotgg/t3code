@@ -7,6 +7,8 @@ import {
   UsageLimitSourceId,
   WS_METHODS,
   diffServerSettingsWire,
+  serverConfigProviderCheckStamps,
+  serverConfigSnapshotDigest,
   type ServerConfig as ServerConfigType,
 } from "@t3tools/contracts";
 import {
@@ -840,6 +842,170 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           "preserves themes after auth error reconnect",
           (c) => c.environment.label === "Recovered After Auth Error",
           (c) => expect(c.environmentThemes).toEqual(firstThemes),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "reuses cached ServerConfig via knownConfigDigest on reconnect, handles old servers, and clears digest on removal",
+    () => {
+      const host = Rpc.box("rpc-known-digest-host");
+      const initialSettings = { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true };
+      let emulateOldServer = false;
+      let nextServerTime = T0;
+      let currentProviders: ServerConfigType["providers"] = [TEST_PROVIDER];
+
+      return Story.make({
+        name: "rpc-known-config-digest",
+        hosts: [host],
+        connection: DELTA_OPTS,
+      })(
+        Story.Host.configure(
+          host,
+          "serve compact snapshots or snapshotUnchanged on digest match",
+          (h) => {
+            h.serverConfig = {
+              ...h.serverConfig,
+              keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+              providers: currentProviders,
+              settings: initialSettings,
+              serverTime: nextServerTime,
+            };
+          },
+        ),
+        Rpc.serveConfig(host, ({ config, input }) => {
+          const current: ServerConfigType = {
+            ...config,
+            providers: currentProviders,
+            serverTime: nextServerTime,
+          };
+          if (
+            !emulateOldServer &&
+            typeof input.knownConfigDigest === "string" &&
+            input.knownConfigDigest === serverConfigSnapshotDigest(current)
+          ) {
+            return {
+              version: 1,
+              type: "snapshotUnchanged",
+              serverTime: nextServerTime,
+              providerCheckStamps: serverConfigProviderCheckStamps(current.providers),
+            };
+          }
+          return Rpc.compactSnapshot(current, {
+            providers: current.providers,
+            settings: current.settings,
+          });
+        }),
+
+        // 1. Cold connect: no cached config -> omits knownConfigDigest, receives compactSnapshot, persists to cache.
+        Story.Client.registerBearer(host, { bearerToken: "digest-token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "cold connect sends no knownConfigDigest",
+          (reqs) => {
+            expect(reqs).toHaveLength(1);
+            expect(reqs[0]!.payload).not.toHaveProperty("knownConfigDigest");
+          },
+        ),
+        Rpc.openDurableConfig(host, DELTA_OPTS),
+        Rpc.expectDurableConfig(
+          host,
+          "durable config loads initial settings",
+          (c) => c.settings.defaultAutoPull === true,
+          (c) => expect(c.settings.defaultAutoPull).toBe(true),
+        ),
+        Story.advance("1 second"),
+
+        // 2. Reconnect after a checkedAt bump: sends knownConfigDigest, server replies snapshotUnchanged.
+        Story.Host.configure(host, "bump provider checkedAt and serverTime", () => {
+          nextServerTime = T1;
+          currentProviders = [{ ...TEST_PROVIDER, checkedAt: T1 }];
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "reconnect sends knownConfigDigest",
+          (reqs) => {
+            expect(reqs).toHaveLength(1);
+            expect(reqs[0]!.payload).toMatchObject({
+              knownConfigDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+            });
+          },
+        ),
+        Rpc.expectSession(
+          host,
+          "expands snapshotUnchanged with fresh check stamps and serverTime",
+          ({ initialConfig }) => {
+            expect(initialConfig.serverTime).toBe(T1);
+            expect(initialConfig.providers[0]?.checkedAt).toBe(T1);
+            expect(initialConfig.settings.defaultAutoPull).toBe(true);
+          },
+        ),
+        // Live settingsPatched continues to work cleanly after snapshotUnchanged.
+        Rpc.sendConfig(host, {
+          chunks: [
+            {
+              version: 1,
+              type: "settingsPatched",
+              payload: diffServerSettingsWire(initialSettings, {
+                ...initialSettings,
+                sidebarAutoSettleOnMerge: false,
+              }),
+            },
+          ],
+        }),
+        Rpc.expectDurableConfig(
+          host,
+          "applies live settingsPatched after snapshotUnchanged",
+          (c) => c.settings.sidebarAutoSettleOnMerge === false,
+          (c) => expect(c.settings.sidebarAutoSettleOnMerge).toBe(false),
+        ),
+
+        // 3. Old server ignores knownConfigDigest and sends full compactSnapshot; new client handles it.
+        Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {
+          emulateOldServer = true;
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 3 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "new client still sends knownConfigDigest to old server",
+          (reqs) => {
+            expect(reqs).toHaveLength(1);
+            expect(reqs[0]!.payload).toMatchObject({
+              knownConfigDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+            });
+          },
+        ),
+        Rpc.expectSession(host, "accepts full snapshot from older server", ({ initialConfig }) => {
+          expect(initialConfig.settings.defaultAutoPull).toBe(true);
+        }),
+
+        // 4. Removing the environment clears the cached config so re-registering sends no knownConfigDigest.
+        Story.Host.configure(host, "restore new server behavior", () => {
+          emulateOldServer = false;
+        }),
+        Story.Client.remove(host),
+        Story.Client.registerBearer(host, { bearerToken: "digest-token-2" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "re-registered environment after removal sends no knownConfigDigest",
+          (reqs) => {
+            expect(reqs).toHaveLength(1);
+            expect(reqs[0]!.payload).not.toHaveProperty("knownConfigDigest");
+          },
         ),
       );
     },
