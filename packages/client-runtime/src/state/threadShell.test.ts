@@ -186,6 +186,17 @@ describe("v2 thread shell lists", () => {
       family([continuation]);
       expectListed(["thread-left-behind"]);
 
+      // Settled below the cut, the continuation lives on the settled shelf; the copy, which
+      // never settles, must not sit among active threads.
+      family([
+        {
+          ...continuation,
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe("2025-12-01T00:00:00.000Z"),
+        },
+      ]);
+      expectListed([]);
+
       // Turned off, the destination lists nothing here, so the copy comes back.
       family([]);
       const catalog = registry.get(catalogValueAtom);
