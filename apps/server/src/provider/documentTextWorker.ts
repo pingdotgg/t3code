@@ -1685,8 +1685,8 @@ function xml(
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
-    // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
-    if (node.docxHidden) parent.officeHiddenContent = true;
+    // Hidden content must not reappear via a fallback or count as an empty script base.
+    if (node.docxHidden || (wordRunHidden && node.hasText)) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
