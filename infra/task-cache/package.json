@@ -12,6 +12,7 @@
     "@alchemy.run/aws": "catalog:",
     "@alchemy.run/axiom": "catalog:",
     "@alchemy.run/cloudflare": "catalog:",
+    "@distilled.cloud/cloudflare": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",
     "jose": "catalog:"

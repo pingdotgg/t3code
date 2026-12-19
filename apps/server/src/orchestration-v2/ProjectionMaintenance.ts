@@ -385,26 +385,27 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const rows = yield* sql<{
           readonly row_id: number;
           readonly command_id: string;
-          readonly legacy: number;
           readonly imported: number;
         }>`
           SELECT
             receipt.rowid AS row_id,
             receipt.command_id,
-            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS legacy,
-            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND EXISTS (
+            EXISTS (
               SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
               WHERE legacy_import.thread_id = receipt.aggregate_id
                 AND legacy_import.transcript_imported_at IS NOT NULL
             ) AS imported
           FROM orchestration_command_receipts AS receipt
-          WHERE receipt.rowid > ${cursor} AND receipt.rowid <= ${throughReceiptRowId}
+          WHERE receipt.command_type = 'legacy'
+            AND receipt.aggregate_kind = 'thread'
+            AND receipt.rowid > ${cursor}
+            AND receipt.rowid <= ${throughReceiptRowId}
           ORDER BY receipt.rowid ASC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.command_id);
         for (const row of rows) {
-          if (row.legacy === 1 && row.imported === 0) legacyReceiptsThrough = row.row_id;
+          if (row.imported === 0) legacyReceiptsThrough = row.row_id;
         }
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
@@ -481,7 +482,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         readonly thread_id: string;
       }>`
       WITH RECURSIVE shown(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        -- Only deleted threads are candidates, so seed from what live run forks show.
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
         UNION
         SELECT transfer.source_thread_id
         FROM orchestration_v2_projection_context_transfers AS transfer

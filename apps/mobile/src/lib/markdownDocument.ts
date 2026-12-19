@@ -4,15 +4,17 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
-  isBareLink,
-  remarkEndAutolinksAtScriptPunctuation,
-} from "@t3tools/shared/markdownScriptPunctuationAutolinks";
-import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
+import {
+  markdownWithNativeAutolinks,
+  mayHoldNativeMath,
+  nativeAutolinkEdit,
+  needsOwnAutolinkParse,
+} from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
@@ -162,6 +164,51 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   return { pending: replacements, open: 0 };
 }
 
+const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
+
+/**
+ * Brackets each `<rt>` reading of a `<ruby>` that has no `<rp>` fallback, so the reading stays
+ * apart from its base text. An `<rp>` already supplies its own brackets as kept text.
+ */
+function rubyMarkdown(tags: readonly string[]): string[] {
+  const replacements = tags.map(() => "");
+  let ruby: { readings: number[]; fallback: boolean; reading?: number } | undefined;
+  tags.forEach((tag, index) => {
+    const name = /^<\/?([a-z]+)/i.exec(tag)![1]!.toLowerCase();
+    const closing = tag[1] === "/";
+    if (name === "ruby" && !closing) ruby = { readings: [], fallback: false };
+    if (!ruby) return;
+    if (name === "rp") ruby.fallback = true;
+    if (name === "rt" && !closing) ruby.reading = index;
+    // `</ruby>` also ends a reading whose `</rt>` was omitted.
+    if (closing && name !== "rp" && ruby.reading !== undefined) {
+      ruby.readings.push(ruby.reading, index);
+      ruby.reading = undefined;
+    }
+    if (name !== "ruby" || !closing) return;
+    if (!ruby.fallback)
+      ruby.readings.forEach((tagIndex, position) => {
+        replacements[tagIndex] = position % 2 ? ")" : " (";
+      });
+    ruby = undefined;
+  });
+  return replacements;
+}
+
+const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+
+// A space before a closing `**`, `*` or `~~` would stop it closing, and so would `)` before
+// a letter, so a zero-width space stands between them.
+function readingEnd(text: string, index: number, following?: { text: string; index: number }) {
+  RUBY_TAGS.lastIndex = index;
+  RUBY_TAGS.test(text);
+  if (RUBY_TAGS.lastIndex >= text.length && following)
+    return readingEnd(following.text, following.index);
+  const next = text[RUBY_TAGS.lastIndex];
+  if (next === undefined || /\s/.test(next)) return ")";
+  return /[*_~]/.test(next) ? ")\u200B" : ") ";
+}
+
 const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
 const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
 
@@ -244,18 +291,28 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
  */
 export function markdownHtmlContent(
   content: string,
-  options: { readonly anchors?: AnchorState; readonly inTableCell?: boolean } = {},
+  options: {
+    readonly anchors?: AnchorState;
+    readonly ruby?: string[];
+    /** Where the source continues after `content`. */
+    readonly following?: { text: string; index: number };
+    readonly inTableCell?: boolean;
+  } = {},
 ): string {
   const tags = markdownHtmlTags(content);
   const anchors =
     options.anchors ??
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
+  const ruby =
+    options.ruby ?? rubyMarkdown(tags.map((tag) => tag[0]).filter((tag) => RUBY_TAG.test(tag)));
   let result = "";
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
     result += anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text;
-    const replacement = htmlTagMarkdown(match[0], anchors, options);
+    let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
+    if (replacement === ")" && RUBY_TAG.test(match[0]))
+      replacement = readingEnd(content, match.index + match[0].length, options.following);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
     result +=
@@ -275,9 +332,11 @@ export function markdownHtmlContent(
 function htmlTagMarkdown(
   tag: string,
   anchors: AnchorState,
+  ruby: string[],
   options: { readonly inTableCell?: boolean },
 ): string {
   if (tag.startsWith("<!--")) return "";
+  if (RUBY_TAG.test(tag)) return ruby.shift() ?? "";
   if (ANCHOR_TAG.test(tag)) {
     const replacement = anchors.pending.shift() ?? "";
     if (replacement === "[") anchors.open += 1;
@@ -311,19 +370,23 @@ export function markdownWithHtml(markdown: string): string {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     const children: readonly MarkdownNode[] = node.children;
-    // Inline HTML arrives one tag per node, so anchors pair across phrasing siblings.
-    const anchors =
-      node.type === "root" || node.type === "blockquote" || node.type === "listItem"
-        ? undefined
-        : anchorMarkdown(
-            children.flatMap((child) =>
-              child.type === "html"
-                ? markdownHtmlTags(child.value)
-                    .map((tag) => tag[0])
-                    .filter((tag) => ANCHOR_TAG.test(tag))
-                : [],
-            ),
-          );
+    // Inline HTML arrives one tag per node, so anchors and ruby parts pair across phrasing siblings.
+    const phrasing = !(
+      node.type === "root" ||
+      node.type === "blockquote" ||
+      node.type === "listItem"
+    );
+    const siblingTags = phrasing
+      ? children.flatMap((child) =>
+          child.type === "html" ? markdownHtmlTags(child.value).map((tag) => tag[0]) : [],
+        )
+      : [];
+    const anchors = phrasing
+      ? anchorMarkdown(siblingTags.filter((tag) => ANCHOR_TAG.test(tag)))
+      : undefined;
+    const ruby = phrasing
+      ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
+      : undefined;
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -341,7 +404,8 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const content = markdownHtmlContent(child.value, { anchors, inTableCell });
+      const following = end === undefined ? undefined : { text: source, index: end };
+      const content = markdownHtmlContent(child.value, { anchors, ruby, inTableCell, following });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
@@ -394,15 +458,21 @@ const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
 const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
+/** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdown, fileLink, false);
+  return transformNativeMarkdown(markdown, fileLink, false, true);
 }
 
 function transformNativeMarkdown(
-  markdown: string,
+  input: string,
   fileLink: RegExp | undefined,
   tableBreaks: boolean,
+  autolinks: boolean,
 ): string {
+  // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
+  const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
+  const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
+  const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
   let linkFiles = false;
   if (fileLink) {
@@ -419,12 +489,12 @@ function transformNativeMarkdown(
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
   const linkProseFiles =
     fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
-  if (!linkFiles && !linkProseFiles && !breakTables) return markdown;
+  if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
   let rewritesPipe = false;
-  const visit = (node: MarkdownNode) => {
+  const visit = (node: MarkdownNode, math = false) => {
     if (linkFiles && node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
@@ -467,7 +537,8 @@ function transformNativeMarkdown(
         edits.push(edit);
         fileEdits.push(edit);
       }
-    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
+    } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
+      const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
         const start = child.position?.start;
@@ -489,8 +560,17 @@ function transformNativeMarkdown(
             content: `${markers.trimEnd()}${ending}${markers}`,
           });
         }
-        visit(child);
+        const urlEdit =
+          linkUrls && !inMath && child.type === "link"
+            ? nativeAutolinkEdit(child, node.children[index + 1], source)
+            : null;
+        if (urlEdit) {
+          edits.push(urlEdit);
+          fileEdits.push(urlEdit);
+        }
+        visit(child, inMath);
       });
+    }
   };
   visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
@@ -520,7 +600,7 @@ function mayHaveTableUnderText(markdown: string): boolean {
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */
 export function markdownWithTableBreaks(markdown: string): string {
-  return transformNativeMarkdown(markdown, undefined, true);
+  return transformNativeMarkdown(markdown, undefined, true, false);
 }
 
 // `>` covers a destination continued on a blockquote line.
@@ -623,70 +703,8 @@ function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
 }
 
-const autolinkParser = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkKeepWindowsProsePaths)
-  .use(remarkEndAutolinksAtScriptPunctuation);
-
-// md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
-const blocksNativeAutolink = (text: string | undefined) =>
-  text !== undefined && /[^\0-\x7f\s]/u.test(text);
-
-function mayNeedNativeAutolinks(markdown: string): boolean {
-  if (!/[^\0-\x7f]/u.test(markdown)) return false;
-  // A bare URL matches its source and contains no whitespace. Let the parser decide
-  // where it ends if any non-ASCII text follows the scheme before the next space.
-  for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
-    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
- * ending each where web does.
- */
-export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!mayNeedNativeAutolinks(markdown)) return markdown;
-  const [, source] = splitLeadingBom(markdown);
-  const edits: MarkdownEdit[] = [];
-  const visit = (node: MarkdownNode) => {
-    if (node.type === "link") {
-      const label = node.children.length === 1 ? node.children[0] : undefined;
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (
-        label?.type === "text" &&
-        label.value === node.url &&
-        /^https?:\/\/[^\s<>\\]+$/i.test(node.url) &&
-        start !== undefined &&
-        end !== undefined &&
-        isBareLink(node, source) &&
-        (blocksNativeAutolink(source[start - 1]) || blocksNativeAutolink(source[end]))
-      ) {
-        edits.push({ start, end, content: `<${node.url}>` });
-      }
-      return;
-    }
-    // md4c may read `$`, `\(` or `\[` as math when math rendering is on, and a URL inside math is not a link.
-    const inlineBlock =
-      node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
-    if (
-      inlineBlock &&
-      /\$|\\[([]/.test(source.slice(node.position?.start.offset, node.position?.end.offset))
-    )
-      return;
-    if (node.type !== "linkReference" && "children" in node) node.children.forEach(visit);
-  };
-  visit(autolinkParser.runSync(autolinkParser.parse(source), source));
-  return applyMarkdownEdits(markdown, edits);
-}
-
 export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown)));
+  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
@@ -694,7 +712,7 @@ export function parseMarkdownDocument(markdown: string): Root {
 }
 
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true, true);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */
