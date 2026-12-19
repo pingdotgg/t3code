@@ -8474,6 +8474,125 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const claudeStartRefusalResult = (refusal: string) =>
+    F.raw({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      num_turns: 0,
+      duration_ms: 4,
+      duration_api_ms: 0,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: [],
+      errors: [refusal],
+    });
+
+  const makeRefusedStartHarness = (refusalFrame: SDKMessage, staysOpen: boolean) =>
+    Effect.gen(function* () {
+      const baseFs = yield* FileSystem.FileSystem;
+      const refusalDelivered = yield* Deferred.make<void>();
+      let opened = 0;
+      return yield* makeClaudeHarness({
+        fileSystem: {
+          ...baseFs,
+          readFileString: (filePath, encoding) =>
+            opened === 1 && filePath.endsWith("settings.json")
+              ? Deferred.await(refusalDelivered).pipe(
+                  Effect.andThen(baseFs.readFileString(filePath, encoding)),
+                )
+              : baseFs.readFileString(filePath, encoding),
+        },
+        query: {
+          onOpen: (_input, ctrl, processIndex) => {
+            opened = processIndex + 1;
+            if (processIndex !== 0) return Effect.void;
+            return ctrl.schedule(
+              ctrl
+                .emitAndWait(refusalFrame, 0)
+                .pipe(
+                  Effect.andThen(staysOpen ? Effect.void : ctrl.endProcess(0)),
+                  Effect.andThen(Deferred.succeed(refusalDelivered, undefined)),
+                ),
+            );
+          },
+        },
+      });
+    });
+
+  const refusedStartCases = [
+    { name: "a new turn, then exits", resumeTurn: false, staysOpen: false },
+    { name: "a new turn, then stays open", resumeTurn: false, staysOpen: true },
+    { name: "a resumed turn, then exits", resumeTurn: true, staysOpen: false },
+    { name: "a resumed turn, then stays open", resumeTurn: true, staysOpen: true },
+  ];
+
+  const startRefusableTurn = (h: ClaudeHarness, resumeTurn: boolean) =>
+    Effect.gen(function* () {
+      const turnInput = yield* h.buildTurnInput("Continue with the plan.", {
+        providerTurnOrdinal: 1,
+      });
+      if (!resumeTurn) return yield* h.runtime.startTurn(turnInput);
+      const { message, ...rest } = turnInput;
+      return yield* h.runtime.resumeTurn!({ ...rest, messageId: message.messageId });
+    });
+
+  it.effect.each(refusedStartCases)(
+    "fails the start when Claude refuses before $name",
+    ({ resumeTurn, staysOpen }) =>
+      Effect.gen(function* () {
+        const refusal =
+          "Failed to resume session: This session was started in Code Mode (experimental).";
+        const h = yield* makeRefusedStartHarness(claudeStartRefusalResult(refusal), staysOpen);
+        const started = yield* startRefusableTurn(h, resumeTurn).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        if (Exit.isFailure(started)) {
+          assert.strictEqual(
+            makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
+            "Claude Code refused to start this session.",
+          );
+        }
+        // Held as background work, the refusal would block every later provider switch.
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+        const followUpInput = yield* h.buildTurnInput("Second try.", { providerTurnOrdinal: 2 });
+        const followUp = yield* h.runtime.startTurn(followUpInput).pipe(Effect.exit);
+        assert.isTrue(Exit.isSuccess(followUp));
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // The replay fixture claude_missing_conversation covers the process that exits after refusing.
+  it.effect.each(refusedStartCases.filter((testCase) => testCase.staysOpen))(
+    "keeps the recovery advice when Claude reports a missing conversation before $name",
+    ({ resumeTurn }) =>
+      Effect.gen(function* () {
+        const missing = claudeStartRefusalResult(
+          `No conversation found with session ID: ${NATIVE_SESSION}`,
+        );
+        const h = yield* makeRefusedStartHarness(missing, true);
+        const started = yield* startRefusableTurn(h, resumeTurn).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        if (Exit.isFailure(started)) {
+          assert.include(
+            makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
+            "Send the message again to continue in a new Claude session",
+          );
+        }
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+        // A failed resume is what sends the next turn to a fresh native session.
+        const turnInput = yield* h.buildTurnInput("Second try.", { providerTurnOrdinal: 2 });
+        const resumed = yield* h.runtime
+          .resumeThread({
+            providerThread: turnInput.providerThread,
+            threadId: turnInput.threadId,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(resumed));
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",
     () =>
