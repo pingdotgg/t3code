@@ -90,6 +90,7 @@ import {
 import { isClaudeUltrathinkPrompt, trimMessageText } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
+  providerSkillHasFile,
   isProviderSkillUserInvocable,
   providerSkillInstructions,
 } from "@t3tools/client-runtime/providerSkills";
@@ -2179,7 +2180,7 @@ const menuSource = (
 const colonSkillProvider = (provider: ComposerCatalogProvider | undefined, colon: boolean) =>
   provider === undefined || !colon
     ? provider
-    : { ...provider, skills: provider.skills.filter((skill) => !skill.path.startsWith("acp://")) };
+    : { ...provider, skills: provider.skills.filter(providerSkillHasFile) };
 
 function menuStateOf(
   model: ComposerView,
