@@ -236,6 +236,8 @@ internal class TableSegment(
   private val tableStyle: MarkdownStyle,
   private val density: Float,
 ) : MarkdownSegment() {
+  fun citationText(): String = rows.asSequence().flatten().mapNotNull { it.cellLabel() }.joinToString("\n")
+
   val grid: TableGrid by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     paint.textSize = tableStyle.bodyFontSize * density
@@ -784,16 +786,12 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
   }
 
-  /**
-   * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
-   * selectable `TextView` of the same text over that run, for as long as the selection lasts.
-   */
   fun citationText(selected: View? = null, onOffset: (Int) -> Unit = {}): String = buildString {
     segments.forEachIndexed { index, segment ->
       val part = when (segment) {
         is TextSegment -> segment.text
         is CodeSegment -> segment.code
-        is TableSegment -> return@forEachIndexed
+        is TableSegment -> segment.citationText()
       }
       if (part.isEmpty()) return@forEachIndexed
       if (isNotEmpty()) append('\n')
@@ -802,6 +800,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     }
   }
 
+  /**
+   * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
+   * selectable `TextView` of the same text over that run, for as long as the selection lasts.
+   */
   private fun beginSelection(host: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) {
     endSelection()
     if (host.parent !== this || host.width <= 0) return
