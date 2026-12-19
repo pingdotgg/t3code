@@ -521,11 +521,12 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
         const width = clampSidebarWidth(nextWidth, options);
-        container.style.left = restorePending ? "0px" : `${-width}px`;
-        for (const element of [container, gap]) {
-          element.style.width = `${restorePending || element === container ? width : 0}px`;
-          element.style.transitionDuration = "0ms";
-        }
+        // Slide the panel into view while it is too narrow to lay out its contents.
+        container.style.left = `${nextWidth - width}px`;
+        container.style.width = `${width}px`;
+        gap.style.width = `${nextWidth}px`;
+        container.style.transitionDuration = "0ms";
+        gap.style.transitionDuration = "0ms";
         return width;
       },
       finish(width, moved) {
@@ -623,15 +624,11 @@ function SidebarRail({
       sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
       sidebarContainer,
     ].filter((element): element is HTMLElement => element !== null);
-    const setTargetWidth = (value: number) => {
+    const setTargetWidth = (value: number, visibleWidth = value) => {
       widthTargets.forEach((element) => {
-        element.style.setProperty(
-          "width",
-          `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
-        );
+        element.style.width = `${element === sidebarContainer ? value : visibleWidth}px`;
       });
-      // Match the offcanvas left offset so releasing a drag cannot restart the slide.
-      if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
+      if (canCollapse) sidebarContainer.style.left = `${visibleWidth - value}px`;
     };
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");
@@ -662,7 +659,7 @@ function SidebarRail({
         if (accepted) {
           width = nextWidth;
         }
-        setTargetWidth(width);
+        setTargetWidth(width, canCollapse ? Math.max(0, Math.min(rawWidth, width)) : width);
         return width;
       },
       finish(finalWidth, moved) {
