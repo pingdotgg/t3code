@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { selectThreadDiffPanelSelection, useDiffPanelStore } from "./diffPanelStore";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -22,6 +23,12 @@ const refB = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-B"))
 
 beforeEach(() => {
   useClosedViewStore.setState({ entries: [] });
+  useDiffPanelStore.setState({
+    byThreadKey: {},
+    defaultScope: "branch",
+    branchBaseRefByThreadKey: {},
+    gitRepositoryPathByThreadKey: {},
+  });
   useRightPanelStore.setState({
     byThreadKey: {},
     threadPanelVisibilityByThreadKey: {},
@@ -244,6 +251,12 @@ describe("rightPanelStore", () => {
     const store = useRightPanelStore.getState();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(true);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), refA)).toEqual({
+      kind: "turn",
+      turnId: completedDiff.turnId,
+      filePath: null,
+      revealRequestId: 1,
+    });
 
     store.close(refA);
     await reloadRightPanelStore();
