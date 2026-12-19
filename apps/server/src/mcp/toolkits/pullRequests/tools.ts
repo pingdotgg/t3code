@@ -782,12 +782,11 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
-  description:
-    "List PRs, recently updated first. Defaults to this thread's repository. For upstream PRs from a fork, pass repository (owner/repo).",
+  description: "List PRs by latest update. Defaults to open PRs in this repo.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     repository: ThreadPullRequestInput.fields.repository,
-    state: Schema.optional(PullRequestListState.annotate({ description: "Default: open." })),
+    state: Schema.optional(PullRequestListState),
     involvement: Schema.optional(PullRequestInvolvement),
     query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
