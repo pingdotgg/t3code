@@ -2817,6 +2817,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
+  // Unlike Escape, a press elsewhere lets the next keystroke in the same token reopen the menu.
+  const dismissComposerMenuStable = useStableCallback(() => resetComposerTrigger(null));
 
   const onComposerMenuItemHighlighted = (itemId: string | null) => {
     setComposerHighlightedItemId(itemId);
@@ -5106,6 +5108,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeItemId={activeComposerMenuItem?.id ?? null}
                   onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                   onSelect={onSelectComposerItemStable}
+                  composerFormRef={composerFormRef}
+                  onDismiss={dismissComposerMenuStable}
                 />
               </DeferredComposerCommandMenuLayer>
 

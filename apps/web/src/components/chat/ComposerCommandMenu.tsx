@@ -25,7 +25,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
@@ -126,6 +134,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   activeItemId: string | null;
   onHighlightedItemChange: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
+  composerFormRef: RefObject<HTMLFormElement | null>;
+  onDismiss: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -206,6 +216,24 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       ac.abort();
     };
   }, [props.listId]);
+
+  const dismissOnOutsidePointer = useEffectEvent((event: PointerEvent) => {
+    const list = listRef.current;
+    const layer = list?.closest('[data-composer-drawer-layer="true"]') ?? list;
+    const path = event.composedPath();
+    const form = props.composerFormRef.current;
+    if ((layer && path.includes(layer)) || (form && path.includes(form))) return;
+    props.onDismiss();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a press outside the composer and its drawer closes the menu
+  useEffect(() => {
+    const doc = listRef.current?.ownerDocument;
+    if (!doc) return;
+    const onPointerDown = (event: PointerEvent) => dismissOnOutsidePointer(event);
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    return () => doc.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
 
   return (
     <Command
