@@ -22676,6 +22676,9 @@
   "8779da9f65deb1b4": "filtrar",
   "115c69de3202f664": "Abrir",
   "43e6d5b948742ed5": "Grupo",
+  "6129b23162a48ce2": "Problema de sincronización",
+  "5a8ec626bccfe69d": ["Sincronizado ", ["time"]],
+  "bc8a80b073b7c898": "Sincronizado",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23872,6 +23875,7 @@
   "8f8f343c71bbf387": "Solicitud de revisión",
   "c7ff01d7610fb485": "Cambios desde que se marcó como hecho",
   "d7fd5405856262ab": "Bandeja de entrada",
+  "8f761dd2e82d6d3d": "Sincronizando…",
   "0d325e8d295855e4": "Ajustes de la bandeja de entrada",
   "18af738149f569f5": "Alternar vista previa",
   "240c5ebeecdf1ac4": "Grupos de la bandeja de entrada",
@@ -23885,7 +23889,6 @@
   "f1a1d5bbe0c78854": "Código",
   "d8d7c6d54d30964e": "Marcar como hecho en GitHub",
   "61568abcf1b48038": "Abrir en GitHub",
-  "9b147388b49e0874": "Estado de sincronización",
   "222febaf80bd2401": "Sin actualizar",
   "559b3dc0d13699a7": "GitHub ha pausado las solicitudes.",
   "07f22a666676b274": "GitHub denegó el acceso a las notificaciones.",
@@ -24319,11 +24322,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",

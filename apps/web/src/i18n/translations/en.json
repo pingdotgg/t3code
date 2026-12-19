@@ -22392,6 +22392,9 @@
   "8779da9f65deb1b4": "filter",
   "115c69de3202f664": "Open",
   "43e6d5b948742ed5": "Group",
+  "6129b23162a48ce2": "Sync issue",
+  "5a8ec626bccfe69d": ["Synced ", ["time"]],
+  "bc8a80b073b7c898": "Synced",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23566,6 +23569,7 @@
   "8f8f343c71bbf387": "Review request",
   "c7ff01d7610fb485": "Changes since Done",
   "d7fd5405856262ab": "Inbox",
+  "8f761dd2e82d6d3d": "Syncing…",
   "0d325e8d295855e4": "Inbox settings",
   "18af738149f569f5": "Toggle preview",
   "240c5ebeecdf1ac4": "Inbox groups",
@@ -23579,7 +23583,6 @@
   "f1a1d5bbe0c78854": "Code",
   "d8d7c6d54d30964e": "Mark as done on GitHub",
   "61568abcf1b48038": "Open on GitHub",
-  "9b147388b49e0874": "Sync status",
   "222febaf80bd2401": "Out of date",
   "559b3dc0d13699a7": "GitHub has paused requests.",
   "07f22a666676b274": "GitHub denied access to notifications.",
@@ -24009,11 +24012,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",

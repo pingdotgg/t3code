@@ -22794,6 +22794,9 @@
   "8779da9f65deb1b4": "filtrer",
   "115c69de3202f664": "Ouvrir",
   "43e6d5b948742ed5": "Groupe",
+  "6129b23162a48ce2": "Problème de synchronisation",
+  "5a8ec626bccfe69d": ["Synchronisé ", ["time"]],
+  "bc8a80b073b7c898": "Synchronisé",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23980,6 +23983,7 @@
   "8f8f343c71bbf387": "Demande de revue",
   "c7ff01d7610fb485": "Modifications depuis le dernier classement comme terminé",
   "d7fd5405856262ab": "Boîte de réception",
+  "8f761dd2e82d6d3d": "Synchronisation…",
   "0d325e8d295855e4": "Paramètres de la boîte de réception",
   "18af738149f569f5": "Afficher ou masquer l’aperçu",
   "240c5ebeecdf1ac4": "Groupes de la boîte de réception",
@@ -23993,7 +23997,6 @@
   "f1a1d5bbe0c78854": "Code",
   "d8d7c6d54d30964e": "Marquer comme terminé sur GitHub",
   "61568abcf1b48038": "Ouvrir sur GitHub",
-  "9b147388b49e0874": "État de la synchronisation",
   "222febaf80bd2401": "Pas à jour",
   "559b3dc0d13699a7": "GitHub a suspendu les requêtes.",
   "07f22a666676b274": "GitHub a refusé l’accès aux notifications.",
@@ -24427,11 +24430,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",

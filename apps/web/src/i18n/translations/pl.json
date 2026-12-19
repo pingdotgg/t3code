@@ -24353,6 +24353,9 @@
   "8779da9f65deb1b4": "filtruj",
   "115c69de3202f664": "Otwórz",
   "43e6d5b948742ed5": "Grupa",
+  "6129b23162a48ce2": "Problem z synchronizacją",
+  "5a8ec626bccfe69d": ["Zsynchronizowano ", ["time"]],
+  "bc8a80b073b7c898": "Zsynchronizowano",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -25569,6 +25572,7 @@
   "8f8f343c71bbf387": "Prośba o recenzję",
   "c7ff01d7610fb485": "Zmiany od oznaczenia jako gotowe",
   "d7fd5405856262ab": "Skrzynka odbiorcza",
+  "8f761dd2e82d6d3d": "Synchronizowanie…",
   "0d325e8d295855e4": "Ustawienia skrzynki",
   "18af738149f569f5": "Przełącz podgląd",
   "240c5ebeecdf1ac4": "Grupy skrzynki odbiorczej",
@@ -25582,7 +25586,6 @@
   "f1a1d5bbe0c78854": "Kod",
   "d8d7c6d54d30964e": "Oznacz jako zrobione w GitHub",
   "61568abcf1b48038": "Otwórz w GitHub",
-  "9b147388b49e0874": "Stan synchronizacji",
   "222febaf80bd2401": "Nieaktualne",
   "559b3dc0d13699a7": "GitHub wstrzymał żądania.",
   "07f22a666676b274": "GitHub odmówił dostępu do powiadomień.",
@@ -26030,11 +26033,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

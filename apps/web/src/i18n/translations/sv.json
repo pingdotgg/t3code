@@ -22528,6 +22528,9 @@
   "8779da9f65deb1b4": "filtrera",
   "115c69de3202f664": "Öppna",
   "43e6d5b948742ed5": "Grupp",
+  "6129b23162a48ce2": "Synkroniseringsproblem",
+  "5a8ec626bccfe69d": ["Synkroniserad ", ["time"]],
+  "bc8a80b073b7c898": "Synkroniserad",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23705,6 +23708,7 @@
   "8f8f343c71bbf387": "Begäran om granskning",
   "c7ff01d7610fb485": "Ändringar sedan markering som klar",
   "d7fd5405856262ab": "Inkorg",
+  "8f761dd2e82d6d3d": "Synkroniserar…",
   "0d325e8d295855e4": "Inställningar för inkorgen",
   "18af738149f569f5": "Visa eller dölj förhandsvisning",
   "240c5ebeecdf1ac4": "Inkorgsgrupper",
@@ -23718,7 +23722,6 @@
   "f1a1d5bbe0c78854": "Kod",
   "d8d7c6d54d30964e": "Markera som klar på GitHub",
   "61568abcf1b48038": "Öppna på GitHub",
-  "9b147388b49e0874": "Synkroniseringsstatus",
   "222febaf80bd2401": "Inaktuell",
   "559b3dc0d13699a7": "GitHub har pausat förfrågningar.",
   "07f22a666676b274": "GitHub nekade åtkomst till aviseringar.",
@@ -24152,11 +24155,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",

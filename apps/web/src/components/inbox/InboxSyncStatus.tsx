@@ -4,6 +4,7 @@ import { CloudCheckIcon, CloudOffIcon, CloudSyncIcon, CloudAlertIcon } from "luc
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { actionKey, useInbox } from "./useInbox";
 
 export function InboxSyncStatus() {
@@ -30,13 +31,36 @@ export function InboxSyncStatus() {
       : loading || count
         ? CloudSyncIcon
         : CloudCheckIcon;
+  const syncedAt = sync.reduce<number | undefined>(
+    (latest, source) =>
+      source.syncedAt !== undefined && (latest === undefined || source.syncedAt > latest)
+        ? source.syncedAt
+        : latest,
+    undefined,
+  );
+  const statusLabel = offline
+    ? gt`Offline`
+    : error || failed
+      ? gt`Sync issue`
+      : loading || count
+        ? gt`Syncing…`
+        : syncedAt !== undefined
+          ? gt`Synced ${{
+              time: formatRelativeTimeLabel(new Date(syncedAt).toISOString(), undefined, messages),
+            }}`
+          : gt`Synced`;
   return (
     <Popover>
-      <PopoverTrigger
-        render={<Button variant="ghost-muted" size="icon-sm" aria-label={gt`Sync status`} />}
+      <SharedTooltipTrigger
+        label={statusLabel}
+        render={
+          <PopoverTrigger
+            render={<Button variant="ghost-muted" size="icon-sm" aria-label={statusLabel} />}
+          />
+        }
       >
         <Icon className={failed || error ? "text-warning-foreground" : undefined} />
-      </PopoverTrigger>
+      </SharedTooltipTrigger>
       <PopoverPopup align="end" width="md">
         <div className="flex items-center justify-between gap-2">
           <PopoverTitle>
