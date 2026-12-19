@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -304,6 +305,245 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("does not probe a resting tailnet alternate during HTTP origin checks", () => {
+    const peer = Story.Host.define("env-rest-http-check", {
+      label: "Resting alternate",
+      httpBaseUrl: "http://100.101.102.95:3773",
+      aliasOrigins: ["https://tunnel-rest-http.example.test"],
+    });
+    let requestsBefore = 0;
+    return Story.make({
+      name: "rest-http-check",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [peer],
+    })(
+      Story.Relay.linkHost(peer, { httpBaseUrl: "https://tunnel-rest-http.example.test" }),
+      Story.Host.setHttpSilent(peer, true, "http://100.101.102.95:3773"),
+      Story.Client.registerBearer(peer),
+      Story.Client.registerRelay(peer),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(peer),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      Story.do("remember alternate requests", (state) => {
+        requestsBefore = state
+          .host(peer)
+          .httpRequests.filter((r) => r.url.startsWith("http://100.101.102.95:3773")).length;
+        expect(requestsBefore).toBeGreaterThan(0);
+      }),
+      Story.Host.setHttpSilent(peer, true, "https://tunnel-rest-http.example.test"),
+      Connection.checkHttpOrigin(peer),
+      ...Array.from({ length: 5 }, () => Story.advance("5 seconds")),
+      Story.do("check resting alternate traffic", (state) => {
+        const count = state
+          .host(peer)
+          .httpRequests.filter((r) => r.url.startsWith("http://100.101.102.95:3773")).length;
+        expect(count).toBe(requestsBefore);
+      }),
+      Story.Client.expectConnected(peer),
+    );
+  });
+
+  it.effect("does not probe a resting tailnet alternate during resume replacement", () => {
+    const peer = Story.Host.define("env-rest-resume", {
+      label: "Resting alternate",
+      httpBaseUrl: "http://100.101.102.96:3773",
+      aliasOrigins: ["https://tunnel-rest-resume.example.test"],
+    });
+    let requestsBefore = 0;
+    return Story.make({
+      name: "rest-resume",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [peer],
+    })(
+      Story.Relay.linkHost(peer, { httpBaseUrl: "https://tunnel-rest-resume.example.test" }),
+      Story.Host.setHttpSilent(peer, true, "http://100.101.102.96:3773"),
+      Story.Client.registerBearer(peer),
+      Story.Client.registerRelay(peer),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(peer),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      Story.do("remember alternate requests", (state) => {
+        requestsBefore = state
+          .host(peer)
+          .httpRequests.filter((r) => r.url.startsWith("http://100.101.102.96:3773")).length;
+        expect(requestsBefore).toBeGreaterThan(0);
+      }),
+      Story.Host.setProbeBehavior(peer, { mode: "silent" }),
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("3 seconds"),
+      Story.do("check resting alternate traffic", (state) => {
+        const count = state
+          .host(peer)
+          .httpRequests.filter((r) => r.url.startsWith("http://100.101.102.96:3773")).length;
+        expect(count).toBe(requestsBefore);
+      }),
+      Story.Client.expectConnected(peer),
+    );
+  });
+
+  it.effect("retries an expired route skipped by an adopted resume replacement", () => {
+    const peer = Story.Host.define("env-adopted-rest", {
+      label: "Adopted replacement",
+      httpBaseUrl: "http://100.101.102.97:3773",
+      aliasOrigins: ["https://tunnel-adopted.example.test"],
+    });
+    return Story.make({
+      name: "adopted-rest",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [peer],
+    })(
+      Story.Relay.linkHost(peer, { httpBaseUrl: "https://tunnel-adopted.example.test" }),
+      Story.Host.setHttpSilent(peer, true, "http://100.101.102.97:3773"),
+      Story.Client.registerBearer(peer),
+      Story.Client.registerRelay(peer),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(peer),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("4 seconds"),
+      ...Array.from({ length: 23 }, () => Story.advance("5 seconds")),
+      Story.advance("2500 millis"),
+      Auth.setRelay(peer, { connectFault: { kind: "tunnel_not_enabled" } }),
+      Story.do("delay and refuse replacement ticket", (state) => {
+        const host = state.host(peer);
+        host.setHttpHandler("/api/auth/websocket-ticket/rpc", () =>
+          Effect.sleep("2 seconds").pipe(
+            Effect.as(
+              Response.json(
+                {
+                  _tag: "EnvironmentAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "invalid_credential",
+                  traceId: "trace-denied",
+                },
+                { status: 401 },
+              ),
+            ),
+          ),
+        );
+      }),
+      Story.Host.setProbeBehavior(peer, { mode: "silent" }),
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("500 millis"),
+      Story.Host.dropSockets(peer, { code: 1012 }),
+      Story.Host.setHttpSilent(peer, false, "http://100.101.102.97:3773"),
+      Story.do("restore ticket requests", (state) => {
+        state.host(peer).setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+      }),
+      ...Array.from({ length: 6 }, () => Story.advance("5 seconds")),
+      Story.Client.expectConnected(peer),
+    );
+  });
+
+  it.effect("does not rest a tailnet route whose descriptor answers before ticket timeouts", () => {
+    const peer = Story.Host.define("env-ticket-timeout", {
+      label: "Ticket timeout",
+      httpBaseUrl: "http://100.101.102.93:3773",
+    });
+    return Story.make({ name: "tailnet-ticket-timeout", hosts: [peer] })(
+      Story.do("stall ticket requests", (state) => {
+        state.host(peer).setHttpHandler("/api/auth/websocket-ticket/rpc", () => Effect.never);
+      }),
+      Story.Client.registerBearer(peer),
+      ...Array.from({ length: 12 }, () => Story.advance("5 seconds")),
+      Story.do("restore ticket requests", (state) => {
+        state.host(peer).setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+      }),
+      ...Array.from({ length: 8 }, () => Story.advance("5 seconds")),
+      Story.Client.expectConnected(peer),
+    );
+  });
+
+  it.effect("rests a silent tailnet route across wakeups and reconnects when it returns", () => {
+    const peer = Story.Host.define("env-silent-tailnet", {
+      label: "Tailnet peer",
+      httpBaseUrl: "http://100.101.102.90:3773",
+    });
+    return Story.make({ name: "silent-tailnet-recovery", hosts: [peer] })(
+      Story.Host.setHttpSilent(peer, true),
+      Story.Client.registerBearer(peer),
+      Story.Client.awaitPhase(peer, "connecting"),
+      ...Array.from({ length: 24 }, (_, i) => [
+        Story.advance("5 seconds"),
+        Story.Network.wakeup(i % 2 === 0 ? "application-active-probe" : "network-changed"),
+      ]).flat(),
+      Story.settle(),
+      Story.do("bound descriptor traffic", (state) => {
+        const requests = state
+          .host(peer)
+          .httpRequests.filter((request) => request.pathname === "/.well-known/t3/environment");
+        expect(requests.length).toBeLessThanOrEqual(4);
+        expect(requests.length).toBeGreaterThan(0);
+      }),
+      Story.Host.setHttpSilent(peer, false),
+      Story.advance("40 seconds"),
+      Story.Client.awaitConnected(peer),
+    );
+  });
+
+  it.effect(
+    "retries a resting tailnet route when the remaining relay refuses authentication",
+    () => {
+      const peer = Story.Host.define("env-tailnet-relay", {
+        label: "Tailnet and relay",
+        httpBaseUrl: "http://100.101.102.91:3773",
+        aliasOrigins: ["https://tunnel-tailnet.example.test"],
+      });
+      return Story.make({
+        name: "resting-tailnet-blocked-relay",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [peer],
+      })(
+        Story.Relay.linkHost(peer, { httpBaseUrl: "https://tunnel-tailnet.example.test" }),
+        Auth.setRelay(peer, { connectFault: { kind: "tunnel_not_enabled" } }),
+        Story.Client.registerRelay(peer),
+        Story.Client.awaitPhase(peer, "blocked"),
+        Story.Host.setHttpSilent(peer, true),
+        Story.Client.registerBearer(peer),
+        ...Array.from({ length: 12 }, () => Story.advance("5 seconds")),
+        Story.Client.expectPhase(peer, "blocked"),
+        Story.Host.setHttpSilent(peer, false),
+        ...Array.from({ length: 30 }, () => Story.advance("5 seconds")),
+        Story.Client.expectConnected(peer),
+      );
+    },
+  );
+
+  it.effect("retries a skipped route when its rest expires during relay refusal", () => {
+    const peer = Story.Host.define("env-expiring-tailnet", {
+      label: "Expiring tailnet",
+      httpBaseUrl: "http://100.101.102.94:3773",
+      aliasOrigins: ["https://tunnel-expiring.example.test"],
+    });
+    return Story.make({
+      name: "rest-expires-during-relay",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [peer],
+    })(
+      Story.Relay.linkHost(peer, { httpBaseUrl: "https://tunnel-expiring.example.test" }),
+      Auth.setRelay(peer, { connectFault: { kind: "tunnel_not_enabled" } }),
+      Story.Client.registerRelay(peer),
+      Story.Client.awaitPhase(peer, "blocked"),
+      Story.Host.setHttpSilent(peer, true),
+      Story.Client.registerBearer(peer),
+      ...Array.from({ length: 28 }, () => Story.advance("5 seconds")),
+      Story.Client.expectPhase(peer, "blocked"),
+      Auth.setRelay(peer, { connectFault: { kind: "tunnel_not_enabled", delay: "8 seconds" } }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("5 seconds"),
+      Story.Host.setHttpSilent(peer, false),
+      ...Array.from({ length: 8 }, () => Story.advance("5 seconds")),
+      Story.Client.expectConnected(peer),
+    );
+  });
 
   it.effect(
     "blocks publish-only relay alone but backs off transiently alongside silent LAN",
