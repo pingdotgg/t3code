@@ -402,14 +402,31 @@ describe("ACP Registry probe", () => {
       expect((yield* probe()).probe.ready).toBe(true);
       // A stored session the agent no longer has is replaced.
       expect((yield* probe({ T3_ACP_FAIL_LOAD_SESSION: "1" })).probe.ready).toBe(true);
+      // So is one whose reopen omits the model catalog a new session reports.
+      const reopenedWithoutModels = yield* probe({
+        T3_ACP_LOAD_OMITS_CONFIG_OPTIONS: "1",
+        T3_ACP_OMIT_INITIALIZE_MODEL_STATE: "1",
+      });
+      expect(reopenedWithoutModels.probe.models.length).toBeGreaterThan(1);
+      expect(stored).toBe("mock-session-1");
+      // Once the agent can delete, the stored session is forgotten but never deleted.
+      expect((yield* probe({ T3_ACP_V2_MANAGEMENT: "1" })).probe.ready).toBe(true);
+      expect(stored).toBeUndefined();
 
       const methods = (yield* fs.readFileString(requestLogPath))
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => JSON.parse(line).method)
         .filter((method) => method !== "initialize");
-      expect(methods).toEqual(["session/new", "session/resume", "session/resume", "session/new"]);
-      expect(stored).toBe("mock-session-1");
+      expect(methods).toEqual([
+        "session/new",
+        "session/resume",
+        "session/resume",
+        "session/new",
+        "session/resume",
+        "session/new",
+        "session/resume",
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

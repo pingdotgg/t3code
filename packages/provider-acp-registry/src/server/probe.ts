@@ -653,21 +653,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         }
         const started = startResult.success;
         const agentCapabilities = started.initializeResult.agentCapabilities;
-        if (agentCapabilities?.sessionCapabilities?.delete != null) {
+        const canDelete = agentCapabilities?.sessionCapabilities?.delete != null;
+        if (canDelete && resumeSessionId === undefined) {
           // Agents that persist sessions would otherwise keep one empty session per probe.
           yield* Effect.addFinalizer(() =>
             runtime
               .deleteSession(started.sessionId)
               .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
           );
-          if (resumeSessionId !== undefined)
-            yield* input.probeSession?.set(undefined) ?? Effect.void;
-        } else if (
-          agentCapabilities?.loadSession === true ||
-          agentCapabilities?.sessionCapabilities?.resume != null
-        ) {
-          // Without session/delete, reopening one session keeps probes out of the agent's history.
-          yield* input.probeSession?.set(started.sessionId) ?? Effect.void;
         }
         const hasInitialModels = acpRegistryAdvertisesModelCatalog(
           started.sessionSetupResult.configOptions,
@@ -687,6 +680,26 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ],
           { concurrency: "unbounded" },
         );
+        const hasModels = hasInitialModels || (yield* Deferred.isDone(modelsAdvertised));
+        if (resumeSessionId !== undefined) {
+          // A reopened session may omit the model catalog a new session reports.
+          if (!hasModels) {
+            return yield* new AcpRegistryOperationError({
+              reason: "probe_failed",
+              message: "The reopened ACP probe session reported no models.",
+            });
+          }
+          // The user may have continued the stored session since, so it is never deleted.
+          if (canDelete) yield* input.probeSession?.set(undefined) ?? Effect.void;
+        } else if (
+          !canDelete &&
+          hasModels &&
+          (agentCapabilities?.loadSession === true ||
+            agentCapabilities?.sessionCapabilities?.resume != null)
+        ) {
+          // Without session/delete, reopening one session keeps probes out of the agent's history.
+          yield* input.probeSession?.set(started.sessionId) ?? Effect.void;
+        }
 
         // config_option_update replaces the full option set, so an empty notice is authoritative.
         const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
@@ -716,7 +729,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     return yield* Effect.gen(function* () {
       const resumeSessionId = input.probeSession ? yield* input.probeSession.get : undefined;
-      // A probe session the agent no longer has is replaced by a new one.
+      // A stored session the agent no longer has, or that reports no models, is replaced.
       const session = yield* resumeSessionId === undefined
         ? openSession(undefined)
         : openSession(resumeSessionId).pipe(Effect.catch(() => openSession(undefined)));
