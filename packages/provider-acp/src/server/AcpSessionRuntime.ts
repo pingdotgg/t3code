@@ -2385,11 +2385,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
+        // A rejected sign-in leaves the session needing auth; keep the -32000 so
+        // callers show the sign-in message and stop instead of retrying.
         yield* runLoggedRequest(
           "authenticate",
           authenticatePayload,
           acp.agent.authenticate(authenticatePayload),
-        );
+        ).pipe(Effect.catchTags({ AcpRequestError: () => Effect.fail(authRequiredError) }));
       },
     );
 
