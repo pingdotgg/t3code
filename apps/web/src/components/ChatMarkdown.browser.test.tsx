@@ -1,4 +1,13 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
@@ -941,6 +950,33 @@ describe("ChatMarkdown media previews", () => {
         input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
       }),
     );
+  });
+});
+
+describe("ChatMarkdown citation comments", () => {
+  it("renders Markdown in a sent citation's comment, as in the rest of the message", async () => {
+    setup();
+    const citation = withAssistantCitationComment(
+      {
+        version: 1 as const,
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("source"),
+        text: "hello",
+        start: 0,
+        end: 5,
+        prefix: "",
+        suffix: "",
+      },
+      "This is **bold** and `code`.",
+    );
+    await using screen = await renderText(serializeAssistantCitation(citation));
+
+    const card = screen.getByRole("link", { name: /Go to quoted response/ }).element();
+    const comment = card.nextElementSibling!;
+    expect(comment.textContent).toBe("This is bold and code.");
+    expect(comment.querySelector("strong")?.textContent).toBe("bold");
+    expect(comment.querySelector("code")?.textContent).toBe("code");
   });
 });
 
