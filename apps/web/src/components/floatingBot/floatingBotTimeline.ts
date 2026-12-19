@@ -4,7 +4,9 @@ import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type {
+  OrchestrationMessageContext,
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
@@ -18,17 +20,14 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-
-export interface FloatingBotAttachmentChip {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: "image" | "file";
-}
+import type { ChatAttachment } from "../../types";
 
 export interface FloatingBotOptimisticMessage {
   readonly id: string;
   readonly text: string;
-  readonly attachments: ReadonlyArray<FloatingBotAttachmentChip>;
+  /** The draft's attachments; images carry the blob preview the bubble shows until the server's copy loads. */
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext;
   readonly createdAt: string;
 }
 
@@ -38,7 +37,9 @@ export type FloatingBotBubble =
       readonly id: string;
       readonly messageId: string;
       readonly text: string;
-      readonly attachments: ReadonlyArray<FloatingBotAttachmentChip>;
+      readonly attachments: ReadonlyArray<ChatAttachment>;
+      /** The records the text's references name, such as an attached image or file. */
+      readonly context?: OrchestrationMessageContext;
       readonly pending: boolean;
       readonly createdAt: string;
     }
@@ -163,19 +164,14 @@ export function deriveFloatingBotBubbles(input: {
       if (foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId) continue;
       committedMessageIds.add(item.messageId);
       if (!isWrittenByUser(item)) continue;
-      const attachments: FloatingBotAttachmentChip[] = (item.attachments ?? []).map(
-        (attachment) => ({
-          id: attachment.id,
-          name: attachment.name,
-          kind: attachment.type === "image" ? "image" : "file",
-        }),
-      );
       bubbles.push({
         kind: "user",
         id: item.id,
         messageId: item.messageId,
-        text: item.text,
-        attachments,
+        // A message of attachments alone is stored with a placeholder prompt for the model.
+        text: resolveUserMessagePresentation({ ...item, role: "user" }).text,
+        attachments: item.attachments ?? [],
+        ...(item.context !== undefined ? { context: item.context } : {}),
         pending: false,
         createdAt,
       });
@@ -230,6 +226,7 @@ export function deriveFloatingBotBubbles(input: {
       messageId: optimistic.id,
       text: optimistic.text,
       attachments: optimistic.attachments,
+      ...(optimistic.context !== undefined ? { context: optimistic.context } : {}),
       pending: true,
       createdAt: optimistic.createdAt,
     });

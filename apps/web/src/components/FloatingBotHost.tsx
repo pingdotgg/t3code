@@ -61,9 +61,14 @@ import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { botTargetAtom } from "../state/bot";
+import type { ChatFileAttachment } from "../types";
 import { useQuietThreadShell } from "../state/entities";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
+import { AttachmentFilePreviewDialog } from "./chat/ComposerAttachmentStrip";
+import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { expandedImageKey, type ExpandedImagePreview } from "./chat/ExpandedImagePreview";
+import type { ComposerPromptEditorHandle } from "./ComposerPromptEditorTiptap";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { FloatingBotComposer } from "./floatingBot/FloatingBotComposer";
@@ -98,7 +103,8 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
-const DOCK_CONTROL_SELECTOR = "button, a, input, textarea, [role='menuitem'], [role='button']";
+const DOCK_CONTROL_SELECTOR =
+  "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 8px thick: 6px outside the islands' box and 2px over its edge.
@@ -121,9 +127,8 @@ function isNonEmptyEditableElement(el: Element | null): boolean {
   if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
     return (el as HTMLTextAreaElement | HTMLInputElement).value.length > 0;
   }
-  return el instanceof HTMLElement
-    ? el.isContentEditable
-    : el.getAttribute("contenteditable") === "true";
+  // The dock's editor: an empty one leaves Cmd+Arrow to the height toggle, as an empty field does.
+  return el.closest("[contenteditable='true']") !== null && (el.textContent ?? "").length > 0;
 }
 
 function hasOpenPopup(doc: Document): boolean {
@@ -138,6 +143,17 @@ function createFloatingBotRouter(router: AppRouter): AppRouter {
     return router.navigate(options);
   };
   return Object.create(router, { navigate: { value: navigate } });
+}
+
+/** The local previews an unsent message's bubble shows; the browser keeps each until revoked. */
+function revokeOptimisticPreviews(messages: ReadonlyArray<FloatingBotOptimisticMessage>): void {
+  for (const message of messages) {
+    for (const attachment of message.attachments) {
+      if ("previewUrl" in attachment && attachment.previewUrl?.startsWith("blob:")) {
+        URL.revokeObjectURL(attachment.previewUrl);
+      }
+    }
+  }
 }
 
 function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
@@ -337,7 +353,8 @@ function FloatingBotAirFloatShell({
   const status = shell === null ? null : resolveThreadListStatus(shell);
 
   const stackRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const optimisticMessagesRef = useRef<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
   const rafIdRef = useRef<number | null>(null);
@@ -354,6 +371,8 @@ function FloatingBotAirFloatShell({
   const errorTimerRef = useRef<number | null>(null);
 
   const [hudError, setHudError] = useState<string | null>(null);
+  const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
+  const [openedFile, setOpenedFile] = useState<ChatFileAttachment | null>(null);
   const [optimisticByThread, setOptimisticByThread] = useState<
     Readonly<Record<string, ReadonlyArray<FloatingBotOptimisticMessage>>>
   >({});
@@ -528,7 +547,7 @@ function FloatingBotAirFloatShell({
     kickSpringLoop();
     if (open) {
       const focusTimer = ownerWindow.setTimeout(() => {
-        textareaRef.current?.focus();
+        editorRef.current?.focus();
       }, 32);
       return () => ownerWindow.clearTimeout(focusTimer);
     }
@@ -539,7 +558,7 @@ function FloatingBotAirFloatShell({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer once a freshly bootstrapped bot thread mounts its textarea
   useEffect(() => {
     if (!open || !shellReady) return;
-    textareaRef.current?.focus();
+    editorRef.current?.focus();
   }, [open, shellReady]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets top-fade geometry state and inline HUD error when switching bot machines
@@ -731,7 +750,7 @@ function FloatingBotAirFloatShell({
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
       const active = doc.activeElement;
       if (active === null || active === doc.body || active === doc.documentElement) {
-        textareaRef.current?.focus();
+        editorRef.current?.focus();
       }
     };
     const onWindowBlur = () => {
@@ -865,8 +884,34 @@ function FloatingBotAirFloatShell({
     setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
   };
 
+  // The panel is small, so a preview fills the panel; closing it hands the keys back to the dock.
+  const closePreview = useStableCallback(() => {
+    setExpandedImage(null);
+    setOpenedFile(null);
+    ownerWindow.setTimeout(() => editorRef.current?.focus(), 0);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the blob previews of messages still unconfirmed when the panel goes away
+  useEffect(
+    () => () => {
+      revokeOptimisticPreviews(optimisticMessagesRef.current);
+      optimisticMessagesRef.current = [];
+    },
+    [],
+  );
+
+  const releaseOptimisticMessages = (messageIds: ReadonlySet<string>) => {
+    revokeOptimisticPreviews(
+      optimisticMessagesRef.current.filter((message) => messageIds.has(message.id)),
+    );
+    optimisticMessagesRef.current = optimisticMessagesRef.current.filter(
+      (message) => !messageIds.has(message.id),
+    );
+  };
+
   const addOptimisticMessage = useStableCallback(
     (targetThreadKey: string, message: FloatingBotOptimisticMessage) => {
+      optimisticMessagesRef.current = [...optimisticMessagesRef.current, message];
       setOptimisticByThread((current) => ({
         ...current,
         [targetThreadKey]: [...(current[targetThreadKey] ?? []), message],
@@ -876,6 +921,7 @@ function FloatingBotAirFloatShell({
 
   const removeOptimisticMessage = useStableCallback(
     (targetThreadKey: string, messageId: string) => {
+      releaseOptimisticMessages(new Set([messageId]));
       setOptimisticByThread((current) => {
         const existing = current[targetThreadKey];
         if (!existing) return current;
@@ -891,6 +937,7 @@ function FloatingBotAirFloatShell({
 
   const pruneOptimisticMessages = useStableCallback((messageIds: ReadonlyArray<string>) => {
     const committed = new Set(messageIds);
+    releaseOptimisticMessages(committed);
     setOptimisticByThread((current) => {
       const existing = current[threadKey];
       if (!existing || existing.length === 0) return current;
@@ -992,6 +1039,8 @@ function FloatingBotAirFloatShell({
               optimisticMessages={optimisticMessages}
               working={status === "working" || status === "preparing"}
               onPruneOptimisticMessages={pruneOptimisticMessages}
+              onExpandImage={setExpandedImage}
+              onOpenFile={setOpenedFile}
               fadeRef={feedFadeRef}
               onGeometryChange={scheduleGeometrySync}
             />
@@ -1019,19 +1068,38 @@ function FloatingBotAirFloatShell({
               key={`composer:${threadKey}`}
               threadRef={threadRef}
               status={status}
-              textareaRef={textareaRef}
+              editorRef={editorRef}
               draggable={desktopPanel}
               dragHandlers={dockDragHandlers}
               menu={menu}
               closeButton={closeButton}
               onOptimisticMessage={addOptimisticMessage}
               onRemoveOptimisticMessage={removeOptimisticMessage}
+              onExpandImage={setExpandedImage}
+              onOpenFile={setOpenedFile}
               onError={showHudError}
               onGeometryChange={scheduleGeometrySync}
             />
           </>
         )}
       </div>
+      {expandedImage !== null ? (
+        <ExpandedImageDialog
+          key={expandedImageKey(expandedImage)}
+          preview={expandedImage}
+          onClose={closePreview}
+        />
+      ) : null}
+      {openedFile !== null ? (
+        <AttachmentFilePreviewDialog
+          key={openedFile.id}
+          name={openedFile.name}
+          mimeType={openedFile.mimeType}
+          sizeBytes={openedFile.sizeBytes}
+          asset={{ environmentId: target.environmentId, attachmentId: openedFile.id }}
+          onClose={closePreview}
+        />
+      ) : null}
     </div>
   );
 }
