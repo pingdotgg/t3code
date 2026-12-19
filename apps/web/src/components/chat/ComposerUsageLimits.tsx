@@ -50,7 +50,7 @@ function AccountSummary({
         label
       )}
       {account.plan ? ` · ${account.plan}` : null}
-      {showEmail && account.email && !label.includes("@") ? (
+      {showEmail && account.email && label !== account.email ? (
         <RedactedSensitiveText
           key={account.email}
           value={account.email}
