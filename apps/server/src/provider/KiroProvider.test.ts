@@ -106,14 +106,18 @@ const acpProcess = (template: unknown) =>
 /** Answers `kiro-cli` invocations by their arguments and records which ran. */
 function kiroCli(outputs: Record<string, CliOutput>, template?: unknown) {
   const invoked: Array<string> = [];
+  const autoUpdate: Record<string, unknown> = {};
   const spawner = ChildProcessSpawner.make((command) => {
     const args = ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "";
     invoked.push(args);
+    if (ChildProcess.isStandardCommand(command)) {
+      autoUpdate[args] = command.options.env?.KIRO_NO_AUTO_UPDATE;
+    }
     return args === KIRO_ACP_ARGS && template !== undefined
       ? acpProcess(template)
       : Effect.succeed(processHandle(outputs[args] ?? { stdout: "", code: 127 }));
   });
-  return { invoked, spawner };
+  return { invoked, autoUpdate, spawner };
 }
 
 const check = (
@@ -125,7 +129,7 @@ const check = (
     const snapshot = yield* checkKiroProviderStatus(options.settings ?? settings, {}).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner),
     );
-    return { snapshot, invoked: cli.invoked };
+    return { snapshot, invoked: cli.invoked, autoUpdate: cli.autoUpdate };
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("KiroProvider", () => {
@@ -242,6 +246,27 @@ describe("KiroProvider", () => {
         snapshot.models.map((model) => model.slug),
         ["default"],
       );
+    }),
+  );
+
+  // Kiro CLI 3.13.0 fetches its update manifest from `acp` unless this is set,
+  // and a probe killed mid-download leaves a partial installer in $TMPDIR.
+  it.effect("runs every status probe with Kiro's self-update turned off", () =>
+    Effect.gen(function* () {
+      const { autoUpdate } = yield* check(
+        {
+          "--version": { stdout: "kiro-cli 3.13.0\n", code: 0 },
+          "whoami --format json": { stdout: '{"accountType":"ApiKey","email":null}\n', code: 0 },
+          "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
+        },
+        { template: { configOptions: [] } },
+      );
+      assert.deepEqual(autoUpdate, {
+        "--version": "1",
+        "whoami --format json": "1",
+        "chat --list-models --format json": "1",
+        [KIRO_ACP_ARGS]: "1",
+      });
     }),
   );
 });
