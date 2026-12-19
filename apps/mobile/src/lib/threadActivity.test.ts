@@ -2268,6 +2268,39 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
   expect(first.status).toBe("running");
 });
 
+it.each([
+  ["pending", ["before+after", "message-steer"]],
+  ["completed", ["before", "message-steer", "after"]],
+] as const)("places a %s steer around the work in progress", (status, expected) => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const work = (id: string) => ({ ...command(at), id: TurnItemId.make(id) });
+  const steer = {
+    ...userMessage(at),
+    id: TurnItemId.make("steer"),
+    messageId: MessageId.make("message-steer"),
+    inputIntent: "steer" as const,
+    status,
+  };
+  const feed = buildThreadFeed(
+    [work("before"), steer, work("after")].map((item, position) => projected(item, position)),
+  );
+  expect(
+    feed.flatMap((entry) =>
+      entry.type === "activity-group"
+        ? [entry.activities.map((activity) => activity.projectedItem.item.id).join("+")]
+        : [entry.id],
+    ),
+  ).toEqual(expected);
+  const presented = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+  ).filter((row) => row.type === "message" || row.type === "activity-group");
+  expect(presented.at(-1)?.type).toBe(status === "pending" ? "message" : "activity-group");
+});
+
 it.each(
   (["provider_error", "usage_limit"] as const).flatMap((failureClass) =>
     (["completed", "running"] as const).map((toolStatus) => ({ failureClass, toolStatus })),

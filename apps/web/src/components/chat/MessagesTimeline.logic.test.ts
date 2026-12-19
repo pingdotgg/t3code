@@ -293,6 +293,61 @@ describe("deriveMessagesTimelineRows", () => {
     expect(first.kind === "work" && first.entry.toolLifecycleStatus).toBe("inProgress");
   });
 
+  it.each([
+    ["pending", ["before+after", "steer"]],
+    ["completed", ["before", "steer", "after"]],
+  ] as const)("places a %s steer around the work in progress", (status, expected) => {
+    const runId = RunId.make("steered-run");
+    const at = "2026-10-01T06:19:10Z";
+    const work = (id: string): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: at,
+      entry: {
+        id,
+        runId,
+        createdAt: at,
+        label: "Ran command",
+        tone: "tool",
+        command: id,
+        toolLifecycleStatus: "completed",
+      },
+    });
+    const steer: TimelineEntry = {
+      kind: "message",
+      id: "steer",
+      createdAt: at,
+      message: {
+        id: MessageId.make("steer"),
+        role: "user",
+        text: "Also evaluate speed",
+        runId,
+        inputIntent: "steer",
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+      projectedItem: { item: { type: "user_message", status, runId } } as never,
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [work("before"), steer, work("after")],
+      runningRunId: runId,
+      isWorking: true,
+      activeTurnStartedAt: at,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "work" || row.kind === "work-live"
+          ? [row.groupedEntries.map((entry) => entry.id).join("+")]
+          : row.kind === "message"
+            ? [row.id]
+            : [],
+      ),
+    ).toEqual(expected);
+  });
+
   it("recovers the failed Sky call stored as a generic js integration", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;

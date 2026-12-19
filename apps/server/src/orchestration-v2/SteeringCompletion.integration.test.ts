@@ -163,6 +163,7 @@ it.effect.each(
                   },
                 });
               }),
+            reportsSteerAcceptance: timing === "during continuation",
             steerTurn: (turn) =>
               Effect.gen(function* () {
                 steerCalls += 1;
@@ -342,6 +343,11 @@ it.effect.each(
       if (timing !== "before dispatch") yield* dispatchSteer;
       if (timing === "during continuation") {
         const projection = yield* orchestrator.getThreadProjection(threadId);
+        const steerItem = projection.turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === messageId,
+        );
+        assert.equal(steerItem?.status, "pending");
+        assert.isNull(steerItem?.completedAt);
         const turn = projection.providerTurns[0]!;
         const failed = yield* watch(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "failed",
