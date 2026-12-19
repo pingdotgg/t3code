@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import { Session } from "@opencode/client/effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -118,6 +119,44 @@ describe("OpenCode2Client message history", () => {
 });
 
 describe("OpenCode2Client native image jobs", () => {
+  it.effect("stops reading an oversized native image at the preview limit", () =>
+    Effect.gen(function* () {
+      const chunk = new Uint8Array(1024 * 1024);
+      let pulled = 0;
+      let cancelled = false;
+      const transport = HttpClient.make((request) =>
+        Effect.sync(() =>
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              new ReadableStream<Uint8Array>(
+                {
+                  pull(controller) {
+                    pulled += 1;
+                    controller.enqueue(chunk);
+                    if (pulled === 64) controller.close();
+                  },
+                  cancel() {
+                    cancelled = true;
+                  },
+                },
+                { highWaterMark: 0 },
+              ),
+            ),
+          ),
+        ),
+      );
+      const service = yield* OpenCode2Client.make.pipe(
+        Effect.provideService(HttpClient.HttpClient, transport),
+      );
+      const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
+      const error = yield* api.readImage("/work/image.png", "/work").pipe(Effect.flip);
+      assert.strictEqual(error._tag, "OpenCode2ImageError");
+      assert.isAtMost(pulled, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / chunk.byteLength + 1);
+      assert.isTrue(cancelled);
+    }),
+  );
+
   it.effect.each([{ path: "/work/image.png", location: "/work" }])(
     "reads remote image $path through its native filesystem location",
     ({ path, location }) =>
