@@ -476,6 +476,33 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("titles a thread with its own model when no text generation model is set", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:thread-model:create",
+          thread: "thread:title:thread-model",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:thread-model:message",
+          threadId,
+          text: "Investigate the flaky login test",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:thread-model:1",
+          threadId,
+        });
+
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.deepInclude(call?.modelSelection, modelSelection);
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each([{ name: "its first message", followUp: true }])(
     "titles a fork with $name from the source history up to the fork point",
     ({ followUp }) =>
