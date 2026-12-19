@@ -518,10 +518,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           ),
         ),
       );
+      let closed = false;
+      yield* Effect.addFinalizer(() => (closed ? Effect.void : session.close.pipe(Effect.ignore)));
       yield* Effect.promise(() => leftoverStarted);
       // The job shares the CLI's group, as a worker an MCP server starts does, so a Stop closes.
       assert.isTrue(yield* session.jobsRunSince(turnStart));
       yield* session.close;
+      closed = true;
       yield* Effect.promise(() => leftoverStopped);
       assert.strictEqual(yield* Deferred.await(stopped), "t3code-claude-test.scope");
     }),
@@ -620,13 +623,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       // Process start times are wall-clock times, so the turn starts on the wall clock too.
       const turnStart = DateTime.nowUnsafe();
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
       yield* Effect.promise(() => leftoverStarted);
       assert.isTrue(yield* session.jobsRunSince(turnStart));
       // A turn that starts after the job did not start it. Start times read a second early.
       assert.isFalse(
         yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
       );
-      yield* session.close;
     }),
   );
 
@@ -648,12 +651,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       };
       const worker = { ...processRow(1002, cli.pid, 1), pgid: cli.pid, startTimeMicros: 1_200_000 };
       const tables = [
-        [cli, watcher],
-        [cli, worker, watcher],
+        { rows: [cli, watcher], complete: true },
+        { rows: [cli, worker, watcher], complete: true },
+        { rows: [cli, watcher], complete: false },
       ];
-      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(
-        cli.pid,
-      );
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => tables.shift() ?? { rows: [], complete: false }),
+      ).track(cli.pid);
       assert.deepStrictEqual(yield* tracker.startedSinceWhileRunning(1), {
         work: [],
         startedSince: [],
@@ -662,6 +666,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         work: [worker],
         startedSince: [],
       });
+      // A table that dropped a row blocks reuse even when the CLI is still listed.
+      assert.isUndefined(yield* tracker.startedSinceWhileRunning(1));
     }),
   );
 
@@ -688,9 +694,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const ready = readyFifo(dir);
       const turnStart = DateTime.nowUnsafe();
       const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
       yield* Effect.promise(() => ready);
       assert.isTrue(yield* session.jobsRunSince(turnStart));
-      yield* session.close;
     }),
   );
 
@@ -856,18 +862,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
             path.endsWith("/cgroup") ? "0::/test" : forked ? "100\n200\n300\n" : "100\n200\n",
           ),
       });
-      const check = (fork: boolean) =>
+      const check = (fork: boolean, complete = true) =>
         scopeJobsSince({
           fileSystem,
           cliPid: cli.pid,
           sinceSeconds: 1,
           readProcessTable: Effect.sync(() => {
             forked = fork;
-            return [cli, parent];
+            return { rows: [cli, parent], complete };
           }),
         });
       assert.isFalse(yield* check(false));
       assert.isTrue(yield* check(true));
+      assert.isTrue(yield* check(false, false));
     }),
   );
 
@@ -912,12 +919,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
             ),
           ),
         );
+        yield* Effect.addFinalizer(() => session.close.pipe(Effect.ignore));
         yield* Effect.promise(() => leftoverStarted);
         assert.isTrue(yield* session.jobsRunSince(turnStart));
         assert.isFalse(
           yield* session.jobsRunSince(DateTime.add(DateTime.nowUnsafe(), { seconds: 3 })),
         );
-        yield* session.close;
       }),
   );
 
@@ -946,7 +953,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         [processRow(1000, 10, 0), ...unrelated, orphan],
         [...unrelated, orphan],
       ];
-      const tracker = makeClaudeDescendantPoll(Effect.sync(() => tables.shift() ?? [])).track(1000);
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => ({ rows: tables.shift() ?? [], complete: true })),
+      ).track(1000);
       return Effect.gen(function* () {
         yield* tracker.refresh;
         yield* tracker.refresh;
@@ -964,12 +973,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     const descendantPoll = makeClaudeDescendantPoll(
       Effect.sync(() => {
         reads++;
-        return [
-          processRow(1000, 10, 0),
-          processRow(1100, 1000, 1),
-          processRow(2000, 10, 0),
-          processRow(2100, 2000, 1),
-        ];
+        return {
+          rows: [
+            processRow(1000, 10, 0),
+            processRow(1100, 1000, 1),
+            processRow(2000, 10, 0),
+            processRow(2100, 2000, 1),
+          ],
+          complete: true,
+        };
       }),
     );
     const first = descendantPoll.track(1000);

@@ -605,20 +605,34 @@ const isClaudeProcessRow = Schema.is(
   }),
 );
 
+export interface ClaudeProcessTableSnapshot {
+  readonly rows: ReadonlyArray<ClaudeProcessRow>;
+  readonly complete: boolean;
+}
+
 /** Parses the C-locale, UTC output of `ps -A -o pid=,ppid=,pgid=,lstart=`. */
-function parseClaudeProcessTable(table: string): ReadonlyArray<ClaudeProcessRow> {
-  return table.split("\n").flatMap((line) => {
-    const [pid, ppid, pgid, ...started] = line.trim().split(/\s+/);
+function parseClaudeProcessTable(table: string): ClaudeProcessTableSnapshot {
+  const rows: ClaudeProcessRow[] = [];
+  let complete = true;
+  for (const line of table.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const [pid, ppid, pgid, ...started] = trimmed.split(/\s+/);
     const start = DateTime.make(started.join(" ") + " GMT");
-    if (Option.isNone(start)) return [];
+    if (Option.isNone(start)) {
+      complete = false;
+      continue;
+    }
     const row = {
       pid: Number(pid),
       ppid: Number(ppid),
       pgid: Number(pgid),
       startTimeSeconds: DateTime.toEpochSeconds(start.value),
     };
-    return isClaudeProcessRow(row) ? [row] : [];
-  });
+    if (isClaudeProcessRow(row)) rows.push(row);
+    else complete = false;
+  }
+  return { rows, complete };
 }
 
 // A job leading its own group takes the processes it started since with it.
@@ -798,15 +812,21 @@ function makeClaudeDescendantTracker(cliPid: number) {
  * left out of polls; its turn ends with one last read.
  */
 export function makeClaudeDescendantPoll(
-  readProcessTable: Effect.Effect<ReadonlyArray<ClaudeProcessRow>>,
+  readProcessTable: Effect.Effect<ClaudeProcessTableSnapshot>,
 ) {
   const live = new Set<ReturnType<typeof makeClaudeDescendantTracker>>();
   // Polls, session closes and exits read one at a time, so each table is newer than all recorded,
   // and a pid and start time it no longer lists never run again.
   const reading = Semaphore.makeUnsafe(1);
-  const indexedTable = readProcessTable.pipe(Effect.map(indexClaudeProcessTable));
-  const read = <A>(apply: (table: ClaudeProcessTable) => A) =>
-    reading.withPermits(1)(indexedTable.pipe(Effect.map(apply)));
+  const indexedTable = readProcessTable.pipe(
+    Effect.map(({ rows, complete }) => ({
+      table: indexClaudeProcessTable(rows),
+      complete,
+    })),
+  );
+  const read = <A>(
+    apply: (snapshot: { readonly table: ClaudeProcessTable; readonly complete: boolean }) => A,
+  ) => reading.withPermits(1)(indexedTable.pipe(Effect.map(apply)));
   return {
     // A table read before a CLI started may list an older process under its pid, so a poll records
     // only into the CLIs working when its read began.
@@ -818,9 +838,9 @@ export function makeClaudeDescendantPoll(
               Effect.suspend(() => {
                 const working = [...live];
                 return indexedTable.pipe(
-                  Effect.map((rows) => {
+                  Effect.map(({ table }) => {
                     for (const tracker of working)
-                      if (live.has(tracker)) tracker.record(rows, true);
+                      if (live.has(tracker)) tracker.record(table, true);
                   }),
                 );
               }),
@@ -830,7 +850,7 @@ export function makeClaudeDescendantPoll(
     track: (cliPid: number) => {
       const tracker = makeClaudeDescendantTracker(cliPid);
       let exited = false;
-      const refresh = read((rows) => void tracker.record(rows, !exited));
+      const refresh = read(({ table }) => void tracker.record(table, !exited));
       return {
         tracked: tracker.tracked,
         refresh,
@@ -846,21 +866,21 @@ export function makeClaudeDescendantPoll(
          * Reads the table while the CLI runs. `work` is what started in `sinceSeconds` or later
          * in the CLI's group, whatever its parent or environment, or outside it among the CLI's
          * descendants. `startedSince` is what else started then, which a job that left its tree
-         * may be among. Undefined when the read failed or no longer lists the CLI.
+         * may be among. Undefined when the read failed, dropped rows, or no longer lists the CLI.
          */
         startedSinceWhileRunning: (sinceSeconds: number) =>
-          read((rows) => {
-            tracker.record(rows, !exited);
-            const cli = rows.byPid.get(cliPid);
-            if (exited || cli === undefined) return undefined;
+          read(({ table, complete }) => {
+            tracker.record(table, !exited);
+            const cli = table.byPid.get(cliPid);
+            if (exited || !complete || cli === undefined) return undefined;
             const outside = (row: ClaudeProcessRow) =>
               row.pgid !== cli.pgid && row.startTimeSeconds >= sinceSeconds;
             return {
               work: [
-                ...claudeGroupWorkSince(rows.byPid.values(), cli, sinceSeconds),
+                ...claudeGroupWorkSince(table.byPid.values(), cli, sinceSeconds),
                 ...[...tracker.tracked.values()].filter(outside),
               ],
-              startedSince: tracker.startedSince(rows).filter(outside),
+              startedSince: tracker.startedSince(table).filter(outside),
             };
           }),
         /**
@@ -872,13 +892,13 @@ export function makeClaudeDescendantPoll(
           live.delete(tracker);
         }).pipe(
           Effect.andThen(
-            read((rows) => {
-              tracker.record(rows, false);
-              return rows.byPid.size === 0
+            read(({ table }) => {
+              tracker.record(table, false);
+              return table.byPid.size === 0
                 ? { tracked: [], startedSince: [] }
                 : {
                     tracked: [...tracker.tracked.values()],
-                    startedSince: tracker.startedSince(rows),
+                    startedSince: tracker.startedSince(table),
                   };
             }),
           ),
@@ -1700,7 +1720,7 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
     sinceSeconds,
   }: {
     readonly fileSystem: FileSystem.FileSystem;
-    readonly readProcessTable: Effect.Effect<ReadonlyArray<ClaudeProcessRow>>;
+    readonly readProcessTable: Effect.Effect<ClaudeProcessTableSnapshot>;
     readonly cliPid: number;
     readonly sinceSeconds: number;
   }) {
@@ -1708,7 +1728,8 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
     const scopePath = /^0::(\/.*)$/m.exec(membership)?.[1];
     if (scopePath === undefined) return true;
     // Read membership last so a job forked during the process scan cannot go unnoticed.
-    const rows = yield* readProcessTable;
+    const { rows, complete } = yield* readProcessTable;
+    if (!complete) return true;
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const cli = byPid.get(cliPid);
     if (cli === undefined || claudeGroupWorkSince(rows, cli, sinceSeconds).length > 0) return true;
@@ -1841,7 +1862,7 @@ export const makeClaudeQueryRunner = (
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
-    const psProcessTable = processRunner
+    const psProcessTable: Effect.Effect<ClaudeProcessTableSnapshot> = processRunner
       .run({
         command: "ps",
         args: ["-A", "-o", "pid=,ppid=,pgid=,lstart="],
@@ -1849,13 +1870,20 @@ export const makeClaudeQueryRunner = (
         timeout: "5 seconds",
       })
       .pipe(
-        Effect.map((result) => (result.code === 0 ? parseClaudeProcessTable(result.stdout) : [])),
-        Effect.orElseSucceed(() => []),
+        Effect.map((result) => {
+          if (result.code !== 0) return { rows: [], complete: false };
+          const parsed = parseClaudeProcessTable(result.stdout);
+          return {
+            rows: parsed.rows,
+            complete: parsed.complete && !result.stdoutTruncated && !result.stdoutInvalidUtf8,
+          };
+        }),
+        Effect.orElseSucceed(() => ({ rows: [], complete: false })),
       );
     const monitor = Option.getOrUndefined(yield* Effect.serviceOption(NativeTelemetryClient));
     const nativeTable = platform === "darwin" ? monitor?.processIdentities : undefined;
     // Both readers use epoch seconds so a sidecar restart preserves tracked orphans.
-    const readProcessTable =
+    const readProcessTable: Effect.Effect<ClaudeProcessTableSnapshot> =
       nativeTable === undefined
         ? psProcessTable
         : nativeTable.pipe(
@@ -1871,7 +1899,9 @@ export const makeClaudeQueryRunner = (
                   startTimeMicros,
                 });
               }
-              return table.length === 0 ? psProcessTable : Effect.succeed(table);
+              return table.length === 0
+                ? psProcessTable
+                : Effect.succeed({ rows: table, complete: true });
             }),
             Effect.catch(() => psProcessTable),
           );
@@ -6189,6 +6219,8 @@ interface ClaudeLiveQueryContext {
   claudeCodeVersion: string | undefined;
   permissionMode: PermissionMode;
   stopping: boolean;
+  // Held while a Stop checks whether this CLI can be kept, so a next turn waits for that decision.
+  reuseCheck: Deferred.Deferred<void, never> | undefined;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
@@ -15514,6 +15546,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             environmentKey,
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
+          const currentQuery = yield* Ref.get(queryContext);
+          if (currentQuery?.reuseCheck !== undefined) {
+            yield* Deferred.await(currentQuery.reuseCheck);
+          }
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
           // run live still applies, so a thread that only wakes follows its model change.
@@ -15894,6 +15930,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
+            reuseCheck: undefined,
             exitCause: undefined,
             handedOffSubagents: new Set(),
             subagentsFromEarlierProcesses: new Set(
@@ -16732,35 +16769,61 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // The result drops it unread, but a kept CLI would run it.
               const steersAtStop = currentTurn.steerUuids.size;
               const keepProcess = yield* interruptKeepsProcess(existing, currentTurn);
-              yield* existing.query.interrupt.pipe(
-                Effect.timeoutOption("10 seconds"),
-                // Teardown can close the CLI between the check and the write.
-                Effect.catch((error) =>
-                  Deferred.isDone(existing.closed).pipe(
-                    Effect.flatMap((closed) => (closed ? Effect.void : Effect.fail(error))),
+              const reuseCheck = yield* Deferred.make<void, never>();
+              existing.reuseCheck = reuseCheck;
+              const releaseReuseCheck = Effect.sync(() => {
+                if (existing.reuseCheck === reuseCheck) existing.reuseCheck = undefined;
+              }).pipe(Effect.andThen(Deferred.succeed(reuseCheck, undefined)), Effect.asVoid);
+              const keep = yield* Effect.gen(function* () {
+                yield* existing.query.interrupt.pipe(
+                  Effect.timeoutOption("10 seconds"),
+                  // Teardown can close the CLI between the check and the write.
+                  Effect.catch((error) =>
+                    Deferred.isDone(existing.closed).pipe(
+                      Effect.flatMap((closed) => (closed ? Effect.void : Effect.fail(error))),
+                    ),
                   ),
-                ),
-              );
-              // The CLI answers the interrupt with the turn's result and then takes the next
-              // prompt, so the next turn needs no new process.
-              const settled = keepProcess
-                ? yield* Deferred.await(currentTurn.settled).pipe(
-                    Effect.raceFirst(Deferred.await(existing.closed)),
-                    Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
-                  )
-                : Option.none();
-              if (
-                Option.isSome(settled) &&
-                !(yield* Deferred.isDone(existing.closed)) &&
-                (yield* Ref.get(queryContext)) === existing &&
-                !existing.stopping &&
-                currentTurn.steerUuids.size === steersAtStop &&
-                // Claude can create a cron, or its Stop hook report one, until the result.
-                !hasSessionCron(existing.nativeThreadId) &&
+                );
+                // The CLI answers the interrupt with the turn's result and then takes the next
+                // prompt, so the next turn needs no new process.
+                const settled = keepProcess
+                  ? yield* Deferred.await(currentTurn.settled).pipe(
+                      Effect.raceFirst(Deferred.await(existing.closed)),
+                      Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
+                    )
+                  : Option.none();
+                const eligible =
+                  Option.isSome(settled) &&
+                  !(yield* Deferred.isDone(existing.closed)) &&
+                  (yield* Ref.get(queryContext)) === existing &&
+                  !existing.stopping &&
+                  currentTurn.steerUuids.size === steersAtStop &&
+                  // Claude can create a cron, or its Stop hook report one, until the result.
+                  !hasSessionCron(existing.nativeThreadId);
+                if (!eligible) {
+                  existing.stopping = true;
+                  return false;
+                }
                 // A job the turn detached from a Bash call is in no roster, and only closing
                 // the CLI ends it. Read after the result, once the stopped call has ended.
-                !(yield* existing.query.jobsRunSince(currentTurn.startedAt))
-              ) {
+                const jobsRunning = yield* existing.query
+                  .jobsRunSince(currentTurn.startedAt)
+                  .pipe(
+                    Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT),
+                    Effect.map(Option.getOrElse(() => true)),
+                  );
+                if (
+                  jobsRunning ||
+                  (yield* Deferred.isDone(existing.closed)) ||
+                  (yield* Ref.get(queryContext)) !== existing ||
+                  existing.stopping
+                ) {
+                  existing.stopping = true;
+                  return false;
+                }
+                return true;
+              }).pipe(Effect.ensuring(releaseReuseCheck));
+              if (keep) {
                 return;
               }
               yield* existing.query.close.pipe(Effect.ignore);
