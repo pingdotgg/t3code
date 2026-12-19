@@ -1023,6 +1023,42 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("checks a starting WSL backend once more just before the readiness deadline", () =>
+    Effect.gen(function* () {
+      const serving = yield* Ref.make(false);
+      const ready = yield* Deferred.make<void>();
+      const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const instance = yield* makeTestInstance({
+        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3773") },
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.acquireRelease(
+              Effect.succeed(makeProcess({ exitCode: Deferred.await(exit) })),
+              () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+            ),
+          ),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Ref.get(serving).pipe(
+            Effect.map((isServing) => responseForRequest(request, isServing ? 200 : 503)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.millis(179_500));
+      yield* Ref.set(serving, true);
+      yield* TestClock.adjust(Duration.millis(499));
+
+      assert.isTrue(yield* Deferred.isDone(ready));
+      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      yield* instance.stop();
+    }),
+  );
+
   it.effect("the quit stop keeps waiting for a backend that outlasts its deadline", () =>
     Effect.gen(function* () {
       const spawned = yield* Deferred.make<void>();

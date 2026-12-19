@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -53,10 +54,18 @@ export const waitForHttpReady = Effect.fn("shared.httpReadiness.waitForHttpReady
   const intervalMs = input.intervalMs ?? 100;
   const answeredIntervalMs = input.answeredIntervalMs ?? intervalMs;
   const probeTimeoutMs = input.probeTimeoutMs ?? DEFAULT_HTTP_READY_PROBE_TIMEOUT_MS;
+  const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
   let answered = false;
   const retryPolicy = Schedule.spaced(Duration.millis(intervalMs)).pipe(
-    Schedule.modifyDelay(({ duration }) =>
-      Effect.succeed(answered ? Duration.millis(answeredIntervalMs) : duration),
+    // The slower spacing still leaves one probe an interval before the deadline.
+    Schedule.modifyDelay(({ duration, now }) =>
+      Effect.succeed(
+        answered
+          ? Duration.millis(
+              Math.min(answeredIntervalMs, Math.max(intervalMs, deadline - now - intervalMs)),
+            )
+          : duration,
+      ),
     ),
     Schedule.upTo({ times: Math.max(0, Math.ceil(timeoutMs / intervalMs)) }),
   );
