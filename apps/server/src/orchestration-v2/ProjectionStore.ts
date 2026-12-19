@@ -289,6 +289,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "limitRecovery"
   | "latestRunId"
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
@@ -305,6 +306,8 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** Armed auto-resume reset matching the latest executed run and current provider, when loaded from SQL. */
+    readonly armedLimitRecoveryResetAt?: string | null | undefined;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -1722,6 +1725,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly armed_limit_recovery_reset_at: string | null;
 };
 
 type ShellItemCountRow = {
@@ -12382,7 +12386,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              CASE WHEN json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1 THEN (
+                SELECT CASE
+                  WHEN executed.status = 'failed'
+                    AND executed.provider_instance_id = t.provider_instance_id
+                    AND executed.run_id = json_extract(t.payload_json, '$.limitRecovery.runId')
+                  THEN json_extract(t.payload_json, '$.limitRecovery.resetAt')
+                  ELSE NULL
+                END
+                FROM orchestration_v2_projection_runs executed
+                WHERE executed.thread_id = t.thread_id
+                  AND executed.status <> 'queued'
+                  AND NOT (
+                    executed.status = 'cancelled'
+                    AND json_extract(executed.payload_json, '$.startedAt') IS NULL
+                  )
+                -- Match latestExecutedRun so held queued follow-ups do not mask an armed failure.
+                ORDER BY executed.completed_at IS NULL DESC, executed.completed_at DESC,
+                  executed.ordinal DESC, executed.run_id DESC
+                LIMIT 1
+              ) ELSE NULL END AS armed_limit_recovery_reset_at
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -12499,6 +12523,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   autoSettleDisabledAt: thread.autoSettleDisabledAt ?? null,
                   snoozedUntil: thread.snoozedUntil ?? null,
                   snoozedAt: thread.snoozedAt ?? null,
+                  limitRecovery: thread.limitRecovery ?? null,
                   status,
                   latestRunId,
                   latestRunRequestedAt:
@@ -12522,6 +12547,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_resuming_message_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
+                  armedLimitRecoveryResetAt: row.armed_limit_recovery_reset_at,
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,

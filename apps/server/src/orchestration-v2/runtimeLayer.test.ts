@@ -5546,6 +5546,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "ordinary-auto-settle",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5731,6 +5732,38 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           (thread) => thread.id === threadId,
         )!;
       }
+      if (scenario === "ordinary-auto-settle") {
+        const error = yield* orchestrator
+          .dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make(`recovery:ordinary-auto-settle:${scenario}`),
+            threadId,
+            snapshotAt: now,
+          })
+          .pipe(Effect.flip);
+        assert(error._tag === "OrchestratorDispatchError");
+        assert.equal(error.cause, "The thread is waiting for usage-limit recovery.");
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        );
+        // Cancelling auto-resume anchors inactivity at cancel time rather than settling immediately.
+        yield* TestClock.adjust("30 seconds");
+        const cancelAt = yield* DateTime.now;
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:ordinary-cancel:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: false, snooze: false },
+        });
+        assert.equal(
+          DateTime.toEpochMillis(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.lastSnoozeWakeAt!,
+          ),
+          DateTime.toEpochMillis(cancelAt),
+        );
+        return;
+      }
       if (scenario === "manual-snooze") {
         yield* orchestrator.dispatch({
           type: "thread.snooze",
@@ -5766,11 +5799,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
       }
       if (scenario === "stop") {
+        const stopAt = yield* DateTime.now;
         yield* orchestrator.dispatch({
           type: "thread.stop",
           commandId: CommandId.make(`recovery:stop:${scenario}`),
           threadId,
         });
+        assert.equal(
+          DateTime.toEpochMillis(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.lastSnoozeWakeAt!,
+          ),
+          DateTime.toEpochMillis(stopAt),
+        );
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);

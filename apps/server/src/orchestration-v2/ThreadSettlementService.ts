@@ -222,6 +222,31 @@ function pullRequestSettles(
   return pullRequestAtMs >= userAnchorMs;
 }
 
+function armedLimitRecoveryResetAtMs(
+  thread: Pick<
+    ProjectionStore.ProjectionSettlementCandidate,
+    "status" | "latestRunId" | "limitRecovery" | "armedLimitRecoveryResetAt"
+  >,
+): number | null {
+  if (thread.armedLimitRecoveryResetAt !== undefined) {
+    if (thread.armedLimitRecoveryResetAt === null) return null;
+    const resetMs = Date.parse(thread.armedLimitRecoveryResetAt);
+    return Number.isFinite(resetMs) ? resetMs : null;
+  }
+  const recovery = thread.limitRecovery;
+  if (
+    recovery == null ||
+    !recovery.autoResume ||
+    thread.status !== "failed" ||
+    thread.latestRunId === null ||
+    recovery.runId !== thread.latestRunId
+  ) {
+    return null;
+  }
+  const resetMs = Date.parse(recovery.resetAt);
+  return Number.isFinite(resetMs) ? resetMs : null;
+}
+
 export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
@@ -242,6 +267,9 @@ export function isAutoSettlementCandidate(
   if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  // An armed usage-limit auto-resume waits for its reset before automatic settlement.
+  const recoveryResetMs = armedLimitRecoveryResetAtMs(thread);
+  if (recoveryResetMs !== null && recoveryResetMs > nowMs) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
@@ -308,8 +336,16 @@ export function resolveAutoSettlementAt(input: {
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   const timerWakeAtMs =
     snoozedUntilMs !== null && snoozedUntilMs <= input.nowMs ? snoozedUntilMs : null;
+  const recoveryResetMs = armedLimitRecoveryResetAtMs(thread);
+  const recoveryWakeAtMs =
+    recoveryResetMs !== null && recoveryResetMs <= input.nowMs ? recoveryResetMs : null;
   const inactivityAtMs =
-    latestMillis([activityAtMs, toMillis(thread.lastSnoozeWakeAt), timerWakeAtMs]) ?? activityAtMs;
+    latestMillis([
+      activityAtMs,
+      toMillis(thread.lastSnoozeWakeAt),
+      timerWakeAtMs,
+      recoveryWakeAtMs,
+    ]) ?? activityAtMs;
   return inactivityAtMs < input.nowMs - input.autoSettleAfterDays * DAY_MS
     ? DateTime.makeUnsafe(inactivityAtMs)
     : null;
