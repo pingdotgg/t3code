@@ -64,7 +64,7 @@ jobs:
             [[ ! "$last_deploy" > "$finished" ]] &&
             git fetch --no-tags --depth=1 --filter=blob:none origin "$previous" &&
             git diff --quiet --no-renames "$previous" "$HEAD_SHA" -- \
-              infra/relay packages/client-runtime packages/contracts packages/shared \
+              infra/relay packages/client-runtime packages/contracts packages/shared patches \
               package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json vite.config.ts \
               .github/workflows/deploy-relay.yml; then
             relevant=false
