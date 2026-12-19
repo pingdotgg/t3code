@@ -1363,6 +1363,33 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility sidebar-content-curve {
+  border-radius: 12px 0 0 12px;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0 -1px 0 0;
+    z-index: 10;
+    pointer-events: none;
+    /* Chromium rounds fractional borders up to a full CSS pixel. */
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--contrast-foreground) 8%, transparent);
+    border-radius: inherit;
+  }
+}
+
+/* During a resize, the rail previews a collapse or restore before it commits the state. */
+@variant md {
+  [data-slot="sidebar-wrapper"]:is(
+      [data-sidebar-drag-state="expanded"],
+      [data-sidebar-state="expanded"]:not([data-sidebar-drag-state])
+    )
+    > [data-slot="sidebar"][data-side="left"]
+    ~ [data-slot="sidebar-inset"] {
+    @apply sidebar-content-curve;
+  }
+}
+
 /* Keep both sidebar implementations (default and legacy) on the same quiet
    zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
    surfaces. */
