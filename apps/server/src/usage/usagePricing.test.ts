@@ -35,26 +35,31 @@ describe("usage pricing", () => {
     speed,
   });
 
-  it.each([
-    ["explicit full price", rate(1e-6, 1e-6), 0],
-    ["unpublished price", rate(1e-6), null],
-  ] as const)("reports cache savings for cached input with an %s", (_, prices, expected) => {
-    const table = parseRateTable({ "example-model": prices });
-    const usage = priceUsageWithCacheSavings(table, record("example-model", 2));
-    expect(usage.costUsd).toBe(2);
-    expect(usage.cacheSavingsUsd).toBe(expected);
-    if (expected === null) {
-      expect(sameRateTable(table, parseRateTable({ "example-model": rate(1e-6, 1e-6) }))).toBe(
-        false,
-      );
-      for (const document of [
-        { "provider-a/mixed": rate(1e-6), "provider-b/mixed": rate(1e-6, 1e-6) },
-        { "provider-b/mixed": rate(1e-6, 1e-6), "provider-a/mixed": rate(1e-6) },
-      ]) {
-        expect(priceUsageWithCacheSavings(parseRateTable(document), record("mixed"))).toMatchObject(
-          { costUsd: 8, costSource: "modelPriced", cacheSavingsUsd: null },
-        );
-      }
+  it("keeps cache savings unknown when the cache read price is unpublished", () => {
+    const unpublished = parseRateTable({ "example-model": rate(1e-6) });
+    const fullPrice = parseRateTable({ "example-model": rate(1e-6, 1e-6) });
+    expect(priceUsageWithCacheSavings(unpublished, record("example-model", 2))).toMatchObject({
+      costUsd: 2,
+      cacheSavingsUsd: null,
+    });
+    expect(priceUsageWithCacheSavings(unpublished, record("example-model"))).toMatchObject({
+      costUsd: 8,
+      cacheSavingsUsd: null,
+    });
+    expect(priceUsageWithCacheSavings(fullPrice, record("example-model")).cacheSavingsUsd).toBe(0);
+    expect(sameRateTable(unpublished, fullPrice)).toBe(false);
+  });
+
+  it("merges aliases that differ only in whether the cache read price is published", () => {
+    for (const document of [
+      { "provider-a/mixed": rate(1e-6), "provider-b/mixed": rate(1e-6, 1e-6) },
+      { "provider-b/mixed": rate(1e-6, 1e-6), "provider-a/mixed": rate(1e-6) },
+    ]) {
+      expect(priceUsageWithCacheSavings(parseRateTable(document), record("mixed"))).toMatchObject({
+        costUsd: 8,
+        costSource: "modelPriced",
+        cacheSavingsUsd: null,
+      });
     }
   });
 
