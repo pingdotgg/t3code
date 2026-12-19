@@ -134,7 +134,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
-import { readableSearchText } from "./messageSearchIndex.ts";
+import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -3709,6 +3709,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const createdAt = yield* encodePayloadTimestamp(event.payload.createdAt);
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
+              const searchText = event.payload.streaming
+                ? null
+                : readableSearchText(event.payload.text);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,
@@ -3720,7 +3723,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 created_at,
                 updated_at,
                 payload_json,
-                search_text
+                search_text,
+                cjk_bigrams
               )
             `;
               const row = sql`
@@ -3733,7 +3737,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${createdAt},
                 ${updatedAt},
                 ${payload},
-                ${event.payload.streaming ? null : readableSearchText(event.payload.text)}
+                ${searchText},
+                ${event.payload.streaming ? null : cjkSearchPairs(searchText ?? event.payload.text)}
             `;
               const full = sql`
               ON CONFLICT(message_id)
@@ -3746,7 +3751,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
-                search_text = excluded.search_text
+                search_text = excluded.search_text,
+                cjk_bigrams = excluded.cjk_bigrams
             `;
               if (event.payload.streaming && canRepeatPayload(payload)) {
                 // Naming unchanged keys in SET can rewrite their indexes. Keep the fallback
@@ -3763,6 +3769,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND streaming IS excluded.streaming
                     AND created_at IS excluded.created_at
                     AND search_text IS excluded.search_text
+                    AND cjk_bigrams IS excluded.cjk_bigrams
                   `,
                   sql`${insert} SELECT ${row} WHERE changes() = 0 ${full}`,
                 );
