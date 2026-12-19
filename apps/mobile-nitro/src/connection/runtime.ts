@@ -1,5 +1,5 @@
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
-import { Connection } from "@t3tools/client-runtime/connection";
+import { Connection, EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
@@ -7,6 +7,7 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
@@ -17,6 +18,7 @@ import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
+import { loadPreferences, readPreferences } from "../state/preferences.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
@@ -180,7 +182,18 @@ const layerConnection = layerClientState.pipe(
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
-    }),
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(
+          EnvironmentRegistry.InitialPriorityEnvironment,
+          Effect.sync(() => {
+            loadPreferences();
+            const p = readPreferences();
+            return p.threadListFilters.environmentId ?? p.lastThreadProject?.environmentId ?? null;
+          }),
+        ),
+      ),
+    ),
   ),
   Layer.provideMerge(Layer.mergeAll(layerHostWithRelay, BackgroundActivity.layerObserver)),
 );
