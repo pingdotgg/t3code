@@ -516,6 +516,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.groupedThreadRowsUseLayout === "boolean") {
     preferences.groupedThreadRowsUseLayout = parsed.groupedThreadRowsUseLayout;
   }
+  if (parsed.groupedThreadRowLayout === null) {
+    preferences.groupedThreadRowLayout = null;
+  }
   for (const layoutKey of ["threadRowLayout", "groupedThreadRowLayout"] as const) {
     const layout = parsed[layoutKey];
     if (typeof layout !== "object" || layout === null || Array.isArray(layout)) continue;

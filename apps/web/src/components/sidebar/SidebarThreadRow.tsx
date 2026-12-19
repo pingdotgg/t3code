@@ -670,8 +670,10 @@ export function SortableThreadRow(
       : rowProps.thread.runtime !== null
         ? asLaunchingThread(liveThread)
         : liveThread;
-  // Keyed by variant so a card/slim switch remounts the row.
-  return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
+  // A card keeps its measured node while the drag preview enters or leaves a group.
+  const key =
+    rowProps.variant === "outline" || rowProps.variant === "grouped" ? "card" : rowProps.variant;
+  return <SidebarThreadRow key={key} {...rowProps} thread={thread} sortable={bag} />;
 }
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
@@ -881,19 +883,18 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
-  // "outline" is a row under a thread group.
-  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
+  // "grouped" keeps the open row in a closed shelf, without the heading or connectors.
+  variant: "card" | "slim" | "folder" | "folder-multiline" | "outline" | "grouped";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
-  /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
-  dragInGroup?: boolean | null | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   /** Outline rows: the group's color, drawn behind the row. */
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
+  showModel?: boolean | undefined;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
@@ -1288,7 +1289,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const outline = variant === "outline";
-  const isCard = variant === "card" || outline;
+  const grouped = outline || variant === "grouped";
+  const isCard = variant === "card" || grouped;
   const showSnoozeButton =
     variantAction === "settle" &&
     canTriageThread &&
@@ -1615,12 +1617,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const branchName = checkoutThread.branch ? (
     <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
   ) : null;
-  const providerIcon = (
-    <SidebarProviderStack
-      thread={thread}
-      providerEntryByInstanceId={props.providerEntryByInstanceId}
-    />
-  );
+  const providerIcon =
+    providerEntry === null ? null : (
+      <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
+        <SidebarProviderStack
+          thread={thread}
+          providerEntryByInstanceId={props.providerEntryByInstanceId}
+        />
+      </span>
+    );
   const wakeLabel =
     variantAction === "unsnooze" && props.snoozedUntil !== null ? (
       <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
@@ -1728,9 +1733,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "issues":
         return issueBadge;
       case "agents":
+        if (!props.showModel) return providerIcon;
         return (
-          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
+          <span className="pointer-events-none inline-flex min-w-0 max-w-[50%] items-center gap-1 text-xs text-secondary-label">
             {providerIcon}
+            <span className="truncate">{modelLabel}</span>
           </span>
         );
       case "spacer":
@@ -1744,6 +1751,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           />
         );
       case "time":
+        if (statusNode === null && activityTime === null) return null;
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
@@ -1815,9 +1823,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           titleLine,
           // Keep an outline's provider under the title even when Fit would fold it up.
           keepLines:
-            outline &&
+            grouped &&
             props.layout.keepLines.length === 0 &&
-            props.layout.bottom.some((token) => token.id === "agents")
+            props.layout.bottom.some((token) => token.id === "agents" && nodeFor(token) !== null)
               ? ["bottom"]
               : props.layout.keepLines,
           hasContent: (token) => nodeFor(token) !== null,
@@ -1905,7 +1913,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
             : "[contain-intrinsic-size:auto_--spacing(9)]",
           sortable?.isDragging && "relative z-20",
-          props.dragInGroup && "ps-5",
         )}
       >
         <ThreadHoverCardTrigger
@@ -2084,12 +2091,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         sortable?.isDragging && "relative z-20",
         props.followsGroupDrag && "z-20 bg-sidebar",
         // A dragged row sits at the depth the drop gives it.
-        (props.dragInGroup ?? outline) && "ps-5",
+        outline && "ps-5",
         outline && "relative",
         // A thread dragged on its own can land in another group, so it drops its tint.
         outline &&
           props.groupTint &&
-          props.dragInGroup == null &&
+          !sortable?.isDragging &&
           cn(
             "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
             props.lastInGroup && "before:rounded-b-md",
@@ -2102,7 +2109,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : { ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }
       }
     >
-      {outline && props.dragInGroup !== false ? (
+      {outline ? (
         // One opacity group: the rail and the branch share pixels where they meet, and two
         // translucent lines add up there. It ends at the row surface.
         <span

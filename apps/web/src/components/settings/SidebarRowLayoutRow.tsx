@@ -72,7 +72,6 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
   findSidebarRowToken,
-  groupedSidebarRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
@@ -797,9 +796,7 @@ function PreviewSidebar(props: {
     props.grouped && !props.useGroupRowLayout
       ? previewThreadGroupDifferences(threads, showsEnvironments)
       : undefined;
-  const layout = props.grouped
-    ? (differences?.layout ?? groupedSidebarRowLayout(props.layout))
-    : props.layout;
+  const layout = differences?.layout ?? props.layout;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   return (
@@ -867,6 +864,7 @@ function PreviewSidebar(props: {
                 variant={props.grouped ? "outline" : "card"}
                 lastInGroup={props.grouped && index === threads.length - 1}
                 layout={layout}
+                showModel={differences?.model}
                 variantAction="settle"
                 settlementSupported
                 snoozeSupported

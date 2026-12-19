@@ -191,10 +191,10 @@ export function createSidebarSortingStrategy(input: {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
   const indices = new Map(items.map((item, index) => [sidebarListItemId(item), index]));
-  let previous: Pick<Layout, "rects" | "activeIndex" | "overIndex"> | undefined;
+  let previous: Pick<Layout, "rects" | "activeNodeRect" | "activeIndex" | "overIndex"> | undefined;
   let transforms: ReturnType<SortingStrategy>[] = [];
 
-  function project({ rects, activeIndex, overIndex }: Layout) {
+  function project({ rects, activeNodeRect, activeIndex, overIndex }: Layout) {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
@@ -319,13 +319,16 @@ export function createSidebarSortingStrategy(input: {
         (item.section === "pinned" || item.section === "active" || item.section === "working")
           ? cardHeight
           : slimHeight;
-      // A grouped row keeps its measured layout across shelves. Only loose rows
-      // switch between a slim row and a card when crossing the boundary.
-      const changesHeight =
-        item.kind === "thread" &&
-        item.key === active.key &&
-        active.section !== item.section &&
-        active.group === undefined;
+      if (item.kind === "thread" && item.key === active.key) {
+        // The dragged card renders its planned group layout. Its live height can change
+        // before dnd-kit remeasures the list, even when it stays in the same section.
+        const fromShelf = active.section === "snoozed" || active.section === "settled";
+        if (!fromShelf && (active.group ?? null) !== target.group) {
+          return activeNodeRect?.height ?? rect?.height ?? fallback;
+        }
+        if (active.group === undefined && fromShelf !== (item.section === "settled"))
+          return fallback;
+      }
       if (
         item.kind === "marker" &&
         (item.marker === "pinned-header" || item.marker === "pinned-divider")
@@ -338,9 +341,7 @@ export function createSidebarSortingStrategy(input: {
         ? active.kind === "group"
           ? (rect?.height ?? 0)
           : slimHeight
-        : changesHeight
-          ? fallback
-          : (rect?.height ?? fallback);
+        : (rect?.height ?? fallback);
     });
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
@@ -373,6 +374,7 @@ export function createSidebarSortingStrategy(input: {
   return (args) => {
     if (
       previous?.rects !== args.rects ||
+      previous.activeNodeRect?.height !== args.activeNodeRect?.height ||
       previous.activeIndex !== args.activeIndex ||
       previous.overIndex !== args.overIndex
     ) {
