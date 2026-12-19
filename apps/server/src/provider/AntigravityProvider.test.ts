@@ -285,6 +285,62 @@ describe("Antigravity model catalog", () => {
     expect(thinkingOf("plain")).toBeUndefined();
     expect(thinkingOf("unseen")).toBeUndefined();
   });
+
+  it("marks supportsAudioInput only on Gemini models and omits it on third-party models", () => {
+    const mixedOptions = [
+      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+      { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+      { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+      { value: "gemini-pro-orchestrator-neon", name: "Gemini Pro Orchestrator Neon" },
+      { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+      { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+      { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+    ];
+    const models = buildAntigravityModelsFromSession(
+      {
+        configOptions: [
+          {
+            ...modelConfig,
+            currentValue: "gemini-4-neon",
+            options: mixedOptions,
+          },
+        ],
+      },
+      new Map(),
+      { supportsAudioInput: true },
+    );
+
+    expect(models.filter((model) => model.supportsAudioInput).map((model) => model.slug)).toEqual([
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "gemini-pro-orchestrator-neon",
+    ]);
+    expect(
+      models
+        .filter((model) => !model.slug.startsWith("gemini-"))
+        .map((model) => [model.slug, model.supportsAudioInput]),
+    ).toEqual([
+      ["claude-opus-5-5", undefined],
+      ["claude-sonnet-5-5", undefined],
+      ["gpt-oss-120b-medium", undefined],
+    ]);
+
+    const withoutHarnessAudio = buildAntigravityModelsFromSession(
+      {
+        configOptions: [
+          {
+            ...modelConfig,
+            currentValue: "gemini-4-neon",
+            options: mixedOptions,
+          },
+        ],
+      },
+      new Map(),
+      { supportsAudioInput: false },
+    );
+    expect(withoutHarnessAudio.some((model) => model.supportsAudioInput)).toBe(false);
+  });
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {

@@ -52,7 +52,10 @@ import {
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
+import {
+  antigravityModelSupportsAudioInput,
+  antigravityThinkingConfig,
+} from "./acp/AntigravityConfig.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -172,7 +175,9 @@ export function buildAntigravityModelsFromSession(
         slug: entry.value,
         name,
         isCustom: false,
-        ...(options?.supportsAudioInput ? { supportsAudioInput: true } : {}),
+        ...(options?.supportsAudioInput && antigravityModelSupportsAudioInput(entry.value)
+          ? { supportsAudioInput: true }
+          : {}),
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),

@@ -729,7 +729,17 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       Effect.suspend(() => {
         modelWrites.push(model);
         return options.onSetModel ? options.onSetModel(model, controller) : Effect.void;
-      }),
+      }).pipe(
+        Effect.andThen(
+          SubscriptionRef.update(configOptionsRef, (optionsList) =>
+            optionsList.map((option) =>
+              (option.id === "model" || option.category === "model") && option.type === "select"
+                ? { ...option, currentValue: model }
+                : option,
+            ),
+          ),
+        ),
+      ),
     request: (method, payload) =>
       Effect.suspend(() => {
         requests.push({ method, payload });
