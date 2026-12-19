@@ -1,4 +1,4 @@
-import { FileFinder, type GrepResult } from "@ff-labs/fff-node";
+import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1026,5 +1026,89 @@ it.live("releases a watcher subscription that arrives after the index closes", (
     attempt.resolve({ ok: true, value: unwatch });
     yield* Effect.promise(() => attempt.promise.then(() => undefined));
     expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("rescans only dirty and symlink-bearing directories on targeted watch events", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlink-" });
+    const directories = ["dir-0", "dir-1", "dir-2", "dir-3", "dir-4"];
+    for (const dir of directories) {
+      yield* fs.makeDirectory(path.join(cwd, dir));
+    }
+    yield* fs.writeFileString(path.join(cwd, ".ignore"), "!*.txt\n");
+    yield* fs.writeFileString(path.join(cwd, "target.txt"), "hello\n");
+
+    let onWatchBatch: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({
+        ok: true,
+        value: { isScanning: false, isWarmupComplete: true },
+      }),
+      watchAsync: async (cb: (events: ReadonlyArray<WatchEvent>) => void) => {
+        onWatchBatch = cb;
+        return { ok: true as const, value: () => undefined };
+      },
+      directorySearchAsync: async () => ({
+        ok: true as const,
+        value: {
+          items: directories.map((relativePath) => ({ relativePath })),
+          scores: [],
+          totalMatched: directories.length,
+          totalDirs: directories.length,
+        },
+      }),
+      mixedSearchAsync: async () => ({
+        ok: true as const,
+        value: {
+          items: [],
+          scores: [],
+          totalMatched: 0,
+          totalFiles: 0,
+          totalDirs: directories.length,
+        },
+      }),
+    } as unknown as FileFinder;
+
+    const index = yield* WorkspaceSearchIndex.make(cwd, "paths").pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+
+    const initial = yield* index.list();
+    expect(initial.entries).toEqual([]);
+    expect(onWatchBatch).toBeDefined();
+
+    // Create a symlink in dir-2 (notified) and an unnotified symlink in dir-4 to prove dir-4 is skipped.
+    yield* fs.symlink(path.join(cwd, "target.txt"), path.join(cwd, "dir-2/link.txt"));
+    yield* fs.writeFileString(path.join(cwd, "other.txt"), "other\n");
+    yield* fs.symlink(path.join(cwd, "other.txt"), path.join(cwd, "dir-4/silent.txt"));
+    onWatchBatch!([{ kind: "created", path: path.join(cwd, "dir-2/link.txt") }]);
+    const afterCreate = yield* index.list();
+    expect(
+      afterCreate.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+    ).toEqual(["dir-2/link.txt"]);
+
+    // Deleting target.txt in root rescans root (dirty) and dir-2 (symlink-bearing), dropping the broken link,
+    // while still skipping clean dir-4.
+    yield* fs.remove(path.join(cwd, "target.txt"));
+    onWatchBatch!([{ kind: "removed", path: path.join(cwd, "target.txt") }]);
+    const afterTargetDelete = yield* index.list();
+    expect(
+      afterTargetDelete.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+    ).toEqual([]);
+
+    // A rescan event falls back to a full scan of every indexed directory, discovering dir-4/silent.txt.
+    onWatchBatch!([{ kind: "rescan", path: cwd }]);
+    const afterRescan = yield* index.list();
+    expect(
+      afterRescan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+    ).toEqual(["dir-4/silent.txt"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
