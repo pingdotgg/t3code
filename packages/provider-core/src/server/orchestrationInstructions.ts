@@ -91,7 +91,7 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 );
 
 const T3_CODE_ACP_DEFERRED_TOOL_INSTRUCTIONS = {
-  // Copilot cannot call a tool it was never listed, so "try the name once" alone fails there.
+  // An agent can only call listed tools, so "try the name once" fails until `tool_search` lists it.
   deferred:
     "Deferred T3 tools: only core orchestration tools and `tool_search` are listed at first. When you need a T3 tool that is not listed (such as `link_pull_request`, `watch_pull_request`, `preview_*`, `html_preview`, `request_secret` or `t3_thread_*`), call `tool_search` with its name. That lists it for the rest of this session; then call it by name. A T3 tool is unavailable only when `tool_search` does not find it.",
   "deferred-proxy":
