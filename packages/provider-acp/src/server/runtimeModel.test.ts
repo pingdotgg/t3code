@@ -7,6 +7,7 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
+  makeAcpAgentTerminals,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionModeState,
@@ -1184,6 +1185,54 @@ describe("AcpRuntimeModel", () => {
       outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
+  });
+
+  it("releases exited terminal output without losing live output or reviving background work", () => {
+    const terminals = makeAcpAgentTerminals((key) => key === "background");
+    const finish = (terminalId: string) =>
+      terminals.update(terminalId, {
+        sessionUpdate: "terminal_update",
+        terminalId,
+        command: "pnpm test",
+        output: { data: Buffer.from("done").toString("base64") },
+        exitStatus: { exitCode: 0 },
+      });
+
+    const finished = finish("background");
+    finish("forgotten");
+    finish("running");
+    terminals.update("running", {
+      sessionUpdate: "terminal_update",
+      terminalId: "running",
+      exitStatus: null,
+    });
+    for (let index = 0; index < 300; index += 1) finish(String(index));
+
+    expect(finished.output).toBe("done");
+    expect(terminals.get("background")).toEqual({
+      command: "pnpm test",
+      exitStatus: { exitCode: 0 },
+      output: "",
+      outputBytes: 0,
+    });
+    expect(terminals.get("forgotten")).toBeUndefined();
+    expect(terminals.get("running")?.output).toBe("done");
+    expect(terminals.get("299")?.output).toBe("done");
+    const late = terminals.update(
+      "background",
+      {
+        sessionUpdate: "terminal_output_chunk",
+        terminalId: "background",
+        data: Buffer.from("!").toString("base64"),
+      },
+      () => finished.output,
+    );
+    expect(late.output).toBe("done!");
+    expect(late.exitStatus).toEqual({ exitCode: 0 });
+    terminals.clear();
+    expect(terminals.get("running")).toBeUndefined();
+    expect(terminals.get("background")).toBeUndefined();
+    expect(terminals.get("299")).toBeUndefined();
   });
 
   it("ignores terminal output frames outside the Base64 alphabet", () => {

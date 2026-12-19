@@ -96,7 +96,7 @@ import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresen
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
-  applyAcpAgentTerminalUpdate,
+  makeAcpAgentTerminals,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
@@ -115,7 +115,6 @@ import {
   withTrackedPermissionToolCall,
   type AcpPermissionRequest,
   type AcpPlanUpdate,
-  type AcpAgentTerminalState,
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
@@ -3000,7 +2999,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
-        const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
+        // A listed terminal needs its exit status even after its output has been evicted.
+        let agentBackgroundWork: {
+          readonly items: ReadonlyArray<EffectAcpSchema.BackgroundWork>;
+          readonly terminalKeys: ReadonlySet<string>;
+        } | null = null;
+        const agentTerminalsById = makeAcpAgentTerminals(
+          (key) =>
+            toolCallIdsByAgentTerminalId.has(key) ||
+            agentBackgroundWork?.terminalKeys.has(key) === true,
+        );
+        const clearAgentTerminals = () => {
+          agentBackgroundWork = null;
+          agentTerminalsById.clear();
+          embeddedTerminalsByToolCallId.clear();
+          toolCallIdsByAgentTerminalId.clear();
+        };
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
           readonly toolCallId: string;
@@ -3080,8 +3094,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
-        // The root's last `state_update` background snapshot; null while the agent reports none.
-        let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -3265,6 +3277,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
         const advanceRuntimeCallbackGeneration = allocateRuntimeCallbackGeneration.pipe(
           Effect.tap((generation) => Ref.set(runtimeCallbackGeneration, generation)),
+          Effect.tap(() => Effect.sync(clearAgentTerminals)),
         );
         const runtimeCallbackPermit = yield* Semaphore.make(1);
         const runtimeTransitionPermit = yield* Semaphore.make(1);
@@ -3602,7 +3615,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         // A listed terminal is live until its `terminal_update` reports an exit status.
         const liveAgentBackgroundWork = (sessionId: string) =>
-          (agentBackgroundWork ?? []).filter(
+          (agentBackgroundWork?.items ?? []).filter(
             (work) =>
               work.type !== "terminal" ||
               typeof work.terminalId !== "string" ||
@@ -3985,7 +3998,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const previousCarryover = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
-              agentBackgroundWork = null;
+              clearAgentTerminals();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -8151,8 +8164,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
-          agentTerminalsById.set(terminalKey, next);
+          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
+          const syntheticId = `acp-agent-terminal:${update.terminalId}`;
+          const next = agentTerminalsById.update(terminalKey, update, () => {
+            if (context?.nativeThreadId !== notification.sessionId) return "";
+            const toolCallId = embeddedToolCallIds?.values().next().value;
+            // A shared tool's last output can belong to a different terminal.
+            if (
+              toolCallId !== undefined &&
+              embeddedTerminalsByToolCallId.get(sessionScopedId(notification.sessionId, toolCallId))
+                ?.terminalIds.length !== 1
+            )
+              return "";
+            const tool = context.tools.get(toolCallId ?? syntheticId);
+            return tool === undefined ? "" : toolOutputText(tool);
+          });
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
@@ -8163,11 +8189,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
-          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
-          const projectedToolCallIds = linked
-            ? [...embeddedToolCallIds]
-            : [`acp-agent-terminal:${update.terminalId}`];
+          const projectedToolCallIds = linked ? [...embeddedToolCallIds] : [syntheticId];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
@@ -8501,7 +8524,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
-              agentBackgroundWork = update.background ?? null;
+              agentBackgroundWork =
+                update.background == null
+                  ? null
+                  : {
+                      items: update.background,
+                      terminalKeys: new Set(
+                        update.background.flatMap((work) =>
+                          work.type === "terminal" && typeof work.terminalId === "string"
+                            ? [sessionScopedId(notification.sessionId, work.terminalId)]
+                            : [],
+                        ),
+                      ),
+                    };
               // An open turn publishes the roster when it completes.
               yield* refreshSettledBackgroundRoster(notification.sessionId);
             }
@@ -10525,6 +10560,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
+            clearAgentTerminals();
           }
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
@@ -10684,6 +10720,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
+                  clearAgentTerminals();
                   prepareTerminalEnvironment(
                     yield* readSessionTerminalEnvironment(threadId),
                     replacementExit.value.started.sessionId,
@@ -14201,6 +14238,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* Ref.set(stoppedRunQuarantine, true);
                             yield* requireRuntimeRestart;
                             agentWork = null;
+                            clearAgentTerminals();
                             agentRequests.clear();
                             nativeChildren.clear();
                             yield* quarantineStoppedRun();
