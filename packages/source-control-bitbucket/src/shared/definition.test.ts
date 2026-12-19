@@ -77,3 +77,12 @@ describe("Bitbucket repository keys", () => {
     },
   );
 });
+
+describe("Bitbucket media", () => {
+  it("claims repository Downloads files, so private ones load through the server", () => {
+    const media = makeSourceControlDefinitionRegistry([definition]).mediaUrl(
+      "https://bitbucket.org/workspace/repo/downloads/screenshot.png",
+    );
+    expect(media?.definition.kind).toBe("bitbucket");
+  });
+});
