@@ -7022,12 +7022,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // When that turn ends its tasks become wake-eligible again until a later turn carries them.
         const heldTurnNotificationsByNativeThread = new Map<
           string,
-          {
-            readonly turn: ActiveClaudeTurnContext;
-            readonly tasks: Map<string, OrchestrationV2PendingBackgroundTask>;
-            // The notice's run id, which the wake turn answering it names as its origin.runId.
-            readonly runIds: Map<string, string>;
-          }
+          Map<
+            string,
+            {
+              readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+              readonly task: OrchestrationV2PendingBackgroundTask;
+              // The notice's run id, which the wake turn answering it names as its origin.runId.
+              readonly runId?: string;
+            }
+          >
         >();
         const opaqueBackgroundTaskReplayTombstonesByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
@@ -8024,6 +8027,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const releaseHeldTurnNotifications = Effect.fnUntraced(function* (
           nativeThreadId: string,
           answered?: SDKMessage,
+          skipTurnId?: OrchestrationV2ProviderTurn["id"],
         ) {
           const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
           if (held === undefined) return;
@@ -8033,11 +8037,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             answered !== undefined && isClaudeTaskNotificationOriginResult(answered)
               ? answered.origin
               : undefined;
-          const released = [...held.tasks.keys()].filter(
-            (taskId) => wake === undefined || held.runIds.get(taskId) === wake.runId,
+          const released = [...held.entries()].flatMap(([taskId, entry]) =>
+            entry.providerTurnId !== skipTurnId &&
+            (wake === undefined || entry.runId === wake.runId)
+              ? [taskId]
+              : [],
           );
-          for (const taskId of released) held.tasks.delete(taskId);
-          if (held.tasks.size === 0) heldTurnNotificationsByNativeThread.delete(nativeThreadId);
+          for (const taskId of released) held.delete(taskId);
+          if (held.size === 0) heldTurnNotificationsByNativeThread.delete(nativeThreadId);
           for (const taskId of released) {
             yield* clearTaskIdFromNativeThreadSet(
               wakeEligibleBackgroundTasksByNativeThread,
@@ -8055,8 +8062,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
           );
           const tasks: OrchestrationV2PendingBackgroundTask[] = [];
-          const held =
-            heldTurnNotificationsByNativeThread.get(nativeThreadId)?.tasks.values() ?? [];
+          const held = Array.from(
+            heldTurnNotificationsByNativeThread.get(nativeThreadId)?.values() ?? [],
+            (entry) => entry.task,
+          );
           for (const task of [...(previous?.pendingBackgroundTasks ?? []), ...held]) {
             if (
               !tasks.some((owed) => owed.taskId === task.taskId) &&
@@ -11517,12 +11526,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   !liveQuery.stopping &&
                   liveQuery.lastTurn === input.context;
                 const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
-                if (held !== undefined && held.turn !== input.context) {
-                  yield* releaseHeldTurnNotifications(nativeThreadId, input.result);
-                } else if (held !== undefined) {
-                  yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, [
-                    ...held.tasks.keys(),
-                  ]);
+                if (held !== undefined) {
+                  const heldForTurn = [...held.entries()].flatMap(([taskId, entry]) =>
+                    entry.providerTurnId === input.context.providerTurnId ? [taskId] : [],
+                  );
+                  yield* releaseHeldTurnNotifications(
+                    nativeThreadId,
+                    input.result,
+                    input.context.providerTurnId,
+                  );
+                  if (heldForTurn.length > 0) {
+                    yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, heldForTurn);
+                  }
                 }
                 if (input.status !== "completed" && !processKeepsTasks) {
                   heldTurnNotificationsByNativeThread.delete(nativeThreadId);
@@ -11851,7 +11866,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const message = wakeInput.message;
           // A notice whose wake ends in this lifecycle result gets no model turn of its own.
           if (isClaudeEmptyTaskNotificationSuccess(message)) {
-            yield* releaseHeldTurnNotifications(wakeInput.nativeThreadId, message);
+            yield* releaseHeldTurnNotifications(
+              wakeInput.nativeThreadId,
+              message,
+              (yield* Ref.get(activeTurn))?.providerTurnId,
+            );
           }
           const isNotification =
             message.type === "system" && message.subtype === "task_notification";
@@ -12172,12 +12191,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             yield* clearOpaqueBackgroundTaskReplayTombstone(nativeThreadId, taskId);
           }
-          if (
-            heldTurnNotificationsByNativeThread.get(nativeThreadId)?.turn !==
-            (yield* Ref.get(activeTurn))
-          ) {
-            yield* releaseHeldTurnNotifications(nativeThreadId);
-          }
+          yield* releaseHeldTurnNotifications(
+            nativeThreadId,
+            undefined,
+            (yield* Ref.get(activeTurn))?.providerTurnId,
+          );
           yield* endClaudeMonitorTasks((taskId) => retiredTaskIds.has(taskId));
           const providerThread = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
             nativeThreadId,
@@ -12464,21 +12482,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.task_id,
             );
             if (turn !== null && notifiedTask !== undefined) {
-              const held = heldTurnNotificationsByNativeThread.get(input.nativeThreadId);
-              if (held?.turn === turn) held.tasks.set(notifiedTask.taskId, notifiedTask);
-              else {
-                yield* releaseHeldTurnNotifications(input.nativeThreadId);
-                heldTurnNotificationsByNativeThread.set(input.nativeThreadId, {
-                  turn,
-                  tasks: new Map([[notifiedTask.taskId, notifiedTask]]),
-                  runIds: new Map(),
-                });
+              let held = heldTurnNotificationsByNativeThread.get(input.nativeThreadId);
+              if (held === undefined) {
+                held = new Map();
+                heldTurnNotificationsByNativeThread.set(input.nativeThreadId, held);
               }
-              if (message.run_id !== undefined) {
-                heldTurnNotificationsByNativeThread
-                  .get(input.nativeThreadId)
-                  ?.runIds.set(notifiedTask.taskId, message.run_id);
-              }
+              held.set(notifiedTask.taskId, {
+                providerTurnId: turn.providerTurnId,
+                task: notifiedTask,
+                ...(message.run_id === undefined ? {} : { runId: message.run_id }),
+              });
             }
             rosterChanged = removed;
           }
@@ -12760,10 +12773,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               message.type === "user" &&
               message.parent_tool_use_id == null &&
-              claudeToolResultBlocksFromUserMessage(message).length > 0 &&
-              heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId)?.turn === context
+              claudeToolResultBlocksFromUserMessage(message).length > 0
             ) {
-              heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
+              const held = heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId);
+              if (held !== undefined) {
+                for (const [taskId, entry] of held) {
+                  if (entry.providerTurnId === context.providerTurnId) held.delete(taskId);
+                }
+                if (held.size === 0)
+                  heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
+              }
             }
             const lifecycle = claudePromptLifecycle(message);
             if (
