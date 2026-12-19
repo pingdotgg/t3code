@@ -30,8 +30,8 @@ function toolCallPatch(
       : null;
   if (header) {
     const body = patch.slice(header[0].length);
-    const side = header[added ? 2 : 1]!;
-    const isNull = /^\s*(['"]?)\s*\/dev\/null\s*\1\s*(?:\t.*)?$/.test(side);
+    const side = header[added ? 2 : 1]!.split("\t")[0]!.trim();
+    const isNull = ["/dev/null", '"/dev/null"', "'/dev/null'"].includes(side);
     if (isNull || /^(?:Binary files .+ differ|GIT binary patch)\r?$/m.test(body)) return patch;
     const parsed = getRenderablePatch(patch, "tool-call-format", undefined, m);
     const file = parsed?.kind === "files" && parsed.files.length === 1 ? parsed.files[0] : null;
