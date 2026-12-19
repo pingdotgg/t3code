@@ -206,6 +206,7 @@ const ONE_TIME_CONFIRMATION_CHOICE = /^(?:yes|confirm|proceed|continue|ok(?:ay)?
 const REMEMBER_CHOICE_HINT = /remember|future/i;
 
 // A bare "Yes" carries no scope of its own, so neither the field nor the label may ask to persist it.
+// Only required fields take it: an optional "Yes" would be consent the card never asked for.
 function isOneTimeConfirmationChoice(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -252,6 +253,7 @@ export function toMcpElicitationResponse(
         ? mcpElicitationPersistenceDecision(option.value) === decision
         : (ONE_TIME_APPROVAL_CHOICE.test(option.value.trim()) ||
             (responseOptions?.acceptConfirmationChoices === true &&
+              form?.required?.includes(key) === true &&
               isOneTimeConfirmationChoice(key, field, option))) &&
           mcpElicitationPersistenceDecision(option.value) === null,
     );
