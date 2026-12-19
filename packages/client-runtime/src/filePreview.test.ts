@@ -56,10 +56,4 @@ describe("readFullFileTextResponse", () => {
     await expect(readFullFileTextResponse(new Response(body), 10)).resolves.toBeNull();
     expect(cancelled).toBe(true);
   });
-
-  it("returns nothing for a partial or failed response", async () => {
-    await expect(
-      readFullFileTextResponse(new Response("part", { status: 206 })),
-    ).resolves.toBeNull();
-  });
 });

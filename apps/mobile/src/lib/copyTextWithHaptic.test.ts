@@ -23,9 +23,8 @@ vi.mock("expo-haptics", () => ({
   selectionAsync: mocks.selectionAsync,
 }));
 
-import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/media-actions";
 import { subscribeClipboardWriteStart } from "./clipboardWriteObserver";
-import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
+import { ANDROID_CLIPBOARD_MAX_CHARS, tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {
