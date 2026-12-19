@@ -1513,6 +1513,10 @@ describe("AcpAdapter", () => {
           modelSelection: pick("high"),
           runtime: {
             configOptions: [
+              selectOpt("thinking", "Thinking", "thinking", "on", [
+                ["on", "On"],
+                ["off", "Off"],
+              ]),
               selectOpt("effort", "Effort", "thought_level", "medium", [
                 ["auto", "Auto"],
                 ["medium", "Medium"],

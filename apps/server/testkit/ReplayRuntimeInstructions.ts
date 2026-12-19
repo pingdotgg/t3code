@@ -1,6 +1,5 @@
 import type { ProviderDriverKind, ProviderReplayTranscript } from "@t3tools/contracts";
 
-import { isAcpThoughtLevelOption } from "@t3tools/provider-acp/server/sessionConfig";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
@@ -187,10 +186,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
         if (configOptions !== undefined) {
           const thoughtLevel = configOptions.options.find(
             (option: unknown) =>
-              isRecord(option) &&
-              option.type === "select" &&
-              typeof option.category === "string" &&
-              isAcpThoughtLevelOption({ type: "select", category: option.category }),
+              isRecord(option) && option.type === "select" && option.category === "thought_level",
           );
           if (isRecord(thoughtLevel) && typeof thoughtLevel.currentValue === "string") {
             sessionEfforts.set(configOptions.sessionId, thoughtLevel.currentValue);
