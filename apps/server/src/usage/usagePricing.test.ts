@@ -5,6 +5,7 @@ import {
   createOverrideRateTable,
   lookupRate,
   parseRateTable,
+  priceUsageWithCacheSavings,
   priceUsage,
   sameRateTable,
 } from "./usagePricing.ts";
@@ -32,6 +33,29 @@ describe("usage pricing", () => {
     totals,
     reportedCostUsd,
     speed,
+  });
+
+  it.each([
+    ["explicit full price", rate(1e-6, 1e-6), 0],
+    ["unpublished price", rate(1e-6), null],
+  ] as const)("reports cache savings for cached input with an %s", (_, prices, expected) => {
+    const table = parseRateTable({ "example-model": prices });
+    const usage = priceUsageWithCacheSavings(table, record("example-model", 2));
+    expect(usage.costUsd).toBe(2);
+    expect(usage.cacheSavingsUsd).toBe(expected);
+    if (expected === null) {
+      expect(sameRateTable(table, parseRateTable({ "example-model": rate(1e-6, 1e-6) }))).toBe(
+        false,
+      );
+      for (const document of [
+        { "provider-a/mixed": rate(1e-6), "provider-b/mixed": rate(1e-6, 1e-6) },
+        { "provider-b/mixed": rate(1e-6, 1e-6), "provider-a/mixed": rate(1e-6) },
+      ]) {
+        expect(priceUsageWithCacheSavings(parseRateTable(document), record("mixed"))).toMatchObject(
+          { costUsd: 8, costSource: "modelPriced", cacheSavingsUsd: null },
+        );
+      }
+    }
   });
 
   it("uses custom token rates ahead of public and provider-reported costs", () => {
