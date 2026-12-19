@@ -47,6 +47,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
+  cancelQueuedRun,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -638,6 +639,13 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  const queuedCancellation = {
+    name: "queued message removal",
+    method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    send: (commandId: CommandId) =>
+      cancelQueuedRun({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
+  } as const;
+
   const turnSends = [
     {
       name: "new thread's first message",
@@ -695,6 +703,7 @@ describe("V2 environment commands", () => {
           targetRunId: RunId.make("running"),
         }),
     },
+    queuedCancellation,
   ] as const;
 
   const sendFailingFirstAttempt = Effect.fn("TestEnvironmentCommands.sendFailingFirstAttempt")(
@@ -751,17 +760,19 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("doesn't resend a new thread's first message the server refused", () =>
-    Effect.gen(function* () {
-      const { exit, attempts } = yield* sendFailingFirstAttempt(
-        turnSends[0],
-        Effect.fail(new Refused()),
-      );
+  it.effect.each([turnSends[0], queuedCancellation])(
+    "doesn't resend a $name the server refused",
+    (turnSend) =>
+      Effect.gen(function* () {
+        const { exit, attempts } = yield* sendFailingFirstAttempt(
+          turnSend,
+          Effect.fail(new Refused()),
+        );
 
-      expect(attempts).toEqual(["command-turn-send"]);
-      assert(Exit.isFailure(exit));
-      expect(isLostTransportCause(exit.cause)).toBe(false);
-    }).pipe(Effect.provide(layerTestRandom)),
+        expect(attempts).toEqual(["command-turn-send"]);
+        assert(Exit.isFailure(exit));
+        expect(isLostTransportCause(exit.cause)).toBe(false);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("Stop with no run left ends the thread's pull request watches", () =>
