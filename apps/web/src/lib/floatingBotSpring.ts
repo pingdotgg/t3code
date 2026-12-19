@@ -186,6 +186,8 @@ export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFra
 export function buildFloatingBotGlassFrame(input: {
   readonly elements: ReadonlyArray<FloatingBotMeasuredElement>;
   readonly feedClip: FloatingBotFeedClip | null;
+  /** The islands' box. The panel takes the mouse inside it, air included, and nowhere else. */
+  readonly box: FloatingBotInteractiveRect | null;
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
@@ -202,27 +204,19 @@ export function buildFloatingBotGlassFrame(input: {
   // first, so a dense thread loses glass on its oldest visible bubbles and never on the composer.
   const rects: FloatingBotGlassRect[] = [];
   const feedRects: FloatingBotGlassRect[] = [];
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
 
   for (const el of input.elements) {
     if (el.width <= 0.5 || el.height <= 0.5) continue;
     const opacity = Math.max(0, Math.min(1, (el.opacity ?? 1) * openOpacity));
     if (opacity <= 0.005) continue;
 
-    const inFeed = el.role === "bubble" && feedClip !== null && feedMask !== null;
+    const inFeed = el.role === "bubble" && feedMask !== null;
     let glassTop = el.y;
     let glassBottom = el.y + el.height;
-    let visibleTop = glassTop;
-    let visibleBottom = glassBottom;
     if (inFeed) {
       glassTop = Math.max(glassTop, feedMask.fadeInStart - FLOATING_BOT_FEED_GLASS_OVERHANG);
       glassBottom = Math.min(glassBottom, feedMask.fadeOutEnd + FLOATING_BOT_FEED_GLASS_OVERHANG);
       if (glassBottom - glassTop <= 0.5) continue;
-      visibleTop = Math.max(visibleTop, feedClip.top);
-      visibleBottom = Math.min(visibleBottom, feedClip.bottom);
     }
 
     (inFeed ? feedRects : rects).push({
@@ -233,27 +227,15 @@ export function buildFloatingBotGlassFrame(input: {
       cornerRadius: el.cornerRadius,
       opacity,
     });
-
-    if (visibleBottom > visibleTop) {
-      if (el.x < minX) minX = el.x;
-      if (visibleTop < minY) minY = visibleTop;
-      if (el.x + el.width > maxX) maxX = el.x + el.width;
-      if (visibleBottom > maxY) maxY = visibleBottom;
-    }
   }
 
   feedRects.reverse();
-
-  const interactiveRect: FloatingBotInteractiveRect | null =
-    Number.isFinite(minX) && maxX > minX && maxY > minY
-      ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
-      : null;
 
   return {
     rects: rects.slice(0, MAX_FLOATING_BOT_GLASS_RECTS),
     feedRects: feedRects.slice(0, Math.max(0, MAX_FLOATING_BOT_GLASS_RECTS - rects.length)),
     feedMask,
-    interactiveRect,
+    interactiveRect: input.box,
     isDark: input.isDark,
   };
 }
