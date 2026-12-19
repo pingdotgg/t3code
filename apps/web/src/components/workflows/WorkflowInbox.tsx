@@ -10,6 +10,7 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   listedWorkflowRuns,
+  workflowOneLine,
   workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
@@ -2089,12 +2090,12 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
               {step.name}
             </span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {(step.said ??
+              {workflowOneLine(step.said ?? "") ||
                 workflowResultLines(step.result)
                   .map((line) =>
                     line.label === null ? line.value : `${line.label}: ${line.value}`,
                   )
-                  .join(", ")) ||
+                  .join(", ") ||
                 step.status}
             </span>
           </li>
