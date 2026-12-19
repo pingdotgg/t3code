@@ -518,6 +518,24 @@ describe("acpRegistrySnapshotReadiness", () => {
   });
 });
 
+describe("normalizeAcpRegistryLiveConfiguration", () => {
+  it("keeps every advertised model when a catalog exceeds 256 entries", () => {
+    const availableModels = Array.from({ length: 400 }, (_, index) => ({
+      modelId: `kilo/model-${String(index).padStart(3, "0")}`,
+      name: `Kilo Model ${index}`,
+    }));
+
+    const live = normalizeAcpRegistryLiveConfiguration([], undefined, {
+      currentModelId: "kilo/model-399",
+      availableModels,
+    });
+
+    expect(live.models).toHaveLength(400);
+    expect(live.models.at(-1)?.id).toBe("kilo/model-399");
+    expect(live.currentModelId).toBe("kilo/model-399");
+  });
+});
+
 describe("acpRegistryProbeTtlMs", () => {
   const providerWith = (modelCount: number) =>
     ({
