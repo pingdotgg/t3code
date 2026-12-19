@@ -451,6 +451,7 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         status: "pending",
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
+        queued: true,
       },
     ]);
   }).pipe(
@@ -473,6 +474,7 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
               id: 202,
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
+              queued: true,
             },
           ]),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
