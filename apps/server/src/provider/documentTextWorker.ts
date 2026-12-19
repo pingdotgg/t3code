@@ -96,6 +96,8 @@ const IMAGE_PATH =
   /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\\/]*[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 // Only a lone file name or path: prose can mention a path, like "Wiring is in diagrams/flow.png".
 const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+const INLINE_HIDDEN_STYLE =
+  /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i;
 const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
@@ -1815,11 +1817,20 @@ function xml(
       node.name === "img" &&
       stack[1]?.name === "html" &&
       alt?.trim() &&
-      !/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(
-        String(tag.attributes.style ?? ""),
-      )
+      !INLINE_HIDDEN_STYLE.test(String(tag.attributes.style ?? ""))
     ) {
       node.imageDescription = alt;
+      node.hasText = true;
+    }
+    // A task list checkbox, as Pandoc writes one, shows whether the item is done.
+    if (
+      extension === ".epub" &&
+      node.name === "input" &&
+      stack[1]?.name === "html" &&
+      String(tag.attributes.type ?? "").toLowerCase() === "checkbox" &&
+      !INLINE_HIDDEN_STYLE.test(String(tag.attributes.style ?? ""))
+    ) {
+      node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
