@@ -515,6 +515,10 @@ function computeModelOptions(
     const model = findSelectedModel(provider, fallbackModelSelection.model);
     const slug = model?.slug ?? fallbackModelSelection.model;
     const key = `${fallbackModelSelection.instanceId}:${slug}`;
+    const hiddenModels = new Set(
+      config?.settings?.providerModelPreferences?.[fallbackModelSelection.instanceId]
+        ?.hiddenModels ?? [],
+    );
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
@@ -530,9 +534,7 @@ function computeModelOptions(
       // saved by slug, also for a saved alias.
       includeHidden ||
       model?.isCustom ||
-      !config?.settings?.providerModelPreferences?.[
-        fallbackModelSelection.instanceId
-      ]?.hiddenModels?.includes(slug)
+      !hiddenModels.has(slug)
     ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =
@@ -559,12 +561,7 @@ function computeModelOptions(
         providerDriver,
         providerBadge,
         isDefault: false,
-        ...(model?.isCustom === false &&
-        config?.settings?.providerModelPreferences?.[
-          fallbackModelSelection.instanceId
-        ]?.hiddenModels?.includes(slug)
-          ? { isHidden: true }
-          : {}),
+        ...(model?.isCustom === false && hiddenModels.has(slug) ? { isHidden: true } : {}),
         canHide: model?.isCustom === false,
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
