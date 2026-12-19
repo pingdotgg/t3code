@@ -13,7 +13,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { TimelineRowCtx, type TimelineRowSharedState } from "./timelineRowContext";
 
 const APPROVAL_PRESENTATION = {
   command: {
@@ -26,14 +26,19 @@ const APPROVAL_PRESENTATION = {
   "mcp-elicitation": { label: msg("App access approval"), detailLabel: msg("App access request") },
 } satisfies Record<PendingApproval["requestKind"], { label: string; detailLabel: string | Msg }>;
 
+type ApprovalAnswering = Pick<
+  TimelineRowSharedState,
+  "respondingRequestIds" | "canOperateThread" | "onRespondToApproval" | "activeThreadEnvironmentId"
+>;
+
 /** A pending approval as one card: what is asked, the request itself, then the answers. */
-export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
+export function PendingApprovalCard({
   approval,
-}: {
-  approval: PendingApproval;
-}) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
-    use(TimelineRowCtx);
+  respondingRequestIds,
+  canOperateThread,
+  onRespondToApproval,
+  activeThreadEnvironmentId,
+}: { approval: PendingApproval } & ApprovalAnswering) {
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -118,5 +123,24 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         </p>
       )}
     </div>
+  );
+}
+
+/** The card as a row of the timeline, answered through the timeline's shared state. */
+export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
+  approval,
+}: {
+  approval: PendingApproval;
+}) {
+  const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
+    use(TimelineRowCtx);
+  return (
+    <PendingApprovalCard
+      approval={approval}
+      respondingRequestIds={respondingRequestIds}
+      canOperateThread={canOperateThread}
+      onRespondToApproval={onRespondToApproval}
+      activeThreadEnvironmentId={activeThreadEnvironmentId}
+    />
   );
 });

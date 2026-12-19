@@ -10,7 +10,9 @@ import type { ChatMessage } from "../../types";
 import { FloatingBotFeed } from "../floatingBot/FloatingBotFeed";
 import type { FloatingBotOptimisticMessage } from "../floatingBot/floatingBotTimeline";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import type { ThreadTimeline } from "./ThreadTimeline";
+import { PendingApprovalCard } from "./TimelinePendingApprovalRow";
 
 const ignore = () => {};
 
@@ -60,8 +62,16 @@ function sendingBubbles(
 export function BotCleanFeed({
   threadDetailRef,
   entriesInput,
+  syncing,
+  detailLoading,
   isWorking,
   awaitingRequestId = null,
+  pendingApprovals = [],
+  heldApprovalRequestIds,
+  respondingRequestIds = [],
+  canOperateThread = false,
+  onRespondToApproval,
+  activeThreadEnvironmentId,
   contentInsetEndAdjustment,
   footer,
   footerStatus,
@@ -76,9 +86,12 @@ export function BotCleanFeed({
     const scroller = rootRef.current?.querySelector('[data-slot="floating-bot-feed"]');
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [lastSentId]);
-  const awaitsAnswerOnCard = useTimelineVisibleTurnItems(threadDetailRef).some(({ item }) =>
+  const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const awaitsAnswerOnCard = visibleTurnItems.some(({ item }) =>
     turnItemAwaitsAnswerOnItsCard(item),
   );
+  // Until the conversation arrives, an empty feed would read as a conversation not yet begun.
+  const initializing = (syncing || detailLoading) && visibleTurnItems.length === 0;
   return (
     <div
       ref={rootRef}
@@ -86,8 +99,10 @@ export function BotCleanFeed({
       className="flex min-h-0 flex-1 flex-col"
       style={{ paddingBottom: contentInsetEndAdjustment }}
     >
-      {threadDetailRef === null ? (
-        <div className="flex-1" />
+      {threadDetailRef === null || initializing ? (
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner size="md" tone="muted" />
+        </div>
       ) : (
         <FloatingBotFeed
           threadRef={threadDetailRef}
@@ -104,8 +119,21 @@ export function BotCleanFeed({
           onGeometryChange={ignore}
         />
       )}
-      <div className="chat-composer-lane shrink-0">
+      <div className="chat-composer-lane scrollbar-gutter-both max-h-3/5 shrink-0 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
+          {/* The timeline is where an approval is answered, so its cards are drawn here too. */}
+          {pendingApprovals.map((approval) =>
+            heldApprovalRequestIds?.has(approval.requestId) ? null : (
+              <PendingApprovalCard
+                key={approval.requestId}
+                approval={approval}
+                respondingRequestIds={respondingRequestIds}
+                canOperateThread={canOperateThread}
+                onRespondToApproval={onRespondToApproval}
+                activeThreadEnvironmentId={activeThreadEnvironmentId}
+              />
+            ),
+          )}
           {awaitsAnswerOnCard ? (
             <div
               role="status"
