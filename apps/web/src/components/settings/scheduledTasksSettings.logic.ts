@@ -42,6 +42,12 @@ export function weekdayShortLabel(day: number, locale: string = getLocale()): st
   return sharedWeekdayShortLabel(day, locale);
 }
 
+function sortedWeekdays(weekdays: ReadonlyArray<number> | undefined) {
+  return [...new Set(weekdays ?? [])]
+    .filter((day) => day >= 0 && day <= 6)
+    .toSorted((a, b) => a - b);
+}
+
 export function scheduleLabel(
   schedule: ScheduledTaskSchedule,
   timestampFormat: TimestampFormat,
@@ -58,13 +64,26 @@ export function scheduleLabel(
   }
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
-    return Number.isInteger(minutes)
+    const cadence = Number.isInteger(minutes)
       ? resolve(msg`Every ${{ minutes }} min`)
       : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
+    const window = schedule.window;
+    if (window === undefined) return cadence;
+    const weekdays = sortedWeekdays(window.weekdays);
+    const days =
+      weekdays.length === 0 || weekdays.length === 7
+        ? resolve(msg`every day`)
+        : weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)
+          ? resolve(msg`weekdays`)
+          : weekdays.map((day) => weekdayShortLabel(day, locale)).join(", ");
+    const start = formatTimeOfDay(window.start, timestampFormat);
+    const end = formatTimeOfDay(window.end, timestampFormat);
+    const zone = scheduleTimeZoneLabel(timeZone, runAt);
+    return zone === undefined
+      ? resolve(msg`${{ cadence }}, ${{ days }} ${{ start }}–${{ end }}`)
+      : resolve(msg`${{ cadence }}, ${{ days }} ${{ start }}–${{ end }} ${{ zone }}`);
   }
-  const weekdays = [...new Set(schedule.weekdays ?? [])]
-    .filter((day) => day >= 0 && day <= 6)
-    .toSorted((a, b) => a - b);
+  const weekdays = sortedWeekdays(schedule.weekdays);
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
   const zone = scheduleTimeZoneLabel(timeZone, runAt);
   if (weekdays.length === 0 || weekdays.length === 7) {
@@ -126,6 +145,10 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
   readonly intervalMinutes: string;
+  /** Limits an interval to `intervalWindowStart`–`intervalWindowEnd` on `weekdays`. */
+  readonly intervalWindowEnabled: boolean;
+  readonly intervalWindowStart: string;
+  readonly intervalWindowEnd: string;
   readonly timeOfDay: string;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
   readonly runAt: string;
@@ -170,6 +193,11 @@ export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function clockMinutes(value: string): number | null {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
 export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
@@ -184,6 +212,17 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode === "interval" && draft.intervalWindowEnabled) {
+    const start = clockMinutes(draft.intervalWindowStart);
+    const end = clockMinutes(draft.intervalWindowEnd);
+    const invalidWindow = (description: string) => [
+      { title: resolve(msg("Invalid time window")), description },
+    ];
+    if (start === null || end === null)
+      return invalidWindow(resolve(msg("Enter a start and end time.")));
+    if (end <= start) return invalidWindow(resolve(msg("End must be after start.")));
+    if (draft.weekdays.size === 0) return invalidWindow(resolve(msg("Select at least one day.")));
+  }
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -304,7 +343,16 @@ export function scheduleFromDraft(
   }
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
-    return { type: "interval", everyMs };
+    if (!draft.intervalWindowEnabled) return { type: "interval", everyMs };
+    return {
+      type: "interval",
+      everyMs,
+      window: {
+        start: draft.intervalWindowStart.trim(),
+        end: draft.intervalWindowEnd.trim(),
+        ...(draft.weekdays.size === 7 ? {} : { weekdays: [...draft.weekdays].toSorted() }),
+      },
+    };
   }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
@@ -326,9 +374,11 @@ function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
+  const window = schedule.type === "interval" ? schedule.window : undefined;
+  const savedWeekdays = schedule.type === "fixed_time" ? schedule.weekdays : window?.weekdays;
   const weekdays =
-    schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
-      ? new Set(schedule.weekdays)
+    savedWeekdays && savedWeekdays.length > 0
+      ? new Set(savedWeekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
   return {
     editingId: task.id,
@@ -338,6 +388,9 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+    intervalWindowEnabled: window !== undefined,
+    intervalWindowStart: window?.start.padStart(5, "0") ?? "10:00",
+    intervalWindowEnd: window?.end.padStart(5, "0") ?? "20:00",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",

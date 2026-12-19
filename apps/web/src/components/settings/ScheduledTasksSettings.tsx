@@ -235,6 +235,9 @@ const EMPTY_DRAFT: DraftState = {
   enabled: true,
   scheduleMode: "fixed",
   intervalMinutes: "15",
+  intervalWindowEnabled: false,
+  intervalWindowStart: "10:00",
+  intervalWindowEnd: "20:00",
   timeOfDay: "09:00",
   runAt: "",
   savedRunAt: "",
@@ -1688,6 +1691,9 @@ function ScheduledTaskEditorForm({
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
+  // Older servers drop an interval window and would run the task all day.
+  const offersIntervalWindow =
+    environment?.serverConfig?.environment.capabilities.intervalScheduleWindows === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1734,6 +1740,29 @@ function ScheduledTaskEditorForm({
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+  // Fixed-time runs and interval windows share the selected days.
+  const weekdayToggles = (
+    <ToggleGroup
+      multiple
+      variant="outline"
+      size="sm"
+      aria-label={gt`Days to run`}
+      value={[...draft.weekdays].map(String)}
+      onValueChange={(values) => {
+        if (values.length === 0) return;
+        setDraft((current) => ({
+          ...current,
+          weekdays: new Set(values.map(Number)),
+        }));
+      }}
+    >
+      {WEEKDAY_ORDER.map((day) => (
+        <Toggle key={day} value={String(day)} aria-label={weekdayShortLabel(day, locale)}>
+          {messages(WEEKDAY_SHORT[day])}
+        </Toggle>
+      ))}
+    </ToggleGroup>
+  );
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -1855,6 +1884,13 @@ function ScheduledTaskEditorForm({
       (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
     ) {
       reportFailure(gt`Invalid interval`, gt`Enter an interval of at least one minute.`);
+      return;
+    }
+    if (schedule.type === "interval" && schedule.window !== undefined && !offersIntervalWindow) {
+      reportFailure(
+        gt`Time windows are not available here`,
+        gt`This environment runs an older T3 Code. Update it to limit an interval to set hours.`,
+      );
       return;
     }
     if (schedule.type === "once" && !offersOnce) {
@@ -2532,57 +2568,114 @@ function ScheduledTaskEditorForm({
                     </T>
                   </span>
                 </div>
-                <ToggleGroup
-                  multiple
-                  variant="outline"
-                  size="sm"
-                  aria-label={gt`Days to run`}
-                  value={[...draft.weekdays].map(String)}
-                  onValueChange={(values) => {
-                    if (values.length === 0) return;
-                    setDraft((current) => ({
-                      ...current,
-                      weekdays: new Set(values.map(Number)),
-                    }));
-                  }}
-                >
-                  {WEEKDAY_ORDER.map((day) => (
-                    <Toggle
-                      key={day}
-                      value={String(day)}
-                      aria-label={weekdayShortLabel(day, locale)}
-                    >
-                      {messages(WEEKDAY_SHORT[day])}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
+                {weekdayToggles}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural(
-                    { count: Number(draft.intervalMinutes) },
-                    {
-                      one: "minute",
-                      other: "minutes",
-                    },
-                  )}`}
-                </span>
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="scheduled-task-interval">
+                    <T>Run every</T>
+                  </Label>
+                  <Input
+                    type="number"
+                    id="scheduled-task-interval"
+                    nativeInput
+                    min={1}
+                    step="any"
+                    className="w-24"
+                    value={draft.intervalMinutes}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {gt`${plural(
+                      { count: Number(draft.intervalMinutes) },
+                      {
+                        one: "minute",
+                        other: "minutes",
+                      },
+                    )}`}
+                  </span>
+                </div>
+                {offersIntervalWindow || draft.intervalWindowEnabled ? (
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <Label htmlFor="scheduled-task-interval-window">
+                        <T>Time window</T>
+                      </Label>
+                      <p
+                        id="scheduled-task-interval-window-description"
+                        className="text-sm text-muted-foreground"
+                      >
+                        <T>Run only between these times on the selected days.</T>
+                      </p>
+                    </div>
+                    <Switch
+                      id="scheduled-task-interval-window"
+                      aria-describedby="scheduled-task-interval-window-description"
+                      checked={draft.intervalWindowEnabled}
+                      onCheckedChange={(intervalWindowEnabled) =>
+                        setDraft((current) => ({ ...current, intervalWindowEnabled }))
+                      }
+                    />
+                  </div>
+                ) : null}
+                {draft.intervalWindowEnabled ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor="scheduled-task-window-start">
+                        <T context="start of a daily time window">From</T>
+                      </Label>
+                      <Input
+                        type="time"
+                        id="scheduled-task-window-start"
+                        nativeInput
+                        className="w-32"
+                        value={draft.intervalWindowStart}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            intervalWindowStart: event.target.value,
+                          }))
+                        }
+                      />
+                      <Label htmlFor="scheduled-task-window-end">
+                        <T context="end of a daily time window">to</T>
+                      </Label>
+                      <Input
+                        type="time"
+                        id="scheduled-task-window-end"
+                        aria-describedby={
+                          runAtZone === undefined ? undefined : "scheduled-task-window-zone"
+                        }
+                        nativeInput
+                        className="w-32"
+                        value={draft.intervalWindowEnd}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            intervalWindowEnd: event.target.value,
+                          }))
+                        }
+                      />
+                      {runAtZone === undefined ? null : (
+                        <span
+                          id="scheduled-task-window-zone"
+                          className="text-xs text-muted-foreground"
+                        >
+                          {runAtZone}
+                        </span>
+                      )}
+                      <span className="text-xs text-muted-foreground">
+                        <T context="between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed">
+                          on
+                        </T>
+                      </span>
+                    </div>
+                    {weekdayToggles}
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
