@@ -92,47 +92,43 @@ export function BotCleanFeed({
   // Until the conversation arrives, an empty feed would read as a conversation not yet begun.
   const initializing = (syncing || detailLoading) && visibleTurnItems.length === 0;
   const footerLane = (
-    <>
-      <div className="chat-composer-lane scrollbar-gutter-both min-h-0 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
-          {/* The timeline is where an approval is answered, so its cards are drawn here too. */}
-          {pendingApprovals.map((approval) =>
-            heldApprovalRequestIds?.has(approval.requestId) ? null : (
-              <PendingApprovalCard
-                key={approval.requestId}
-                approval={approval}
-                respondingRequestIds={respondingRequestIds}
-                canOperateThread={canOperateThread}
-                onRespondToApproval={onRespondToApproval}
-                activeThreadEnvironmentId={activeThreadEnvironmentId}
-              />
-            ),
-          )}
-          {awaitsAnswerOnCard ? (
-            <div
-              role="status"
-              className="mt-2 flex items-center gap-2 rounded-xl border border-warning/36 bg-warning/8 px-3 py-2 text-sm text-foreground"
+    <div className="chat-composer-lane scrollbar-gutter-both min-h-0 overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
+        {/* The timeline is where an approval is answered, so its cards are drawn here too. */}
+        {pendingApprovals.map((approval) =>
+          heldApprovalRequestIds?.has(approval.requestId) ? null : (
+            <PendingApprovalCard
+              key={approval.requestId}
+              approval={approval}
+              respondingRequestIds={respondingRequestIds}
+              canOperateThread={canOperateThread}
+              onRespondToApproval={onRespondToApproval}
+              activeThreadEnvironmentId={activeThreadEnvironmentId}
+            />
+          ),
+        )}
+        {awaitsAnswerOnCard ? (
+          <div
+            role="status"
+            className="mt-2 flex items-center gap-2 rounded-xl border border-warning/36 bg-warning/8 px-3 py-2 text-sm text-foreground"
+          >
+            <BellRingIcon aria-hidden className="size-4 shrink-0 text-warning" />
+            <span className="min-w-0 flex-1">
+              <T>The bot is waiting for you. Its request is among the steps.</T>
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void updateClientSettings({ botCleanView: false })}
             >
-              <BellRingIcon aria-hidden className="size-4 shrink-0 text-warning" />
-              <span className="min-w-0 flex-1">
-                <T>The bot is waiting for you. Its request is among the steps.</T>
-              </span>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void updateClientSettings({ botCleanView: false })}
-              >
-                <T>Show every step</T>
-              </Button>
-            </div>
-          ) : null}
-          {footer}
-          {footerStatus}
-        </div>
+              <T>Show every step</T>
+            </Button>
+          </div>
+        ) : null}
+        {footer}
+        {footerStatus}
       </div>
-      {/* ChatView's composer floats over the bottom of the pane. */}
-      <div aria-hidden className="shrink-0" style={{ height: contentInsetEndAdjustment }} />
-    </>
+    </div>
   );
   return (
     <div ref={rootRef} data-slot="bot-clean-feed" className="flex min-h-0 flex-1 flex-col">
@@ -142,6 +138,8 @@ export function BotCleanFeed({
             <Spinner size="md" tone="muted" />
           </div>
           {footerLane}
+          {/* ChatView's composer floats over the bottom of the pane. */}
+          <div aria-hidden className="shrink-0" style={{ height: contentInsetEndAdjustment }} />
         </>
       ) : (
         <FloatingBotFeed
@@ -160,6 +158,7 @@ export function BotCleanFeed({
           onGeometryChange={ignore}
           onGeometryFrame={ignore}
           footer={footerLane}
+          endInset={contentInsetEndAdjustment}
         />
       )}
     </div>

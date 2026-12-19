@@ -161,6 +161,7 @@ export function FloatingBotFeed({
   onGeometryChange,
   onGeometryFrame,
   footer,
+  endInset = 0,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
@@ -172,6 +173,8 @@ export function FloatingBotFeed({
    * it, so the feed and its scrollbar still span the whole pane.
    */
   readonly footer?: ReactNode;
+  /** The height the host draws over the feed's bottom edge, kept below the footer. */
+  readonly endInset?: number;
   /**
    * The feed reopens on the place the reader left above the newest message, and comes down to a
    * message they send from it. For a panel that unmounts its feed when it closes.
@@ -815,10 +818,13 @@ export function FloatingBotFeed({
         {hasFooter ? (
           <div
             ref={footerRef}
-            className="sticky bottom-0 z-10 flex max-h-3/5 shrink-0 flex-col bg-background"
+            className="sticky bottom-0 z-10 flex shrink-0 flex-col bg-background"
+            // The footer takes at most 3/5 of what the inset leaves of the feed.
+            style={{ maxHeight: `calc((100% - ${endInset}px) * 0.6 + ${endInset}px)` }}
           >
             {jumpLatest}
             {footer}
+            <div aria-hidden className="shrink-0" style={{ height: endInset }} />
           </div>
         ) : null}
       </div>
