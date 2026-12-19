@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { ServerProviderModel } from "@t3tools/contracts";
 import type * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 
-import { applyCodexModelCatalog } from "./codexModelCatalog.ts";
+import { applyCodexModelCatalog, gateCodexAccountModels } from "./codexModelCatalog.ts";
 
 const model = (overrides: Partial<ServerProviderModel>): ServerProviderModel => ({
   slug: "gpt-test",
@@ -65,5 +65,34 @@ describe("applyCodexModelCatalog", () => {
     ]) {
       assert.isUndefined(result.updateRequiredModels);
     }
+  });
+});
+
+describe("gateCodexAccountModels", () => {
+  const account = [
+    model({ slug: "gpt-next", name: "GPT Next" }),
+    model({ slug: "gpt-next", name: "Custom Next", isCustom: true }),
+    model({ slug: "gpt-unversioned" }),
+  ];
+
+  it("withholds account built-ins the installed CLI is too old for and keeps custom models", () => {
+    const gated = gateCodexAccountModels(draft("1.1.9"), account, catalog);
+    assert.deepStrictEqual(gated.updateRequiredModels, [
+      { slug: "gpt-next", name: "GPT Next", badge: "new", minVersion: "1.2.0" },
+    ]);
+    assert.deepStrictEqual(
+      gated.models.map((item) => item.name),
+      ["Custom Next", "GPT Test"],
+    );
+  });
+
+  it("trusts the CLI when its own model list includes the model", () => {
+    const gated = gateCodexAccountModels(
+      draft("1.1.9", [model({ slug: "gpt-next" })]),
+      account,
+      catalog,
+    );
+    assert.isUndefined(gated.updateRequiredModels);
+    assert.strictEqual(gated.models, account);
   });
 });

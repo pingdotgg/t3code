@@ -36,6 +36,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelManifest from "../ModelManifest.ts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
@@ -166,6 +167,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         };
         const path = yield* Path.Path;
         const installation = yield* CodexInstallation.CodexInstallation;
+        const modelCatalog = yield* ModelCatalog.ModelCatalog;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = path.join(serverConfig.stateDir, "shared-codex-home");
         const launches: Array<
@@ -220,6 +222,34 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }),
           ),
           Effect.provideService(
+            ModelCatalog.ModelCatalog,
+            ModelCatalog.ModelCatalog.of({
+              ...modelCatalog,
+              current: () =>
+                Effect.succeed({
+                  defaultChatModel: undefined,
+                  models: [
+                    {
+                      slug: "gpt-next",
+                      name: "GPT Next",
+                      status: "current",
+                      capabilities: null,
+                      adapter: { codex: { minVersion: "0.157.0" } },
+                      profileAdapter: undefined,
+                    },
+                    {
+                      slug: "gpt-steady",
+                      name: "GPT Steady",
+                      status: "legacy",
+                      capabilities: null,
+                      adapter: undefined,
+                      profileAdapter: undefined,
+                    },
+                  ],
+                }),
+            }),
+          ),
+          Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
@@ -268,6 +298,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
+        expect(
+          restored.models.map(({ slug, name, isLegacy }) => ({ slug, name, isLegacy })),
+        ).toEqual([
+          { slug: "gpt-steady", name: "Account Steady", isLegacy: undefined },
+          { slug: "gpt-account-only", name: "Account only", isLegacy: undefined },
+        ]);
+        expect(restored.updateRequiredModels).toEqual([
+          { slug: "gpt-next", name: "GPT Next", minVersion: "0.157.0" },
+        ]);
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           path.join("providers", "codex", instanceId, "shadow"),
@@ -334,7 +373,20 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ]).toContain(request.url);
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
-                return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    models: [
+                      { slug: "gpt-next", display_name: "GPT Next", visibility: "list" },
+                      { slug: "gpt-steady", display_name: "Account Steady", visibility: "list" },
+                      {
+                        slug: "gpt-account-only",
+                        display_name: "Account only",
+                        visibility: "list",
+                      },
+                    ],
+                  }),
+                );
               }
               return HttpClientResponse.fromWeb(
                 request,

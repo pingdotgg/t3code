@@ -1,4 +1,4 @@
-import type { ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
+import type { ServerProviderModel, ServerProviderUpdateRequiredModel } from "@t3tools/contracts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { codexModelFamily } from "@t3tools/shared/model";
@@ -47,5 +47,22 @@ export function applyCodexModelCatalog(
   return {
     ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING),
     ...(updateRequiredModels.length > 0 ? { updateRequiredModels } : {}),
+  };
+}
+
+/** ChatGPT's account list is not limited to what the installed CLI can run. */
+export function gateCodexAccountModels(
+  nativeDraft: ServerProviderDraft,
+  accountModels: ReadonlyArray<ServerProviderModel>,
+  catalog: ModelCatalog.ProviderCatalog | undefined,
+): Pick<ServerProviderDraft, "models" | "updateRequiredModels"> {
+  const updateRequiredModels = codexUpdateRequiredModels(catalog, nativeDraft);
+  if (updateRequiredModels.length === 0) return { models: accountModels };
+  const blocked = new Set(updateRequiredModels.map((model) => codexModelFamily(model.slug)));
+  return {
+    models: accountModels.filter(
+      (model) => model.isCustom || !blocked.has(codexModelFamily(model.slug)),
+    ),
+    updateRequiredModels,
   };
 }
