@@ -119,6 +119,22 @@ T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
 vp run ios:release
 ```
 
+### Apple Watch app
+
+Preview and production iOS builds embed the Apple Watch app from [`watch/`](./watch). The
+`plugins/withWatchApp.cjs` config plugin adds its `T3Watch` target at prebuild, and
+`modules/t3-watch-connectivity` is the iPhone side of the bridge. Building it needs the watchOS
+platform installed in Xcode (Settings → Components), so development builds leave it out by default.
+Include it in a development build, or leave it out of any build:
+
+```bash
+T3CODE_IOS_WATCH_APP=1 vp run ios:dev
+T3CODE_IOS_WATCH_APP=0 vp run ios:prod
+```
+
+To run it, open `ios/T3Code.xcworkspace` after prebuild and run the `T3Watch` scheme on a watch
+paired with the iPhone that runs the app.
+
 Build and run the local iOS preview app:
 
 ```bash
