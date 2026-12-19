@@ -12,11 +12,13 @@ import { BearerConnectionTarget, type PreparedConnection } from "../connection/m
 import { errorI18nMessage } from "../errors/translatable.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import {
+  downloadEnvironmentSpeechModel,
   getCloudSpeechKeys,
   getEnvironmentSpeechStreamUrl,
   installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
   requireCloudSpeechKey,
+  speechModelDownloadErrorDetail,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
 
@@ -237,6 +239,37 @@ describe("requireCloudSpeechKey", () => {
         "/api/voice/cloud/keys",
         "/api/voice/cloud/keys?warm=openrouter",
       ]);
+    }),
+  );
+});
+
+describe("speechModelDownloadErrorDetail", () => {
+  it.effect("reads the server-supplied detail from an EnvironmentInternalError", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        downloadEnvironmentSpeechModel(PREPARED, "voxtral-mini").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentInternalError",
+                    code: "internal_error",
+                    reason: "internal_error",
+                    detail: "The model download server answered with HTTP 503.",
+                    traceId: "trace-1",
+                  },
+                  { status: 500 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(speechModelDownloadErrorDetail(error)).toBe(
+        "The model download server answered with HTTP 503.",
+      );
+      expect(error.message).toBe("The model download server answered with HTTP 503.");
     }),
   );
 });
