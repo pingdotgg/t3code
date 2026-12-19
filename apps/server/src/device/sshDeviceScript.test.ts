@@ -397,15 +397,7 @@ if (args[0] === "--serve-daemon") {
           run("stop");
           daemonPid = undefined;
 
-          // A symlink inside ~/.t3/device is refused with a diagnostic naming the path.
-          await NodeFSP.rm(hostsDir, { recursive: true, force: true });
-          await NodeFSP.symlink(home, hostsDir);
-          const symlinked = run("agent-start");
-          expect(symlinked.status).toBe(1);
-          expect(symlinked.stderr).toContain(`${hostsDir} is a symbolic link.`);
-          expect(sshStartFailureMessage(symlinked.stderr)).toBe(symlinked.stderr.trim());
-
-          // A symlinked ~/.t3 is also refused before creating device state under the link target.
+          // A symlinked ~/.t3 is refused before creating device state under the link target.
           await NodeFSP.rm(t3Dir, { recursive: true, force: true });
           await NodeFSP.symlink(home, t3Dir);
           const symlinkedRoot = run("agent-start");

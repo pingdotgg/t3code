@@ -127,6 +127,13 @@ const bootstrap = (
 
 const isSshCommandError = Schema.is(SshCommandError);
 
+export const sshStartFailureDetail = (error: DeviceHost.DeviceHostError): string | undefined =>
+  (error.step === "start" || error.step === "agent-start") &&
+  isSshCommandError(error.cause) &&
+  error.cause.exitCode === 1
+    ? sshStartFailureMessage(error.cause.stderr)
+    : undefined;
+
 // ssh exits 255 for its own failures; the remote bootstrap never does.
 const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], RegExp]> = [
   ["host_key_changed", /REMOTE HOST IDENTIFICATION HAS CHANGED/u],
@@ -578,13 +585,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           )
           .pipe(Effect.result);
         if (result._tag === "Success") return;
-        const detail =
-          (result.failure.step === "start" || result.failure.step === "agent-start") &&
-          isSshCommandError(result.failure.cause) &&
-          result.failure.cause.exitCode === 1
-            ? sshStartFailureMessage(result.failure.cause.stderr)
-            : undefined;
-        yield* onStatus("failed", detail ?? result.failure.message);
+        yield* onStatus("failed", sshStartFailureDetail(result.failure) ?? result.failure.message);
         if (connectionScope && connectionScope !== scope)
           yield* Scope.close(connectionScope, Exit.void);
         connectionScope = scope;
