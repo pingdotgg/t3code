@@ -151,18 +151,26 @@ it.each([false, true])("uses the media environment's grant (allowed: %s)", async
   expect(state.download).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
-it("mints a file viewer's workspace file as a media file so its download can be reused", async () => {
-  state.sessions.set(environmentId, granted);
+it.each([
+  [
+    { _tag: "workspace-file", threadId, path: "/repo/image.png" },
+    { _tag: "media-file", threadId, path: "/repo/image.png" },
+  ],
+  [
+    { _tag: "draft-workspace-file", cwd: "/repo", path: "out/image.png" },
+    { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/out/image.png" },
+  ],
+] as const)(
+  "mints a file viewer's $0._tag in the form that carries a file revision",
+  async (resource, minted) => {
+    state.sessions.set(environmentId, granted);
 
-  await useMediaActions(hostSource("workspace-file")).share();
+    await useMediaActions({ ...hostSource(), resource }).share();
 
-  expect(state.refresh).toHaveBeenCalledExactlyOnceWith(environmentId, {
-    _tag: "media-file",
-    threadId,
-    path: "/repo/image.png",
-  });
-  expect(state.download).toHaveBeenCalledWith(expect.objectContaining({ fileRevision: "rev-1" }));
-});
+    expect(state.refresh).toHaveBeenCalledExactlyOnceWith(environmentId, minted);
+    expect(state.download).toHaveBeenCalledWith(expect.objectContaining({ fileRevision: "rev-1" }));
+  },
+);
 
 it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
   "shares direct media without a host grant: %s",

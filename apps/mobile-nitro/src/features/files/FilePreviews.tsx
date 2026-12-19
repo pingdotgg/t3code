@@ -9,9 +9,9 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { authorizeAssetDownload, useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -29,6 +29,7 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { createHostMediaCopies, type HostMediaSource } from "./hostMediaCopy.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -96,6 +97,8 @@ export function ExternalFilePreview(props: {
 export interface UrlMediaInfo {
   readonly name: string;
   readonly mimeType?: string | undefined;
+  /** The host file behind the URL, so Save and Share reuse one download while it is unchanged. */
+  readonly host?: HostMediaSource | undefined;
 }
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
@@ -160,10 +163,13 @@ export async function saveMediaUrlToLibrary(
   const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
+    const fileName = fileNameWithExtension(media.name, mimeType);
+    // A file too large to keep saves from its URL, as one without a host does.
+    const copy = await hostMediaCopyFor(media, fileName, resolve);
     await saveToMediaLibrary(
-      url,
+      copy === null || copy === "too-large" ? url : copy.uri,
       mimeType,
-      fileNameWithExtension(media.name, mimeType),
+      fileName,
       toastMessage,
     );
     impactHaptic();
@@ -251,6 +257,69 @@ async function readBoundedResponseBytes(
   return bytes.byteLength > maxBytes ? null : bytes;
 }
 
+const HOST_MEDIA_DIRECTORY = "host-media";
+let hostMediaCleared: Promise<void> | undefined;
+
+async function downloadHostMedia(url: string, fileName: string) {
+  // Copies are tracked in memory, so whatever an earlier run left behind is unreachable.
+  hostMediaCleared ??= t3Platform()
+    .removeCacheFiles(HOST_MEDIA_DIRECTORY)
+    .catch(() => undefined);
+  await hostMediaCleared;
+  const controller = new AbortController();
+  const response = await platformFetch(url, { signal: controller.signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES) {
+    controller.abort();
+    void response.body?.cancel?.().catch(() => {});
+    return null;
+  }
+  const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
+    controller.abort(),
+  );
+  if (bytes === null) return null;
+  const directory = `${HOST_MEDIA_DIRECTORY}/${randomUUID()}`;
+  const staged = `${directory}/.part`;
+  const path = `${directory}/${fileName.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_")}`;
+  try {
+    await t3Platform().writeCacheFileBytes(
+      staged,
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+    );
+    // The copy is what yields the file URL that saving to the library takes.
+    const uri = await t3Platform().copyCacheFile(staged, path);
+    await t3Platform().removeCacheFiles(staged);
+    return { directory, path, uri, bytes: bytes.byteLength };
+  } catch (error: unknown) {
+    void t3Platform()
+      .removeCacheFiles(directory)
+      .catch(() => undefined);
+    throw error;
+  }
+}
+
+const hostMediaCopy = createHostMediaCopies({
+  authorize: (source) => authorizeAssetDownload(source.environmentId, source.resource),
+  download: downloadHostMedia,
+  exists: async (directory) => (await t3Platform().cacheFilesSize(directory)) > 0,
+  remove: (directory) => {
+    void t3Platform()
+      .removeCacheFiles(directory)
+      .catch(() => undefined);
+  },
+});
+
+/** The reusable local copy of `media`'s host file; null when it has none and its URL is used. */
+async function hostMediaCopyFor(media: UrlMediaInfo, fileName: string, resolve: MessageResolver) {
+  if (media.host === undefined) return null;
+  const copy = await hostMediaCopy(media.host, fileName).catch(() => "unavailable" as const);
+  if (copy === "unavailable") {
+    throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
+  }
+  return copy;
+}
+
 export async function shareMediaUrl(
   url: string,
   media: UrlMediaInfo | undefined,
@@ -264,6 +333,21 @@ export async function shareMediaUrl(
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
+    const copy = await hostMediaCopyFor(media, fileName, resolve);
+    if (copy === "too-large") {
+      await confirmShareLinkForLargeVideo(url, resolve);
+      return;
+    }
+    if (copy !== null) {
+      const kept = new Uint8Array(await t3Platform().readCacheFileBytes(copy.path));
+      if (
+        !(await shareFile(kept, shareFileNameForPlatform(fileName))) &&
+        Platform.OS === "android"
+      ) {
+        throw new Error(resolve(msg("Try again.")));
+      }
+      return;
+    }
     const response = await platformFetch(url, { signal: controller.signal });
     if (!response.ok)
       throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));

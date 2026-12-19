@@ -1250,7 +1250,15 @@ function EnvironmentVideoEmbed(props: {
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
     <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
-      <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
+      <VideoFilePreview
+        url={url}
+        inline
+        media={{
+          name: props.name,
+          mimeType: props.mimeType,
+          host: { environmentId: props.environmentId, resource: props.resource },
+        }}
+      />
       <ImageCaption alt={props.alt} />
     </View>
   );

@@ -238,10 +238,20 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
-    props.threadRef.environmentId,
-    workspaceAssetResource(props.threadRef, props.cwd, props.path),
-  );
+  const resource = workspaceAssetResource(props.threadRef, props.cwd, props.path);
+  const url = useAssetUrl(props.threadRef.environmentId, resource);
+  // Only a media file's URL comes with the file revision that lets a finished download be reused.
+  const media = {
+    name: props.title,
+    host: {
+      environmentId: props.threadRef.environmentId,
+      resource: {
+        _tag: "media-file" as const,
+        threadId: props.threadRef.threadId,
+        path: resolveWorkspaceFilePath(props.path, props.cwd),
+      },
+    },
+  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -266,7 +276,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
             ...urlMenuItems(
               url,
               m,
-              props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              props.view === "image" || props.view === "video" ? media : undefined,
             ),
           ],
         }}
@@ -276,7 +286,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview url={url} media={media} />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (

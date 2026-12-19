@@ -31,6 +31,7 @@ import {
   shareLocalAttachment,
 } from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
+import { isAbsolutePath, resolveWorkspaceFilePath } from "../features/files/filePath";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
 
@@ -75,12 +76,17 @@ export function useMediaActions(
   const resource = source && "resource" in source ? source.resource : null;
   const environmentId = source && "environmentId" in source ? source.environmentId : null;
   const refresh = useRefreshAssetUrlSuccess(environmentId, resource);
-  // Only a media file's URL comes with the file revision that lets a finished download be reused.
-  const refreshAsMediaFile = useRefreshAssetUrlSuccess(
+  // A file in the workspace is signed without the file revision that lets a finished download be
+  // reused. Asking for it as a media file, or by its absolute path in a draft, returns one.
+  const refreshWithRevision = useRefreshAssetUrlSuccess(
     environmentId,
     resource?._tag === "workspace-file"
       ? { _tag: "media-file", threadId: resource.threadId, path: resource.path }
-      : null,
+      : resource?._tag === "draft-workspace-file" &&
+          !resource.path.startsWith("~") &&
+          !isAbsolutePath(resource.path)
+        ? { ...resource, path: resolveWorkspaceFilePath(resource.cwd, resource.path) }
+        : null,
   );
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
@@ -134,7 +140,7 @@ export function useMediaActions(
   };
 
   const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
-    const minted = "uri" in source ? null : ((await refreshAsMediaFile()) ?? (await refresh()));
+    const minted = "uri" in source ? null : ((await refreshWithRevision()) ?? (await refresh()));
     const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : (minted?.url ?? null);
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
     if (uri === null) {
