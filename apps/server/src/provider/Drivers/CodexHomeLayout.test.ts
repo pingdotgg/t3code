@@ -103,7 +103,10 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const shadowHome = path.join(shadowRoot, "shadow");
 
           yield* fileSystem.makeDirectory(path.join(sharedHome, "sessions"));
-          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* writeTextFile(
+            path.join(sharedHome, "config.toml"),
+            'model = "gpt-5-codex"\n[marketplaces.local]\nsource_type = "local"\n',
+          );
           yield* writeTextFile(
             path.join(sharedHome, "models_cache.json"),
             '{"models":["shared"]}\n',
@@ -125,7 +128,36 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             }),
           );
 
+          const cache = path.join("plugins", "cache");
+          const remote = path.join(cache, "openai-curated-remote", "only-in-shared");
+          const local = path.join(cache, "local", "installed");
+          const staging = path.join("plugins", ".remote-plugin-install-staging", "unfinished");
+          const existing = path.join(cache, "existing", "installed");
+          yield* writeTextFile(path.join(sharedHome, remote), "remote");
+          yield* writeTextFile(path.join(sharedHome, staging), "shared");
+          // Older shadows linked the entire plugins directory.
+          yield* fileSystem.symlink(
+            path.join(sharedHome, "plugins"),
+            path.join(shadowHome, "plugins"),
+          );
+
           yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, remote))).toBe(false);
+          expect(yield* fileSystem.exists(path.join(shadowHome, staging))).toBe(false);
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "plugins", "data"))).toBe(
+            path.join(sharedHome, "plugins", "data"),
+          );
+          yield* writeTextFile(path.join(shadowHome, remote), "private");
+          yield* writeTextFile(path.join(shadowHome, existing), "mine");
+          yield* writeTextFile(path.join(sharedHome, existing), "theirs");
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, existing))).toBe("mine");
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, existing))).toBe("theirs");
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, remote))).toBe("remote");
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, remote))).toBe("private");
+          yield* writeTextFile(path.join(shadowHome, local), "local");
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, local))).toBe("local");
 
           const sessionsTarget = yield* fileSystem.readLink(path.join(shadowHome, "sessions"));
           const configTarget = yield* fileSystem.readLink(path.join(shadowHome, "config.toml"));
@@ -150,6 +182,53 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(authLinkResult._tag).toBe("Failure");
           expect(authContents).toContain("shadow");
           expect(authLockLinkResult._tag).toBe("Failure");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "shares a local marketplace first installed through the shadow",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const otherShadowHome = path.join(shadowRoot, "other");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          const otherLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: otherShadowHome }),
+          );
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(otherLayout);
+
+          // Codex adds the marketplace to the shared config and installs into the shadow cache.
+          const marketplace = path.join("plugins", "cache", "localtest");
+          yield* writeTextFile(
+            path.join(shadowHome, "config.toml"),
+            '[marketplaces.localtest]\nsource_type = "local"\n',
+          );
+          yield* writeTextFile(path.join(shadowHome, marketplace, "sample", "plugin.json"), "{}");
+          // The other shadow sets up first and reserves an empty shared directory.
+          yield* materializeCodexShadowHome(otherLayout);
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, marketplace))).toBe(
+            path.join(sharedHome, marketplace),
+          );
+          expect(
+            yield* fileSystem.readFileString(
+              path.join(otherShadowHome, marketplace, "sample", "plugin.json"),
+            ),
+          ).toBe("{}");
+          expect(
+            yield* fileSystem.readFileString(
+              path.join(sharedHome, marketplace, "sample", "plugin.json"),
+            ),
+          ).toBe("{}");
         }),
     );
 
