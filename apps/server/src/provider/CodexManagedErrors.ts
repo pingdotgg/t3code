@@ -34,6 +34,10 @@ const legacyFailures = {
   },
 } as const;
 const failures = {
+  image_count_exceeded: {
+    message:
+      "This conversation exceeds the Codex image limit. Send another message to continue in a fresh session with the conversation text.",
+  },
   invalid_encrypted_content: {
     message:
       "Codex could not verify this session's encrypted conversation history. Send another message to continue in a fresh session with the visible conversation history.",
@@ -73,15 +77,29 @@ function isManagedCode(value: unknown): value is keyof typeof failures {
   return typeof value === "string" && Object.hasOwn(failures, value);
 }
 
-function sharingCode(value: unknown) {
+function managedCode(value: unknown) {
   const error = unwrapError(value);
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : error;
-  return isManagedCode(code) ? code : undefined;
+  if (isManagedCode(code)) return code;
+  // The image-count rejection has a null code, and the limit depends on the provider.
+  const message =
+    typeof error === "object" && error !== null && "message" in error ? error.message : error;
+  if (
+    typeof message === "string" &&
+    /^Exceeded maximum number of images \(\d+\) allowed in the request\.$/.test(message.trim())
+  )
+    return "image_count_exceeded";
+  return undefined;
 }
 
-/** Codex keeps a rejected audio input in its native thread, so every later turn there fails too. */
-export function isCodexRejectedAudioInput(failure: { code: string | null; message: string }) {
-  return failure.code === "badRequest" && failure.message.includes("The audio input is too long");
+/** Older threads can still hold the raw provider response instead of a classified failure. */
+export function isCodexRejectedHistory(failure: { code: string | null; message: string }) {
+  if (failure.code === "badRequest" && failure.message.includes("The audio input is too long"))
+    return true;
+  const code = isManagedCode(failure.code)
+    ? failure.code
+    : classifyCodexManagedError(failure.message)?.code;
+  return code === "invalid_encrypted_content" || code === "image_count_exceeded";
 }
 
 export function classifyCodexManagedError(value: unknown) {
@@ -96,8 +114,8 @@ export function classifyCodexManagedError(value: unknown) {
           ].filter((message): message is string => typeof message === "string")
         : [];
   const code =
-    sharingCode(error) ??
-    messages.map(sharingCode).find((code) => code !== undefined) ??
+    managedCode(error) ??
+    messages.map(managedCode).find((code) => code !== undefined) ??
     // Codex can stream ChatGPT's sharing-limit prose without its code.
     (messages.some((message) =>
       message.includes("has reached their Subscription Sharing usage limit"),
