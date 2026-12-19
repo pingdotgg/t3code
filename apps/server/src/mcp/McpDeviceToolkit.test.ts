@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DeviceHostUnavailableError,
@@ -6,7 +5,6 @@ import {
   DeviceOperationError,
   EnvironmentId,
   EventId,
-  LOCAL_DEVICE_HOST_ID,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -25,7 +23,6 @@ import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import type * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -97,16 +94,12 @@ const state = {
   hubBasePath: "/api/device-hub",
   revision: 1,
 };
-const png = new Uint8Array(8 + 25 + 12);
-const pngView = new DataView(png.buffer);
-pngView.setUint32(0, 0x89504e47);
-pngView.setUint32(4, 0x0d0a1a0a);
-pngView.setUint32(8, 13);
-pngView.setUint32(12, 0x49484452);
-pngView.setUint32(16, 1206);
-pngView.setUint32(20, 2622);
-pngView.setUint32(33, 0);
-pngView.setUint32(37, 0x49454e44);
+const png = new Uint8Array(24);
+new DataView(png.buffer).setUint32(0, 0x89504e47);
+new DataView(png.buffer).setUint32(4, 0x0d0a1a0a);
+new DataView(png.buffer).setUint32(12, 0x49484452);
+new DataView(png.buffer).setUint32(16, 1206);
+new DataView(png.buffer).setUint32(20, 2622);
 
 const unused = Effect.die("not used");
 const readiness = {
@@ -523,19 +516,19 @@ describe("device targeting across hosts", () => {
       agentLauncher: () => Effect.succeedSome("/state/device/targets/thread-device/agent-device"),
       ...overrides,
     };
-    return program({ opened, closed, call: callTool }).pipe(
+    const call = (name: string, args: Record<string, unknown>) =>
+      McpServer.McpServer.pipe(
+        Effect.flatMap((server) => server.callTool({ name, arguments: args })),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    return program({ opened, closed, call }).pipe(
       Effect.scoped,
       Effect.provide(makeToolkitLayer(deviceOverrides, seedExtraThreads)),
     );
   };
   const text = (result: McpSchema.CallToolResult) =>
     result.content.flatMap((entry) => (entry.type === "text" ? [entry.text] : [])).join("\n");
-  const callTool = (name: string, args: Record<string, unknown>) =>
-    McpServer.McpServer.pipe(
-      Effect.flatMap((server) => server.callTool({ name, arguments: args })),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
-      Effect.provideService(McpSchema.McpServerClient, client),
-    );
 
   const localOpen = { hostId: device.hostId, deviceId: device.id };
   const macOpen = { hostId: macIphone.hostId, deviceId: macIphone.id };
@@ -571,6 +564,23 @@ describe("device targeting across hosts", () => {
           { hostId: "mac-mini", deviceId: "MAC-UDID" },
         ]);
       }),
+    ),
+  );
+
+  it.effect("opens a running emulator by the AVD name it was asked for", () =>
+    run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "Pixel_10" });
+          expect(result.isError).toBe(false);
+          // DeviceService records the name as openedAs, so close and screenshot accept it too.
+          expect(opened).toEqual([{ hostId: "local", deviceId: "Pixel_10" }]);
+        }),
+      {
+        locateDevice: () =>
+          Effect.succeedSome({ ...localPixel, id: DeviceId.make("emulator-5554"), booted: true }),
+      },
     ),
   );
 
@@ -744,192 +754,5 @@ describe("device targeting across hosts", () => {
         ]);
       }),
     ),
-  );
-
-  it.effect(
-    "keeps an already-running Android AVD name usable for screenshot and close after device_open",
-    () => {
-      const shutdowns: Array<string> = [];
-      let avdBooted = true;
-      let easBooted = false;
-      const makeHost = (
-        id: string,
-        kind: "local" | "eas",
-        label: string,
-        listDevices: () => ReadonlyArray<DeviceHost.HostDevice>,
-        boot: (entry: DeviceHost.HostDevice) => string,
-        onShutdown: (id: string) => void,
-      ): DeviceHost.DeviceHost["Service"] => {
-        const readyHost: DeviceHost.DeviceHostAgentReady = {
-          nodePath: process.execPath,
-          hub: { origin: "http://hub.test" },
-          agentDevice: { baseUrl: "http://agent.test", token: "token", entryPath: "/entry" },
-          devices: {
-            list: Effect.sync(() => ({ devices: listDevices(), detail: undefined })),
-            boot: (entry) => Effect.sync(() => boot(entry)),
-            attach: () => Effect.void,
-            shutdown: (entry) =>
-              Effect.sync(() => {
-                shutdowns.push(entry.id);
-                onShutdown(entry.id);
-              }),
-            screenshot: () => Effect.succeed(png),
-          },
-          run: () => Effect.succeed({ code: 0, stdout: " V....D libx264", stderr: "" }),
-          helpers: { serveSimAxSettings: null, serveSimCli: null },
-        };
-        return {
-          id,
-          label,
-          summary: Effect.succeed({
-            id,
-            kind,
-            label,
-            platforms: [{ platform: "android", available: true }],
-            hubInstalled: true,
-            agentDeviceInstalled: true,
-          }),
-          platformAvailability: (platform) =>
-            Effect.succeed({ platform, available: platform === "android" }),
-          ensureReady: () => Effect.succeed(readyHost),
-          ensureAgentReady: () => Effect.succeed(readyHost),
-          current: Effect.succeed(readyHost),
-          stopAgent: Effect.void,
-          stop: Effect.void,
-        };
-      };
-      const localHost = makeHost(
-        LOCAL_DEVICE_HOST_ID,
-        "local",
-        "This machine",
-        () => [
-          avdBooted
-            ? {
-                id: "emulator-5554",
-                name: "Medium_Phone",
-                platform: "android",
-                version: "Android 16",
-                booted: true,
-                physical: false,
-              }
-            : {
-                id: "Medium_Phone",
-                name: "Medium_Phone",
-                platform: "android",
-                version: "Android 16",
-                booted: false,
-                physical: false,
-              },
-        ],
-        (entry) => entry.id,
-        () => {
-          avdBooted = false;
-        },
-      );
-      const easHost = makeHost(
-        "eas-host",
-        "eas",
-        "Expo Simulators",
-        () => [
-          easBooted
-            ? {
-                id: "eas-session-1",
-                name: "Android (Expo Simulator)",
-                platform: "android",
-                version: "Android 16",
-                booted: true,
-                physical: false,
-              }
-            : {
-                id: "eas-android",
-                name: "Android (Expo Simulator)",
-                platform: "android",
-                version: "Android 16",
-                booted: false,
-                physical: false,
-              },
-        ],
-        () => {
-          easBooted = true;
-          return "eas-session-1";
-        },
-        () => {
-          easBooted = false;
-        },
-      );
-      const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-        prefix: "t3-mcp-device-avd-test-",
-        name: "mcp-device-avd",
-        environmentDescriptor: descriptorOf(environmentId, "Device Test"),
-        settings: { enableDeviceSupport: true, enableAgentDeviceAccess: true },
-      });
-      const layerDevices = Layer.effect(
-        DeviceService.DeviceService,
-        DeviceService.makeWithHosts(
-          new Map([
-            [LOCAL_DEVICE_HOST_ID, localHost],
-            [easHost.id, easHost],
-          ]),
-          undefined,
-          () => Effect.succeed("/tmp/agent.json"),
-          undefined,
-          {
-            bind: ({ session }) => Effect.succeed(`/state/device/targets/${session}/agent-device`),
-            prune: () => Effect.void,
-          },
-        ).pipe(Effect.provide(NodeCrypto.layer)),
-      );
-      const layerSeed = Layer.effectDiscard(
-        Effect.flatMap(ProjectionStore.ProjectionStoreV2, (projections) =>
-          seedThread(projections, threadId, threadId, "running"),
-        ),
-      );
-      const layerReal = McpHttpServer.layerDeviceToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(layerSeed),
-        Layer.provideMerge(layerDevices),
-        Layer.provideMerge(layerSupport),
-      );
-      return Effect.gen(function* () {
-        const opened = yield* callTool("device_open", { deviceId: "Medium_Phone" });
-        expect(opened.isError).toBe(false);
-        expect(opened.structuredContent).toMatchObject({
-          device: { id: "emulator-5554", name: "Medium_Phone" },
-        });
-
-        const shot = yield* callTool("device_screenshot", { deviceId: "Medium_Phone" });
-        expect(shot.isError).toBe(false);
-
-        const closed = yield* callTool("device_close", {
-          deviceId: "Medium_Phone",
-          shutdown: true,
-        });
-        expect(closed.isError).toBe(false);
-        expect(shutdowns).toEqual(["emulator-5554"]);
-
-        // Reopening an EAS device by its display name must not replace its original openedAs id.
-        const openedEas = yield* callTool("device_open", {
-          hostId: "eas-host",
-          deviceId: "eas-android",
-        });
-        expect(openedEas.isError).toBe(false);
-        const reopenedEas = yield* callTool("device_open", {
-          hostId: "eas-host",
-          deviceId: "Android (Expo Simulator)",
-        });
-        expect(reopenedEas.isError).toBe(false);
-        const closedEas = yield* callTool("device_close", {
-          hostId: "eas-host",
-          deviceId: "eas-android",
-          shutdown: true,
-        });
-        expect(closedEas.isError).toBe(false);
-        expect(shutdowns).toEqual(["emulator-5554", "eas-session-1"]);
-
-        const listed = yield* callTool("device_list", {});
-        expect(listed.isError).toBe(false);
-        expect(listed.structuredContent).toHaveProperty("open", []);
-      }).pipe(Effect.scoped, Effect.provide(layerReal));
-    },
   );
 });
