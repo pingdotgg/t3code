@@ -8,6 +8,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   PullRequestOperationError,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   WS_METHODS,
   type AuthSessionState,
@@ -311,6 +312,54 @@ it.effect.each([
       expect(probes).toBe(cancelled === "first" ? 2 : 1);
       yield* read();
       expect(probes).toBe(cancelled === "first" ? 3 : 2);
+    }),
+);
+
+it.effect.each(["unsupported", "disconnected"] as const)(
+  "reads only the source, stale answers allowed, when routing is %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const client = {
+        [WS_METHODS.pullRequestsRouting]: () =>
+          Effect.suspend(() => {
+            calls.push("routing");
+            return Effect.fail(
+              new PullRequestUnavailableError({
+                reason: "provider-unsupported",
+                host: "git.example.com",
+              }),
+            );
+          }),
+        [WS_METHODS.pullRequestsSummary]: (input: { allowStale?: boolean }) =>
+          Effect.sync(() => {
+            calls.push(`read allowStale=${input.allowStale}`);
+            return actionReference;
+          }),
+      } as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor, localSupervisor } = yield* makeTestRuntime(client, {
+        [WS_METHODS.pullRequestsRoutingIdentity]: () => Effect.die("alternate was contacted"),
+      } as unknown as WsRpcProtocolClient);
+      if (scenario === "disconnected") {
+        yield* SubscriptionRef.set(localSupervisor.session, Option.none());
+      }
+      const read = createPullRequestRouter()(WS_METHODS.pullRequestsSummary, {
+        projectId: ProjectId.make("project-1"),
+        repository: "private/repo",
+        number: 7,
+      }).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+      );
+      yield* read;
+      yield* read;
+      expect(calls).toEqual([
+        ...(scenario === "unsupported" ? ["routing"] : []),
+        "read allowStale=undefined",
+        "read allowStale=undefined",
+      ]);
     }),
 );
 
