@@ -4,6 +4,8 @@ import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
 const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+// Not [contenteditable]: dictation makes the composer read-only, and the mask must not change then.
+const editor = ".ProseMirror";
 
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
@@ -54,6 +56,7 @@ export function maskBroadcastText(doc: Document) {
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
   type MaskedRange = { range: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
+  const maskedInEditors = new Set<Element>();
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -78,7 +81,21 @@ export function maskBroadcastText(doc: Document) {
       const { text, parts } = inlineText(root);
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+          const matched = text.search(sensitive) >= 0;
+          const host = root.closest(editor);
+          if (!host) {
+            root.toggleAttribute("data-broadcast-mask", matched);
+            continue;
+          }
+          // Editors ignore attribute changes only on their root, so the whole editor is hidden.
+          if (matched) maskedInEditors.add(root);
+          else maskedInEditors.delete(root);
+          let hidden = false;
+          for (const block of maskedInEditors) {
+            if (!block.isConnected) maskedInEditors.delete(block);
+            else if (host.contains(block)) hidden = true;
+          }
+          host.toggleAttribute("data-broadcast-mask", hidden);
         }
         continue;
       }
@@ -97,8 +114,11 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
+            const parent =
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            // An editor redraws an element whose attributes change, and the redraw is masked again.
+            // broadcast.css styles editor text in forced colors without the attribute.
+            const owner = parent?.closest(editor) ? null : parent;
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }
