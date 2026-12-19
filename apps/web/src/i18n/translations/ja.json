@@ -22727,5 +22727,6 @@
   "ebedf2e8c2ca85ca": [
     ["count", "plural", { "other": [["current"], " / ", ["total"], " 件のテスト"] }]
   ],
-  "8077d6efcae6cf94": "Issue 一覧を読み込んでいます"
+  "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
 }

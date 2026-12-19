@@ -22540,5 +22540,6 @@
   "ebedf2e8c2ca85ca": [
     ["count", "plural", { "other": [["current"], " / ", ["total"], "개 테스트"] }]
   ],
-  "8077d6efcae6cf94": "이슈 목록 불러오는 중"
+  "8077d6efcae6cf94": "이슈 목록 불러오는 중",
+  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다"
 }

@@ -22152,5 +22152,6 @@
   "ebedf2e8c2ca85ca": [
     ["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]
   ],
-  "8077d6efcae6cf94": "正在加载 issues"
+  "8077d6efcae6cf94": "正在加载 issues",
+  "cd87cdd348f8dc82": "无法加载 issues"
 }
