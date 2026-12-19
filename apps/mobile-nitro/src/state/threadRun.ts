@@ -11,6 +11,7 @@ import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
@@ -25,8 +26,12 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
+import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -36,16 +41,19 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
+  draftAttachmentKeysAtom,
   moveDraftAttachments,
   readDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
+  composerDraftsAtom,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   setComposerDraftText,
 } from "./composerDrafts.ts";
+import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentProjects,
@@ -76,12 +84,12 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(ref));
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
-  const runtime = deriveThreadRuntime(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
   const busy = threadRuntimeIsActive(runtime);
   const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
   return {
@@ -244,6 +252,10 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
+  return queuedRunEdits.get(threadKey(ref)) === edit;
+}
+
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
 }
@@ -253,6 +265,22 @@ export function composerDraftKey(ref: ThreadRef): string {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
   return edit === null ? key : queuedEditDraftKey(key, edit.runId);
+}
+
+/** `text` without the chips of the queued message's attachments that `dropped` picks. */
+function withoutAttachmentChips(
+  text: string,
+  edit: QueuedRunEdit,
+  dropped: (attachmentId: string) => boolean = () => true,
+): string {
+  const chipIds = new Set(
+    edit.context?.records.flatMap((record) =>
+      "attachmentId" in record && dropped(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  return replaceComposerContextReferences(text, (reference) =>
+    chipIds.has(reference.contextId) ? "" : reference.source,
+  );
 }
 
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
@@ -273,11 +301,13 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
   const threadDraft = readComposerDraft(key);
+  // The started message keeps its own attachments, so their chips must not follow the edit back.
+  const recoveredText = withoutAttachmentChips(draft.text, edit);
   const exit = resolveQueuedEditExit({
     editChanged: draft.text !== edit.originalText || attachments.length > 0,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      (draft.text.trim() !== "" || attachments.length > 0) &&
+      (recoveredText.trim() !== "" || attachments.length > 0) &&
       threadDraft.text.trim() === "" &&
       readDraftAttachments(key).length === 0,
   });
@@ -285,8 +315,42 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     discardEditDraft(ref, edit.runId);
     return;
   }
+  setComposerDraftText(editKey, recoveredText);
   moveComposerDraft(editKey, key);
   moveDraftAttachments(editKey, key, ref.environmentId);
+}
+
+const unsentDraftKeysAtom = Atom.make((get) => {
+  const keys = new Set(get(draftAttachmentKeysAtom));
+  for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
+    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+  }
+  return [...keys];
+});
+
+/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+export function installMovedThreadDrafts(): () => void {
+  return subscribeMovedThreadDrafts({
+    registry: appAtomRegistry,
+    draftKeysAtom: unsentDraftKeysAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    move: (from, to) => {
+      const fromKey = threadKey(from);
+      const toKey = threadKey(to);
+      const destination = readComposerDraft(toKey);
+      if (
+        destination.text.trim() !== "" ||
+        destination.records.length > 0 ||
+        readDraftAttachments(toKey).length > 0
+      ) {
+        return;
+      }
+      moveComposerDraft(fromKey, toKey);
+      moveDraftAttachments(fromKey, toKey, to.environmentId);
+    },
+  });
 }
 
 /**
@@ -325,6 +389,15 @@ export function endQueuedRunEdit(ref: ThreadRef) {
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  if (edit === null) return;
+  // Its chip goes too, or the saved message keeps a reference to an attachment it no longer has.
+  const editKey = queuedEditDraftKey(threadKey(ref), edit.runId);
+  const text = readComposerDraft(editKey).text;
+  setComposerDraftText(
+    editKey,
+    withoutAttachmentChips(text, edit, (id) => id === attachmentId),
+  );
   queuedRunEdits.update(threadKey(ref), (edit) => ({
     ...edit,
     existingAttachments: edit.existingAttachments.filter(
