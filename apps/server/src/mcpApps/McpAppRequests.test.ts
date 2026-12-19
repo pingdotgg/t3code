@@ -278,11 +278,19 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
 
 describe("McpAppRequests", () => {
   const makeMcpApps = () => {
-    const calls: Array<{ server: string; tool: string }> = [];
+    const calls: Array<{ server: string; tool: string; reusingApproval?: boolean }> = [];
+    const appOnly = { inputSchema: { type: "object" }, _meta: { ui: { visibility: ["app"] } } };
+    const save = { ...appOnly, name: "save", requiresApproval: false };
     const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
       listTools: () =>
         Effect.succeed([
           { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
+          save,
+          { ...appOnly, name: "ask", requiresApproval: true },
+          { ...appOnly, name: "delete", annotations: { destructiveHint: true } },
+          { ...appOnly, name: "load", annotations: { readOnlyHint: true } },
+          { name: "unannotated", inputSchema: { type: "object" } },
+          { ...appOnly, name: "shared", _meta: { ui: { visibility: ["app", "model"] } } },
           {
             name: "model_only",
             inputSchema: { type: "object" },
@@ -291,12 +299,16 @@ describe("McpAppRequests", () => {
         ]),
       callTool: (input) =>
         Effect.sync(() => {
-          calls.push({ server: input.server, tool: input.tool });
+          calls.push({
+            server: input.server,
+            tool: input.tool,
+            ...(input.reusingApproval ? { reusingApproval: true } : {}),
+          });
           return { content: [{ type: "text", text: "ok" }] };
         }),
       readResource: () => Effect.succeed({ contents: [] }),
     };
-    return { calls, mcpApps };
+    return { calls, mcpApps, save };
   };
 
   it.effect("calls tools on the app's own server and reports their read-only hint", () => {
@@ -324,6 +336,30 @@ describe("McpAppRequests", () => {
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 
+  it.effect(
+    "reserves repeat approval for app-only writes without a destructive hint or provider rule",
+    () => {
+      const { mcpApps } = makeMcpApps();
+      return Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        for (const name of [
+          "save",
+          "ask",
+          "delete",
+          "load",
+          "unannotated",
+          "shared",
+          "model_only",
+        ]) {
+          const info = yield* requests.toolInfo({ threadId, itemId, name });
+          assert.equal(info.canApproveRepeats === true, name === "save");
+          assert.notProperty(info.tool, "requiresApproval");
+        }
+      }).pipe(Effect.provide(makeLayer({ mcpApps })));
+    },
+  );
+
   it.effect("refuses tools hidden from apps or missing from the server", () => {
     const { calls, mcpApps } = makeMcpApps();
     return Effect.gen(function* () {
@@ -337,6 +373,30 @@ describe("McpAppRequests", () => {
         );
       }
       assert.equal(calls.length, before);
+    }).pipe(Effect.provide(makeLayer({ mcpApps })));
+  });
+
+  it.effect("rechecks a repeat approval when the tool policy changes before dispatch", () => {
+    const { calls, mcpApps, save } = makeMcpApps();
+    return Effect.gen(function* () {
+      yield* seedAppThread();
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const call = { threadId, itemId, name: save.name, arguments: {} };
+      const repeat = { ...call, repeatApprovalTitle: save.name };
+      assert.isTrue((yield* requests.toolInfo(call)).canApproveRepeats);
+      save.requiresApproval = true;
+      assert.equal(yield* reason(requests.callTool(repeat)), "tool-not-callable");
+      yield* requests.callTool(call);
+      save.requiresApproval = false;
+      assert.equal(
+        yield* reason(requests.callTool({ ...repeat, repeatApprovalTitle: "Other" })),
+        "tool-not-callable",
+      );
+      yield* requests.callTool(repeat);
+      assert.deepEqual(calls, [
+        { server: "weather", tool: "save" },
+        { server: "weather", tool: "save", reusingApproval: true },
+      ]);
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 

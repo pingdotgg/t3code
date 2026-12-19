@@ -794,6 +794,8 @@ export interface ProviderAdapterHistoricalContext {
 
 export interface ProviderAdapterMcpTool {
   readonly name: string;
+  /** Provider policy requires a fresh decision for each call. Never sent to the app. */
+  readonly requiresApproval?: boolean;
   // Apps reject a `hostContext.toolInfo.tool` without one.
   readonly inputSchema: unknown;
   readonly _meta?: unknown;
@@ -817,6 +819,7 @@ export interface ProviderAdapterMcpApps {
     readonly server: string;
     readonly tool: string;
     readonly arguments: Record<string, unknown>;
+    readonly reusingApproval?: boolean;
   }) => Effect.Effect<ProviderAdapterMcpCallToolResult, ProviderAdapterError>;
   readonly readResource: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
