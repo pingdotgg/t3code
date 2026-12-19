@@ -46,6 +46,8 @@ import {
 } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 
+const NATIVE_SELECTION_MAX_CHARS = 1024 * 1024;
+
 interface SourceFileSurfaceProps {
   readonly contents: string;
   readonly path: string;
@@ -291,8 +293,11 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   ) : undefined;
 
   const usesLineList = !props.selectable;
-  // Android lays out a full selectable TextView on the UI thread, which can stall large files.
-  const usesWebSelection = props.selectable === true && Platform.OS === "android";
+  // One selectable native text lays out the whole file on the UI thread: Android stalls at any
+  // size and iOS past the 1 MB preview, so those select in a web page instead.
+  const usesWebSelection =
+    props.selectable === true &&
+    (Platform.OS === "android" || normalizedContents.length > NATIVE_SELECTION_MAX_CHARS);
   const usesTextSelection = props.selectable === true && !usesWebSelection;
 
   // Layout effect so a pending jump is cancelled in the commit that swaps the file.
@@ -404,6 +409,10 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       domStorageEnabled={false}
       cacheEnabled={false}
       setSupportMultipleWindows={false}
+      // react-native-webview on iOS requires onMessage for injectedJavaScript to run.
+      onMessage={() => {}}
+      // react-native-webview defaults to "never", which starts the text under the header.
+      contentInsetAdjustmentBehavior={usesAutomaticInsets ? "automatic" : "never"}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
       style={{ flex: 1, backgroundColor: "transparent" }}
     />

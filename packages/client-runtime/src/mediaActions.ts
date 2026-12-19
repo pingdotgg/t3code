@@ -13,3 +13,9 @@ export type MediaActionId =
   | "save"
   | "save-to-library"
   | "copy-image";
+
+/**
+ * Android hands a clip to the system in one Binder transaction of at most 1 MiB, with text as
+ * UTF-16, so no longer text can arrive. Callers refuse it up front and offer the file instead.
+ */
+export const ANDROID_CLIPBOARD_MAX_CHARS = 512 * 1024;

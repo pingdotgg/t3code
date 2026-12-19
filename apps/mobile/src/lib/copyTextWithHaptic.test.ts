@@ -2,8 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   impactAsync: vi.fn(),
+  platform: { OS: "ios" as "ios" | "android" },
   selectionAsync: vi.fn(),
   setStringAsync: vi.fn(),
+}));
+
+vi.mock("react-native", () => ({
+  Platform: mocks.platform,
 }));
 
 vi.mock("expo-clipboard", () => ({
@@ -18,12 +23,14 @@ vi.mock("expo-haptics", () => ({
   selectionAsync: mocks.selectionAsync,
 }));
 
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/media-actions";
 import { subscribeClipboardWriteStart } from "./clipboardWriteObserver";
 import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.platform.OS = "ios";
     mocks.setStringAsync.mockReturnValue(new Promise<void>(() => undefined));
     mocks.impactAsync.mockResolvedValue(undefined);
     mocks.selectionAsync.mockResolvedValue(undefined);
@@ -89,6 +96,25 @@ describe("copyTextWithHaptic", () => {
       const copied = await tryCopyTextWithHaptic("https://example.com/link");
       expect(copied).toBe(true);
       expect(events).toEqual(["cancel-pending", "clipboard:https://example.com/link"]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("refuses text past the Android clipboard budget instead of writing a cut-off copy", async () => {
+    const text = "a".repeat(ANDROID_CLIPBOARD_MAX_CHARS + 1);
+    const observer = vi.fn();
+    const unsubscribe = subscribeClipboardWriteStart(observer);
+    mocks.setStringAsync.mockResolvedValue(undefined);
+
+    try {
+      await expect(tryCopyTextWithHaptic(text)).resolves.toBe(true);
+      mocks.platform.OS = "android";
+      await expect(tryCopyTextWithHaptic(text)).resolves.toBe(false);
+
+      expect(mocks.setStringAsync).toHaveBeenCalledTimes(1);
+      expect(mocks.impactAsync).toHaveBeenCalledTimes(1);
+      expect(observer).toHaveBeenCalledTimes(1);
     } finally {
       unsubscribe();
     }

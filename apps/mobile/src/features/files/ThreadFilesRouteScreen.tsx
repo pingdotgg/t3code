@@ -1,3 +1,4 @@
+import { FULL_FILE_TEXT_MAX_BYTES } from "@t3tools/client-runtime/file-preview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
@@ -9,7 +10,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -38,11 +39,12 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
@@ -94,7 +96,7 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
-import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
+import { useFullFileText } from "./useFullFileText";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -135,6 +137,7 @@ function FileHeader(props: {
     readonly title: string;
     readonly icon: string;
     readonly inline: boolean;
+    readonly disabled?: boolean;
     readonly onPress: () => unknown;
   }>;
 }) {
@@ -234,6 +237,42 @@ function defaultViewMode(path: string | null): FileViewMode {
     : "source";
 }
 
+function useCopyFileContents(input: {
+  readonly targetKey: string;
+  readonly fileContents: string | null;
+  readonly shareTextAction: { readonly disabled?: boolean; readonly run: () => void } | undefined;
+}) {
+  const gt = useGT();
+  const activeTargetRef = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the active file and mount state across an async clipboard write
+  useEffect(() => {
+    activeTargetRef.current = input.targetKey;
+    return () => {
+      activeTargetRef.current = null;
+    };
+  }, [input.targetKey]);
+
+  return async () => {
+    const { fileContents, shareTextAction, targetKey } = input;
+    if (fileContents === null || (await tryCopyTextWithHaptic(fileContents))) return;
+    if (activeTargetRef.current !== targetKey) return;
+    if (shareTextAction === undefined || shareTextAction.disabled) {
+      Dialog.alert(gt`Could not copy`, gt`Try again.`);
+      return;
+    }
+    void Dialog.confirm({
+      title: gt`Could not copy`,
+      message: gt`The clipboard could not take this file. Save or share it instead.`,
+      confirmText: gt`Save or share`,
+      onConfirm: () => {
+        if (activeTargetRef.current === targetKey) {
+          shareTextAction.run();
+        }
+      },
+    });
+  };
+}
+
 function FileContent(props: {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
@@ -250,7 +289,7 @@ function FileContent(props: {
   readonly threadId: ThreadId | null;
   readonly initialLine: number | null;
   readonly truncated: boolean;
-  /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
+  /** Shows the whole file as one selectable text, in place of source rows or rendered Markdown. */
   readonly selectable: boolean;
   readonly selectedRowIds?: ReadonlyArray<string>;
   readonly onPressLine?: (input: {
@@ -352,7 +391,7 @@ function FileContent(props: {
             inputComplete: !props.truncated,
           })}
         />
-      ) : props.activeMode === "preview" && isMarkdown ? (
+      ) : props.activeMode === "preview" && isMarkdown && !props.selectable ? (
         <FileMarkdownPreview
           cwd={props.cwd}
           environmentId={props.environmentId}
@@ -696,7 +735,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly path: string;
     readonly mode: FileViewMode;
   } | null>(null);
-  const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
+  const [textSelection, setTextSelection] = useState<{
+    readonly path: string;
+    readonly mode: FileViewMode;
+  } | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
@@ -744,12 +786,21 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   );
   const fileData = fileQuery.data as ProjectReadFileResult | null;
   const [fileRefreshCount, setFileRefreshCount] = useState(0);
+  // Workspace-file URLs serve only previewable types; an attachment download serves any file.
+  const downloadResource = useMemo<AssetResource | null>(() => {
+    if (targetPath === null || relativePath === null) return null;
+    if (threadId !== null) {
+      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
+    }
+    return cwd === null
+      ? null
+      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
+  }, [targetPath, relativePath, threadId, cwd]);
   const fullText = useFullFileText({
     environmentId,
-    threadId,
-    absolutePath:
-      fileData?.truncated === true && fileData.byteLength <= MOBILE_FULL_FILE_MAX_BYTES
-        ? targetPath
+    resource:
+      fileData?.truncated === true && fileData.byteLength <= FULL_FILE_TEXT_MAX_BYTES
+        ? downloadResource
         : null,
     revision: `${fileData?.byteLength ?? 0}:${fileRefreshCount}`,
   });
@@ -771,15 +822,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
   const needsDecodedText =
     isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
-  const decodedTextResource = useMemo<AssetResource | null>(() => {
-    if (!needsDecodedText || targetPath === null || relativePath === null) return null;
-    if (threadId !== null) {
-      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
-    }
-    return cwd === null
-      ? null
-      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
-  }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
+  const decodedTextResource = needsDecodedText ? downloadResource : null;
   const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
   const decodedTextUrl =
     AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
@@ -825,7 +868,35 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: assetPreview.resource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource);
+  const textFileDelimiter =
+    relativePath === null ? null : filePreviewDelimiter({ name: relativePath });
+  // A file shown as text shares its download, so the share sheet gets the whole file whatever
+  // its size, including past the full-text cap and what the clipboard can hold.
+  const textShareSource: MediaActionsSource | undefined =
+    mediaSource === undefined &&
+    environmentId !== null &&
+    relativePath !== null &&
+    downloadResource !== null &&
+    fileContents !== null
+      ? {
+          name: basename(relativePath),
+          mimeType: isMarkdownPreviewFile(relativePath)
+            ? "text/markdown"
+            : textFileDelimiter === ","
+              ? "text/csv"
+              : textFileDelimiter === "\t"
+                ? "text/tab-separated-values"
+                : "text/plain",
+          environmentId,
+          ...(threadId === null ? {} : { threadId }),
+          resource: downloadResource,
+        }
+      : undefined;
+  const mediaActions = useMediaActions(mediaSource ?? textShareSource);
+  const shareTextAction =
+    textShareSource === undefined
+      ? undefined
+      : mediaActions.actions.find((action) => action.id === "save");
   const videoSource: MediaVideoPreviewSource | null =
     environmentId !== null &&
     relativePath !== null &&
@@ -848,18 +919,27 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
+  // Source rows and rendered Markdown chunks are separate native texts, so none of them can
+  // select across the file. Select text swaps in one selectable surface for the whole file.
   const canSelectText =
-    resolvedActiveMode === "source" &&
+    relativePath !== null &&
     fileContents !== null &&
-    // One selectable view lays out the whole text; past the 1 MB preview that stalls.
-    fileContents.length <= 1024 * 1024;
-  const selectingText = canSelectText && textSelectionPath === relativePath;
+    (resolvedActiveMode === "source" || isMarkdownPreviewFile(relativePath));
+  const selectingText =
+    canSelectText &&
+    textSelection?.path === relativePath &&
+    textSelection.mode === resolvedActiveMode;
   usePreventRemove(selectingText, ({ data }) => {
-    setTextSelectionPath(null);
+    setTextSelection(null);
     // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
     if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
       navigation.dispatch(data.action);
     }
+  });
+  const handleCopyContents = useCopyFileContents({
+    targetKey: JSON.stringify([environmentId, threadId, cwd, relativePath]),
+    fileContents,
+    shareTextAction,
   });
   const canQuoteLines =
     threadId !== null &&
@@ -1001,7 +1081,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: selectingText ? gt`Done selecting` : gt`Select text`,
             icon: "character.cursor.ibeam",
             inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+            onPress: () =>
+              setTextSelection(
+                selectingText ? null : { path: relativePath, mode: resolvedActiveMode },
+              ),
           } as const)
         : null,
       ...(mediaSource
@@ -1040,7 +1123,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
             icon: "doc.on.doc",
             inline: false,
-            onPress: () => copyTextWithHaptic(fileContents),
+            onPress: () => void handleCopyContents(),
+          } as const)
+        : null,
+      shareTextAction
+        ? ({
+            id: shareTextAction.id,
+            title: shareTextAction.title,
+            icon: "square.and.arrow.up",
+            inline: false,
+            disabled: shareTextAction.disabled,
+            onPress: shareTextAction.run,
           } as const)
         : null,
       // A workspace path is literal: # and ? belong to the file name, not to a URL.
