@@ -150,6 +150,18 @@ function formatOpenCodeProbeError(input: {
     };
   }
 
+  // 1.19+ refuses a 2.x database at startup; older 1.x builds fail re-running their first migration.
+  // Other migration failures look the same, so keep OpenCode's own detail.
+  if (
+    lower.includes("database is not empty and has no session table") ||
+    (lower.includes("failed to run the query") && lower.includes("create table"))
+  ) {
+    return {
+      installed: true,
+      message: `OpenCode 1.x cannot open its database. If OpenCode 2 has run on this machine, it converted the shared database and 1.x can no longer start; install OpenCode 2 (\`curl -fsSL https://opencode.ai/v2/install | bash\` or \`npm install -g @opencode/cli\`). Details: ${detail}`,
+    };
+  }
+
   const failureLabel =
     input.phase === "inventory"
       ? "Failed to load OpenCode provider inventory"
