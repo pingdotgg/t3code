@@ -9,7 +9,7 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
@@ -56,6 +56,39 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+
+function PullRequestListErrors(props: { readonly count: number; readonly children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const gt = useGT();
+  const count = props.count;
+  const label = gt`${plural({ count }, { one: part`${{ count }} loading error`, other: part`${{ count }} loading errors` })}`;
+  const detailsLabel = expanded ? gt`Hide details` : gt`Show details`;
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}. ${detailsLabel}`}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((value) => !value)}
+        className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
+      >
+        <SymbolView
+          name="exclamationmark.triangle"
+          size={18}
+          tintColorClassName="accent-icon-muted"
+        />
+        <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground">{label}</Text>
+        <Text className="shrink text-xs text-foreground-muted">{detailsLabel}</Text>
+        <SymbolView
+          name={expanded ? "chevron.up" : "chevron.down"}
+          size={11}
+          tintColorClassName="accent-icon-muted"
+        />
+      </Pressable>
+      {expanded ? props.children : null}
+    </View>
+  );
+}
 
 function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -385,14 +418,17 @@ export function PullRequestsScreen(
               filters={filters}
             />
             {result.data?.errors.length ? (
-              <View key={JSON.stringify(targets)}>
+              <PullRequestListErrors
+                key={JSON.stringify(targets)}
+                count={result.data.errors.length}
+              >
                 {result.data.errors.map((error) => (
                   <PullRequestListError
                     key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
                     message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
                   />
                 ))}
-              </View>
+              </PullRequestListErrors>
             ) : null}
           </>
         }
@@ -444,12 +480,13 @@ export function PullRequestsScreen(
                         : gt`Connect an environment`
                 }
                 detail={
-                  result.error ??
-                  (targets.length && connectedTargets.length === 0
-                    ? gt`Reconnect to load pull requests that aren't saved on this device.`
-                    : targets.length
-                      ? gt`Pull requests from the selected environments' projects appear here.`
-                      : gt`Add an environment in Settings to browse its pull requests.`)
+                  result.error
+                    ? gt`Expand the loading errors above for details.`
+                    : targets.length && connectedTargets.length === 0
+                      ? gt`Reconnect to load pull requests that aren't saved on this device.`
+                      : targets.length
+                        ? gt`Pull requests from the selected environments' projects appear here.`
+                        : gt`Add an environment in Settings to browse its pull requests.`
                 }
                 variant="plain"
               />
