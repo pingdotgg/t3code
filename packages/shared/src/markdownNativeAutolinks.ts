@@ -2,7 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { isCustomAppLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -19,9 +19,11 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-/** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
+const APP_LINK_PREFIX = /(?<![\w+.-])(?!https?:)[a-z][a-z\d+.-]{1,31}:\/\//i;
+
+/** CJK punctuation and bare app links need a separate pass over the source text. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+  SCRIPT_PUNCTUATION.test(markdown) || APP_LINK_PREFIX.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -86,9 +88,10 @@ export function nativeAutolinkEdit(
   return { start, end: to, content: `<${source.slice(start, to)}>` };
 }
 
-/** Writes each bare `http(s)` URL GFM links as `<url>` (see above). */
+/** Writes bare URLs as native Markdown autolinks. */
 export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!/https?:\/\//i.test(markdown)) return markdown;
+  const hasAppLink = APP_LINK_PREFIX.test(markdown);
+  if (!hasAppLink && !/https?:\/\//i.test(markdown)) return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
@@ -96,6 +99,20 @@ export function markdownWithNativeAutolinks(markdown: string): string {
   let cursor = 0;
   const visit = (node: Root | RootContent) => {
     if (mayHoldNativeMath(node, source)) return;
+    // GFM leaves custom schemes as text. Use source offsets to preserve encoded paths.
+    if (hasAppLink && node.type === "text" && node.position) {
+      const start = node.position.start.offset!;
+      const text = source.slice(start, node.position.end.offset);
+      for (const match of text.matchAll(
+        /(?<![\w+./-])[a-z][a-z\d+.-]{1,31}:\/\/[^\s<>()[\]"'`|，。；：！？、]+/gi,
+      )) {
+        const url = match[0].replace(/[.,;:!?]+$/, "");
+        const from = start + match.index;
+        if (!isCustomAppLink(url) || inUnfinishedHtmlTag(source, from)) continue;
+        parts.push(source.slice(cursor, from), `<${url}>`);
+        cursor = from + url.length;
+      }
+    }
     if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
     node.children.forEach((child, index) => {
       const edit =

@@ -66,7 +66,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
@@ -437,6 +437,15 @@ function openMessageLink(
       }
       return;
     }
+    case "app":
+      void confirmAlert({
+        title: m(msg("Open link")),
+        message: target.url,
+        confirmTitle: m(msg("Continue")),
+      }).then((confirmed) => {
+        if (confirmed) openUrl(target.url);
+      });
+      return;
     case "external":
       openUrl(target.url);
       return;

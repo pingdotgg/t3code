@@ -515,7 +515,7 @@ function transformNativeMarkdown(
   tableBreaks: boolean,
   autolinks: boolean,
 ): string {
-  // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
+  // Share the tree with the other edits unless autolinks need a separate parse.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);

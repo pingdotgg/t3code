@@ -375,6 +375,23 @@ export function encodeMarkdownLinkBoundaryWhitespace(url: string, strayPercent: 
     .join("%");
 }
 
+// Web, local resources, system actions and T3 routes must never fall through to an app handoff.
+const RESERVED_APP_SCHEME =
+  /^(?:https?|wss?|ftp|mailto|tel|sms|about|blob|chrome(?:-extension)?|data|devtools|file|filesystem|javascript|vbscript|view-source|content|intent|android-app|app-settings|prefs|app-prefs|shortcuts|sandbox|ui|exps?|exp\+.*|t3.*)$/i;
+
+/** App URLs in chat require a named destination and confirmation before opening. */
+export function isCustomAppLink(url: string): boolean {
+  const scheme = /^([a-z][a-z\d+.-]{1,31}):\/\/[\w.-]+(?:[/?#]|$)/i.exec(url)?.[1];
+  if (!scheme || RESERVED_APP_SCHEME.test(scheme) || /[\s\\<>\p{Cc}\p{Cf}]/u.test(url))
+    return false;
+  try {
+    const decoded = decodeURIComponent(url);
+    return !/[\p{Cc}\p{Cf}\\]/u.test(decoded) && !/\/\.{1,2}(?:[/?#]|$)/.test(decoded);
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeMarkdownLinkDestination(value: string): string {
   const trimmed = trimAscii(value);
   return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;

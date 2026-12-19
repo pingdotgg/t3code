@@ -8,6 +8,11 @@ const render = (markdown: string) =>
 describe("bare URLs", () => {
   it.each([
     [
+      "See example-editor://open/%2142%20review/src/main.ts?id=abc123#L75.",
+      "See <example-editor://open/%2142%20review/src/main.ts?id=abc123#L75>.",
+    ],
+    ["详见 org.example.notes://doc/42，下一页", "详见 <org.example.notes://doc/42>，下一页"],
+    [
       "参考链接：https://github.com/pingdotgg/t3code",
       "参考链接：<https://github.com/pingdotgg/t3code>",
     ],
@@ -45,6 +50,7 @@ describe("bare URLs", () => {
 
   it.each([
     "参考：<https://example.com>",
+    "[source](example-editor://open/Project/a.ts#L1) and `example-editor://open/Project`",
     "[demo](https://demo--app.example.xyz) and `https://demo--app.example.xyz`",
     '<img src="https://example.xyz/a.png?a=',
     "Between $a$ and https://example.xyz/$b$",
