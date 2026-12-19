@@ -77,12 +77,27 @@ function readWebp(bytes: Uint8Array): ImageDimensions | null {
       const packed = data.getUint32(21, true);
       return { width: (packed & 0x3fff) + 1, height: ((packed >>> 14) & 0x3fff) + 1 };
     }
-    case "VP8X":
+    case "VP8X": {
       if (bytes.length < 30) return null;
-      return {
+      const dimensions = {
         width: (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16)) + 1,
         height: (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16)) + 1,
       };
+      const limit = bytes[20]! & 0x08 ? Math.min(bytes.length, data.getUint32(4, true) + 8) : 0;
+      for (let offset = 12; offset + 8 <= limit;) {
+        const start = offset + 8;
+        const end = start + data.getUint32(offset + 4, true);
+        if (end > limit) break;
+        if (String.fromCharCode(...bytes.subarray(offset, offset + 4)) === "EXIF") {
+          const prefix = bytes.subarray(start, Math.min(start + 6, end));
+          const tiff = String.fromCharCode(...prefix) === "Exif\0\0" ? start + 6 : start;
+          if (!tiffOrientationSwapsAxes(bytes, tiff, end)) break;
+          return { width: dimensions.height, height: dimensions.width };
+        }
+        offset = end + (end & 1);
+      }
+      return dimensions;
+    }
     default:
       return null;
   }
