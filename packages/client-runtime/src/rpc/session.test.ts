@@ -13,6 +13,8 @@ import {
   compactProviderModelCapabilities,
   diffServerSettingsWire,
   encodeSparseServerSettings,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -216,6 +218,7 @@ const PROVIDER = Schema.decodeSync(ServerProvider)({
 
 const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
   options: RpcSession.RpcSessionOptions = {},
+  cachedConfig?: ServerConfigType,
 ) {
   const sentChanges = yield* Queue.unbounded<void>();
   const sockets = Object.assign([] as TestWebSocket[], { changes: yield* Queue.unbounded<void>() });
@@ -225,7 +228,15 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* (
     Queue.offerUnsafe(sockets.changes, undefined);
     return socket as unknown as globalThis.WebSocket;
   });
-  const layer = RpcSession.layer(options).pipe(Layer.provide(layerConstructor));
+  const layerCache =
+    cachedConfig === undefined
+      ? Layer.empty
+      : Layer.mock(Persistence.EnvironmentCacheStore)({
+          loadServerConfig: () => Effect.succeedSome(cachedConfig),
+        });
+  const layer = RpcSession.layer(options).pipe(
+    Layer.provide(Layer.merge(layerConstructor, layerCache)),
+  );
   const factory = yield* RpcSession.RpcSessionFactory.pipe(Effect.provide(layer));
   return { factory, sockets };
 });
@@ -1033,6 +1044,46 @@ describe("RpcSessionFactory", () => {
       });
       expect((yield* Fiber.join(configFiber))._tag).toBe("RpcClientError");
       expect((yield* Fiber.join(customConfigFiber))._tag).toBe("RpcClientError");
+    }),
+  );
+
+  it.effect("rebuilds the cached config when the server reports it unchanged", () =>
+    Effect.gen(function* () {
+      const cachedConfig: ServerConfigType = {
+        ...SERVER_CONFIG,
+        settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        providers: [PROVIDER],
+        serverTime: "2026-04-10T00:00:00.000Z",
+      };
+      const current: ServerConfigType = {
+        ...cachedConfig,
+        providers: [{ ...PROVIDER, checkedAt: "2026-04-10T00:05:00.000Z" }],
+        serverTime: "2026-04-10T00:05:00.000Z",
+      };
+      const { factory, sockets } = yield* makeFactory({ providerStatusDeltas: true }, cachedConfig);
+      const session = yield* factory.connect(PREPARED);
+      const ready = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      expect((yield* awaitRequest(socket)).payload).toMatchObject({
+        knownConfigDigest: serverConfigSnapshotDigest(current),
+      });
+      yield* publishConfigEvents(socket, [serverConfigSnapshotUnchangedEvent(current)]);
+      yield* Fiber.join(ready);
+      expect(yield* session.initialConfig).toEqual(current);
+    }),
+  );
+
+  it.effect("accepts the full config from a server that ignores the cached config's digest", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory({}, { ...SERVER_CONFIG, cwd: "/tmp/old" });
+      const session = yield* factory.connect(PREPARED);
+      const ready = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(ready);
+      expect((yield* session.initialConfig).cwd).toBe(SERVER_CONFIG.cwd);
     }),
   );
 
