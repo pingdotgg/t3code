@@ -610,6 +610,19 @@ describe("wordsHast", () => {
     },
   );
 
+  it("keeps every indented line of a long user message", () => {
+    // A pasted log or stack trace is one paragraph of thousands of indented lines. Each line keeps
+    // its typed whitespace, and looking one up must not walk the paragraph again from its first line.
+    const lines = Array.from({ length: 2000 }, (_, i) => `  line ${i}`);
+    const html = wordsHtml(lines.join("\n"), {
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const spans = html.match(/<span data-leading-whitespace="">  <\/span>line \d+/g) ?? [];
+    expect(spans).toHaveLength(lines.length);
+    expect(new Set(spans).size).toBe(lines.length);
+    expect(html.endsWith(`line 1999</p>`)).toBe(true);
+  });
+
   it("keeps only math's own SVG elements and attributes", () => {
     const html = toHtml(
       wordsHast(
