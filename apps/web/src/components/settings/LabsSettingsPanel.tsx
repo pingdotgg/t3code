@@ -13,11 +13,13 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isElectron } from "~/env";
 import {
   persistClientSettingsUpdate,
   useClientSettings,
   useClientSettingsHydrationStatus,
 } from "~/hooks/useSettings";
+import { isMacPlatform } from "~/lib/utils";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -129,6 +131,7 @@ function LabsSettings() {
         <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -246,6 +249,31 @@ function BroadcastModeRow() {
           checked={settings.broadcastMode}
           onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
           aria-label={searchableSetting("broadcast-mode").title}
+        />
+      }
+    />
+  );
+}
+
+function KeepRunningInTrayRow() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("keep-running-in-tray")}
+      devicePreference
+      description={
+        navigator.platform.toLowerCase().includes("linux")
+          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. Linux requires system tray support. If no icon appears, launch T3 Code again to restore the window.`
+          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
+      }
+      control={
+        <Switch
+          checked={settings.keepRunningInTray}
+          onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
+          aria-label={gt`Keep running in tray`}
         />
       }
     />
