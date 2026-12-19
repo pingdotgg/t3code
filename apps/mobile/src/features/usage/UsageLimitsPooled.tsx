@@ -306,6 +306,29 @@ function PoolWindowRow({
       onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
     >
       {pool.columns.map((member, index) => {
+        if (!member.window && pool.kind === "session") {
+          const name = accountName(member.account, m);
+          const status = gt`Not reported`;
+          return (
+            <View
+              key={member.account.key}
+              accessible
+              accessibilityLabel={`${name}, ${status}`}
+              className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
+            >
+              <View className="flex-1 flex-row items-center justify-center gap-1 rounded-md border border-dashed border-border px-1">
+                {inlineName ? (
+                  <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
+                    {name}
+                  </Text>
+                ) : null}
+                <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                  {inlineLabels ? status : index + 1}
+                </Text>
+              </View>
+            </View>
+          );
+        }
         if (!member.window)
           return (
             <View
@@ -413,7 +436,17 @@ function PoolWindowRow({
   const legend = (
     <View>
       {pool.columns.map(({ account, window }, index) => {
-        if (!window) return null;
+        if (!window) {
+          return pool.kind === "session" ? (
+            <View key={account.key} className="min-h-[44px] flex-row items-center gap-2">
+              <Text className="w-5 text-center text-xs text-foreground-muted">{index + 1}</Text>
+              <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground">
+                {accountName(account, m)}
+              </Text>
+              <Text className="text-sm text-foreground-muted">{gt`Not reported`}</Text>
+            </View>
+          ) : null;
+        }
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);

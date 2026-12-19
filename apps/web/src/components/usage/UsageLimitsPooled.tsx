@@ -619,7 +619,8 @@ function PoolBar({
               index={position + 1}
               showAccountName={pool.columns.length > 1}
             />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
+          ) : pool.kind === "session" ||
+            (pool.kind === "monthly" && member.account.limits.zeroSpendCap) ? (
             <div
               key={member.account.key}
               style={{ gridColumn: position + 1, gridRow: 1 }}
@@ -629,7 +630,9 @@ function PoolBar({
                 account={member.account}
                 className="hidden min-w-0 truncate @2xl/pool:inline-flex"
               />
-              {gt`$0 cap`}
+              <span className="shrink-0">
+                {pool.kind === "session" ? gt`Not reported` : gt`$0 cap`}
+              </span>
             </div>
           ) : null,
         )}
