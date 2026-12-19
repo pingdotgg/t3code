@@ -53,7 +53,7 @@ import {
   antigravityApprovalPresentation,
   antigravityChildToolSessionId,
   antigravitySwarmAddChildSessionId,
-  antigravitySwarmAddModel,
+  antigravitySwarmModel,
   antigravityToolMayChangeOutlivingSubagents,
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
@@ -157,6 +157,7 @@ export interface AntigravityAdapterOptions {
  */
 const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
+  incoming = toolCall,
 ) => {
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
     return undefined;
@@ -174,7 +175,10 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
       toolCall.title ??
       ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
     title: launch?.title ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
-    model: antigravitySwarmAddModel(toolCall),
+    model: antigravitySwarmModel(incoming.data.rawOutput),
+    initialModel:
+      antigravitySwarmModel(toolCall.data.rawOutput) ??
+      antigravitySwarmModel(toolCall.data.rawInput),
     status,
     childSessionId: antigravitySwarmAddChildSessionId(toolCall),
     result: status === "failed" ? (antigravitySubagentOutput(toolCall) ?? null) : null,
