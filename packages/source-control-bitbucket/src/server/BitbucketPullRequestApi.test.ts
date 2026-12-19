@@ -136,8 +136,13 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("narrows by author and draft state in the same query", () =>
+  it.effect("leaves another author to the row filter and still narrows by draft state", () =>
     Effect.gen(function* () {
+      mockedRequest.mockReturnValueOnce(
+        Effect.succeed(
+          response(JSON.stringify({ uuid: "{u}", nickname: "viewer", display_name: 'ana"' })),
+        ),
+      );
       mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
@@ -149,12 +154,51 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         draft: false,
       });
 
-      expect(filterOfCall(0)).toBe(
-        '(author.nickname = "ana\\"" OR author.display_name = "ana\\"") AND draft = false',
-      );
+      expect(filterOfCall(1)).toBe("draft = false");
     }),
   );
 
+  it.effect(
+    "pushes only a known viewer down, by uuid, because display names cannot be filtered",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+        const cases = [
+          // No nickname: the viewer is matched by display name, case-insensitively.
+          [
+            Effect.succeed(response(JSON.stringify({ uuid: " {u-1} ", display_name: " Max B " }))),
+            'author.uuid = "{u-1}"',
+          ],
+          // Without a uuid, or without the lookup, the row filter does the narrowing.
+          [Effect.succeed(response(JSON.stringify({ nickname: "max b", uuid: null }))), null],
+          [
+            Effect.fail(
+              new BitbucketApi.BitbucketResponseError({
+                operation: "request",
+                status: 403,
+                responseBodyLength: 0,
+              }),
+            ),
+            null,
+          ],
+        ] as const;
+        for (const [lookup, filter] of cases) {
+          const callIndex = mockedRequest.mock.calls.length;
+          mockedRequest.mockReturnValueOnce(lookup);
+          mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
+
+          yield* api.listPullRequests({
+            repository: "acme/web",
+            state: "open",
+            limit: 50,
+            author: "max b",
+          });
+
+          expect(filterOfCall(callIndex + 1)).toBe(filter);
+        }
+      }),
+  );
   it.effect("refuses a commit that is not a sha rather than reading it into a URL", () =>
     Effect.gen(function* () {
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
