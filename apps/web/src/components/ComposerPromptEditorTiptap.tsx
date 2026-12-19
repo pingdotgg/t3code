@@ -1488,20 +1488,21 @@ function attachVoiceLivePreview(
 
   let anchorPos = resolveAnchorPos(editor.state.doc, editor.state.selection.to);
 
-  const syncCaret = () => {
-    if (!container || editor.isDestroyed) return;
+  const syncCaret = (): boolean => {
+    if (!container || editor.isDestroyed) return false;
     const pluginState = voiceLivePreviewPluginKey.getState(editor.state);
     if (!pluginState || pluginState.element !== controller.element || userEdited) {
       delete container.dataset.voiceLiveCaret;
-      return;
+      return false;
     }
     const { selection } = editor.state;
     const atAnchor = selection.empty && selection.from === pluginState.pos;
     if (!editor.view.hasFocus() || atAnchor) {
       container.dataset.voiceLiveCaret = "true";
-    } else {
-      delete container.dataset.voiceLiveCaret;
+      return true;
     }
+    delete container.dataset.voiceLiveCaret;
+    return false;
   };
 
   const sync = (animate: boolean) => {
@@ -1532,8 +1533,9 @@ function attachVoiceLivePreview(
             .setMeta("addToHistory", false),
         );
       }
-      syncCaret();
+      const liveCaretActive = syncCaret();
       if (
+        liveCaretActive &&
         nearBottom &&
         scroller.scrollHeight > scroller.clientHeight &&
         controller.element.getBoundingClientRect().bottom >

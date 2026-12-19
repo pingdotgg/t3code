@@ -344,9 +344,9 @@ export class VoiceInputSession {
         if (!voiceInputBlocksSubmission(state)) {
           this.capturedDraft = null;
           this.previewLocale = null;
+          this.publishPreview(null);
         }
         if (state.phase !== "recording" && state.phase !== "transcribing") {
-          this.publishPreview(null);
           this.publishActivity(SILENT_ACTIVITY);
         }
         if (state.phase === "error") {
@@ -549,7 +549,10 @@ export function readVoicePreview(ownerKey: string): {
 } {
   for (const session of sessions.keys()) {
     const { phase } = session.state;
-    if (session.ownerKey === ownerKey && (phase === "recording" || phase === "transcribing")) {
+    if (
+      session.ownerKey === ownerKey &&
+      (phase === "recording" || phase === "transcribing" || phase === "post-processing")
+    ) {
       return {
         preview: session.getPreview(),
         capturedDraft: session.getCapturedDraft(),
