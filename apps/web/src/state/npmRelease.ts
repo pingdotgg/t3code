@@ -1,16 +1,28 @@
-import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  type ServerConfig,
+  ServerNpmReleaseError,
+} from "@t3tools/contracts";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { mSource, msg } from "gt-react";
 
+import { isElectron } from "../env";
 import type { MessageResolver } from "../i18n/messages";
+import {
+  resolveServerSelfUpdateCapability,
+  resolveVersionMismatch,
+  supportsDesktopAppUpdate,
+} from "../versionSkew";
 
 import { environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
+import { environmentSession, sessionHasScope } from "./session";
 
 const isServerNpmReleaseError = Schema.is(ServerNpmReleaseError);
 
@@ -71,3 +83,41 @@ export const npmReleaseAtom = Atom.family((spec: string) =>
       );
   }).pipe(Atom.withLabel(`npm-release:${spec}`)),
 );
+
+/**
+ * A browser loads the app its primary server ships, so comparing the two never shows an update and
+ * only the registry knows of a newer build. Null where this client cannot update that server.
+ */
+export const servedAppReleaseAtom = Atom.make((get) => {
+  const primary = isElectron ? null : get(primaryEnvironmentIdAtom);
+  if (primary === null) return null;
+  const config = get(serverEnvironment.configValueAtom(primary));
+  const selfUpdate = resolveServerSelfUpdateCapability(config);
+  if (
+    config === null ||
+    selfUpdate === null ||
+    (selfUpdate === "desktop-managed" && !supportsDesktopAppUpdate(config)) ||
+    // A managed server can install from an update mirror that trails the registry.
+    config.managedPolicy !== undefined ||
+    cliReleaseChannelOf(config.environment.serverVersion) === "preview" ||
+    !sessionHasScope(
+      get(environmentSession.sessionStateAtom(primary)),
+      AuthEnvironmentMaintainScope,
+    )
+  ) {
+    return null;
+  }
+  return get(npmReleaseAtom(desktopUpdateChannelOf(config.environment.serverVersion)));
+}).pipe(Atom.withLabel("served-app-release"));
+
+/** The newer version the primary server can move to. A failed recheck keeps the one already found. */
+export const servedAppUpdateAtom = Atom.make((get): string | null => {
+  const release = get(servedAppReleaseAtom);
+  if (release === null) return null;
+  const newest = Option.getOrNull(AsyncResult.value(release))?.version;
+  const config = get(serverEnvironment.configValueAtom(get(primaryEnvironmentIdAtom)));
+  return newest !== undefined &&
+    resolveVersionMismatch(config?.environment.serverVersion, newest) !== null
+    ? newest
+    : null;
+}).pipe(Atom.withLabel("served-app-update"));

@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg, plural, part as gtPart } from "gt-react";
 
@@ -104,13 +105,12 @@ export function isWslSettingsRowVisible(input: {
 
 /**
  * Once client/server versions match, this passive Version label follows the sidebar update action,
- * including retryable failures. Rechecks retain downloaded-update labels; `state` is null outside desktop.
+ * including retryable failures. Rechecks retain downloaded-update labels.
  */
 export function resolveLocalVersionStatusLabel(
-  state: DesktopUpdateState | null,
+  state: DesktopUpdateState,
   resolve: MessageResolver = mSource,
 ): string {
-  if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
     return state.availableVersion
       ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
@@ -138,6 +138,19 @@ export function resolveLocalVersionStatusLabel(
       : resolve(msg("Update failed"));
   }
   return resolve(msg("Up to date"));
+}
+
+/** The same label in a browser, where `release` is null when this client cannot check. */
+export function resolveServedAppStatusLabel(
+  release: AsyncResult.AsyncResult<unknown, unknown> | null,
+  resolve: MessageResolver = mSource,
+): string {
+  if (release === null) return resolve(msg("Up to date"));
+  if (AsyncResult.isInitial(release)) return resolve(msg("Checking for updates…"));
+  // The registry answers null when it does not carry T3 Code.
+  return AsyncResult.isFailure(release) || release.value === null
+    ? resolve(msg("Could not check for updates"))
+    : resolve(msg("Up to date"));
 }
 
 export type QrEndpointOption = {

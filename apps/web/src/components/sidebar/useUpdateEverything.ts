@@ -10,7 +10,7 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { npmReleaseAtom } from "~/state/npmRelease";
+import { npmReleaseAtom, servedAppUpdateAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -29,6 +29,7 @@ import {
   collectUpdateEverythingResult,
   describeUpdateEverything,
   finishMachineProviders,
+  fleetCanFollowRegistry,
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
@@ -88,23 +89,36 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // ahead of it. Preview builds have no registry track. A managed fleet keeps the version this app found.
+  const followsRegistry = fleetCanFollowRegistry(machines);
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
-      machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
+      followsRegistry
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
   );
+  // A browser's app updates with the primary server, so others follow only when that one can move.
+  const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
+  const primaryCanMove = environments.some(
+    ({ entry }, index) =>
+      entry.target._tag === "PrimaryConnectionTarget" &&
+      machines[index]!.connected &&
+      machines[index]!.updateState.status !== "running",
+  );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? APP_VERSION,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch
     ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
-    : collectServerUpdateTargets(machines, targetVersion, resolve);
+    : collectServerUpdateTargets(
+        machines,
+        targetVersion,
+        resolve,
+        localUpdateVersion ?? APP_VERSION,
+      );
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);
