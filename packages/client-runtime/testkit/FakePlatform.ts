@@ -379,6 +379,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (storage.beforeCredentialPut !== undefined) {
                 yield* storage.beforeCredentialPut(connectionId, credential);
               }
+              if (credentials.has(connectionId)) {
+                credentials.set(connectionId, credential);
+                return;
+              }
               for (const routes of targetsByEnv.values()) {
                 if (
                   routes.some(

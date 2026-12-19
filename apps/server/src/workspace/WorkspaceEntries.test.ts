@@ -453,8 +453,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         expect(yield* search(".worktrees/x/src/only.ts")).toEqual([".worktrees/x/src/only.ts"]);
 
+        const realPlatform = yield* HostProcess.Platform;
+        const baseVcs = yield* VcsProcess.VcsProcess;
+        const hostVcsLayer = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) =>
+              baseVcs.run(input).pipe(Effect.provideService(HostProcess.Platform, realPlatform)),
+          }),
+        );
+        const win32EntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(hostVcsLayer),
+        );
         expect(
           yield* search(String.raw`.worktrees\x\src\only.ts`).pipe(
+            Effect.provide(win32EntriesLayer),
             Effect.provideService(HostProcess.Platform, "win32"),
           ),
         ).toEqual([".worktrees/x/src/only.ts"]);

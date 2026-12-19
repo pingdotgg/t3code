@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import { type FillSecret, pendingSecretRequests } from "./pendingSecretRequests";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -81,18 +82,6 @@ export function SecretRequestCard(props: {
     );
   }
   return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
-}
-
-type FillSecret = (value: string) => boolean;
-const pendingRequests = new Map<string, Set<FillSecret>>();
-
-export function fillPendingSecretRequest(
-  environmentId: EnvironmentId,
-  threadId: string,
-  value: string,
-) {
-  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
-  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -197,12 +186,12 @@ function PendingSecretRequestForm(props: {
   const requestKey = `${props.environmentId}\u0000${item.threadId}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
   useEffect(() => {
-    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const requests = pendingSecretRequests.get(requestKey) ?? new Set<FillSecret>();
     const take = (value: string) => fill(value);
-    pendingRequests.set(requestKey, requests.add(take));
+    pendingSecretRequests.set(requestKey, requests.add(take));
     return () => {
       requests.delete(take);
-      if (!requests.size) pendingRequests.delete(requestKey);
+      if (!requests.size) pendingSecretRequests.delete(requestKey);
     };
   }, [requestKey]);
 
