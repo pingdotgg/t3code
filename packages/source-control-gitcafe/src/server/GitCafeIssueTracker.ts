@@ -198,6 +198,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitCafeApi.GitCafeApi> 
 
     return {
       kind: KIND,
+      readsPublicHostWithoutCheckout: true,
       capabilities: {
         create: false,
         edit: false,
