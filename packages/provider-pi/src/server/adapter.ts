@@ -317,6 +317,7 @@ interface ActivePiTurn {
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  hasModelPrompt: boolean;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -2351,17 +2352,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
           const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
           const message = turn.turnInput.message;
-          // A buffered wake can emit agent activity even when an extension handles the prompt locally.
+          // Continuations and commands such as /compact are not conversation the user continues.
           if (
             !interrupted &&
             sessionFile != null &&
             !(message.createdBy === "agent" && message.creationSource === "provider") &&
             !isDelegatedAppThread(turn.turnInput.appThread) &&
-            !turn.promptMayBeCommandOnly
+            !message.text.trim().startsWith("/")
           ) {
             yield* runPromptSampler(
               turn.turnInput.threadId,
-              samplePromptSuggestion(sessionFile, turn.turnInput),
+              turn.hasModelPrompt ? samplePromptSuggestion(sessionFile, turn.turnInput) : null,
             );
           }
         }
@@ -2895,13 +2896,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
               return;
             }
-            if (
-              event["success"] === true &&
-              pendingPrompt?.kind === "turn_start" &&
-              responseTurn !== null &&
-              recordString(event["data"], "disposition") === "handled"
-            ) {
-              responseTurn.promptMayBeCommandOnly = true;
+            const disposition = recordString(event["data"], "disposition");
+            if (event["success"] === true && responseTurn !== null) {
+              // A steer can start work before the initial prompt is handled locally. A buffered
+              // wake can emit agent events without either prompt reaching the model.
+              if (disposition !== "handled") responseTurn.hasModelPrompt = true;
+              else if (pendingPrompt?.kind === "turn_start")
+                responseTurn.promptMayBeCommandOnly = true;
             }
             const consumedInputIsIdleCandidate =
               responseTurn !== null &&
@@ -2914,7 +2915,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               if (
                 pendingPrompt?.messageId !== undefined &&
                 responseTurn !== null &&
-                recordString(recordField(event, "data"), "disposition") === "queued"
+                disposition === "queued"
               ) {
                 responseTurn.unreadSteers.push(pendingPrompt.messageId);
                 yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending");
@@ -4278,6 +4279,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               nativeAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
+              hasModelPrompt: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,
