@@ -113,7 +113,7 @@ export function sourceControlProviderSummary(
     return resolve(msg("Authenticated"));
   }
   if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
+    if (!item.executable) return detail ?? resolve(msg`Available. ${{ hint: installHint }}`);
     if (auth.accounts?.some((entry) => entry.authenticated))
       return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
     return resolve(

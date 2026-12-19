@@ -1,7 +1,12 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
+import {
+  appSignInTargetForRemote,
+  sourceControlClients,
+  sourceControlProviderSummary,
+} from "./sourceControlClients.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -243,5 +248,27 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+});
+
+describe("sourceControlProviderSummary", () => {
+  it("shows why an API-only host rejected the saved credential", () => {
+    const detail = "Bitbucket rejected the configured credentials.";
+    expect(
+      sourceControlProviderSummary({
+        kind: SourceControlProviderKind.make("bitbucket"),
+        label: "Bitbucket",
+        status: "available",
+        version: Option.none(),
+        installHint: "Add a Bitbucket token in Settings → Source control & issues.",
+        detail: Option.none(),
+        auth: {
+          status: "unauthenticated",
+          account: Option.none(),
+          host: Option.some("bitbucket.org"),
+          detail: Option.some(detail),
+        },
+      }),
+    ).toBe(detail);
   });
 });
