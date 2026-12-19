@@ -425,7 +425,7 @@ export const make = Effect.fn("resourceTelemetry.resourceTelemetry.make")(functi
       desktopReceiver.health,
     ]);
     const current = yield* Ref.get(state);
-    return buildResourceTelemetryHistory({
+    const history = buildResourceTelemetryHistory({
       readAt,
       windowMs: normalizedInput.windowMs,
       bucketMs: normalizedInput.bucketMs,
@@ -441,6 +441,7 @@ export const make = Effect.fn("resourceTelemetry.resourceTelemetry.make")(functi
         nativeSnapshot: current.nativeSnapshot,
       }),
     });
+    return input.compactBuckets === true ? { ...history, compactBuckets: true as const } : history;
   });
   yield* nativeHealthSubscription.changes.pipe(
     Stream.runForEach(() => refreshHealth),

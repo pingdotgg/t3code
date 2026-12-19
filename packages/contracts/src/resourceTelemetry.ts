@@ -1,4 +1,6 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 import {
   NonBlankString,
@@ -678,6 +680,8 @@ export const ResourceTelemetryHistoryInput = Schema.Struct({
   bucketMs: NonNegativeInt,
   /** Epoch milliseconds cursor; when set inside the window, returns only buckets covering and after it. */
   sinceTimestamp: Schema.optional(NonNegativeInt),
+  /** Opt into lossless columnar delta encoding (`bucketColumns`) for `buckets`. */
+  compactBuckets: Schema.optionalKey(Schema.Boolean),
 });
 export type ResourceTelemetryHistoryInput = typeof ResourceTelemetryHistoryInput.Type;
 
@@ -715,7 +719,7 @@ export const ResourceTelemetryProcessSummary = Schema.Struct({
 });
 export type ResourceTelemetryProcessSummary = typeof ResourceTelemetryProcessSummary.Type;
 
-export const ResourceTelemetryHistory = Schema.Struct({
+const ResourceTelemetryHistoryBase = Schema.Struct({
   readAt: Schema.DateTimeUtc,
   windowMs: NonNegativeInt,
   bucketMs: NonNegativeInt,
@@ -726,7 +730,297 @@ export const ResourceTelemetryHistory = Schema.Struct({
   health: ResourceTelemetryHealth,
   /** True when `buckets` contains only the recomputed leading boundary and incremental tail for `sinceTimestamp`. */
   incremental: Schema.optional(Schema.Boolean),
+  compactBuckets: Schema.optionalKey(Schema.Literal(true)),
 });
+
+const ParsedTelemetryJson = Schema.declare((_: unknown): _ is unknown => true, {
+  toCodecJson: () => undefined,
+});
+
+const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const canonicalIsoMs = (value: unknown): number | undefined => {
+  if (typeof value !== "string") return undefined;
+  const parsed = DateTime.make(value);
+  if (parsed._tag !== "Some") return undefined;
+  return DateTime.formatIso(parsed.value) === value
+    ? DateTime.toEpochMillis(parsed.value)
+    : undefined;
+};
+
+const encodeProcessColumns = (processes: unknown): Record<string, unknown> | undefined => {
+  if (!Array.isArray(processes) || processes.length === 0) return undefined;
+  const pid: Array<unknown> = [];
+  const startTimeMs: Array<unknown> = [];
+  const ppid: Array<unknown> = [];
+  const depth: Array<unknown> = [];
+  const name: Array<unknown> = [];
+  const command: Array<unknown> = [];
+  const category: Array<unknown> = [];
+  const firstSeenAtMs: Array<number> = [];
+  const lastSeenDeltaMs: Array<number> = [];
+  const currentCpuPercent: Array<unknown> = [];
+  const avgCpuPercent: Array<unknown> = [];
+  const maxCpuPercent: Array<unknown> = [];
+  const cpuTimeMs: Array<unknown> = [];
+  const currentRssBytes: Array<unknown> = [];
+  const peakRssBytes: Array<unknown> = [];
+  const ioReadBytes: Array<unknown> = [];
+  const ioWriteBytes: Array<unknown> = [];
+  const ioSemantics: Array<unknown> = [];
+  const sampleCount: Array<unknown> = [];
+  let prevFirstMs = 0;
+  for (let i = 0; i < processes.length; i++) {
+    const proc = processes[i];
+    if (!isJsonRecord(proc) || !isJsonRecord(proc.identity)) return undefined;
+    const first = canonicalIsoMs(proc.firstSeenAt);
+    const last = canonicalIsoMs(proc.lastSeenAt);
+    if (
+      first === undefined ||
+      last === undefined ||
+      !Number.isSafeInteger(first) ||
+      !Number.isSafeInteger(last - first) ||
+      (i > 0 && !Number.isSafeInteger(first - prevFirstMs))
+    ) {
+      return undefined;
+    }
+    pid.push(proc.identity.pid);
+    startTimeMs.push(proc.identity.startTimeMs);
+    ppid.push(proc.ppid);
+    depth.push(proc.depth);
+    name.push(proc.name);
+    command.push(proc.command);
+    category.push(proc.category);
+    firstSeenAtMs.push(i === 0 ? first : first - prevFirstMs);
+    lastSeenDeltaMs.push(last - first);
+    prevFirstMs = first;
+    currentCpuPercent.push(proc.currentCpuPercent);
+    avgCpuPercent.push(proc.avgCpuPercent);
+    maxCpuPercent.push(proc.maxCpuPercent);
+    cpuTimeMs.push(proc.cpuTimeMs);
+    currentRssBytes.push(proc.currentRssBytes);
+    peakRssBytes.push(proc.peakRssBytes);
+    ioReadBytes.push(proc.ioReadBytes);
+    ioWriteBytes.push(proc.ioWriteBytes);
+    ioSemantics.push(proc.ioSemantics);
+    sampleCount.push(proc.sampleCount);
+  }
+  return {
+    pid,
+    startTimeMs,
+    ppid,
+    depth,
+    name,
+    command,
+    category,
+    firstSeenAtMs,
+    lastSeenDeltaMs,
+    currentCpuPercent,
+    avgCpuPercent,
+    maxCpuPercent,
+    cpuTimeMs,
+    currentRssBytes,
+    peakRssBytes,
+    ioReadBytes,
+    ioWriteBytes,
+    ioSemantics,
+    sampleCount,
+  };
+};
+
+const decodeProcessColumns = (
+  cols: Record<string, unknown>,
+): Array<Record<string, unknown>> | undefined => {
+  const keys = [
+    "pid",
+    "startTimeMs",
+    "ppid",
+    "depth",
+    "name",
+    "command",
+    "category",
+    "firstSeenAtMs",
+    "lastSeenDeltaMs",
+    "currentCpuPercent",
+    "avgCpuPercent",
+    "maxCpuPercent",
+    "cpuTimeMs",
+    "currentRssBytes",
+    "peakRssBytes",
+    "ioReadBytes",
+    "ioWriteBytes",
+    "ioSemantics",
+    "sampleCount",
+  ] as const;
+  for (const key of keys) {
+    if (!Array.isArray(cols[key])) return undefined;
+  }
+  const len = (cols.pid as Array<unknown>).length;
+  const processes: Array<Record<string, unknown>> = [];
+  let cursorMs = 0;
+  for (let i = 0; i < len; i++) {
+    const first = Number((cols.firstSeenAtMs as Array<unknown>)[i]);
+    const dur = Number((cols.lastSeenDeltaMs as Array<unknown>)[i]);
+    cursorMs = i === 0 ? first : cursorMs + first;
+    processes.push({
+      identity: {
+        pid: (cols.pid as Array<unknown>)[i],
+        startTimeMs: (cols.startTimeMs as Array<unknown>)[i],
+      },
+      ppid: (cols.ppid as Array<unknown>)[i],
+      depth: (cols.depth as Array<unknown>)[i],
+      name: (cols.name as Array<unknown>)[i],
+      command: (cols.command as Array<unknown>)[i],
+      category: (cols.category as Array<unknown>)[i],
+      firstSeenAt: DateTime.formatIso(DateTime.makeUnsafe(cursorMs)),
+      lastSeenAt: DateTime.formatIso(DateTime.makeUnsafe(cursorMs + dur)),
+      currentCpuPercent: (cols.currentCpuPercent as Array<unknown>)[i],
+      avgCpuPercent: (cols.avgCpuPercent as Array<unknown>)[i],
+      maxCpuPercent: (cols.maxCpuPercent as Array<unknown>)[i],
+      cpuTimeMs: (cols.cpuTimeMs as Array<unknown>)[i],
+      currentRssBytes: (cols.currentRssBytes as Array<unknown>)[i],
+      peakRssBytes: (cols.peakRssBytes as Array<unknown>)[i],
+      ioReadBytes: (cols.ioReadBytes as Array<unknown>)[i],
+      ioWriteBytes: (cols.ioWriteBytes as Array<unknown>)[i],
+      ioSemantics: (cols.ioSemantics as Array<unknown>)[i],
+      sampleCount: (cols.sampleCount as Array<unknown>)[i],
+    });
+  }
+  return processes;
+};
+
+const withCompactTelemetryBuckets = <S extends Schema.Top>(schema: S) => {
+  const codec = Schema.toCodecJson(schema);
+  type Encoded = typeof codec.Encoded;
+  return ParsedTelemetryJson.pipe(
+    Schema.decodeTo(codec, {
+      decode: SchemaGetter.transform((raw: unknown): Encoded => {
+        if (!isJsonRecord(raw)) return raw as Encoded;
+        let next: Record<string, unknown> = raw;
+        if (isJsonRecord(raw.bucketColumns)) {
+          const cols = raw.bucketColumns;
+          const startedAtMs = cols.startedAtMs;
+          const durationMs = cols.durationMs;
+          const avgCpuPercent = cols.avgCpuPercent;
+          const maxCpuPercent = cols.maxCpuPercent;
+          const maxRssBytes = cols.maxRssBytes;
+          const ioReadBytes = cols.ioReadBytes;
+          const ioWriteBytes = cols.ioWriteBytes;
+          const maxProcessCount = cols.maxProcessCount;
+          if (
+            Array.isArray(startedAtMs) &&
+            Array.isArray(durationMs) &&
+            Array.isArray(avgCpuPercent) &&
+            Array.isArray(maxCpuPercent) &&
+            Array.isArray(maxRssBytes) &&
+            Array.isArray(ioReadBytes) &&
+            Array.isArray(ioWriteBytes) &&
+            Array.isArray(maxProcessCount)
+          ) {
+            const buckets: Array<Record<string, unknown>> = [];
+            let cursorMs = 0;
+            for (let i = 0; i < startedAtMs.length; i++) {
+              const delta = Number(startedAtMs[i]);
+              const dur = Number(durationMs[i]);
+              cursorMs = i === 0 ? delta : cursorMs + delta;
+              buckets.push({
+                startedAt: DateTime.formatIso(DateTime.makeUnsafe(cursorMs)),
+                endedAt: DateTime.formatIso(DateTime.makeUnsafe(cursorMs + dur)),
+                avgCpuPercent: avgCpuPercent[i],
+                maxCpuPercent: maxCpuPercent[i],
+                maxRssBytes: maxRssBytes[i],
+                ioReadBytes: ioReadBytes[i],
+                ioWriteBytes: ioWriteBytes[i],
+                maxProcessCount: maxProcessCount[i],
+              });
+            }
+            const { bucketColumns: _bucketColumns, ...rest } = next;
+            next = { ...rest, buckets };
+          }
+        }
+        if (isJsonRecord(next.processColumns)) {
+          const topProcesses = decodeProcessColumns(next.processColumns);
+          if (topProcesses !== undefined) {
+            const { processColumns: _processColumns, ...rest } = next;
+            next = { ...rest, topProcesses };
+          }
+        }
+        return next as Encoded;
+      }),
+      encode: SchemaGetter.transform((encoded: Encoded): unknown => {
+        if (!isJsonRecord(encoded) || encoded.compactBuckets !== true) return encoded;
+        const { compactBuckets: _compactBuckets, ...rest } = encoded;
+        let next: Record<string, unknown> = rest;
+        const buckets = rest.buckets;
+        if (Array.isArray(buckets) && buckets.length > 0) {
+          const startedAtMs: Array<number> = [];
+          const durationMs: Array<number> = [];
+          const avgCpuPercent: Array<unknown> = [];
+          const maxCpuPercent: Array<unknown> = [];
+          const maxRssBytes: Array<unknown> = [];
+          const ioReadBytes: Array<unknown> = [];
+          const ioWriteBytes: Array<unknown> = [];
+          const maxProcessCount: Array<unknown> = [];
+          let previousMs = 0;
+          let valid = true;
+          for (let i = 0; i < buckets.length; i++) {
+            const bucket = buckets[i];
+            if (!isJsonRecord(bucket)) {
+              valid = false;
+              break;
+            }
+            const start = canonicalIsoMs(bucket.startedAt);
+            const end = canonicalIsoMs(bucket.endedAt);
+            if (
+              start === undefined ||
+              end === undefined ||
+              !Number.isSafeInteger(start) ||
+              !Number.isSafeInteger(end - start) ||
+              (i > 0 && !Number.isSafeInteger(start - previousMs))
+            ) {
+              valid = false;
+              break;
+            }
+            startedAtMs.push(i === 0 ? start : start - previousMs);
+            durationMs.push(end - start);
+            previousMs = start;
+            avgCpuPercent.push(bucket.avgCpuPercent);
+            maxCpuPercent.push(bucket.maxCpuPercent);
+            maxRssBytes.push(bucket.maxRssBytes);
+            ioReadBytes.push(bucket.ioReadBytes);
+            ioWriteBytes.push(bucket.ioWriteBytes);
+            maxProcessCount.push(bucket.maxProcessCount);
+          }
+          if (valid) {
+            const { buckets: _buckets, ...withoutBuckets } = next;
+            next = {
+              ...withoutBuckets,
+              bucketColumns: {
+                startedAtMs,
+                durationMs,
+                avgCpuPercent,
+                maxCpuPercent,
+                maxRssBytes,
+                ioReadBytes,
+                ioWriteBytes,
+                maxProcessCount,
+              },
+            };
+          }
+        }
+        const processColumns = encodeProcessColumns(next.topProcesses);
+        if (processColumns !== undefined) {
+          const { topProcesses: _topProcesses, ...withoutProcesses } = next;
+          next = { ...withoutProcesses, processColumns };
+        }
+        return next;
+      }),
+    }),
+  );
+};
+
+export const ResourceTelemetryHistory = withCompactTelemetryBuckets(ResourceTelemetryHistoryBase);
 export type ResourceTelemetryHistory = typeof ResourceTelemetryHistory.Type;
 
 export const ResourceTelemetryRetryResult = Schema.Struct({

@@ -6486,9 +6486,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload_json = json_set(payload_json, '$.status', 'completed') WHERE run_id = ${sharedRunId}`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET node_id = NULL,
         payload_json = json_set(payload_json, '$.nodeId', NULL) WHERE thread_id = ${threadId}`;
+      const inlineCutoff = 1001 - THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = NULL,
         payload_json = json_set(payload_json, '$.runId', NULL)
-        WHERE thread_id = ${threadId} AND ordinal > 1 AND ordinal < 851`;
+        WHERE thread_id = ${threadId} AND ordinal > 1 AND ordinal < ${inlineCutoff}`;
       const inlineWindow = yield* projectionStore.getThreadSnapshotWindow(threadId, {
         rowLimit: sqlPageLimit,
         userTurnLimit: 10,
@@ -6497,7 +6498,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isFalse(inlineWindow.projection.visibleTurnItems.some((row) => row.item.deferredWork));
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = ${sharedRunId},
         payload_json = json_set(payload_json, '$.runId', ${sharedRunId})
-        WHERE thread_id = ${threadId} AND ordinal = 850`;
+        WHERE thread_id = ${threadId} AND ordinal = ${inlineCutoff - 1}`;
       const deferredWindow = yield* projectionStore.getThreadSnapshotWindow(threadId, {
         rowLimit: sqlPageLimit,
         userTurnLimit: 10,
@@ -6505,7 +6506,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       assert.isTrue(
         deferredWindow.projection.visibleTurnItems.some(
-          (row) => row.item.deferredWork?.itemCount === 151,
+          (row) => row.item.deferredWork?.itemCount === THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 1,
         ),
       );
       yield* sql`UPDATE orchestration_v2_projection_turn_items

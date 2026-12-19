@@ -33,7 +33,7 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   trimUnmatchedTurn: true,
 } as const;
 
-export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
+export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 24;
 
 /** A long turn's prompt joins the opening window only when it fits in this share of its budget. */
 export const THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES =

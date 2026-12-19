@@ -483,10 +483,23 @@ export const layerApiBodyLimit = HttpRouter.middleware(
 // fallback, API JSON) compress synchronously so they still answer; larger ones stay async.
 const SYNC_COMPRESSION_MAX_BYTES = 64 * 1024;
 
+const isTextLikeContentType = (contentType: string | undefined): boolean => {
+  if (contentType === undefined) return false;
+  const lower = contentType.toLowerCase();
+  return (
+    lower.startsWith("text/") ||
+    lower.includes("application/json") ||
+    lower.includes("javascript") ||
+    lower.includes("xml") ||
+    lower.includes("svg")
+  );
+};
+
 const compressSync = (
   data: Uint8Array,
   algorithm: HttpPlatform.CompressionAlgorithm,
   level: number | undefined,
+  contentType: string | undefined,
 ): Uint8Array => {
   switch (algorithm) {
     case "gzip":
@@ -497,6 +510,9 @@ const compressSync = (
       return NodeZlib.brotliCompressSync(data, {
         params: {
           ...(level === undefined ? {} : { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: level }),
+          ...(isTextLikeContentType(contentType)
+            ? { [NodeZlib.constants.BROTLI_PARAM_MODE]: NodeZlib.constants.BROTLI_MODE_TEXT }
+            : {}),
           [NodeZlib.constants.BROTLI_PARAM_SIZE_HINT]: data.byteLength,
         },
       });
@@ -540,11 +556,12 @@ const withSyncCompression = (compression: HttpPlatform.Compression): HttpPlatfor
     if (body._tag !== "Uint8Array" || body.body.byteLength > SYNC_COMPRESSION_MAX_BYTES) {
       return compression.compressResponse(response, algorithm, options);
     }
+    const contentType = response.headers["content-type"] ?? body.contentType;
     return Effect.succeed(
       encodedResponse(
         response,
         algorithm,
-        compressSync(body.body, algorithm, options?.level),
+        compressSync(body.body, algorithm, algorithm === "br" ? 9 : options?.level, contentType),
         body.contentType,
       ),
     );
@@ -602,20 +619,178 @@ const withImmutableAssetCache = (
   },
 });
 
+const SSE_COMPRESSION_ALGORITHMS = ["br", "zstd", "gzip", "deflate"] as const;
+type SseCompressionAlgorithm = (typeof SSE_COMPRESSION_ALGORITHMS)[number];
+
+const negotiateSseEncoding = (header: string | undefined): SseCompressionAlgorithm | undefined => {
+  if (header === undefined || header.trim().length === 0) return undefined;
+  const scores = new Map<string, number>();
+  for (const part of header.split(",")) {
+    const [rawName, ...params] = part.trim().split(";");
+    const name = rawName?.trim().toLowerCase();
+    if (!name) continue;
+    let q = 1;
+    let valid = true;
+    for (const param of params) {
+      const [k, v] = param.trim().split("=");
+      if (k?.trim().toLowerCase() === "q") {
+        const parsed = Number(v?.trim());
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+          valid = false;
+        } else {
+          q = parsed;
+        }
+      }
+    }
+    if (!valid) continue;
+    scores.set(name, q);
+  }
+  const wildcard = scores.get("*");
+  const identityQ = scores.get("identity") ?? wildcard ?? 0;
+  let best: SseCompressionAlgorithm | undefined;
+  let bestQ = 0;
+  for (const algorithm of SSE_COMPRESSION_ALGORITHMS) {
+    const q = scores.get(algorithm) ?? wildcard ?? 0;
+    if (q > bestQ) {
+      best = algorithm;
+      bestQ = q;
+    }
+  }
+  if (best === undefined || bestQ <= 0 || identityQ > bestQ) return undefined;
+  return best;
+};
+
+const createSseCompressor = (algorithm: SseCompressionAlgorithm) => {
+  switch (algorithm) {
+    case "zstd":
+      return {
+        stream: NodeZlib.createZstdCompress({
+          params: { [NodeZlib.constants.ZSTD_c_compressionLevel]: 9 },
+        }),
+        flushKind: NodeZlib.constants.ZSTD_e_flush,
+      };
+    case "br":
+      return {
+        stream: NodeZlib.createBrotliCompress({
+          params: {
+            [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 6,
+            [NodeZlib.constants.BROTLI_PARAM_MODE]: NodeZlib.constants.BROTLI_MODE_TEXT,
+          },
+        }),
+        flushKind: NodeZlib.constants.BROTLI_OPERATION_FLUSH,
+      };
+    case "gzip":
+      return {
+        stream: NodeZlib.createGzip({ level: 6 }),
+        flushKind: NodeZlib.constants.Z_SYNC_FLUSH,
+      };
+    case "deflate":
+      return {
+        stream: NodeZlib.createDeflate({ level: 6 }),
+        flushKind: NodeZlib.constants.Z_SYNC_FLUSH,
+      };
+  }
+};
+
+const compressSseStream = <E>(
+  source: Stream.Stream<Uint8Array, E>,
+  algorithm: SseCompressionAlgorithm,
+): Stream.Stream<Uint8Array, E> =>
+  Stream.suspend(() => {
+    const { stream: compressor, flushKind } = createSseCompressor(algorithm);
+    const flush = (chunk: Uint8Array | null) =>
+      Effect.callback<Uint8Array>((resume) => {
+        const out: Array<Buffer> = [];
+        const onData = (data: Buffer) => out.push(data);
+        const onError = (error: Error) => {
+          cleanup();
+          resume(Effect.die(error));
+        };
+        const onEnd = () => {
+          cleanup();
+          resume(Effect.succeed(Buffer.concat(out)));
+        };
+        const cleanup = () => {
+          compressor.off("data", onData);
+          compressor.off("error", onError);
+          compressor.off("end", onEnd);
+        };
+        compressor.on("data", onData);
+        compressor.once("error", onError);
+        if (chunk !== null) {
+          compressor.write(chunk);
+          compressor.flush(flushKind, () => {
+            cleanup();
+            resume(Effect.succeed(Buffer.concat(out)));
+          });
+        } else {
+          compressor.once("end", onEnd);
+          compressor.end();
+        }
+      });
+    return source.pipe(
+      Stream.map((chunk): Uint8Array | null => chunk),
+      Stream.concat(Stream.succeed(null)),
+      Stream.mapEffect(flush),
+      Stream.filter((chunk) => chunk.byteLength > 0),
+      Stream.ensuring(
+        Effect.sync(() => {
+          compressor.destroy();
+        }),
+      ),
+    );
+  });
+
+const withVaryAcceptEncoding = (
+  headers: HttpServerResponse.HttpServerResponse["headers"],
+): string => {
+  const vary = headers.vary;
+  if (vary === undefined || vary.length === 0) return "Accept-Encoding";
+  return vary.toLowerCase().includes("accept-encoding") ? vary : `${vary}, Accept-Encoding`;
+};
+
 const compressionMiddleware = HttpMiddleware.compression({
-  algorithms: ["zstd", "br", "gzip", "deflate"],
-  levels: { zstd: 5, br: 5, gzip: 6 },
+  algorithms: ["br", "zstd", "gzip", "deflate"],
+  levels: { br: 6, zstd: 9, gzip: 6 },
   minSize: 512,
 });
 
 export const layerHttpCompression = HttpRouter.middleware(
-  (httpApp) =>
-    compressionMiddleware(httpApp).pipe(
+  (httpApp) => {
+    const compressed = compressionMiddleware(httpApp);
+    return Effect.gen(function* () {
+      const response = yield* compressed;
+      if (response.body._tag !== "Stream" || response.headers["content-encoding"] !== undefined) {
+        return response;
+      }
+      const contentType = response.headers["content-type"] ?? response.body.contentType ?? "";
+      if (!contentType.toLowerCase().startsWith("text/event-stream")) {
+        return response;
+      }
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const algorithm = negotiateSseEncoding(request.headers["accept-encoding"]);
+      if (algorithm === undefined) return response;
+      const nextBody = HttpBody.stream(
+        compressSseStream(response.body.stream, algorithm),
+        contentType,
+      );
+      return HttpServerResponse.setHeaders(
+        HttpServerResponse.removeHeader(
+          HttpServerResponse.setBody(response, nextBody),
+          "content-length",
+        ),
+        {
+          "content-encoding": algorithm,
+          vary: withVaryAcceptEncoding(response.headers),
+        },
+      );
+    }).pipe(
       Effect.updateService(HttpPlatform.HttpPlatform, (platform) => ({
         ...platform,
         compression: withImmutableAssetCache(withSyncCompression(platform.compression)),
       })),
-    ),
+    );
+  },
   { global: true },
 );
 

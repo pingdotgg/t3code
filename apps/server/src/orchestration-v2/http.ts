@@ -323,20 +323,26 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const deferWork = args.query.deferWork === "1";
-          const compactTurnItems = args.query.compactTurnItems === "1";
-          const dedupeBodies = args.query.dedupeBodies === "1";
-          const compactIds = args.query.compactIds === "1";
-          const compactItemBodies = args.query.compactItemBodies === "1";
-          const compactItemFields = args.query.compactItemFields === "1";
-          const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
+          const v2 = args.query.v === "2";
+          const flag = (value: string | undefined, defaultOn: boolean) =>
+            value === "1" ? true : value === "0" ? false : defaultOn;
+          const deferWork = flag(args.query.deferWork, v2);
+          const deferTurns = flag(args.query.deferTurns, v2);
+          const compactTurnItems = flag(args.query.compactTurnItems, v2);
+          const dedupeBodies = flag(args.query.dedupeBodies, v2);
+          const compactIds = flag(args.query.compactIds, v2);
+          const compactItemBodies = flag(args.query.compactItemBodies, v2);
+          const compactItemFields = flag(args.query.compactItemFields, v2);
+          const compactRecords = flag(args.query.compactRecords, v2);
+          const pruneOffWindowMessages = flag(args.query.pruneOffWindowMessages, v2);
+          const historyGap = flag(args.query.historyGap, v2);
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
-            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
+            deferWork ? (deferTurns ? "turn" : true) : false,
             pruneOffWindowMessages,
-            args.query.historyGap === "1",
+            historyGap,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
@@ -353,6 +359,7 @@ export const layer = HttpApiBuilder.group(
               compactIds,
               compactItemBodies,
               compactItemFields,
+              compactRecords,
             }),
           };
           const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
@@ -391,16 +398,26 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const v2 = args.query.v === "2";
+          const flag = (value: string | undefined, defaultOn: boolean) =>
+            value === "1" ? true : value === "0" ? false : defaultOn;
           const conversationOnly = args.query.view === "conversation";
+          const isWorkView = args.query.view === "work";
+          const deferWork = flag(args.query.deferWork, v2 && !isWorkView && !conversationOnly);
           const deferTurns =
-            !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
+            !conversationOnly && deferWork && flag(args.query.deferTurns, v2 && !isWorkView);
+          const compactItemBodies = flag(args.query.compactItemBodies, v2);
+          const dedupeBodies = flag(args.query.dedupeBodies, v2);
+          const compactIds = flag(args.query.compactIds, v2);
+          const compactItemFields = flag(args.query.compactItemFields, v2);
+          const compactRecords = flag(args.query.compactRecords, v2);
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
               args.query.cursor,
               args.query.throughEntryId,
               conversationOnly,
-              args.query.view === "work"
+              isWorkView
                 ? "work"
                 : args.query.detach === "1"
                   ? deferTurns
@@ -408,23 +425,20 @@ export const layer = HttpApiBuilder.group(
                     : "detached"
                   : deferTurns
                     ? "deferred-turns"
-                    : args.query.deferWork === "1"
+                    : deferWork
                       ? "deferred"
                       : undefined,
               args.query.throughStart === "1",
             )
             .pipe(
               Effect.map((page) => {
-                const compacted =
-                  args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
-                const deduped =
-                  args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
+                const compacted = compactItemBodies ? compactHistoryPageForWire(page) : page;
+                const deduped = dedupeBodies ? dedupeHistoryPageBodies(compacted) : compacted;
                 return {
                   ...deduped,
-                  ...(args.query.compactIds === "1" ? { idTable: true as const } : {}),
-                  ...(args.query.compactItemFields === "1"
-                    ? { compactItemFields: true as const }
-                    : {}),
+                  ...(compactIds ? { idTable: true as const } : {}),
+                  ...(compactItemFields ? { compactItemFields: true as const } : {}),
+                  ...(compactRecords ? { compactRecords: true as const } : {}),
                 };
               }),
               traceLocalHandlerWork,

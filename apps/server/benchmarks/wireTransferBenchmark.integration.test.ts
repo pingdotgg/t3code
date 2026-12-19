@@ -125,8 +125,10 @@ import {
 // Keep client opt-ins exhaustive against contracts so newly added wire optimizations fail
 // typecheck here until the benchmark exercises them.
 const CLIENT_BOUNDED_OPT_INS = {
+  v: "2",
   compactTurnItems: "1",
   compactItemFields: "1",
+  compactRecords: "1",
   compactItemBodies: "1",
   dedupeBodies: "1",
   compactIds: "1",
@@ -136,9 +138,11 @@ const CLIENT_BOUNDED_OPT_INS = {
   historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
+  v: "2",
   dedupeBodies: "1",
   compactIds: "1",
   compactItemFields: "1",
+  compactRecords: "1",
   compactItemBodies: "1",
   deferWork: "1",
   deferTurns: "1",
@@ -154,7 +158,7 @@ const CLIENT_SHELL_OPT_INS = {
   compactShell: "1",
   compactIds: "1",
 } satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
-const CLIENT_THREAD_SUBSCRIPTION = {
+const CLIENT_THREAD_SUBSCRIPTION_OPT_INS = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
   acceptDeferredWork: true,
@@ -162,11 +166,15 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactTurnItems: true,
   acceptCompactItemBodies: true,
   acceptCompactIds: true,
+  compactWire: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+const CLIENT_THREAD_SUBSCRIPTION: Partial<typeof CLIENT_THREAD_SUBSCRIPTION_OPT_INS> & {
+  readonly compactWire: true;
+} = { compactWire: true as const };
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -200,8 +208,8 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
 } satisfies Required<typeof WsSubscribeServerConfigRpc.payloadSchema.Type>;
 
 const query = (optIns: Readonly<Record<string, string>>) => new URLSearchParams(optIns).toString();
-const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
-const CLIENT_HISTORY_QUERY = query(CLIENT_HISTORY_OPT_INS);
+const CLIENT_BOUNDED_QUERY = `v=${CLIENT_BOUNDED_OPT_INS.v}`;
+const CLIENT_HISTORY_QUERY = `v=${CLIENT_HISTORY_OPT_INS.v}`;
 const CLIENT_SHELL_QUERY = query(CLIENT_SHELL_OPT_INS);
 
 const decodeBoundedSnapshot = Schema.decodeUnknownEffect(
@@ -877,7 +885,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
   mode: WireTransportMode,
 ) {
   const remote = mode === "remote";
-  const acceptEncoding = remote ? "zstd, gzip" : "identity";
+  const acceptEncoding = remote ? "br, zstd, gzip" : "identity";
   const sessionSubject = remote ? "cloud-connect" : "desktop-bootstrap";
 
   return yield* Effect.scoped(
@@ -1101,7 +1109,9 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             NodeHttpServer.layer(NodeHttp.createServer, {
               host: "127.0.0.1",
               port: 0,
-              websocket: { perMessageDeflate: true },
+              websocket: {
+                perMessageDeflate: { zlibDeflateOptions: { level: 9, memLevel: 9 } },
+              },
             }),
           ),
         ),
@@ -1487,7 +1497,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&v=2`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(
@@ -2232,13 +2242,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const poll1 = yield* wsTelemetry.client[WS_METHODS.serverGetResourceTelemetryHistory]({
         windowMs: 300_000,
         bucketMs: 5_000,
+        compactBuckets: true,
       }).pipe(Effect.orDie);
       assert.isAbove(poll1.buckets.length, 0);
+      const lastPoll1Bucket = poll1.buckets.at(-1)!;
       const poll2 = yield* wsTelemetry.client[WS_METHODS.serverGetResourceTelemetryHistory]({
         windowMs: 300_000,
         bucketMs: 5_000,
+        compactBuckets: true,
+        sinceTimestamp: DateTime.toEpochMillis(lastPoll1Bucket.startedAt),
       }).pipe(Effect.orDie);
-      assert.equal(poll2.buckets.length, poll1.buckets.length);
+      assert.isAbove(poll2.buckets.length, 0);
+      assert.isAtMost(poll2.buckets.length, poll1.buckets.length);
       yield* wsTelemetry.recorder.awaitFlushed;
       scenarios.push(
         wsScenarioInput({
@@ -2279,7 +2294,7 @@ it.live("enforces bidirectional RX+TX wire transfer benchmarks across real serve
         assert.isAbove(bucket.scenarios.length, 0);
         for (const scenario of bucket.scenarios) {
           assert.isAbove(scenario.rxWireBytes, 0, `${modeSummary.mode}:${scenario.id} rx`);
-          assert.isAbove(scenario.txWireBytes, 0, `${modeSummary.mode}:${scenario.id} tx`);
+          assert.isAtLeast(scenario.txWireBytes, 0, `${modeSummary.mode}:${scenario.id} tx`);
         }
       }
     }

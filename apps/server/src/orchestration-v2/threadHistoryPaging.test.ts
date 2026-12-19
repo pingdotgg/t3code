@@ -27,6 +27,7 @@ import {
   selectRecentTimelineWindow,
   selectTurnFoldCandidateRuns,
   type SelectTimelinePageResult,
+  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -178,12 +179,13 @@ describe("threadHistoryPaging", () => {
     expect(crowded.historyGapCursor).toBeUndefined();
   });
 
-  it("defers completed work above 150 items and keeps conversation and persistent rows", () => {
-    const work = Array.from({ length: 151 }, (_, index) => {
+  it(`defers completed work above ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT} items and keeps conversation and persistent rows`, () => {
+    const threshold = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+    const work = Array.from({ length: threshold + 1 }, (_, index) => {
       const row = makeRow(index);
       return { ...row, item: { ...row.item, runId: RUN, runStatus: "completed" } };
     });
-    expect(deferWorkHistoryRows(work.slice(0, 150))).toHaveLength(150);
+    expect(deferWorkHistoryRows(work.slice(0, threshold))).toHaveLength(threshold);
     // A jump to an entry folds the smaller groups on its way too.
     const folded = deferWorkHistoryRows(work.slice(0, 2), 1);
     expect(folded.map((row) => row.item.deferredWork?.itemCount)).toEqual([2]);
@@ -194,8 +196,8 @@ describe("threadHistoryPaging", () => {
     ]);
     expect(deferWorkHistoryRows(work.slice(0, 1), 1)[0]!.item.deferredWork).toBeUndefined();
     const deferredWork = deferWorkHistoryRows(work)[0]!.item.deferredWork!;
-    expect(deferredWork.itemCount).toBe(151);
-    expect(decodeThreadHistoryCursor(deferredWork.cursor).p).toBe(151);
+    expect(deferredWork.itemCount).toBe(threshold + 1);
+    expect(decodeThreadHistoryCursor(deferredWork.cursor).p).toBe(threshold + 1);
     const superseded = work.map((row) => ({
       ...row,
       item: { ...row.item, runStatus: "running", attemptId: "old", attemptStatus: "superseded" },
@@ -207,7 +209,7 @@ describe("threadHistoryPaging", () => {
       item: { ...row.item, runStatus: "running", attemptId: "active", attemptStatus: "running" },
     }));
     const attempts = deferWorkHistoryRows([...superseded, ...active]);
-    expect(attempts[0]?.item.deferredWork?.itemCount).toBe(151);
+    expect(attempts[0]?.item.deferredWork?.itemCount).toBe(threshold + 1);
     expect(attempts.slice(1)).toEqual(active);
     const compaction = {
       ...work[0]!,
@@ -226,24 +228,25 @@ describe("threadHistoryPaging", () => {
         persistentOutput: true,
       },
     };
+    const splitAt = Math.max(1, Math.floor(threshold / 2));
     const deferred = deferWorkHistoryRows([
-      ...work.slice(0, 30),
+      ...work.slice(0, splitAt),
       compaction,
       persistent,
-      ...work.slice(30),
+      ...work.slice(splitAt),
     ]);
     expect(deferred.map((row) => row.sourceItemId)).toEqual(["item-0", "compaction", "render"]);
-    expect(deferred[0]?.item.deferredWork?.itemCount).toBe(151);
+    expect(deferred[0]?.item.deferredWork?.itemCount).toBe(threshold + 1);
     for (const runStatus of ["running", "failed", "interrupted", "cancelled"]) {
       expect(
         deferWorkHistoryRows(work.map((row) => ({ ...row, item: { ...row.item, runStatus } }))),
-      ).toHaveLength(151);
+      ).toHaveLength(threshold + 1);
     }
     const interrupted = {
       ...compaction,
       item: { ...compaction.item, type: "run_interrupt_result" as const },
     };
-    expect(deferWorkHistoryRows([...work, interrupted])).toHaveLength(152);
+    expect(deferWorkHistoryRows([...work, interrupted])).toHaveLength(threshold + 2);
     const failed = {
       ...compaction,
       item: {
@@ -254,7 +257,7 @@ describe("threadHistoryPaging", () => {
         parentItemId: null,
       },
     };
-    expect(deferWorkHistoryRows([...work, failed])).toHaveLength(152);
+    expect(deferWorkHistoryRows([...work, failed])).toHaveLength(threshold + 2);
   });
 
   it("keeps a human turn whole up to the turn row budget and pages a longer one from inside", () => {

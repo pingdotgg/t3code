@@ -87,11 +87,21 @@ describe("MncodeMigrations", () => {
         assert.deepEqual(
           perfIndexes.map((row) => row.name),
           [
+            "mncode_bot_handoffs_created_idx",
             "mncode_bot_handoffs_working_idx",
+            "mncode_bot_inbox_bot_created_idx",
+            "mncode_bot_inbox_created_idx",
             "mncode_bot_inbox_latest_run_idx",
             "mncode_bot_inbox_pending_idx",
+            "mncode_bot_inbox_pending_questions_idx",
+            "mncode_bot_thread_links_bot_created_idx",
             "mncode_bot_thread_links_bot_idx",
+            "mncode_bots_active_updated_idx",
+            "mncode_mcp_audit_occurred_id_idx",
             "mncode_scheduled_tasks_thread_idx",
+            "mncode_stretch_budgets_live_delegates_idx",
+            "mncode_stretch_budgets_paused_idx",
+            "mncode_stretch_budgets_root_created_idx",
             "mncode_workflow_mail_expires_idx",
             "mncode_workflow_signals_kept_idx",
             "mncode_workflow_steps_run_status_idx",
@@ -131,6 +141,7 @@ describe("MncodeMigrations", () => {
           [7, "InferenceRequests"],
           [8, "Training"],
           [9, "StretchDelegateLeases"],
+          [10, "HotQueryIndexes"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -148,6 +159,7 @@ describe("MncodeMigrations", () => {
           [7, "InferenceRequests"],
           [8, "Training"],
           [9, "StretchDelegateLeases"],
+          [10, "HotQueryIndexes"],
         ],
       );
       const botsTable =

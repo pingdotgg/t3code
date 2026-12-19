@@ -1821,26 +1821,43 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
             const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
+            const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
+            const useCompactWireShorthand =
+              Option.exists(
+                preparedOption,
+                (prepared) => prepared.descriptor?.capabilities.compactWireQuery === true,
+              ) &&
+              acceptBoundedSnapshot &&
+              acceptTextDeltas &&
+              acceptDeferredTurns &&
+              historyGap;
 
-            const input = {
-              threadId,
-              ...(canResume ? { afterSequence: sequence } : {}),
-              requestCompletionMarker: true as const,
-              ...(acceptBoundedSnapshot
-                ? {
-                    acceptBoundedSnapshot: true as const,
-                    acceptDeferredWork: true as const,
-                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
-                    acceptCompactTurnItems: true as const,
-                    acceptCompactIds: true as const,
-                    acceptPrunedOffWindowMessages: true as const,
-                    ...(historyGap ? { acceptHistoryGap: true as const } : {}),
-                  }
-                : {}),
-              acceptDedupedBodies: true as const,
-              ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
-              acceptCompactItemBodies: true as const,
-            };
+            const input = useCompactWireShorthand
+              ? {
+                  threadId,
+                  ...(canResume ? { afterSequence: sequence } : {}),
+                  compactWire: true as const,
+                }
+              : {
+                  threadId,
+                  ...(canResume ? { afterSequence: sequence } : {}),
+                  requestCompletionMarker: true as const,
+                  ...(acceptBoundedSnapshot
+                    ? {
+                        acceptBoundedSnapshot: true as const,
+                        acceptDeferredWork: true as const,
+                        ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
+                        acceptCompactTurnItems: true as const,
+                        acceptCompactIds: true as const,
+                        compactWire: true as const,
+                        acceptPrunedOffWindowMessages: true as const,
+                        ...(historyGap ? { acceptHistoryGap: true as const } : {}),
+                      }
+                    : {}),
+                  acceptDedupedBodies: true as const,
+                  ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
+                  acceptCompactItemBodies: true as const,
+                };
             attempt = input;
             return input;
           }),
