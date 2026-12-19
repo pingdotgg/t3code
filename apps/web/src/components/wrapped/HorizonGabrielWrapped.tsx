@@ -1133,8 +1133,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const peakX = Math.round(rw * peakFrac);
   const fleetHero = portrait ? hero : Math.round(hero * 0.86);
   const statNum = clamp(40, Math.min(w * 0.048, h * 0.082), 82);
-  const statementLines = peakSubagents > 0 ? 2 : 1;
-  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statementLines * statement * 1.2;
+  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * 1.2;
   const lanesTop = Math.round(copyBottom + (portrait ? 34 : 36));
   const lanesBottom = hy - (portrait ? 16 : 20);
   const chartTop = lanesTop - 10;
@@ -1186,13 +1185,6 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
         </div>
         <p className="hz-statement hz-fade" style={{ marginTop: portrait ? 6 : 10, ...d(300) }}>
           <b>{agentsLine}</b>
-          {peakSubagents > 0 ? (
-            <>
-              <br />
-              <b>{copy.threads(peakThreads)}</b> ·{" "}
-              <b style={{ color: SKY }}>{copy.subagents(peakSubagents)}</b>.
-            </>
-          ) : null}
         </p>
       </div>
 

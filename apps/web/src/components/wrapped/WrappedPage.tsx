@@ -196,9 +196,11 @@ function deduplicateDevices(
     seenRelay.add(key);
     discovered.push(env);
   }
+  const byLength = (a: { readonly label: string }, b: { readonly label: string }) =>
+    a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label);
   return {
-    environments: Array.from(byLabel.values()),
-    discovered,
+    environments: Array.from(byLabel.values()).toSorted(byLength),
+    discovered: discovered.toSorted(byLength),
   };
 }
 
