@@ -17,6 +17,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as McpAuditStore from "./McpAuditStore.ts";
+import {
+  evaluateMcpApprovalDecision,
+  evaluateMcpExecutionClaim,
+} from "./McpApprovalStateMachine.ts";
 
 const DEFAULT_APPROVAL_TTL_MS = 24 * 3600_000;
 
@@ -479,34 +483,35 @@ const make = Effect.gen(function* () {
     if (existing === null) {
       return yield* new McpApprovalNotFoundError({ approvalId: input.approvalId });
     }
-    if (existing.status !== "pending") {
-      return yield* new McpApprovalStateError({
-        approvalId: input.approvalId,
-        status: existing.status,
-        reason: existing.status === "expired" ? "expired" : "already_decided",
-      });
-    }
-
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    if (nowMs > epochMsOfIso(existing.expiresAt)) {
-      yield* sql`
-        UPDATE mcp_approvals
-        SET status = 'expired'
-        WHERE approval_id = ${input.approvalId}
-          AND status = 'pending'
-      `.pipe(
-        Effect.mapError(
-          (cause) => new McpApprovalPersistenceError({ operation: "decideApproval.expire", cause }),
-        ),
-      );
+    const decision = evaluateMcpApprovalDecision({
+      status: existing.status,
+      decision: input.decision,
+      nowMs,
+      expiresAtMs: epochMsOfIso(existing.expiresAt),
+    });
+    if (!decision.ok) {
+      if (decision.expire) {
+        yield* sql`
+          UPDATE mcp_approvals
+          SET status = 'expired'
+          WHERE approval_id = ${input.approvalId}
+            AND status = 'pending'
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new McpApprovalPersistenceError({ operation: "decideApproval.expire", cause }),
+          ),
+        );
+      }
       return yield* new McpApprovalStateError({
         approvalId: input.approvalId,
-        status: "expired",
-        reason: "expired",
+        status: decision.expire ? "expired" : existing.status,
+        reason: decision.reason,
       });
     }
 
-    const nextStatus = input.decision === "approve" ? "approved" : "denied";
+    const nextStatus = decision.nextStatus;
     const decidedAt = isoAt(nowMs);
     const note = input.note ?? null;
 
@@ -582,39 +587,35 @@ const make = Effect.gen(function* () {
       return yield* new McpApprovalNotFoundError({ approvalId: input.approvalId });
     }
     const row = rowToRecord(rawRow);
-    if (row.status === "executed" || row.executedAt !== null) {
-      return yield* new McpApprovalStateError({
-        approvalId: input.approvalId,
-        status: row.status,
-        reason: "already_executed",
-      });
-    }
-    if (row.status !== "approved") {
-      return yield* new McpApprovalStateError({
-        approvalId: input.approvalId,
-        status: row.status,
-        reason: row.status === "expired" ? "expired" : "not_approved",
-      });
-    }
-
     const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-    if (nowMs > epochMsOfIso(row.expiresAt)) {
-      yield* sql`
-        UPDATE mcp_approvals
-        SET status = 'expired'
-        WHERE approval_id = ${input.approvalId}
-          AND status = 'approved'
-          AND executed_at IS NULL
-      `.pipe(
-        Effect.mapError(
-          (cause) =>
-            new McpApprovalPersistenceError({ operation: "consumeAndExecute.expire", cause }),
-        ),
-      );
+    const preClaim = evaluateMcpExecutionClaim({
+      status: row.status,
+      executedAt: row.executedAt,
+      nowMs,
+      expiresAtMs: epochMsOfIso(row.expiresAt),
+      storedHashMatches: true,
+      expectedHashMatches: true,
+      scopeValid: true,
+    });
+    if (!preClaim.ok) {
+      if (preClaim.nextStatus === "expired") {
+        yield* sql`
+          UPDATE mcp_approvals
+          SET status = 'expired'
+          WHERE approval_id = ${input.approvalId}
+            AND status = 'approved'
+            AND executed_at IS NULL
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new McpApprovalPersistenceError({ operation: "consumeAndExecute.expire", cause }),
+          ),
+        );
+      }
       return yield* new McpApprovalStateError({
         approvalId: input.approvalId,
-        status: "expired",
-        reason: "expired",
+        status: preClaim.nextStatus ?? row.status,
+        reason: preClaim.reason,
       });
     }
 

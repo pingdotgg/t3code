@@ -51,7 +51,7 @@ const CLIENT_GUEST_ALLOWED_FRAMES = new Set<number>();
 const v1Utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const utf8Encoder = new TextEncoder();
 
-const EDGE_SCHEMA_VERSION = 1;
+const EDGE_SCHEMA_VERSION = 2;
 const HTTP_HEAD_TIMEOUT_MS = 15_000;
 const HOOK_MAX_HELD_ROWS = 200;
 const HOOK_RETRY_BASE_MS = 30_000;
@@ -152,6 +152,12 @@ export class EnvironmentEdgeCore {
       CREATE INDEX IF NOT EXISTS idx_linked_accounts_endpoint
         ON linked_accounts(endpoint_key)
         WHERE revoked_at IS NULL;
+
+      CREATE TABLE IF NOT EXISTS link_revisions (
+        user_id TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        revoked INTEGER NOT NULL
+      );
 
       CREATE TABLE IF NOT EXISTS presence_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -294,10 +300,23 @@ export class EnvironmentEdgeCore {
     readonly endpointKey: string;
     readonly rawCredential: string;
     readonly holdWebhooksWhileOffline: boolean;
+    readonly revision?: number;
     readonly nowIso: string;
   }): Promise<
-    { readonly ok: true } | { readonly ok: false; readonly error: "environment_key_mismatch" }
+    | { readonly ok: true }
+    | { readonly ok: false; readonly error: "environment_key_mismatch" | "stale_link" }
   > {
+    const revision = input.revision ?? 0;
+    const previous = this.sql
+      .exec(`SELECT revision, revoked FROM link_revisions WHERE user_id = ?`, input.userId)
+      .toArray()[0];
+    if (
+      previous &&
+      (revision < Number(previous.revision) ||
+        (revision === Number(previous.revision) && Number(previous.revoked) === 1))
+    ) {
+      return { ok: false, error: "stale_link" };
+    }
     const existingCred = this.sql
       .exec(
         `SELECT environment_public_key FROM env_credentials
@@ -319,6 +338,11 @@ export class EnvironmentEdgeCore {
     }
 
     const credentialHash = await sha256Hex(input.rawCredential);
+    this.sql.exec(
+      `INSERT OR REPLACE INTO link_revisions (user_id, revision, revoked) VALUES (?, ?, 0)`,
+      input.userId,
+      revision,
+    );
     this.sql.exec(
       `INSERT OR REPLACE INTO env_credentials
        (credential_hash, environment_id, environment_public_key, revoked_at, created_at)
@@ -355,8 +379,21 @@ export class EnvironmentEdgeCore {
   unlinkAccount(input: {
     readonly userId: string;
     readonly environmentPublicKey: string;
+    readonly revision?: number;
     readonly nowIso: string;
   }): { readonly revokedCredential: boolean; readonly remainingActiveLinks: number } {
+    const previous = this.sql
+      .exec(`SELECT revision FROM link_revisions WHERE user_id = ?`, input.userId)
+      .toArray()[0];
+    const revision = input.revision ?? Number(previous?.revision ?? 0);
+    const stale = previous !== undefined && revision < Number(previous.revision);
+    if (!stale && input.revision !== undefined) {
+      this.sql.exec(
+        `INSERT OR REPLACE INTO link_revisions (user_id, revision, revoked) VALUES (?, ?, 1)`,
+        input.userId,
+        revision,
+      );
+    }
     const activeRow = this.sql
       .exec(
         `SELECT 1 FROM linked_accounts
@@ -366,7 +403,7 @@ export class EnvironmentEdgeCore {
         input.environmentPublicKey,
       )
       .toArray()[0];
-    if (!activeRow) {
+    if (!activeRow || stale) {
       const totalRemaining = this.sql
         .exec(`SELECT COUNT(*) AS cnt FROM linked_accounts WHERE revoked_at IS NULL`)
         .toArray()[0];
@@ -1354,6 +1391,7 @@ export class EnvironmentEdgeDO implements DurableObject {
           readonly endpointKey: string;
           readonly rawCredential: string;
           readonly holdWebhooksWhileOffline: boolean;
+          readonly revision?: number;
         };
         const res = await this.core.registerLinkAndCredential({ ...body, nowIso });
         if (!res.ok) {
@@ -1365,6 +1403,7 @@ export class EnvironmentEdgeDO implements DurableObject {
         const body = (await request.json()) as {
           readonly userId: string;
           readonly environmentPublicKey: string;
+          readonly revision?: number;
         };
         return Response.json(this.core.unlinkAccount({ ...body, nowIso }));
       }

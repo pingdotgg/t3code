@@ -199,7 +199,11 @@ async function createTestHarness() {
     NodePath.resolve(import.meta.dirname, "../migrations/d1/0001_global_index.sql"),
     "utf8",
   );
-  const indexDb = new MemoryD1(migrationSql);
+  const revisionsSql = NodeFS.readFileSync(
+    NodePath.resolve(import.meta.dirname, "../migrations/d1/0002_environment_link_revisions.sql"),
+    "utf8",
+  );
+  const indexDb = new MemoryD1(migrationSql + revisionsSql);
   const vaults = new Map<
     string,
     {
@@ -3003,7 +3007,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     let edge = new EnvironmentEdgeCore(makeEdgeState());
     expect(
       Number(edgeSql.exec(`SELECT version FROM schema_meta WHERE id = 1`).toArray()[0]?.version),
-    ).toBe(1);
+    ).toBe(2);
     const edgeIndexes = edgeSql
       .exec(`SELECT name FROM sqlite_master WHERE type = 'index'`)
       .toArray()
@@ -3079,7 +3083,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     let vault = new UserVaultStore(makeVaultState(), fakeEnv);
     expect(
       Number(vaultSql.exec(`SELECT version FROM schema_meta WHERE id = 1`).toArray()[0]?.version),
-    ).toBe(2);
+    ).toBe(3);
     const vaultIndexes = vaultSql
       .exec(`SELECT name FROM sqlite_master WHERE type = 'index'`)
       .toArray()

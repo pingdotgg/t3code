@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
 import { checkMigrationHistory } from "../persistence/Migrations.ts";
+import { mncodeMigrationManifest } from "../persistence/MncodeMigrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
@@ -69,6 +70,29 @@ export function runServicePreflight(input: {
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
   const { reason } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
+
+  const forkRecorded = recordedMigrations(input.databasePath, "mncode_migrations");
+  if (forkRecorded === null) {
+    return {
+      status: "blocked",
+      version,
+      reason: `Could not read the fork migration history to confirm t3@${version} supports it.`,
+    };
+  }
+  if ("message" in forkRecorded) {
+    return { status: "blocked", version, reason: forkRecorded.message };
+  }
+  const forkNames = new Map<number, string>(mncodeMigrationManifest);
+  for (const { id, name } of forkRecorded) {
+    const expected = forkNames.get(id);
+    if (expected !== undefined && name !== expected) {
+      return {
+        status: "blocked",
+        version,
+        reason: `Fork migration ${id} is recorded as "${name}" but t3@${version} expects "${expected}". Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
+      };
+    }
+  }
 
   return { status: "ready", version, launcherProtocol };
 }

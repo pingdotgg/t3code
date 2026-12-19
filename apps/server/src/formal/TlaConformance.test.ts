@@ -86,6 +86,18 @@ import {
   isTerminalWorkflowRunStatus,
   type WorkflowPoolPlaceState,
 } from "../workflows/WorkflowStateMachine.ts";
+import {
+  evaluateMcpApprovalDecision,
+  evaluateMcpExecutionClaim,
+} from "../mcpGovernance/McpApprovalStateMachine.ts";
+import {
+  transitionStretchBudget,
+  type StretchBudgetFsmState,
+} from "../stretchBudgets/StretchBudgetStateMachine.ts";
+import {
+  INITIAL_SIDEBAR_SELECTION_FSM,
+  transitionSidebarSelection,
+} from "../../../web/src/components/sidebar/SidebarSelectionStateMachine.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../../../..");
 const TLA_DIR = NodePath.join(REPO_ROOT, "specs", "tla");
@@ -1317,4 +1329,224 @@ describe("TLA+ runtime trace conformance", () => {
         runConform("PeerLinkLifecycle", trace, { hidden: 3 });
       }),
   );
+
+  it("10. OpenConnectLinkFencing conforms to monotonic link-revision fencing trace", () => {
+    const trace: ReadonlyArray<TraceObservation> = [
+      {
+        state: {
+          operations: [],
+          edge: { revision: 0, active: false },
+          index: { revision: 0, active: false },
+          edgeReplies: [],
+          indexReplies: [],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link"],
+          edge: { revision: 0, active: false },
+          index: { revision: 0, active: false },
+          edgeReplies: [],
+          indexReplies: [],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link"],
+          edge: { revision: 1, active: true },
+          index: { revision: 0, active: false },
+          edgeReplies: [1],
+          indexReplies: [],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link"],
+          edge: { revision: 1, active: true },
+          index: { revision: 1, active: true },
+          edgeReplies: [1],
+          indexReplies: [1],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link", "unlink"],
+          edge: { revision: 1, active: true },
+          index: { revision: 1, active: true },
+          edgeReplies: [1],
+          indexReplies: [1],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link", "unlink"],
+          edge: { revision: 1, active: true },
+          index: { revision: 2, active: false },
+          edgeReplies: [1],
+          indexReplies: [1, 2],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link", "unlink"],
+          edge: { revision: 2, active: false },
+          index: { revision: 2, active: false },
+          edgeReplies: [1, 2],
+          indexReplies: [1, 2],
+          acknowledged: 0,
+        },
+      },
+      {
+        state: {
+          operations: ["link", "unlink"],
+          edge: { revision: 2, active: false },
+          index: { revision: 2, active: false },
+          edgeReplies: [1, 2],
+          indexReplies: [1, 2],
+          acknowledged: 2,
+        },
+      },
+    ];
+    runConform("OpenConnectLinkFencing", trace);
+  });
+
+  it("11. StretchBudgetLifecycle conforms to StretchBudgetStateMachine execution", () => {
+    const mapState = (s: StretchBudgetFsmState, consumed: boolean) => ({
+      status: s.status,
+      liveDelegates: s.liveDelegates,
+      totalDelegates: s.totalDelegates,
+      runsCount: s.runsCount,
+      pauseTokenIssued: s.status === "paused" || s.status === "continued",
+      pauseTokenConsumed: consumed,
+      seenRuns: [...s.recordedRunIds].map((id) => Number(id)),
+      lastAcquireWhenPaused: false,
+    });
+    let state: StretchBudgetFsmState = {
+      status: "active",
+      initiator: "user",
+      liveDelegates: 0,
+      totalDelegates: 0,
+      runsCount: 0,
+      uncachedTokensUsed: 0,
+      recordedRunIds: new Set(),
+    };
+    const trace: Array<TraceObservation> = [{ state: mapState(state, false) }];
+    state = transitionStretchBudget(state, {
+      type: "acquire",
+      depth: 0,
+      maxDepth: 2,
+      maxLiveDelegates: 2,
+      maxTotalDelegates: 3,
+      pauseToken: "p1",
+    }).state;
+    trace.push({ action: "AcquireLease", state: mapState(state, false) });
+    for (const runId of ["1", "2", "3"]) {
+      state = transitionStretchBudget(state, {
+        type: "record_usage",
+        runId,
+        uncachedTokens: 10,
+        maxRunsPerStretch: 3,
+        pauseToken: "p1",
+      }).state;
+      trace.push({ action: "RecordUsage", state: mapState(state, false) });
+    }
+    state = transitionStretchBudget(state, { type: "continue", pauseToken: "p1" }).state;
+    trace.push({ action: "ConsumePauseToken", state: mapState(state, true) });
+    runConform("StretchBudgetLifecycle", trace);
+  });
+
+  it("12. McpApprovalLifecycle conforms to McpApprovalStateMachine execution", () => {
+    const approve = evaluateMcpApprovalDecision({
+      status: "pending",
+      decision: "approve",
+      nowMs: 100,
+      expiresAtMs: 1000,
+    });
+    assert.isTrue(approve.ok);
+    const claim = evaluateMcpExecutionClaim({
+      status: "approved",
+      executedAt: null,
+      nowMs: 200,
+      expiresAtMs: 1000,
+      storedHashMatches: true,
+      expectedHashMatches: true,
+      scopeValid: true,
+    });
+    assert.isTrue(claim.ok);
+    runConform("McpApprovalLifecycle", [
+      {
+        state: {
+          status: "pending",
+          expired: false,
+          hashValid: true,
+          scopeValid: true,
+          execCount: 0,
+          execGuardHeld: true,
+        },
+      },
+      {
+        action: "Approve",
+        state: {
+          status: "approved",
+          expired: false,
+          hashValid: true,
+          scopeValid: true,
+          execCount: 0,
+          execGuardHeld: true,
+        },
+      },
+      {
+        action: "Execute",
+        state: {
+          status: "executed",
+          expired: false,
+          hashValid: true,
+          scopeValid: true,
+          execCount: 1,
+          execGuardHeld: true,
+        },
+      },
+    ]);
+  });
+
+  it("13. SidebarSelectionLifecycle conforms to SidebarSelectionStateMachine execution", () => {
+    const snap = (
+      s: typeof INITIAL_SIDEBAR_SELECTION_FSM,
+      newerSelected: ReadonlyArray<string>,
+      preservedOk = true,
+    ) => ({
+      phase: s.phase,
+      selected: [...s.selectedKeys].toSorted(),
+      activeBatch: s.activeBatchKeys === null ? [] : [...s.activeBatchKeys].toSorted(),
+      newerSelected: [...newerSelected].toSorted(),
+      confirmCount: s.confirmationAction === null ? 0 : 1,
+      permission: s.permissionGranted,
+      preservedOk,
+    });
+    let state = INITIAL_SIDEBAR_SELECTION_FSM;
+    const trace: Array<TraceObservation> = [{ state: snap(state, []) }];
+    state = transitionSidebarSelection(state, { type: "enter_selection" });
+    trace.push({ action: "EnterSelection", state: snap(state, []) });
+    state = transitionSidebarSelection(state, { type: "toggle", key: "a" });
+    trace.push({ action: "ToggleThread", state: snap(state, []) });
+    state = transitionSidebarSelection(state, { type: "start_batch" });
+    trace.push({ action: "StartBatch", state: snap(state, []) });
+    state = transitionSidebarSelection(state, { type: "toggle", key: "a" });
+    trace.push({ action: "ToggleThread", state: snap(state, []) });
+    state = transitionSidebarSelection(state, { type: "toggle", key: "a" });
+    trace.push({ action: "ToggleThread", state: snap(state, ["a"]) });
+    state = transitionSidebarSelection(state, {
+      type: "finish_batch",
+      removedKeys: new Set(["a"]),
+    });
+    assert.isTrue(state.selectedKeys.has("a"));
+    trace.push({ action: "FinishBatch", state: snap(state, [], state.selectedKeys.has("a")) });
+    runConform("SidebarSelectionLifecycle", trace);
+  });
 });
