@@ -4791,6 +4791,24 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                         lastRunOrdinal: turnInput.runOrdinal,
                       });
                       yield* updateProviderSession("running", null);
+                      // A rename made while no session was running reaches OpenCode here.
+                      const renamed = turnInput.appThread.title.trim();
+                      if (
+                        turnInput.appThread.titleRenamed === true &&
+                        state.parentSubagent === null &&
+                        renamed !== "" &&
+                        renamed !== state.title
+                      ) {
+                        yield* sdkCall(
+                          "session.update",
+                          { sessionID: sessionId, title: renamed },
+                          () => client.session.update({ sessionID: sessionId, title: renamed }),
+                        ).pipe(
+                          Effect.timeout("10 seconds"),
+                          Effect.tap(() => Effect.sync(() => (state.title = renamed))),
+                          Effect.ignore({ log: true }),
+                        );
+                      }
                       if (!continuation) {
                         for (const event of wake?.events ?? []) {
                           if (
@@ -5077,10 +5095,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             providerThread,
             title,
           }) {
-            const state = threads.get(providerThread.nativeThreadRef?.nativeId ?? "");
+            const sessionID = providerThread.nativeThreadRef?.nativeId;
+            const state = sessionID == null ? undefined : threads.get(sessionID);
             const next = title.trim();
-            if (state === undefined || next === "" || next === state.title) return;
-            const sessionID = state.nativeSessionId;
+            // An unloaded thread's session still exists; rename it by its persisted id.
+            if (sessionID == null || next === "" || next === state?.title) return;
             yield* sdkCall("session.update", { sessionID, title: next }, () =>
               client.session.update({ sessionID, title: next }),
             ).pipe(
@@ -5094,7 +5113,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   }),
               ),
             );
-            state.title = next;
+            if (state !== undefined) state.title = next;
           }),
           interruptTurn: Effect.fn("OpencodeAdapter.interruptTurn")(
             function* (interruptInput) {

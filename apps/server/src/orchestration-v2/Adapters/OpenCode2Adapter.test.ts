@@ -767,6 +767,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("renames a session T3 has not loaded by its persisted id", () =>
+    Effect.gen(function* () {
+      const { thread, session } = yield* openResumed([
+        ...req("session.update", { sessionID: "ses_unloaded", title: "Renamed in T3" }),
+      ]);
+      const providerThread = thread.currentProviderThread();
+      yield* session.applyThreadTitle!({
+        providerThread: {
+          ...providerThread,
+          nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "ses_unloaded" },
+        },
+        title: "Renamed in T3",
+      });
+    }),
+  );
+
   it.effect("retitles the thread when OpenCode renames the session", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([

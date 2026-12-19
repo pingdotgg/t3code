@@ -1987,6 +1987,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return driver === "codex" || driver === "claudeAgent" ? driver : undefined;
   });
 
+  /** Whether the agent titles this thread itself, so T3 must not generate a competing title. */
+  const agentTitlesThread = Effect.fn("Orchestrator.agentTitlesThread")(function* (
+    thread: OrchestrationV2AppThread,
+    providerInstanceId: ProviderInstanceId,
+  ) {
+    if (
+      thread.lineage.parentThreadId !== null ||
+      thread.lineage.sideChat === true ||
+      thread.forkedFrom !== null
+    )
+      return false;
+    const adapter = yield* providerAdapters.get(providerInstanceId);
+    return (yield* adapter.getCapabilities()).threads.titlesRootThreads === true;
+  });
+
   /** Unsupported goal controls can become new objectives in native providers. */
   const ensureGoalCommandSupported = Effect.fn("Orchestrator.ensureGoalCommandSupported")(
     function* (
@@ -4008,6 +4023,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
       return;
+    if (yield* agentTitlesThread(thread, run.providerInstanceId)) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
@@ -8667,10 +8683,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (yield* onlyMaintenanceHistory)))
     ) {
       const now = yield* DateTime.now;
+      const agentTitles = yield* agentTitlesThread(
+        projection.thread,
+        (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+      ).pipe(mapDispatchError(command));
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
         title: command.titleSeed ?? projection.thread.title,
-        titleRegeneration: { requestId: command.commandId, startedAt: now },
+        ...(agentTitles
+          ? {}
+          : { titleRegeneration: { requestId: command.commandId, startedAt: now } }),
         updatedAt: now,
       };
       const event = yield* emit(
@@ -8683,13 +8705,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: thread,
       });
-      yield* Ref.update(effects, (existing) => [
-        ...existing,
-        pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
-          type: "initial",
-          messageId: command.messageId,
-        }),
-      ]);
+      if (!agentTitles)
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
+            type: "initial",
+            messageId: command.messageId,
+          }),
+        ]);
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;

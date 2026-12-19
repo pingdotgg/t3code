@@ -5998,9 +5998,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         title,
       }) {
         const nativeId = providerThread.nativeThreadRef?.nativeId;
-        const state = nativeId == null ? undefined : threads.get(nativeId);
-        if (state === undefined) return;
-        yield* writeTitle(state, title).pipe(
+        if (nativeId == null) return;
+        const state = threads.get(nativeId);
+        const next = title.trim();
+        // An unloaded thread's session still exists; rename it by its persisted id.
+        const write =
+          state !== undefined
+            ? writeTitle(state, title)
+            : next === ""
+              ? Effect.void
+              : client.session.update({ sessionID: Session.ID.make(nativeId), title: next });
+        yield* write.pipe(
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
           Effect.mapError(
             (cause) =>

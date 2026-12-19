@@ -930,12 +930,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
 
   it.effect("keeps the thread title and the native session title in sync", () =>
     Effect.gen(function* () {
-      const titles: Array<string | undefined> = [];
-      const { harness, thread, push, threadId } = yield* openHarness({
+      const titles: Array<readonly [string, string | undefined]> = [];
+      const { harness, thread, push, threadId, session } = yield* openHarness({
         suffix: "title-sync",
         session: {
           update: async (i: { sessionID: string; title?: string }) => (
-            titles.push(i.title),
+            titles.push([i.sessionID, i.title]),
             ok(sess(i.sessionID))
           ),
         },
@@ -953,7 +953,18 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.equal(renamed.appThread.title, "Renamed in OpenCode");
 
       yield* thread.applyTitle("Renamed in T3");
-      assert.deepStrictEqual(titles, ["Renamed in T3"]);
+      const providerThread = thread.currentProviderThread();
+      yield* session.applyThreadTitle!({
+        providerThread: {
+          ...providerThread,
+          nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "ses_unloaded" },
+        },
+        title: "Unloaded rename",
+      });
+      assert.deepStrictEqual(titles, [
+        ["root", "Renamed in T3"],
+        ["ses_unloaded", "Unloaded rename"],
+      ]);
     }),
   );
 

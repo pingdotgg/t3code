@@ -297,6 +297,26 @@ const antigravityProviderInstance = {
   },
 } satisfies ProviderInstance;
 
+const openCodeInstanceId = ProviderInstanceId.make("opencode_test");
+const openCodeDriver = ProviderDriverKind.make("opencode");
+const openCodeProviderInstance = {
+  ...providerInstance,
+  instanceId: openCodeInstanceId,
+  driverKind: openCodeDriver,
+  continuationIdentity: { driverKind: openCodeDriver, continuationKey: "opencode:test" },
+  displayName: "OpenCode test",
+  orchestrationAdapter: {
+    ...orchestrationAdapter,
+    instanceId: openCodeInstanceId,
+    driver: openCodeDriver,
+    getCapabilities: () =>
+      Effect.succeed({
+        ...CodexProviderCapabilities,
+        threads: { ...CodexProviderCapabilities.threads, titlesRootThreads: true },
+      }),
+  },
+} satisfies ProviderInstance;
+
 const layerTestProviderInstanceRegistry = Layer.merge(
   ModelManifest.layerTest,
   Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -307,6 +327,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
           alternateProviderInstance,
           claudeProviderInstance,
           antigravityProviderInstance,
+          openCodeProviderInstance,
         ].find((instance) => instanceId === instance.instanceId),
       ),
     listInstances: Effect.succeed([
@@ -314,6 +335,7 @@ const layerTestProviderInstanceRegistry = Layer.merge(
       alternateProviderInstance,
       claudeProviderInstance,
       antigravityProviderInstance,
+      openCodeProviderInstance,
     ]),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
@@ -3816,6 +3838,49 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
+    }),
+  );
+
+  it.effect("leaves a new root thread's title to an agent that titles it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-agent-title");
+      const agentModel = { instanceId: openCodeInstanceId, model: "test" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-agent-title-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-agent-title-project"),
+        title: "New thread",
+        modelSelection: agentModel,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-agent-title",
+      });
+      const commandId = CommandId.make("runtime-layer-agent-title-message");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId,
+        threadId,
+        messageId: MessageId.make("runtime-layer-agent-title-message"),
+        titleSeed: "What is the capital of France?",
+        text: "What is the capital of France?",
+        attachments: [],
+        modelSelection: agentModel,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(thread.title, "What is the capital of France?");
+      assert.isNull(thread.titleRegeneration ?? null);
+      assert.isTrue(
+        Option.isNone(yield* effectOutbox.get(`effect:${commandId}:thread-title.generate`)),
+      );
     }),
   );
 
