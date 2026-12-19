@@ -198,12 +198,15 @@ export const make = Effect.gen(function* () {
           // A worktree thread's repositories are on its branch. A scope recorded before the
           // thread moved still names the shared checkout, whose branch is someone else's.
           if (thread.worktreePath !== null && local.refName !== thread.branch) return;
-          if (missingRepositories.has(repositoryPath, nowMs)) return;
+          const repositoryIdentity = yield* repositoryIdentities
+            .resolve(repositoryPath, { refresh: false })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (missingRepositories.has(repositoryIdentity, nowMs)) return;
           const detected = yield* git
             .branchPullRequest({ cwd, branch: local.refName }, { refresh, confirmTerminal: false })
             .pipe(
               Effect.tapError((error) =>
-                Effect.sync(() => missingRepositories.record(repositoryPath, nowMs, error)),
+                Effect.sync(() => missingRepositories.record(repositoryIdentity, nowMs, error)),
               ),
             );
           if (detected === null || detected.state !== "open") return;
@@ -337,13 +340,8 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
-          const repositoryKey =
-            resolvedProject.repositoryIdentity == null
-              ? null
-              : sourceControlDefinitions.canonicalRepositoryKey(
-                  resolvedProject.repositoryIdentity.canonicalKey,
-                );
-          if (first.branch !== null && missingRepositories.has(repositoryKey, nowMs)) return;
+          const repositoryIdentity = resolvedProject.repositoryIdentity ?? null;
+          if (first.branch !== null && missingRepositories.has(repositoryIdentity, nowMs)) return;
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
@@ -356,7 +354,9 @@ export const make = Effect.gen(function* () {
                   )
                   .pipe(
                     Effect.tapError((error) =>
-                      Effect.sync(() => missingRepositories.record(repositoryKey, nowMs, error)),
+                      Effect.sync(() =>
+                        missingRepositories.record(repositoryIdentity, nowMs, error),
+                      ),
                     ),
                   );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);

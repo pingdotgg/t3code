@@ -337,7 +337,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
-  it.effect("stops asking the host about a repository it reported missing", () =>
+  it.effect.each([
+    { name: "stops asking the host about a repository it reported missing", origin: "github" },
+    // A branch published to a GitHub mirror of a GitLab project is looked up on GitHub.
+    { name: "keeps asking when the missing repository is on another forge", origin: "gitlab" },
+  ])("$name", ({ origin }) =>
     Effect.gen(function* () {
       const first = makeThread("missing-repo-a", { branch: "feature/a" });
       const second = makeThread("missing-repo-b", { branch: "feature/b" });
@@ -368,7 +372,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               );
             }),
         },
-        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        resolveRepositoryIdentity: () =>
+          Effect.succeed({
+            ...acmeIdentity,
+            canonicalKey: `${origin}.com/acme/project`,
+            provider: SourceControlProviderKind.make(origin),
+          }),
         backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(false) },
       });
       yield* Effect.gen(function* () {
@@ -388,7 +397,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.drain;
       }).pipe(Effect.provide(dependencies));
 
-      expect(lookups).toEqual(["feature/a"]);
+      expect(lookups).toEqual(
+        origin === "github" ? ["feature/a"] : ["feature/a", "feature/b", "feature/a"],
+      );
     }),
   );
 
@@ -687,6 +698,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           threads,
           checkpointScopes,
           domainEvents: Stream.fromQueue(domainEvents),
+          resolveRepositoryIdentity: (cwd) =>
+            Effect.succeed(
+              cwd === "/workspace/wrapper/api"
+                ? { ...acmeIdentity, canonicalKey: "github.com/acme/api", name: "api" }
+                : null,
+            ),
           gitManager: {
             localStatus: ({ cwd }) =>
               Effect.succeed(

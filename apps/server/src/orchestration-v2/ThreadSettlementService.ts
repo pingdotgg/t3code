@@ -707,16 +707,23 @@ export const make = Effect.gen(function* () {
       if (scheduledLookups !== null && !refresh && !hasDeferred && !scheduledLookups.has(key)) {
         return undefined;
       }
-      // A project's checkouts share its repository. A deferred thread still asks: skipping would
-      // settle it without seeing an open pull request that keeps it.
-      if (!hasDeferred && missingRepositories.has(thread.projectId, nowMs)) return undefined;
+      const project = projects.get(thread.projectId);
+      const repositoryIdentity =
+        project === undefined
+          ? null
+          : yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: false })
+              .pipe(Effect.orElseSucceed(() => null));
+      // A deferred thread still asks: skipping would settle it without seeing an open pull
+      // request that keeps it.
+      if (!hasDeferred && missingRepositories.has(repositoryIdentity, nowMs)) return undefined;
       // Remembered git state is enough to rule a thread out; only an answer
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git
         .branchPullRequest({ cwd, branch: thread.branch }, { refresh, confirmTerminal: false })
         .pipe(
           Effect.tapError((error) =>
-            Effect.sync(() => missingRepositories.record(thread.projectId, nowMs, error)),
+            Effect.sync(() => missingRepositories.record(repositoryIdentity, nowMs, error)),
           ),
         );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);

@@ -1,8 +1,13 @@
-import { SourceControlProviderError } from "@t3tools/contracts";
+import { type RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 const MISSING_REPOSITORY_RECHECK_MS = 15 * 60 * 1_000;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+
+const keyOf = (identity: RepositoryIdentity | null) =>
+  identity === null ? null : sourceControlDefinitions.canonicalRepositoryKey(identity.canonicalKey);
 
 /**
  * Repositories the host answered not-found for (missing, or the credential cannot see them).
@@ -11,7 +16,8 @@ const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 export function makeMissingRepositories() {
   const missingAtMs = new Map<string, number>();
   return {
-    has: (key: string | null, nowMs: number): boolean => {
+    has: (identity: RepositoryIdentity | null, nowMs: number): boolean => {
+      const key = keyOf(identity);
       if (key === null) return false;
       const atMs = missingAtMs.get(key);
       if (atMs === undefined) return false;
@@ -19,8 +25,17 @@ export function makeMissingRepositories() {
       missingAtMs.delete(key);
       return false;
     },
-    record: (key: string | null, nowMs: number, error: unknown): void => {
-      if (key !== null && isSourceControlProviderError(error) && error.reason === "not-found") {
+    record: (identity: RepositoryIdentity | null, nowMs: number, error: unknown): void => {
+      const key = keyOf(identity);
+      // A branch tracking a remote on another forge is looked up there; its not-found says
+      // nothing about this repository.
+      if (
+        key !== null &&
+        identity?.provider !== undefined &&
+        isSourceControlProviderError(error) &&
+        error.reason === "not-found" &&
+        error.provider === identity.provider
+      ) {
         missingAtMs.set(key, nowMs);
       }
     },
