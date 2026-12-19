@@ -60,6 +60,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  isBotThreadId,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1526,6 +1527,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   )
     ? "steer"
     : settings.followUpBehavior;
+  const alwaysSteer = isBotThreadId(routeThreadRef.threadId);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -2799,6 +2801,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           alternateModifier: false,
           activeTurnDefault: followUpBehavior,
           canSteer,
+          alwaysSteer,
         });
       const capturedDetachedSend =
         questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
@@ -2928,6 +2931,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               alternateModifier: false,
               activeTurnDefault: followUpBehavior,
               canSteer,
+              alwaysSteer,
             }),
           submissionIntent,
         );
@@ -2972,6 +2976,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           alternateModifier: intent === "alternate",
           canSteer,
           activeTurnDefault: followUpBehavior,
+          alwaysSteer,
         }),
         intent,
       );
@@ -2988,6 +2993,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         alternateModifier,
         activeTurnDefault: followUpBehavior,
         canSteer,
+        alwaysSteer,
       }),
       running && alternateModifier ? "alternate" : undefined,
     );
@@ -3001,6 +3007,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         alternateModifier: false,
         activeTurnDefault: followUpBehavior,
         canSteer,
+        alwaysSteer,
       }),
     );
   };
@@ -3120,6 +3127,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       phase,
       canSteer,
       followUpBehavior,
+      alwaysSteer,
       isSoftwareKeyboardOpen,
       hasSoftwareKeyboard,
       isLiteralPendingAnswer,
@@ -5236,6 +5244,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}
+                    alwaysSteer={alwaysSteer}
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     stopShortcutLabel={stopShortcutLabel}

@@ -45,6 +45,7 @@ export function composerCommandKeyHandler(input: {
   readonly phase: ChatComposerProps["phase"];
   readonly canSteer: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
+  readonly alwaysSteer: boolean;
   readonly isSoftwareKeyboardOpen: boolean;
   readonly hasSoftwareKeyboard: boolean;
   readonly isLiteralPendingAnswer: boolean;
@@ -104,6 +105,7 @@ export function composerCommandKeyHandler(input: {
     phase,
     canSteer,
     followUpBehavior,
+    alwaysSteer,
     isSoftwareKeyboardOpen,
     hasSoftwareKeyboard,
     isLiteralPendingAnswer,
@@ -326,6 +328,7 @@ export function composerCommandKeyHandler(input: {
           alternateModifier: submissionIntent === "alternate",
           activeTurnDefault: followUpBehavior,
           canSteer,
+          alwaysSteer,
         }),
         submissionIntent,
       );
