@@ -65,6 +65,7 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type CSSProperties,
   type ReactNode,
   type Ref,
   type SyntheticEvent,
@@ -1912,6 +1913,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
+            style={
+              {
+                "--timeline-composer-inset": `${contentInsetEndAdjustment}px`,
+              } as CSSProperties
+            }
           >
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
