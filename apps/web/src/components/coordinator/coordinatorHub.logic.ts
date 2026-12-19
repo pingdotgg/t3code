@@ -8,8 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isSubagentShellActive } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentDetailPreview } from "@t3tools/client-runtime/state/subagent-display";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
 import {
   isOrchestrationV2WorkActive,
   ThreadId,
@@ -671,7 +670,7 @@ export function resolveDelegatedCoordinatorDestination(input: {
   const environmentLabel =
     own?.label ?? linkedLabel ?? input.fallbackEnvironmentLabel ?? delegatedFrom.environmentId;
   const title =
-    input.parentShell?.title.trim() || delegatedFrom.title.trim() || m(msg("Coordinator"));
+    input.parentShell?.title.trim() || delegatedFrom.title.trim() || mSource(msg("Coordinator"));
   const initiatorProjectId = delegatedFrom.projectId ?? input.parentShell?.projectId ?? null;
   let matchedProjectKey: string | null = null;
   if (initiatorProjectId !== null) {
@@ -810,7 +809,7 @@ export function deriveProjectWorkerCards(input: {
         subagent.title?.trim() ||
         subagent.remoteChild?.title?.trim() ||
         subagent.prompt.trim().split("\n")[0]?.slice(0, 72) ||
-        m(msg("Worker"));
+        mSource(msg("Worker"));
       const summary = cleanSnippet(
         (shellLive && active && childShell?.source.latestVisibleMessage?.role === "assistant"
           ? childShell.source.latestVisibleMessage.text
@@ -883,7 +882,7 @@ export function deriveProjectWorkerCards(input: {
       cardsById.set(key, {
         id: key,
         threadRef: ref,
-        title: shell?.title.trim() || rawShell.title.trim() || m(msg("Worker")),
+        title: shell?.title.trim() || rawShell.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
         active,
@@ -944,7 +943,7 @@ export function deriveProjectWorkerCards(input: {
       cardsById.set(key, {
         id: key,
         threadRef: ref,
-        title: thread.title.trim() || m(msg("Worker")),
+        title: thread.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
         active,
@@ -1004,7 +1003,7 @@ export function deriveProjectWorkerCards(input: {
     cardsById.set(key, {
       id: key,
       threadRef: ref,
-      title: thread.title.trim() || m(msg("Task")),
+      title: thread.title.trim() || mSource(msg("Task")),
       column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
       attentionKind,
       active,

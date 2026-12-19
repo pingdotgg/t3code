@@ -19,6 +19,8 @@ export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
+  /** Both ends lie in this run, so its collapsed fold stands for the gap. */
+  readonly runId?: string;
 };
 
 /** The skipped rows strictly between `afterOrdinal` and the seam, loaded from the newest back. */
@@ -192,6 +194,7 @@ export function mergeOlderHistoryIntoProjection(
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
+  let overlapsCurrent = false;
   const earlierWork =
     work &&
     !work.deferredTurn &&
@@ -237,6 +240,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
+    if (currentByKey.has(key)) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -280,7 +284,10 @@ export function mergeOlderHistoryIntoProjection(
   } else {
     visible = detached
       ? placeByOrdinal(projection.visibleTurnItems, page)
-      : interleavePage(projection.visibleTurnItems, page, pageKeys);
+      : overlapsCurrent
+        ? interleavePage(projection.visibleTurnItems, page, pageKeys)
+        : // With no shared row to place it by, interleavePage puts the whole page first.
+          [...page, ...projection.visibleTurnItems];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
@@ -341,6 +348,7 @@ function messageFromHistoryTurnItem(
       role: "assistant",
       text: item.text,
       attachments: item.attachments ?? [],
+      ...(item.mediaSizes === undefined ? {} : { mediaSizes: item.mediaSizes }),
       streaming: item.streaming,
       createdBy: "agent",
       creationSource: "provider",
@@ -657,7 +665,11 @@ export function applyHistoryRangeMeta(
       : []),
     ...(current.gaps ?? []).map((gap) => ({ ...gap, top: false })),
   ];
-  for (const { top, cursor, seamItemId, ordinal, afterOrdinal } of stretches) {
+  for (const stretch of stretches) {
+    const { top, cursor, seamItemId, ordinal, afterOrdinal } = stretch;
+    // Any part of a gap inside one run stays inside it.
+    const sameRun =
+      "runId" in stretch && stretch.runId !== undefined ? { runId: stretch.runId } : {};
     const inside = (row: OrchestrationV2ProjectedTurnItem) =>
       row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
     const firstCovered = range.find(inside);
@@ -682,6 +694,7 @@ export function applyHistoryRangeMeta(
           seamItemId: firstCovered.sourceItemId,
           ordinal: firstCovered.item.ordinal,
           afterOrdinal,
+          ...sameRun,
         });
       }
     } else if (!coversStart || !coversEnd) {
@@ -691,6 +704,7 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal,
+        ...sameRun,
       });
     }
     if (!coversEnd && lastCovered !== undefined) {
@@ -699,6 +713,7 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal: lastCovered.item.ordinal,
+        ...sameRun,
       });
     }
   }
@@ -714,18 +729,37 @@ export function applyHistoryRangeMeta(
   };
 }
 
-/** A folded row can cover multiple seams. A seam past the last rendered item goes in the footer. */
+/**
+ * A folded row can cover multiple seams. A seam past the last rendered item goes in the footer.
+ * A gap inside one run stays hidden while `collapsedRun` reports that run's fold collapsed.
+ */
 export function historyGapSeamsByRow<Row extends { readonly id: string }>(
   seams: ReadonlyArray<ThreadHistoryGapSeam> | undefined,
   rows: ReadonlyArray<Row>,
   endOrdinal: (row: Row) => number | undefined,
+  collapsedRun?: (row: Row) => string | undefined,
 ): ReadonlyMap<string | null, ReadonlyArray<string>> {
   const byRow = new Map<string | null, string[]>();
   if (!seams?.length) return byRow;
-  const ordinals = rows.map(endOrdinal);
+  // Seams come in timeline order, so each search resumes at the last match: no earlier
+  // row matched the previous seam, so none can match a later one. A seam out of order
+  // starts over, reading the ordinals already computed.
+  const ordinals: Array<number | undefined> = [];
+  let index = 0;
+  let previous = -Infinity;
   for (const seam of seams) {
-    const index = ordinals.findIndex((ordinal) => ordinal !== undefined && ordinal >= seam.ordinal);
-    const key = rows[index]?.id ?? null;
+    if (!(seam.ordinal >= previous)) index = 0;
+    previous = seam.ordinal;
+    for (; index < rows.length; index++) {
+      if (index === ordinals.length) ordinals.push(endOrdinal(rows[index]!));
+      const ordinal = ordinals[index];
+      if (ordinal !== undefined && ordinal >= seam.ordinal) break;
+    }
+    const row = rows[index];
+    if (seam.runId !== undefined && row !== undefined && collapsedRun?.(row) === seam.runId) {
+      continue;
+    }
+    const key = row?.id ?? null;
     const existing = byRow.get(key);
     if (existing) existing.push(seam.seamItemId);
     else byRow.set(key, [seam.seamItemId]);

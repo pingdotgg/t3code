@@ -21,6 +21,7 @@ import {
   downloadSpeechSynthesisModel,
   getCloudSpeechKeys,
   getSpeechSynthesisModels,
+  isSpeechModelBusyError,
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
 } from "@t3tools/client-runtime/voice-input";
@@ -190,11 +191,13 @@ export function ReadAloudSection() {
     )
       .then(
         () => {},
-        () =>
+        (cause) =>
           setError(
-            action === "download"
-              ? gt`Could not download the model. Check the environment’s connection and disk space.`
-              : gt`Could not change the model. Try again.`,
+            isSpeechModelBusyError(cause)
+              ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+              : action === "download"
+                ? gt`Could not download the model. Check the environment’s connection and disk space.`
+                : gt`Could not change the model. Try again.`,
           ),
       )
       .finally(() => {
@@ -481,7 +484,7 @@ export function ReadAloudSection() {
         </ListSection>
       )}
       {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}
         </Text>
       )}
@@ -501,6 +504,7 @@ export function ReadAloudSection() {
           {/* Starts below the sheet's translucent header, which otherwise covers the first row. */}
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-3 px-5 pt-2 pb-8"
           >
             {sheet === "source" ? (

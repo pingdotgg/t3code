@@ -2,8 +2,10 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   type AuthSessionState,
+  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -14,14 +16,18 @@ const authorizationMocks = vi.hoisted(() => ({
   phase: "connected" as "connected" | "offline",
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("~/state/session", () => ({
   environmentSession: { sessionStateAtom: () => authorizationMocks.sessionAtom },
 }));
 
 vi.mock("~/state/presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: authorizationMocks.phase, error: null } },
+    connection: { phase: authorizationMocks.phase, error: null },
   }),
 }));
 
@@ -135,6 +141,44 @@ describe("project query refresh", () => {
       expect(entries.data).toBeNull();
       expect(entries.error).toBe("This connection cannot read host files.");
       expect(entries.isPending).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("drops cached contents once a refreshed read finds the file gone", () => {
+    const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
+      AsyncResult.success(file("cached contents")),
+    ).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data).not.toBeNull();
+
+      // An agent renamed the file; the next read after its turn fails to resolve the path.
+      const previous = registry.get(read);
+      registry.set(
+        read,
+        AsyncResult.fail(
+          new ProjectReadFileError({
+            cwd: "/repo",
+            relativePath: "src/preview.ts",
+            failure: "operation_failed",
+            operation: "realpath-target",
+            operationPath: "/repo/src/preview.ts",
+          }),
+          { previousSuccess: AsyncResult.isSuccess(previous) ? Option.some(previous) : undefined },
+        ),
+      );
+
+      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+      expect(query.error).not.toBeNull();
+      // Keeping the old contents leaves the editor live, and its autosave recreates the file.
+      expect(query.data).toBeNull();
+      expect(query.isFile).toBe(false);
     } finally {
       registry.dispose();
       atomHooks.registry = null;
