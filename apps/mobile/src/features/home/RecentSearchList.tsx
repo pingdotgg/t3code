@@ -53,7 +53,9 @@ export function RecentSearchList(props: {
             accessibilityRole="button"
             accessibilityLabel={query}
             onPress={() => props.onSelect(query)}
-            className="active:bg-row-hover"
+            className={
+              props.surface === "drawer" ? "active:bg-thread-hover" : "active:bg-row-hover"
+            }
             style={{
               flexDirection: "row",
               alignItems: "center",
