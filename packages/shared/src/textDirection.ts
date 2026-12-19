@@ -67,8 +67,10 @@ export function textDirectionIsolate(text: string): string {
   return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
 }
 
+// Unlike backticks, tildes in prose cannot open inline code.
+// Keep tilde fences at the start of a line, including quote and list prefixes.
 const MARKDOWN_CODE_OR_URL =
-  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi;
+  /(`{3,}|(?<=^[\t >]*(?:(?:[-+*]|\d{1,9}[.)])[\t ]+)?)~{3,})[\s\S]*?(?:\1|(?![\s\S]))|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gim;
 
 export function markdownProseDirection(markdown: string): TextDirection | undefined {
   return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));

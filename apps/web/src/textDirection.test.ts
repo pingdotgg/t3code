@@ -41,6 +41,12 @@ describe("markdownProseDirection", () => {
       "תתקן את זה:\n```ts\nexport function useCheckout(props: CheckoutProps) {\n  return props.items.length;\n}\n```\nותריץ שוב",
       "rtl",
     ],
+    ["literal tildes in Arabic prose", "API ~~~ هذا نص عربي واضح", "rtl"],
+    ["paired literal tildes in Arabic prose", "API ~~~ هذا نص عربي واضح ~~~", "rtl"],
+    ["Arabic inside a tilde fence", "API\n~~~\nهذا نص عربي واضح\n~~~", "ltr"],
+    ["Arabic inside an unclosed tilde fence", "API\n~~~\nهذا نص عربي واضح", "ltr"],
+    ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
+    ["Arabic inside a list tilde fence", "API\n- ~~~\n  هذا نص عربي واضح\n  ~~~", "ltr"],
     ["Hebrew around inline code", "לערוך את `apps/web/src/chat.tsx` או להשאיר `useMemo`?", "rtl"],
   ])("reads %s", (_, markdown, direction) => {
     expect(markdownProseDirection(markdown)).toBe(direction);
