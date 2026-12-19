@@ -1,6 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeFSP from "node:fs/promises";
 import {
   AssetAccessError,
   AssetCreateUrlInput,
@@ -28,8 +30,10 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
+import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as WindowsMediaPath from "./WindowsMediaPath.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -59,6 +63,21 @@ import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- CI has no FSLogix mount; the test models its filesystem metadata at the OS boundary.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return { ...actual, lstat: vi.fn(actual.lstat) };
+});
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the Windows Node-API adapter cannot load on non-Windows test runners.
+vi.mock("./WindowsMediaPath.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof WindowsMediaPath>();
+  return {
+    ...actual,
+    windowsHandleMatchesPath: vi.fn(actual.windowsHandleMatchesPath),
+  };
+});
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
@@ -941,6 +960,72 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           renewedSuffix.slice(renewedSeparator + 1),
         ),
       ).toBeNull();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("requires handle path proof when FSLogix reports different file identities", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-filter-driver-" });
+      const file = path.join(root, "shot.png");
+      yield* fs.writeFile(file, screenshotPng);
+      const canonical = yield* fs.realPath(file);
+      const native = yield* Effect.promise(() =>
+        vi.importActual<typeof NodeFSP>("node:fs/promises"),
+      );
+      let sameBirthtime = true;
+      const lstat = vi.mocked(NodeFSP.lstat).mockImplementation((async (
+        name: Parameters<typeof NodeFSP.lstat>[0],
+        options?: Parameters<typeof NodeFSP.lstat>[1],
+      ) => {
+        const stat = await native.lstat(name, options);
+        if (name === canonical && "birthtimeNs" in stat) {
+          stat.dev ^= 1n;
+          if (!sameBirthtime) stat.birthtimeNs += 1n;
+        }
+        return stat;
+      }) as typeof NodeFSP.lstat);
+      const matches = vi.mocked(WindowsMediaPath.windowsHandleMatchesPath);
+      matches.mockImplementation((fd, name) => fd >= 0 && name === canonical);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          lstat.mockReset().mockImplementation(native.lstat);
+          matches.mockReset();
+        }),
+      );
+
+      const input = {
+        resource: { _tag: "media-file" as const, threadId: ThreadId.make("thread-1"), path: file },
+      };
+      const issue = issueAssetUrl(input);
+      const windows = Effect.provideService(HostProcess.Platform, "win32");
+      expect(
+        (yield* issue.pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.flip))._tag,
+      ).toBe("AssetWorkspaceAssetNotFoundError");
+      const issued = yield* issue.pipe(windows);
+      const [token, name] = issued.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+      const resolve = resolveAsset(token!, name!).pipe(windows);
+      expect(yield* resolve).toMatchObject({
+        kind: "file",
+        path: canonical,
+        mimeType: "image/png",
+      });
+
+      sameBirthtime = false;
+      expect(yield* resolve).toBeNull();
+      sameBirthtime = true;
+      matches.mockReturnValue(false);
+      expect((yield* issue.pipe(windows, Effect.flip))._tag).toBe(
+        "AssetWorkspaceAssetNotFoundError",
+      );
+      expect(yield* resolve).toBeNull();
+
+      matches.mockReturnValue(true);
+      const replacement = path.join(root, "replacement.png");
+      yield* fs.writeFile(replacement, screenshotPng);
+      yield* fs.rename(replacement, file);
+      expect(yield* resolve).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 

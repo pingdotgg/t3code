@@ -41,6 +41,7 @@ artifacts/mobile-behavior/
 scripts/.e2e/
 .github/pr-assets/
 native/**/target/
+apps/server/src/assets/windows-media-path.node
 node_modules/
 .alchemy/
 *.log

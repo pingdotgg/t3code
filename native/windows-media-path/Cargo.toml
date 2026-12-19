@@ -1,0 +1,15 @@
+[package]
+name = "t3-windows-media-path"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+napi = { version = "3", default-features = false, features = ["dyn-symbols", "napi1"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
