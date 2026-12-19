@@ -8290,11 +8290,17 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps each held notice owed until the wake turn naming its run ends", () =>
+  it.effect.each([false, true])("keeps both notices pending (later: %s)", (later) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       const commandTaskId = "bxcazk1gd";
       const commandToolUseId = "toolu_command_after_monitor";
+      const commandNotice = F.taskNotification({
+        taskId: commandTaskId,
+        toolUseId: commandToolUseId,
+        summary: 'Background command "Echo the token" completed (exit code 0)',
+        runId: "run-command",
+      });
       yield* h.startTurn("Watch the monitor, run the command in background, then reply.");
       yield* h.claude.emitAll([
         F.taskStarted({
@@ -8313,19 +8319,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           taskType: "local_bash",
           runId: "run-command",
         }),
-        // Both finish while the final reply streams, so both notices are held for this turn.
         F.taskNotification({
           taskId: WAKE_TASK_ID,
           toolUseId: WAKE_TOOL_USE_ID,
           summary: WAKE_SUMMARY,
           runId: "run-monitor",
         }),
-        F.taskNotification({
-          taskId: commandTaskId,
-          toolUseId: commandToolUseId,
-          summary: 'Background command "Echo the token" completed (exit code 0)',
-          runId: "run-command",
-        }),
+        ...(later ? [] : [commandNotice]),
         F.assistantText("one\ntwo\nthree"),
         turnOneResult,
       ]);
@@ -8338,10 +8338,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.claude.emitAndWait(F.assistantText("event"));
         yield* h.awaitContinuation(ordinal - 1);
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+        if (later && ordinal === 2) yield* h.claude.emitAndWait(commandNotice);
         yield* h.claude.emitAndWait(
           F.result({ result: "event", origin: { kind: "task-notification" } }),
         );
         yield* h.awaitTerminal(ordinal);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [WAKE_TASK_ID, commandTaskId],
+        );
         assert.isTrue(
           yield* h.hasPendingBackgroundWork,
           "a Monitor event turn answers no held notice",
