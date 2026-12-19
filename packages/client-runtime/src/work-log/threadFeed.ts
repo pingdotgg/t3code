@@ -81,6 +81,7 @@ import {
   isJavaScriptReplTool,
 } from "@t3tools/shared/toolActivity";
 import {
+  claudeToolIcon,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -673,7 +674,9 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "assistant_message":
       return "message";
     case "dynamic_tool":
-      return isJavaScriptReplTool(item.toolName) ? "code" : "wrench";
+      return (
+        claudeToolIcon(item.toolName) ?? (isJavaScriptReplTool(item.toolName) ? "code" : "wrench")
+      );
     case "subagent":
       return "hammer";
     case "system_notice":
@@ -731,7 +734,7 @@ function itemSummary(
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   const title =
     (item.type === "dynamic_tool"
-      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
+      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve, itemLifecycleStatus(item))
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));

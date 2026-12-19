@@ -1,4 +1,5 @@
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
+import { claudeToolIcon } from "@t3tools/shared/toolActivityCopy";
 
 import {
   resolveWorkEntryToolPresentation,
@@ -30,6 +31,17 @@ export type WorkEntryIconName =
   | "wrench"
   | "x"
   | "zap";
+
+const CLAUDE_TOOL_ICONS = {
+  agent: "bot",
+  check: "check",
+  command: "terminal",
+  eye: "eye",
+  globe: "globe",
+  message: "message-circle",
+  search: "search",
+  zap: "zap",
+} as const satisfies Record<NonNullable<ReturnType<typeof claudeToolIcon>>, WorkEntryIconName>;
 
 /** A tool group's glyph from what its entries have in common. */
 export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryIconName {
@@ -118,7 +130,11 @@ export function workEntryIconName(entry: WorkLogPresentationEntry): WorkEntryIco
   }
   if (entry.itemType === "todo_list") return "list-todo";
   if (entry.toolSurface) return entry.toolSurface;
-  if (payload?.type === "dynamic_tool" && isJavaScriptReplTool(payload.toolName)) return "code";
+  if (payload?.type === "dynamic_tool") {
+    if (isJavaScriptReplTool(payload.toolName)) return "code";
+    const claudeIcon = claudeToolIcon(payload.toolName);
+    if (claudeIcon) return CLAUDE_TOOL_ICONS[claudeIcon];
+  }
   const toolPresentation = resolveWorkEntryToolPresentation(entry);
   if (toolPresentation) return toolPresentation.icon;
   const action = toolGroupAction(entry);
