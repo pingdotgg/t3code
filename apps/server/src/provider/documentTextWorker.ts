@@ -1690,6 +1690,14 @@ function xml(
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
+    const discardWordNode = wordRunHidden || (extension === ".docx" && node.name === "del");
+    const hidden = HIDDEN.has(node.name);
+    // Both discarded w:del runs and skipped w:moveFrom nodes can leave a script base empty.
+    if (
+      (discardWordNode || (extension === ".docx" && hidden)) &&
+      (node.hasText || node.hasOmittedDescendant)
+    )
+      parent.hasOmittedDescendant = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
@@ -1709,8 +1717,7 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
-      wordRunHidden ||
+      discardWordNode ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
       (odf &&
@@ -1744,8 +1751,7 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
-      if (extension === ".epub" || (wordRunHidden && node.hasText))
-        parent.hasOmittedDescendant = true;
+      if (extension === ".epub") parent.hasOmittedDescendant = true;
       if (wordRunHidden)
         parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
@@ -1953,7 +1959,7 @@ function xml(
         node.hasText = true;
       }
     }
-    if (HIDDEN.has(node.name)) return;
+    if (hidden) return;
     // Omitted content rules out an empty script base but cannot select an mc:Choice.
     if (node.hasOmittedDescendant) parent.hasOmittedDescendant = true;
     const hasContent = node.hasText || node.name === "noBreakHyphen";
