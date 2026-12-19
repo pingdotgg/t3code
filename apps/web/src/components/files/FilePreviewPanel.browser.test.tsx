@@ -135,9 +135,20 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
   };
 });
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
-vi.mock(import("./OfficeFilePreview"), () => ({
-  OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
-}));
+vi.mock(import("./OfficeFilePreview"), async () => {
+  const { useContext } = await import("react");
+  const { PreviewPositionKey } = await import("./previewPosition");
+  return {
+    OfficeFilePreview: ({ src }: { src: string }) => {
+      const positionKey = useContext(PreviewPositionKey);
+      return (
+        <div data-testid="office-preview" data-position-key={positionKey ?? ""}>
+          {src}
+        </div>
+      );
+    },
+  };
+});
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
@@ -763,11 +774,14 @@ describe("workspace document previews", () => {
   // regression: #59257
   it("keeps an open Office tab loaded while another file is shown, until it is closed", async () => {
     using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
     const open = new Set(["report.docx"]);
     await using screen = await render(documentPreview("mutation-1", "revision-1", open));
     const preview = screen.getByTestId("office-preview");
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
     const loaded = preview.element();
+    const docPositionKey = loaded.getAttribute("data-position-key");
+    expect(docPositionKey).toContain("report.docx");
 
     state.file = {
       relativePath: "notes.md",
@@ -778,6 +792,15 @@ describe("workspace document previews", () => {
     await screen.rerender(filePreview("notes.md", "mutation-1", null, threadRef, open));
     await expect.element(screen.getByText("Notes")).toBeVisible();
     expect(loaded.closest("[inert]"), "the hidden document is not inert").not.toBeNull();
+    expect(loaded.getAttribute("data-position-key")).toBe(docPositionKey);
+
+    // Refreshing another file must not remount or reload hidden cached Office previews.
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    expect(
+      screen.container.contains(loaded),
+      "refreshing another file remounted the document",
+    ).toBe(true);
+    expect(state.mintUrl).toHaveBeenCalledOnce();
 
     await screen.rerender(documentPreview("mutation-1", "revision-1", open));
     expect(screen.container.contains(loaded), "the document was remounted").toBe(true);

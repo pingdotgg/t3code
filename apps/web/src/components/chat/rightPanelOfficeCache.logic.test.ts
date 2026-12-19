@@ -14,6 +14,10 @@ describe("isOfficeFileSurface", () => {
       }) as const;
     expect(isOfficeFileSurface(file("docs/report.docx"))).toBe(true);
     expect(isOfficeFileSurface(file("folder.docx/"))).toBe(false);
+    expect(isOfficeFileSurface({ ...file("folder.docx"), folderTrail: "folder.docx/c.docx" })).toBe(
+      false,
+    );
+    expect(isOfficeFileSurface(file("docs/book.epub"))).toBe(false);
     expect(isOfficeFileSurface(file("notes.md"))).toBe(false);
     expect(
       isOfficeFileSurface({

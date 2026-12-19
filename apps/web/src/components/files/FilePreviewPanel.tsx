@@ -86,6 +86,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import {
+  isCacheableOfficePath,
   reconcileOfficeSurfaceCache,
   type OfficeSurfaceCacheState,
 } from "../chat/rightPanelOfficeCache.logic";
@@ -1573,10 +1574,12 @@ function FilePreviewPanelContent({
     environmentId,
     cwd,
     relativePath,
-    attachment === undefined && relativePath !== null,
+    active && attachment === undefined && relativePath !== null,
     m,
   );
-  const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  const [fileRefreshRevisions, setFileRefreshRevisions] = useState<
+    Readonly<Record<string, number>>
+  >({});
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
@@ -1598,13 +1601,21 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const selectedRefreshRevision =
+    previewPath !== null ? (fileRefreshRevisions[previewPath] ?? 0) : 0;
   const [explorerOpen] = useLocalStorage(FILE_EXPLORER_STORAGE_KEY, true, Schema.Boolean);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
+  const officeScopeKey = `${threadRef.environmentId}:${threadRef.threadId}:${cwd}`;
+  const openCacheableOfficePaths =
+    active && isFolder && relativePath !== null
+      ? { has: (id: string) => id !== relativePath && openOfficePaths.has(id) }
+      : openOfficePaths;
   const activeOfficePath =
+    active &&
     previewPath !== null &&
     attachment === undefined &&
-    officePreviewKind({ name: previewPath }) !== null &&
-    openOfficePaths.has(previewPath)
+    isCacheableOfficePath(previewPath) &&
+    openCacheableOfficePaths.has(previewPath)
       ? previewPath
       : null;
   const [officeCache, setOfficeCache] = useState<OfficeSurfaceCacheState>({
@@ -1614,8 +1625,8 @@ function FilePreviewPanelContent({
   });
   const nextOfficeCache = reconcileOfficeSurfaceCache(
     officeCache,
-    `${threadRef.environmentId}:${threadRef.threadId}:${cwd}`,
-    openOfficePaths,
+    officeScopeKey,
+    openCacheableOfficePaths,
     activeOfficePath,
   );
   if (nextOfficeCache !== officeCache) setOfficeCache(nextOfficeCache);
@@ -1820,7 +1831,8 @@ function FilePreviewPanelContent({
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
-    canReadFiles &&
+    active &&
+      canReadFiles &&
       attachment === undefined &&
       relativePath !== null &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
@@ -2101,7 +2113,10 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={withRefreshRevision(
+                workspaceMutationId,
+                selectedRefreshRevision,
+              )}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -2112,7 +2127,10 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={withRefreshRevision(
+                workspaceMutationId,
+                selectedRefreshRevision,
+              )}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
@@ -2124,7 +2142,7 @@ function FilePreviewPanelContent({
               workspaceRoot={cwd}
               alt={relativePath}
               workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
+              refreshRevision={selectedRefreshRevision}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
@@ -2136,11 +2154,11 @@ function FilePreviewPanelContent({
               workspaceRoot={cwd}
               title={relativePath}
               workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
+              refreshRevision={selectedRefreshRevision}
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
-              key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
+              key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${selectedRefreshRevision}`}
               environmentId={environmentId}
               threadRef={threadRef}
               absolutePath={absolutePath}
@@ -2153,7 +2171,7 @@ function FilePreviewPanelContent({
               sizeBytes={file.data?.byteLength ?? 0}
               onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
-              refreshRevision={fileRefreshRevision}
+              refreshRevision={selectedRefreshRevision}
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -2175,7 +2193,7 @@ function FilePreviewPanelContent({
                 workspaceRoot={cwd}
                 name={relativePath.split(/[\\/]/).at(-1) || relativePath}
                 workspaceMutationId={workspaceMutationId}
-                refreshRevision={fileRefreshRevision}
+                refreshRevision={selectedRefreshRevision}
                 actionsTarget={showsHeader ? documentActionsSlot : undefined}
               />
             )
@@ -2229,7 +2247,10 @@ function FilePreviewPanelContent({
                 threadRef={threadRef}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
-                workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+                workspaceMutationId={withRefreshRevision(
+                  workspaceMutationId,
+                  selectedRefreshRevision,
+                )}
                 readOnly={
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
@@ -2280,7 +2301,7 @@ function FilePreviewPanelContent({
             const isActive = officePath === activeOfficePath;
             return (
               <div
-                key={officePath}
+                key={`${officeScopeKey}:${officePath}`}
                 inert={!isActive}
                 className={
                   isActive
@@ -2288,19 +2309,23 @@ function FilePreviewPanelContent({
                     : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
                 }
               >
-                <WorkspaceDocumentPreview
-                  environmentId={environmentId}
-                  threadRef={threadRef}
-                  draft={draft}
-                  document
-                  sourceOnly={false}
-                  absolutePath={resolvePathLinkTarget(officePath, cwd)}
-                  workspaceRoot={cwd}
-                  name={officePath.split(/[\\/]/).at(-1) || officePath}
-                  workspaceMutationId={workspaceMutationId}
-                  refreshRevision={fileRefreshRevision}
-                  actionsTarget={isActive && showsHeader ? documentActionsSlot : undefined}
-                />
+                <PreviewPositionKey
+                  value={previewPositionKey(environmentId, threadRef.threadId, cwd, officePath)}
+                >
+                  <WorkspaceDocumentPreview
+                    environmentId={environmentId}
+                    threadRef={threadRef}
+                    draft={draft}
+                    document
+                    sourceOnly={false}
+                    absolutePath={resolvePathLinkTarget(officePath, cwd)}
+                    workspaceRoot={cwd}
+                    name={officePath.split(/[\\/]/).at(-1) || officePath}
+                    workspaceMutationId={workspaceMutationId}
+                    refreshRevision={fileRefreshRevisions[officePath] ?? 0}
+                    actionsTarget={isActive && showsHeader ? documentActionsSlot : undefined}
+                  />
+                </PreviewPositionKey>
               </div>
             );
           })}
@@ -2338,7 +2363,10 @@ function FilePreviewPanelContent({
                     ? {
                         onRefreshSelectedFile: () => {
                           if (!isDocument && !isPdf && !isMedia) file.refresh();
-                          setFileRefreshRevision((value) => value + 1);
+                          setFileRefreshRevisions((current) => ({
+                            ...current,
+                            [previewPath]: (current[previewPath] ?? 0) + 1,
+                          }));
                         },
                       }
                     : {})}

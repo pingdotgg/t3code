@@ -14,6 +14,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { isOfficeFileSurface } from "./rightPanelOfficeCache.logic";
+import { resolveFilePreviewPath } from "../files/filePreviewMode";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -116,8 +117,12 @@ export function RightPanelSurfaceContent(props: {
   const workspaceScope = `${scopedThreadKey(threadRef)}:${props.environmentId}:${files.workspaceRoot ?? ""}`;
   const openOfficePaths = new Set<string>();
   for (const candidate of surfaces) {
-    if (isOfficeFileSurface(candidate) && !candidate.attachment) {
-      openOfficePaths.add(candidate.relativePath);
+    if (isOfficeFileSurface(candidate)) {
+      const resolved =
+        files.workspaceRoot !== undefined
+          ? resolveFilePreviewPath(candidate.relativePath, files.workspaceRoot)
+          : candidate.relativePath;
+      if (resolved !== null) openOfficePaths.add(resolved);
     }
   }
   const activeWorkspaceSurface =
@@ -134,16 +139,19 @@ export function RightPanelSurfaceContent(props: {
     setLastWorkspaceSurface({ scope: workspaceScope, id: activeWorkspaceSurface.id });
   }
   // While another tab is shown, the workspace panel stays mounted behind it so the Office
-  // previews it caches keep their layout and reading position.
+  // previews it caches keep their layout and reading position, even if the remembered tab closes.
   const backgroundWorkspaceSurface =
     activeWorkspaceSurface === null &&
     workspaceReady &&
     openOfficePaths.size > 0 &&
     lastWorkspaceSurface?.scope === workspaceScope
-      ? surfaces.find(
+      ? (surfaces.find(
           (candidate): candidate is WorkspaceFileSurface =>
             candidate.id === lastWorkspaceSurface.id && isWorkspaceFileSurface(candidate),
-        )
+        ) ??
+        surfaces.find((candidate): candidate is WorkspaceFileSurface =>
+          isOfficeFileSurface(candidate),
+        ))
       : undefined;
   const workspaceSurface = activeWorkspaceSurface ?? backgroundWorkspaceSurface ?? null;
 
@@ -407,20 +415,24 @@ export function RightPanelSurfaceContent(props: {
   // container while a lazy panel's Suspense fallback is showing.
   if (workspaceSurface === null) return activeContent;
   return (
-    <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden"
+      data-right-panel-surface-layers
+    >
       {activeContent}
-      {workspaceSurface ? (
-        <div
-          inert={workspaceSurface !== activeWorkspaceSurface}
-          className={
-            workspaceSurface === activeWorkspaceSurface
-              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-              : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
-          }
-        >
-          {renderFilePanel(workspaceSurface, workspaceSurface === activeWorkspaceSurface)}
-        </div>
-      ) : null}
+      <div
+        inert={workspaceSurface !== activeWorkspaceSurface}
+        data-right-panel-workspace-layer={
+          workspaceSurface === activeWorkspaceSurface ? "active" : "background"
+        }
+        className={
+          workspaceSurface === activeWorkspaceSurface
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+            : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
+        }
+      >
+        {renderFilePanel(workspaceSurface, workspaceSurface === activeWorkspaceSurface)}
+      </div>
     </div>
   );
 }

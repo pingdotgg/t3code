@@ -21,12 +21,20 @@ export interface OfficeSurfaceCacheState {
   readonly entries: ReadonlyArray<OfficeSurfaceCacheEntry>;
 }
 
-export function isOfficeFileSurface(surface: RightPanelSurface): surface is OfficeFileSurface {
-  if (surface.kind !== "file" || surface.attachment) return false;
-  if (surface.relativePath.endsWith("/") || surface.relativePath.endsWith("\\")) {
+export function isCacheableOfficePath(relativePath: string): boolean {
+  if (relativePath.endsWith("/") || relativePath.endsWith("\\")) {
     return false;
   }
-  return officePreviewKind({ name: surface.relativePath }) !== null;
+  const kind = officePreviewKind({ name: relativePath });
+  // EPUB viewers can play narration or embedded media audio, so switching away must unmount them.
+  return kind !== null && kind !== "epub";
+}
+
+export function isOfficeFileSurface(surface: RightPanelSurface): surface is OfficeFileSurface {
+  if (surface.kind !== "file" || surface.attachment || surface.folderTrail !== undefined) {
+    return false;
+  }
+  return isCacheableOfficePath(surface.relativePath);
 }
 
 /**

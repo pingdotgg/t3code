@@ -236,6 +236,29 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(loaded);
   });
 
+  it("ignores an inactive background workspace layer while a lazy panel loads", () => {
+    using fixture = setup();
+    const panel = fixture.area("panel", 3);
+    const surface = document.createElement("div");
+    surface.dataset.rightPanelSurfaceContent = "";
+    const layers = document.createElement("div");
+    layers.dataset.rightPanelSurfaceLayers = "";
+    const background = document.createElement("div");
+    background.dataset.rightPanelWorkspaceLayer = "background";
+    background.inert = true;
+    background.append(document.createElement("button"));
+    layers.append(background);
+    surface.append(layers);
+    panel.element.append(surface);
+
+    expect(fixture.controller.focus("panel")).toBe(false);
+
+    const activeButton = document.createElement("button");
+    layers.prepend(activeButton);
+    expect(fixture.controller.focus("panel")).toBe(true);
+    expect(document.activeElement).toBe(activeButton);
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);

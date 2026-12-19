@@ -14,6 +14,26 @@ const FOCUSABLE_SELECTOR =
   'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [contenteditable="true"], [tabindex]';
 
 /** Props that make an element one stop in the F6 cycle; `order` sets its place in the cycle. */
+function hasRenderedSurfaceContent(surface: Element): boolean {
+  const container =
+    surface.childElementCount === 1 &&
+    surface.firstElementChild?.hasAttribute("data-right-panel-surface-layers")
+      ? surface.firstElementChild
+      : surface;
+  for (const node of container.childNodes) {
+    if (node instanceof Element) {
+      const layer = node.getAttribute("data-right-panel-workspace-layer");
+      if (layer === "background") continue;
+      if (layer === "active") {
+        if (node.hasChildNodes()) return true;
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 export function workspaceAreaProps(name: string, order: number, label?: string) {
   return {
     "data-workspace-area": name,
@@ -235,7 +255,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const surface = area.querySelector("[data-right-panel-surface-content]");
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
-    if (surface && !surface.hasChildNodes()) return false;
+    if (surface && !hasRenderedSurfaceContent(surface)) return false;
     if (!selector && surface?.contains(doc.activeElement)) return true;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);

@@ -431,7 +431,14 @@ it("keeps the workspace file panel behind other tabs while an Office tab is open
   await expect.element(screen.getByTestId("mock-diff-panel")).toBeVisible();
   expect(filePanelProbe.props?.active).toBe(false);
   expect(panel.element().closest("[inert]")).not.toBeNull();
-  await screen.rerender(renderSurface(docA, allSurfaces));
+
+  // Closing the remembered Office tab while viewing Diff keeps the panel alive for remaining ones.
+  await screen.rerender(renderSurface(DIFF_SURFACE, [docA, DIFF_SURFACE]));
+  expect(filePanelProbe.props?.active).toBe(false);
+  expect(filePanelProbe.mounts).toBe(1);
+  expect(filePanelProbe.unmounts).toBe(0);
+
+  await screen.rerender(renderSurface(docA, [docA, DIFF_SURFACE]));
   await expect.element(panel).toHaveTextContent("docs/a.docx");
   expect(filePanelProbe.props?.active).toBe(true);
   expect(panel.element().closest("[inert]")).toBeNull();
