@@ -44,7 +44,7 @@ function dependencies(input: {
   skills?: ReadonlyArray<ServerProviderSkill>;
   provider?: "codex" | "claude";
   providerInstanceId?: ProviderInstanceId;
-  mcpApps?: ProviderAdapter.ProviderAdapterV2McpApps;
+  mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
   live?: boolean;
   instanceId?: ProviderInstanceId;
   sessionId?: string;
@@ -90,7 +90,7 @@ function dependencies(input: {
                   input.providerInstanceId ??
                   ProviderInstanceId.make(input.provider ?? "codex"),
                 ...(input.mcpApps === undefined ? {} : { mcpApps: input.mcpApps }),
-              } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+              } as ProviderAdapter.ProviderAdapterSessionRuntime),
         );
       },
     }),
@@ -300,7 +300,7 @@ describe("HostTools selective MCP", () => {
           isError: true,
           _meta: { progress: 1 },
         };
-        const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
+        const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
           listServers: () => Effect.succeed(["host-files", "other-server", "t3-code"]),
           listTools: () =>
             Effect.succeed([tool, { name: "host_mcp_call", inputSchema: { type: "object" } }]),
@@ -362,7 +362,7 @@ describe("HostTools selective MCP", () => {
     Effect.gen(function* () {
       let shell = liveThreadShell(caller.threadId);
       let calls = 0;
-      const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
+      const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
         listServers: () => Effect.succeed(["host-files"]),
         listTools: () =>
           Effect.sync(() => {

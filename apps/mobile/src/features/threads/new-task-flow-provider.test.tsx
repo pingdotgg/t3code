@@ -73,7 +73,7 @@ vi.mock("../../state/session", () => ({
   useEnvironmentScope: () => true,
 }));
 vi.mock("../../state/presentation", () => ({
-  useEnvironmentPresentation: mocks.presentation,
+  useEnvironmentConnection: mocks.presentation,
 }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
@@ -224,7 +224,7 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
   mocks.workspaceEnvironments.mockReturnValue([]);
   mocks.presentation.mockReturnValue({
     isReady: true,
-    presentation: { connection: { phase: "connected", error: null } },
+    connection: { phase: "connected", error: null },
   });
   const events: string[] = [];
   let checkout = "main";
@@ -325,7 +325,7 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
     offline() {
       mocks.presentation.mockReturnValue({
         isReady: true,
-        presentation: { connection: { phase: "offline", error: null } },
+        connection: { phase: "offline", error: null },
       });
       holdStatus = true;
     },

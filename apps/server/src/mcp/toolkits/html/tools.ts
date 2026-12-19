@@ -1,6 +1,8 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_LAYOUT_GUIDE,
+  HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_MAX_HEIGHT,
   HTML_RENDER_MAX_TITLE_LENGTH,
@@ -21,7 +23,7 @@ const HtmlPath = Schema.String.annotate({
 });
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
-  description: `Check HTML before html_render: PNG, contentHeight, console. Inline CSS/JS; absolute local images inline. Layout/theme in html_render.`,
+  description: `Check HTML before html_render. Get PNG, height and console. Inline CSS/JS and absolute local images.`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),
@@ -70,7 +72,7 @@ export const HtmlPreviewTool = Tool.make("html_preview", {
 
 // This affects only the caller's thread, not its workspace, so read-only sandboxes and plan mode may use it.
 const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
-  description: `Render above final silently. Fit ${HTML_RENDER_MAX_FIT_HEIGHT}px; mobile scrolls. No html/body or outer background/card/border/banner/padding. Fluid width, 8px gutter, 16px box padding + var(--radius). Fixed-px charts, no vh/height:100%. Theme: --background --foreground --muted --card --popover --secondary --border --ring --primary --accent --destructive --warning --success --info --code-background --chart-1 to --chart-6 --radius --font-sans --font-mono.`,
+  description: `Show HTML above final, up to ${HTML_RENDER_MAX_FIT_HEIGHT}px. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
   parameters: Schema.Struct({
     path: Schema.optional(HtmlPath),
     html: Schema.optional(Html),

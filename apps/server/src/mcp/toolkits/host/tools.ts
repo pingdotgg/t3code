@@ -28,7 +28,7 @@ export const HostToolkit = Toolkit.make(
   Tool.make("host_skills_list", {
     ...shared,
     description:
-      "Codespaces: list enabled host skills. fresh refreshes. Read through host_skills_read. Needs thread credential.",
+      "List host skills via Codespaces. fresh refreshes. Read via host_skills_read. Requires thread credential.",
     parameters: HostSkillsListInput,
     success: HostSkillsListResult,
   })
@@ -38,7 +38,7 @@ export const HostToolkit = Toolkit.make(
   Tool.make("host_skills_read", {
     ...shared,
     description:
-      "Read host skill by path/unique name. file: within skill dir, default SKILL.md. Never execute host paths remotely.",
+      "Read a host skill or reference via Codespaces. Requires thread credential. Paths on the Codespace are separate.",
     parameters: HostSkillReadInput,
     success: HostSkillReadResult,
   })

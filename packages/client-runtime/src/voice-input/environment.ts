@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   CloudSpeechError,
+  EnvironmentRequestInvalidError,
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
@@ -36,6 +37,7 @@ import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environment
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
@@ -85,14 +87,18 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
-export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
-  request({
+const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
+  const query = warm === undefined ? {} : { warm };
+  return request({
     group: "voice",
     prepared,
     method: "GET",
-    path: (urls) => urls.cloudKeys(),
-    run: ({ client, headers }) => client.cloudKeys({ headers }),
+    path: (urls) => urls.cloudKeys({ query }),
+    run: ({ client, headers }) => client.cloudKeys({ headers, query }),
   });
+};
+
+export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
 export const getCloudSpeechModels = (prepared: PreparedConnection) =>
   request({
@@ -107,7 +113,7 @@ export const requireCloudSpeechKey = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
 ) =>
-  getCloudSpeechKeys(prepared).pipe(
+  readCloudSpeechKeys(prepared, provider === "openrouter" ? "openrouter" : undefined).pipe(
     Effect.flatMap((keys) =>
       keys[provider]
         ? Effect.void
@@ -436,14 +442,16 @@ const prewarms = new WeakMap<PreparedConnection, { readonly startedAt: number }>
 export function prewarmEnvironmentSpeech(
   prepared: PreparedConnection,
   run: (effect: ReturnType<typeof prewarmEnvironmentSpeechModel>) => Promise<unknown>,
+  canSend: () => boolean,
 ) {
+  if (!canSend()) return;
   const startedAt = performance.now();
   const previous = prewarms.get(prepared);
   if (previous && startedAt - previous.startedAt < PREWARM_INTERVAL_MS) return;
   const attempt = { startedAt };
   prewarms.set(prepared, attempt);
   const isCurrent = () => prewarms.get(prepared) === attempt;
-  void run(prewarmEnvironmentSpeechModel(prepared, isCurrent))
+  void run(prewarmEnvironmentSpeechModel(prepared, () => isCurrent() && canSend()))
     .then(
       (settled) => settled === true,
       () => false,
@@ -557,6 +565,10 @@ export const prepareSpeechSynthesis = (prepared: PreparedConnection, model: stri
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) => client.prepareSynthesisModel({ headers, payload: { model } }),
   });
+
+/** The environment refused because another model's download, link or removal is running. */
+export const isSpeechModelBusyError = (error: unknown) =>
+  isEnvironmentRequestInvalidError(error) && error.reason === "speech_busy";
 
 export const downloadSpeechSynthesisModel = (prepared: PreparedConnection, modelId: string) =>
   request({

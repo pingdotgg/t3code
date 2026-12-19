@@ -4,6 +4,7 @@ import {
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -12,7 +13,7 @@ import {
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { markdownTree } from "~/markdown/wordsHast";
+import { isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -150,7 +151,9 @@ function markdownNodeText(node: Nodes): string {
     if (
       opening?.type === "text" &&
       alert &&
-      (alert[0].endsWith("\n") || first?.children.length === 1)
+      (alert[0].endsWith("\n") ||
+        first?.children.length === 1 ||
+        isMarkdownHardBreak(first?.children[1]))
     ) {
       opening.value = opening.value.slice(alert[0].length);
     }
@@ -165,6 +168,11 @@ function markdownNodeText(node: Nodes): string {
           )
           .join("")
       : node.children.map(markdownNodeText).join(" ");
+  // Like copied text: 10<sup>6</sup> is not 106.
+  if (node.type === "element" && node.children.every((child) => child.type === "text")) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"

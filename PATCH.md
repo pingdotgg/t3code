@@ -18,7 +18,8 @@ Keep project Codespaces work available with the user's existing local provider l
 
 ## Baseline
 
-- Fork/main integrated upstream stable `v0.1.15` (`4a68c84103da3859d8b363a009216590b1b795ed`) through PR #36 (`52fb3d2c2d6d517a7f5940566eeb0db1ae3b04e6`). The signed Intel Mac fork `0.1.15` was published from that merge commit on 2026-12-11.
+- Fork/main integrated upstream stable `v0.1.16` (`64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`) through PR #37 (`caa8c60ba9`). The signed Intel Mac fork `0.1.16` was published on 2026-12-13 from `e10b4cbcfe5772f5d292dd6b1726996f7411b91e` after PR #38.
+- Previous integrated upstream stable `v0.1.15` (`4a68c84103da3859d8b363a009216590b1b795ed`) through PR #36 (`52fb3d2c2d6d517a7f5940566eeb0db1ae3b04e6`). The signed Intel Mac fork `0.1.15` was published from that merge commit on 2026-12-11.
 - Previous integrated upstream baseline was stable `v0.1.14` (`c0eed7328db2609e5a535be704e90638aef1c111`) through PR #34 (`8a29918307797661a0ea2018dc2dcde8087eba2f`). The signed Intel Mac fork `0.1.14` was published from that merge commit on 2026-12-06.
 - Previous integrated upstream baseline was stable `v0.1.13` (`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`). PR #30 merged at `94ab3345ea989e4cc925bfd6614736e637db6218` and the signed Intel Mac fork `0.1.13` was published on 2026-11-27.
 - Previous integrated upstream baseline: stable `v0.1.12`, `ca81b7b97a1c4b91e5ac25768d0f6629f37732fd`, landed through PR #28 at `3059c52bb4`. PR #29 selected Xcode 26.3 for Intel Mac packaging. Fork release `0.1.12` published 2026-11-25 from `0471653a774463f3d9148e42141b0dd18de908d4`.
@@ -128,6 +129,11 @@ Follow AGENTS.md. Use focused checks; no repo-wide suites. Browser/computer use 
 - Prior successful release: 2026-10-07, version `0.0.45`, source `49b07dc3cb8e105c69ed93885ba0e6e80990762b`. DMG and ZIP integrity, packaged Electron `43.6.0`, x64 architecture, and fork feed checks passed. CodeRabbit had zero findings; Greptile's merged review was unavailable because reviews were disabled for the organization.
 
 ## Latest attempt
+
+- The `chore/release-v0-1-17` candidate integrates upstream stable `v0.1.17` (`7d83e0cad934e53da313b1e4e410695d9706669d`) on fork/main `e10b4cbcfe5772f5d292dd6b1726996f7411b91e`.
+- Shipped migrations 1–136 keep their names and order. New migrations use IDs 137–165.
+
+## Previous attempt, 2026-12-13
 
 - The `chore/release-v0-1-16` candidate integrates upstream stable `v0.1.16` (`64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff`) on fork/main `52fb3d2c2d6d517a7f5940566eeb0db1ae3b04e6`.
 - Shipped migration IDs 1–134 keep their names and order. Link-label search and scheduled-task script gates use IDs 135 and 136.

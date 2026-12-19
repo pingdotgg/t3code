@@ -25,7 +25,7 @@ export const FeedbackToolkit = Toolkit.make(
   Tool.make("t3_feedback", {
     ...shared,
     description:
-      "Report T3 bugs, confusing instructions or feature gaps. Call directly when asked. No user text/code/files/names; card approves and optionally attaches selected turns.",
+      "Report T3 bugs or gaps when asked. No user text, code, files or names. Approval card can attach chosen turns.",
     parameters: FeedbackInput,
     success: Schema.Union([FeedbackSubmitResult, FeedbackAwaitingApproval]),
   })

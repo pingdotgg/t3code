@@ -314,6 +314,7 @@ function harness(
             }),
         }),
         Layer.succeed(GitHubRest.GitHubRest, {
+          withRepositoryAccount: (_input, effect) => effect,
           rest,
           appCredential: () => Effect.succeedNone,
           credential: () => Effect.succeed({ token: Redacted.make(token), fingerprint: token }),

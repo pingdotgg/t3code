@@ -1,14 +1,13 @@
 import { useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import type { DraftId } from "../composerDraftStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { ensureClientSettingsHydrated, getClientSettings } from "./useSettings";
 import { readProjects } from "../state/entities";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 
 const useAutoSend = create<{
   request: { draftId: DraftId; prompt: string } | null;
@@ -17,6 +16,7 @@ const useAutoSend = create<{
 export function useForkUpdateAction() {
   const newThread = useNewThreadHandler();
   const navigate = useNavigate();
+  const m = useMessages();
   return async () => {
     try {
       await ensureClientSettingsHydrated();
