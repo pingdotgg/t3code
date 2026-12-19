@@ -70,6 +70,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
   .then(() =>
     Promise.all([
       import("@t3tools/client-runtime/connection"),
+      import("@t3tools/client-runtime/rpc"),
       import("./state/environments.ts"),
       import("./state/registry.ts"),
       import("./state/relaySessionRestore.ts"),
@@ -80,6 +81,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
   .then(
     async ([
       { hasRelayRoute },
+      { waitForSavedCompactWire },
       { environmentCatalog, environmentShell },
       { appAtomRegistry },
       { restoreRelaySession },
@@ -105,6 +107,10 @@ const appLoad = import("./platform/intlPolyfills.ts")
           .then(({ startCloudAccount }) => startCloudAccount())
           .catch(() => undefined);
       };
+
+      // Connections start before the preferences file is read; sessions wait for its Compact sync.
+      let preferencesRead = () => {};
+      waitForSavedCompactWire(new Promise<void>((resolve) => (preferencesRead = resolve)));
 
       markPerf("connections-start");
       prewarmStops.push(appAtomRegistry.mount(environmentCatalog.catalogAtom));
@@ -182,10 +188,12 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         (await import("./state/preferences.ts")).loadPreferences();
+        preferencesRead();
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
       } catch (error) {
+        preferencesRead();
         stopPrewarming();
         void import("./features/settings/crashLog.ts")
           .then(({ recordStartupCrash }) => recordStartupCrash(error))

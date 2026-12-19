@@ -604,6 +604,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "compact-sync",
+    title: msg("Compact sync"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta data usage bandwidth compression smaller network slow connection")],
+  },
 
   {
     id: "open-threads-at-last-user-message",

@@ -173,6 +173,7 @@ function LabsSettings() {
   const m = useMessages();
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const compactSyncEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.compactSyncEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -203,6 +204,21 @@ function LabsSettings() {
           title={m(msg("Group color background"))}
           value={groupTint}
           onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        key="connection"
+        title={m(msg("Connection"))}
+        footer={m(
+          msg(
+            "Use less data when syncing with your machines. Takes effect the next time the app connects.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Compact sync"))}
+          value={compactSyncEnabled}
+          onChange={(value) => void savePreferences({ compactSyncEnabled: value })}
         />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (

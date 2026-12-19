@@ -1,3 +1,4 @@
+import { setCompactWireEnabled } from "@t3tools/client-runtime/rpc";
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
 import { Appearance } from "nitro-ui-renderer";
@@ -63,6 +64,7 @@ export function loadPreferences(): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
+  setCompactWireEnabled(preferences.compactSyncEnabled);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
@@ -80,6 +82,7 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
+  if (patch.compactSyncEnabled !== undefined) setCompactWireEnabled(patch.compactSyncEnabled);
   writes = writes
     .catch(() => undefined)
     .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));

@@ -124,6 +124,19 @@ export function SettingsLabsRouteScreen() {
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
           </Text>
         </View>
+        <View className="gap-3">
+          <SettingsSection title={gt`Connection`}>
+            <SettingsSwitchRow
+              icon="arrow.triangle.2.circlepath"
+              label={gt`Compact sync`}
+              value={preferences.value.compactSyncEnabled === true}
+              onValueChange={(value) => void savePreferences({ compactSyncEnabled: value })}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Use less data when syncing with your machines. Takes effect the next time the app connects.`}
+          </Text>
+        </View>
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
