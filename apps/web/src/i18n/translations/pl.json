@@ -24835,44 +24835,6 @@
     " ",
     "served from prompt cache"
   ],
-  "a815fda3eecea7c8": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagentów uruchomionych w całym roku · do",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        {
-          "i": 4,
-          "v": "v"
-        },
-        "×"
-      ]
-    },
-    " ",
-    "z jednego promptu."
-  ],
-  "be19cff6f01c5a83": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagentów uruchomionych w całym roku."
-  ],
   "675a93222d6d5596": [
     {
       "t": "b",
@@ -24895,6 +24857,44 @@
     },
     " ",
     "subagents in parallel."
+  ],
+  "327aab42a8316858": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagentów uruchomionych · do",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        "×"
+      ]
+    },
+    " ",
+    "z jednego promptu"
+  ],
+  "6f9a09daa80b137d": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagentów uruchomionych w całym roku"
   ],
   "b1a10c2f5d147cbc": [
     "of agent work in ",
@@ -24963,8 +24963,8 @@
   ],
   "0bace9dccb575fd0": "Median prompt time",
   "2b651b96a6a64c2c": "Twój najczęściej używany model.",
-  "e0da46cce788c287": [
-    "You passed work across providers",
+  "ffd1c3f2ae2cbb7a": [
+    "Przekazałeś pracę między dostawcami",
     " ",
     {
       "t": "b",
@@ -24974,18 +24974,11 @@
           "i": 2,
           "v": "v"
         },
-        " times"
+        " razy"
       ]
     },
-    " ",
-    "(",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ")."
+    "."
   ],
-  "7bebcfe847b6b2d7": "Autonomy",
   "3257c9f6cf909406": "PR merged this year.",
   "0ffd4d97ac9a53db": [
     "PRs merged this year (~",

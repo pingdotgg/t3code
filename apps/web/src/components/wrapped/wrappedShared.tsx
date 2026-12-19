@@ -347,7 +347,8 @@ export function buildFleet(
   portrait: boolean,
 ): readonly FleetGroup[] {
   const safeGroups = groups.length > 0 ? groups : [0];
-  const gapU = 0.8;
+  const hasBranches = safeGroups.some((count) => count > 0);
+  const gapU = hasBranches ? 0.8 : 0;
   const totalLines = safeGroups.reduce((sum, count) => sum + count + 1, 0);
   const totalUnits = Math.max(1, totalLines - 1 + (safeGroups.length - 1) * gapU);
   const pitch = totalLines <= 1 ? 0 : (bottom - top) / totalUnits;
@@ -365,8 +366,6 @@ export function buildFleet(
     const peaks: FleetPeakNode[] = [
       { key: `p-${g}-t`, x: px, y: yT, trunk: true, delay: 1020 + litIndex++ * 34 },
     ];
-    if (xs > 0) dots.push({ key: `d-${g}-s`, x: xs, y: yT });
-    if (xe < w) dots.push({ key: `d-${g}-e`, x: xe, y: yT });
     const branches: { readonly key: string; readonly path: string; readonly delay: number }[] = [];
     let yEnd = yT;
     for (let k = 0; k < count; k++) {

@@ -23010,44 +23010,6 @@
     " ",
     "served from prompt cache"
   ],
-  "a815fda3eecea7c8": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagenter startade under året · upp till",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": [
-        {
-          "i": 4,
-          "v": "v"
-        },
-        "×"
-      ]
-    },
-    " ",
-    "från en enda prompt."
-  ],
-  "be19cff6f01c5a83": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagenter startade under året."
-  ],
   "675a93222d6d5596": [
     {
       "t": "b",
@@ -23070,6 +23032,44 @@
     },
     " ",
     "subagents in parallel."
+  ],
+  "327aab42a8316858": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagenter startade · upp till",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        "×"
+      ]
+    },
+    " ",
+    "från en prompt"
+  ],
+  "6f9a09daa80b137d": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "subagenter startade under året"
   ],
   "b1a10c2f5d147cbc": [
     "of agent work in ",
@@ -23138,8 +23138,8 @@
   ],
   "0bace9dccb575fd0": "Median prompt time",
   "2b651b96a6a64c2c": "Din mest använda modell.",
-  "e0da46cce788c287": [
-    "You passed work across providers",
+  "ffd1c3f2ae2cbb7a": [
+    "Du lämnade över arbete mellan leverantörer",
     " ",
     {
       "t": "b",
@@ -23149,18 +23149,11 @@
           "i": 2,
           "v": "v"
         },
-        " times"
+        " gånger"
       ]
     },
-    " ",
-    "(",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ")."
+    "."
   ],
-  "7bebcfe847b6b2d7": "Autonomy",
   "3257c9f6cf909406": "PR merged this year.",
   "0ffd4d97ac9a53db": [
     "PRs merged this year (~",
