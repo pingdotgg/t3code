@@ -8,8 +8,8 @@ import {
   ProviderRequestKind,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { readEncodedEventPayloadJson } from "../persistence/OrchestrationEventStore.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
@@ -115,6 +115,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -1771,9 +1772,6 @@ const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undef
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
-const encodeThreadUpdatedAt = Schema.encodeEffect(
-  OrchestrationV2AppThreadJsonSchema.fields.updatedAt,
-);
 const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema));
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
@@ -1808,11 +1806,61 @@ const encodeMessagePayload = Schema.encodeEffect(
 const encodePlanPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
 );
-export const encodeTurnItemPayload = Schema.encodeEffect(
+const encodeTurnItemPayloadFallback = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
-// The codec every *Json payload schema uses for timestamps, so index columns match payload_json.
-const encodePayloadTimestamp = Schema.encodeEffect(Schema.DateTimeUtcFromString);
+const decodeTurnItemPayloadFallback = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
+);
+const decodeTurnItemPayloadSyncFallback = Schema.decodeUnknownSync(
+  Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
+);
+
+// Dispatch directly to the matching turn-item union member instead of scanning all 27 branches.
+interface TurnItemMemberCodec {
+  readonly encodeExit: (
+    item: OrchestrationV2TurnItem,
+  ) => Exit.Exit<typeof OrchestrationV2TurnItemJsonSchema.Encoded, Schema.SchemaError>;
+  readonly decodeExit: (input: unknown) => Exit.Exit<OrchestrationV2TurnItem, Schema.SchemaError>;
+}
+
+const turnItemCodecsByType = (() => {
+  const map = new Map<string, TurnItemMemberCodec>();
+  for (const member of OrchestrationV2TurnItemJsonSchema.members) {
+    const typeAst = member.fields.type.ast;
+    if (typeAst._tag !== "Literal") continue;
+    map.set(String(typeAst.literal), {
+      encodeExit: Schema.encodeExit(member as unknown as typeof OrchestrationV2TurnItemJsonSchema),
+      decodeExit: Schema.decodeUnknownExit(
+        member as unknown as typeof OrchestrationV2TurnItemJsonSchema,
+      ),
+    });
+  }
+  return map;
+})();
+
+export const encodeTurnItemPayload = (
+  item: OrchestrationV2TurnItem,
+): Effect.Effect<string, Schema.SchemaError> => {
+  const codec = turnItemCodecsByType.get(item.type);
+  if (codec !== undefined) {
+    const exit = codec.encodeExit(item);
+    if (Exit.isSuccess(exit)) {
+      try {
+        const serialized = JSON.stringify(exit.value);
+        if (serialized !== undefined) return Effect.succeed(serialized);
+      } catch {
+        // Fall through to schema error reporting.
+      }
+    }
+  }
+  return encodeTurnItemPayloadFallback(item);
+};
+// The *Json payload schemas encode timestamps with formatIso (DateTimeUtcFromString), so index
+// columns match payload_json.
+function formatNullableTimestamp(value: DateTime.Utc | null | undefined): string | null {
+  return value === null || value === undefined ? null : DateTime.formatIso(value);
+}
 const encodeCheckpointScopePayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
 );
@@ -1865,68 +1913,115 @@ const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
-const decodeThreadPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
-);
-const decodeRunPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2RunJsonSchema),
-);
-const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
-);
-const decodeNodePayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
-);
-const decodeSubagentPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
-);
-const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema),
-);
-const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
-);
-const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
-);
-const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
-);
-const decodeMessagePayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
-);
-const decodePlanJson = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2PlanArtifactSchema),
-);
-const decodeTurnItemPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
-);
-const decodeTurnItemPayloadSync = Schema.decodeUnknownSync(
-  Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
-);
-const decodeCheckpointScopePayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
-);
-const decodeCheckpointPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2CheckpointJsonSchema),
-);
-const decodeContextHandoffPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ContextHandoffJsonSchema),
-);
-const decodeContextTransferPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2ContextTransferJsonSchema),
-);
+const syncRowDecoders = new WeakMap<
+  (json: string) => Effect.Effect<unknown, unknown>,
+  (json: string) => Exit.Exit<unknown, Schema.SchemaError> | undefined
+>();
+
+function makeJsonRowDecoder<S extends Schema.Codec<any, any, never, never>>(schema: S) {
+  const fallback = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+  const decodeExit = Schema.decodeUnknownExit(schema);
+  const decodeSync = (json: string): Exit.Exit<S["Type"], Schema.SchemaError> | undefined => {
+    try {
+      const exit = decodeExit(JSON.parse(json));
+      return Exit.isSuccess(exit) ? exit : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const decode = (json: string): Effect.Effect<S["Type"], Schema.SchemaError> => {
+    const exit = decodeSync(json);
+    return exit !== undefined ? exit : fallback(json);
+  };
+  syncRowDecoders.set(decode, decodeSync);
+  return decode;
+}
+
+const decodeTurnItemJsonSync = (
+  json: unknown,
+): Exit.Exit<OrchestrationV2TurnItem, Schema.SchemaError> | undefined => {
+  if (typeof json !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) return undefined;
+    const type = (parsed as { readonly type?: unknown }).type;
+    if (typeof type !== "string") return undefined;
+    const codec = turnItemCodecsByType.get(type);
+    if (codec === undefined) return undefined;
+    const exit = codec.decodeExit(parsed);
+    return Exit.isSuccess(exit) ? exit : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const decodeThreadPayload = makeJsonRowDecoder(OrchestrationV2AppThreadJsonSchema);
+const decodeRunPayload = makeJsonRowDecoder(OrchestrationV2RunJsonSchema);
+const decodeRunAttemptPayload = makeJsonRowDecoder(OrchestrationV2RunAttemptJsonSchema);
+const decodeNodePayload = makeJsonRowDecoder(OrchestrationV2ExecutionNodeJsonSchema);
+const decodeSubagentPayload = makeJsonRowDecoder(OrchestrationV2SubagentJsonSchema);
+const decodeProviderSessionPayload = makeJsonRowDecoder(OrchestrationV2ProviderSessionJsonSchema);
+const decodeProviderThreadPayload = makeJsonRowDecoder(OrchestrationV2ProviderThreadJsonSchema);
+const decodeProviderTurnPayload = makeJsonRowDecoder(OrchestrationV2ProviderTurnJsonSchema);
+const decodeRuntimeRequestPayload = makeJsonRowDecoder(OrchestrationV2RuntimeRequestJsonSchema);
+const decodeMessagePayload = makeJsonRowDecoder(OrchestrationV2ConversationMessageJsonSchema);
+const decodePlanJson = makeJsonRowDecoder(OrchestrationV2PlanArtifactSchema);
+const decodeTurnItemPayload = (
+  json: string,
+): Effect.Effect<OrchestrationV2TurnItem, Schema.SchemaError> => {
+  const exit = decodeTurnItemJsonSync(json);
+  return exit !== undefined ? exit : decodeTurnItemPayloadFallback(json);
+};
+syncRowDecoders.set(decodeTurnItemPayload, decodeTurnItemJsonSync);
+const decodeTurnItemPayloadSync = (json: unknown): OrchestrationV2TurnItem => {
+  const exit = decodeTurnItemJsonSync(json);
+  return exit !== undefined && Exit.isSuccess(exit)
+    ? exit.value
+    : decodeTurnItemPayloadSyncFallback(json);
+};
+const decodeCheckpointScopePayload = makeJsonRowDecoder(OrchestrationV2CheckpointScopeJsonSchema);
+const decodeCheckpointPayload = makeJsonRowDecoder(OrchestrationV2CheckpointJsonSchema);
+const decodeContextHandoffPayload = makeJsonRowDecoder(OrchestrationV2ContextHandoffJsonSchema);
+const decodeContextTransferPayload = makeJsonRowDecoder(OrchestrationV2ContextTransferJsonSchema);
+
+const SKIP_THREAD_TOUCH_EVENT_TYPES = new Set<OrchestrationV2DomainEvent["type"]>([
+  "thread.created",
+  "thread.archived",
+  "thread.unarchived",
+  "thread.deleted",
+  "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.auto-settle-set",
+  "thread.pinned",
+  "thread.unpinned",
+  "thread.pin-reordered",
+  "thread.active-reordered",
+  "thread.tags-updated",
+  "thread.tool-overrides-updated",
+  "thread.visited",
+  "thread.visit-recorded",
+  "thread.marked-unread",
+  "thread.metadata-updated",
+  "thread.pull-request-synced",
+  "thread.issue-synced",
+  "thread.pull-request-link-updated",
+  "thread.runtime-mode-updated",
+  "thread.interaction-mode-updated",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+  "thread.guest-share-updated",
+  "provider-session.attached",
+  "provider-session.updated",
+  "provider-session.detached",
+]);
 
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
 
 function parseEncodedPayload(json: string): Record<string, unknown> {
   return JSON.parse(json) as Record<string, unknown>;
-}
-
-function stringField(payload: Record<string, unknown>, field: string): string {
-  const value = payload[field];
-  return typeof value === "string" ? value : String(value);
 }
 
 function nullableStringField(payload: Record<string, unknown>, field: string): string | null {
@@ -1943,8 +2038,32 @@ function booleanInt(value: boolean): 0 | 1 {
 
 const decodeRows =
   <A, E>(decode: (json: string) => Effect.Effect<A, E>, threadId: ThreadId) =>
-  (rows: ReadonlyArray<PayloadRow>): Effect.Effect<Array<A>, ProjectionStoreReadError> =>
-    Effect.forEach(rows, (row) => decode(row.payload_json)).pipe(
+  (rows: ReadonlyArray<PayloadRow>): Effect.Effect<Array<A>, ProjectionStoreReadError> => {
+    if (rows.length === 0) return Effect.succeed([]);
+    const decodeSync = syncRowDecoders.get(
+      decode as (json: string) => Effect.Effect<unknown, unknown>,
+    );
+    if (decodeSync !== undefined) {
+      return Effect.suspend(() => {
+        const out = new Array<A>(rows.length);
+        for (let i = 0; i < rows.length; i++) {
+          const exit = decodeSync(rows[i]!.payload_json);
+          if (exit !== undefined && Exit.isSuccess(exit)) {
+            out[i] = exit.value as A;
+          } else {
+            return Effect.forEach(rows.slice(i), (row) => decode(row.payload_json)).pipe(
+              Effect.map((rest) => {
+                for (let j = 0; j < rest.length; j++) out[i + j] = rest[j]!;
+                return out;
+              }),
+              Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+            );
+          }
+        }
+        return Effect.succeed(out);
+      });
+    }
+    return Effect.forEach(rows, (row) => decode(row.payload_json)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectionStoreReadError({
@@ -1953,6 +2072,7 @@ const decodeRows =
           }),
       ),
     );
+  };
 
 function messageIdForTurnItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
@@ -2825,13 +2945,12 @@ const isInlineWorkOutput = (payloadJson: string) => {
   );
 };
 
-type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
+type ProjectionStoreServices = SqlClient.SqlClient;
 
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const digests = yield* Digest.Digest;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3046,8 +3165,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.fnUntraced(
         function* (event, pending, ordinal, encoded) {
           const writes = pending ?? [];
-          for (const [key, cached] of timelineIndexes) {
-            if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
+          const preEncoded = encoded ?? readEncodedEventPayloadJson(event);
+          if (timelineIndexes.size > 0) {
+            for (const [key, cached] of timelineIndexes) {
+              if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
+            }
           }
           const batch = yield* ProviderBatchProjectionState;
           // These rewrite the thread row from what they read, so a deferred bump must land first.
@@ -3118,9 +3240,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
-              const payloadJson = yield* encodeThreadPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
-              const settledAt = nullableStringField(payload, "settledAt");
+              const payloadJson = preEncoded ?? (yield* encodeThreadPayload(event.payload));
+              const settledAt = formatNullableTimestamp(event.payload.settledAt);
               if (
                 event.type === "thread.settled" &&
                 event.payload.settledOverride === "settled" &&
@@ -3178,10 +3299,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.runtimeMode},
                 ${event.payload.interactionMode},
                 ${event.payload.activeProviderThreadId},
-                ${stringField(payload, "createdAt")},
-                ${stringField(payload, "updatedAt")},
-                ${nullableStringField(payload, "archivedAt")},
-                ${nullableStringField(payload, "deletedAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
+                ${DateTime.formatIso(event.payload.updatedAt)},
+                ${formatNullableTimestamp(event.payload.archivedAt)},
+                ${formatNullableTimestamp(event.payload.deletedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(thread_id)
@@ -3221,8 +3342,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "run.created":
             case "run.updated": {
-              const payloadJson = yield* encodeRunPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeRunPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runs (
                 run_id,
@@ -3244,8 +3364,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.providerInstanceId},
                 ${event.payload.providerThreadId},
                 ${event.payload.status},
-                ${stringField(payload, "requestedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${DateTime.formatIso(event.payload.requestedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(run_id)
@@ -3298,7 +3418,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "run-attempt.created":
             case "run-attempt.updated": {
-              const payloadJson = yield* encodeRunAttemptPayload(event.payload);
+              const payloadJson = preEncoded ?? (yield* encodeRunAttemptPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_run_attempts (
                 attempt_id,
@@ -3342,8 +3462,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "node.updated": {
-              const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeNodePayload(event.payload));
               // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_nodes (
@@ -3366,8 +3485,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.rootNodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${formatNullableTimestamp(event.payload.startedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
                 ${encoded === undefined ? payloadJson : insertedPayload}
               ${encoded === undefined ? sql`` : sql`WHERE changes() > 0`}
               ON CONFLICT(node_id)
@@ -3388,8 +3507,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "subagent.updated": {
-              const payloadJson = yield* encodeSubagentPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeSubagentPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_subagents (
                 subagent_id,
@@ -3421,9 +3539,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.childThreadId},
                 ${event.payload.origin},
                 ${event.payload.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
-                ${stringField(payload, "updatedAt")},
+                ${formatNullableTimestamp(event.payload.startedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${event.payload.completionDelivery?.state ?? null},
                 ${payloadJson}
               )
@@ -3464,8 +3582,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "provider-session.attached":
             case "provider-session.updated": {
-              const payloadJson = yield* encodeProviderSessionPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeProviderSessionPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_sessions (
                 provider_session_id,
@@ -3484,7 +3602,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.driver},
                 ${event.payload.providerInstanceId},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(provider_session_id)
@@ -3531,16 +3649,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 : [];
               const existing = existingRows[0];
-              const payloadJson = yield* encodeProviderThreadPayload(
-                attributePendingBackgroundTasks(
-                  event.payload,
-                  existing === undefined
-                    ? undefined
-                    : yield* decodeProviderThreadPayload(existing.payload_json),
-                  event,
-                ),
+              const attributed = attributePendingBackgroundTasks(
+                event.payload,
+                existing === undefined
+                  ? undefined
+                  : yield* decodeProviderThreadPayload(existing.payload_json),
+                event,
               );
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                attributed === event.payload
+                  ? (preEncoded ?? (yield* encodeProviderThreadPayload(attributed)))
+                  : yield* encodeProviderThreadPayload(attributed);
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_threads (
                 provider_thread_id,
@@ -3567,7 +3686,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${event.payload.firstRunOrdinal},
                 ${event.payload.lastRunOrdinal},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(attributed.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(provider_thread_id)
@@ -3610,7 +3729,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   UPDATE orchestration_v2_projection_threads
                   SET
                     active_provider_thread_id = ${event.payload.id},
-                    updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
+                    updated_at = ${DateTime.formatIso(updatedThread.updatedAt)},
                     payload_json = ${updatedThreadPayloadJson}
                   WHERE thread_id = ${event.payload.appThreadId}
                 `);
@@ -3639,8 +3758,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       [yield* decodeProviderTurnPayload(existing.payload_json)],
                       event.payload,
                     );
-              const payloadJson = encoded ?? (yield* encodeProviderTurnPayload(providerTurn));
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                providerTurn === event.payload
+                  ? (preEncoded ?? (yield* encodeProviderTurnPayload(providerTurn)))
+                  : (encoded ?? (yield* encodeProviderTurnPayload(providerTurn)));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_turns (
                 provider_turn_id,
@@ -3662,8 +3783,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${providerTurn.runAttemptId},
                 ${providerTurn.ordinal},
                 ${providerTurn.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${formatNullableTimestamp(providerTurn.startedAt)},
+                ${formatNullableTimestamp(providerTurn.completedAt)},
                 ${encoded === undefined ? payloadJson : insertedPayload}
               )
               ON CONFLICT(provider_turn_id)
@@ -3681,8 +3802,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "runtime-request.updated": {
-              const payloadJson = yield* encodeRuntimeRequestPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeRuntimeRequestPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runtime_requests (
                 runtime_request_id,
@@ -3702,8 +3822,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.providerTurnId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${stringField(payload, "createdAt")},
-                ${nullableStringField(payload, "resolvedAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
+                ${formatNullableTimestamp(event.payload.resolvedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(runtime_request_id)
@@ -3720,9 +3840,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "message.updated": {
-              const payloadJson = encoded ?? (yield* encodeMessagePayload(event.payload));
-              const createdAt = yield* encodePayloadTimestamp(event.payload.createdAt);
-              const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
+              const payloadJson = preEncoded ?? (yield* encodeMessagePayload(event.payload));
+              const createdAt = DateTime.formatIso(event.payload.createdAt);
+              const updatedAt = DateTime.formatIso(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const searchText = event.payload.streaming
                 ? null
@@ -3794,7 +3914,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "plan.updated": {
-              const payloadJson = encoded ?? (yield* encodePlanPayload(event.payload));
+              const payloadJson = preEncoded ?? (yield* encodePlanPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_plans (
                 plan_id,
@@ -3826,8 +3946,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "turn-item.updated": {
-              const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
-              const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
+              const payloadJson = preEncoded ?? (yield* encodeTurnItemPayload(event.payload));
+              const updatedAt = DateTime.formatIso(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const insert = sql`
               INSERT INTO orchestration_v2_projection_turn_items (
@@ -3910,8 +4030,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "checkpoint-scope.created": {
-              const payloadJson = yield* encodeCheckpointScopePayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeCheckpointScopePayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_checkpoint_scopes (
                 scope_id,
@@ -3934,7 +4054,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.kind},
                 ${event.payload.ordinalWithinParent},
                 ${booleanInt(event.payload.advancesAppRunCount)},
-                ${stringField(payload, "createdAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
                 ${payloadJson}
               )
               ON CONFLICT(scope_id)
@@ -3952,8 +4072,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "checkpoint.captured": {
-              const payloadJson = yield* encodeCheckpointPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeCheckpointPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_checkpoints (
                 checkpoint_id,
@@ -3976,7 +4095,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.ordinalWithinScope},
                 ${event.payload.appRunOrdinal},
                 ${event.payload.status},
-                ${stringField(payload, "capturedAt")},
+                ${DateTime.formatIso(event.payload.capturedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(checkpoint_id)
@@ -3996,8 +4115,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "checkpoint.rollback-requested":
               break;
             case "context-handoff.updated": {
-              const payloadJson = yield* encodeContextHandoffPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeContextHandoffPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_context_handoffs (
                 context_handoff_id,
@@ -4016,7 +4134,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.toProviderThreadId},
                 ${event.payload.strategy},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(context_handoff_id)
@@ -4033,8 +4151,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "context-transfer.created":
             case "context-transfer.updated": {
-              const payloadJson = yield* encodeContextTransferPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeContextTransferPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_context_transfers (
                 context_transfer_id,
@@ -4053,7 +4171,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.targetRunId},
                 ${event.payload.type},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(context_transfer_id)
@@ -4070,40 +4188,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
           }
 
-          if (
-            event.cleanup !== true &&
-            event.type !== "thread.created" &&
-            event.type !== "thread.archived" &&
-            event.type !== "thread.unarchived" &&
-            event.type !== "thread.deleted" &&
-            event.type !== "thread.settled" &&
-            event.type !== "thread.unsettled" &&
-            event.type !== "thread.snoozed" &&
-            event.type !== "thread.unsnoozed" &&
-            event.type !== "thread.auto-settle-set" &&
-            event.type !== "thread.pinned" &&
-            event.type !== "thread.unpinned" &&
-            event.type !== "thread.pin-reordered" &&
-            event.type !== "thread.active-reordered" &&
-            event.type !== "thread.tags-updated" &&
-            event.type !== "thread.tool-overrides-updated" &&
-            event.type !== "thread.visited" &&
-            event.type !== "thread.visit-recorded" &&
-            event.type !== "thread.marked-unread" &&
-            event.type !== "thread.metadata-updated" &&
-            event.type !== "thread.pull-request-synced" &&
-            event.type !== "thread.issue-synced" &&
-            event.type !== "thread.pull-request-link-updated" &&
-            event.type !== "thread.runtime-mode-updated" &&
-            event.type !== "thread.interaction-mode-updated" &&
-            event.type !== "thread.model-selection-updated" &&
-            event.type !== "thread.provider-switched" &&
-            event.type !== "thread.guest-share-updated" &&
-            event.type !== "provider-session.attached" &&
-            event.type !== "provider-session.updated" &&
-            event.type !== "provider-session.detached"
-          ) {
-            const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
+          if (event.cleanup !== true && !SKIP_THREAD_TOUCH_EVENT_TYPES.has(event.type)) {
+            const updatedAt = DateTime.formatIso(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);
             else {
               const touch = threadTouch(sql, event.threadId, updatedAt);
@@ -9450,6 +9536,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
             WHERE application_event_version = 2
               AND aggregate_kind = 'thread'
               AND stream_id = ${threadId}
@@ -10572,7 +10659,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const revisions = yield* sql<{
               sequence: number;
             }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
-          FROM orchestration_events WHERE application_event_version = 2
+          FROM orchestration_events
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2
           AND aggregate_kind = 'thread' AND stream_id = ${threadId}`;
             const snapshotSequence = revisions[0]?.sequence ?? 0;
             const latestStartedRunId =
@@ -11652,6 +11741,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT MAX(sequence) AS snapshot_sequence
               FROM orchestration_events
+                INDEXED BY idx_orchestration_events_agent_stream_sequence
               WHERE application_event_version = 2
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
@@ -12566,11 +12656,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
-    const textEncoder = new TextEncoder();
+    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload matches.
     const decodedPullRequestThreads = new Map<
       string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+      { readonly payloadJson: string; readonly thread: ProjectionThreadPullRequests }
     >();
     const pullRequestSweepIds = {
       active: new Set<string>(),
@@ -12589,43 +12678,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY updated_at ASC, thread_id ASC
         `;
           let cacheHits = 0;
-          const threads = yield* Effect.forEach(rows, (row) =>
-            Effect.gen(function* () {
-              const digest = yield* digests.digestHex(
-                Digest.sha256,
-                textEncoder.encode(row.payload_json),
-              );
-              const cached = decodedPullRequestThreads.get(row.thread_id);
-              if (cached?.digest === digest) {
-                cacheHits++;
-                return cached.thread;
-              }
-              return yield* decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread): ProjectionThreadPullRequests => ({
-                  id: thread.id,
-                  projectId: thread.projectId,
-                  lineage: thread.lineage,
-                  settledOverride: thread.settledOverride,
-                  settledAt: thread.settledAt,
-                  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-                  pullRequests: thread.pullRequests ?? [],
-                })),
-                Effect.tap((thread) =>
-                  Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
-                  ),
-                ),
-              );
-            }),
-          );
+          const threads = new Array<ProjectionThreadPullRequests>(rows.length);
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            const cached = decodedPullRequestThreads.get(row.thread_id);
+            if (cached?.payloadJson === row.payload_json) {
+              cacheHits++;
+              threads[i] = cached.thread;
+              continue;
+            }
+            const thread = yield* decodeThreadPayload(row.payload_json);
+            const projected: ProjectionThreadPullRequests = {
+              id: thread.id,
+              projectId: thread.projectId,
+              lineage: thread.lineage,
+              settledOverride: thread.settledOverride,
+              settledAt: thread.settledAt,
+              ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+              pullRequests: thread.pullRequests ?? [],
+            };
+            decodedPullRequestThreads.set(row.thread_id, {
+              payloadJson: row.payload_json,
+              thread: projected,
+            });
+            threads[i] = projected;
+          }
           yield* Effect.annotateCurrentSpan({
             "orchestration_v2.projection_row_count": rows.length,
             "orchestration_v2.decode_cache_hit_count": cacheHits,
             "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
           if (threadId === undefined) {
-            pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
-              new Set(rows.map((row) => row.thread_id));
+            const sweepIds =
+              pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"];
+            sweepIds.clear();
+            for (let i = 0; i < rows.length; i++) sweepIds.add(rows[i]!.thread_id);
             for (const id of decodedPullRequestThreads.keys()) {
               if (
                 !pullRequestSweepIds.active.has(id) &&
@@ -12952,6 +13039,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence
         FROM orchestration_events
+          INDEXED BY idx_orchestration_events_application_sequence
         WHERE application_event_version = 2
           AND aggregate_kind = 'thread'
       `;
@@ -13011,6 +13099,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
           const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
           SELECT MAX(sequence) AS snapshot_sequence FROM orchestration_events
+            INDEXED BY idx_orchestration_events_application_sequence
           WHERE application_event_version = 2 AND aggregate_kind = 'thread'
         `;
           return { rows, sequenceRows };

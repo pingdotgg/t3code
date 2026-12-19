@@ -20,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -203,62 +204,170 @@ interface ApplicationEventRow {
 
 const decodeV2EventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
 const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
-// The event JSON codec already validated the event; decoding it again is the hot cost in replay
-// and append.
-const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
-  OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
-);
-const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-// Same result as decodeJson; only malformed input pays for the schema's error.
-const parseJson = (json: string) => {
-  if (typeof json !== "string") return decodeJson(json);
-  try {
-    return Effect.succeed<unknown>(JSON.parse(json));
-  } catch {
-    return decodeJson(json);
+
+// Dispatch directly to the matching union member so hot appends/replays skip Schema.Literals scans.
+interface V2EventMemberCodec {
+  readonly encodeExit: (
+    event: OrchestrationV2DomainEvent,
+  ) => Exit.Exit<typeof OrchestrationV2DomainEventJson.Encoded, Schema.SchemaError>;
+  readonly decodeExit: (
+    input: unknown,
+  ) => Exit.Exit<OrchestrationV2DomainEvent, Schema.SchemaError>;
+}
+
+const v2EventCodecsByType = (() => {
+  const map = new Map<string, V2EventMemberCodec>();
+  for (const member of OrchestrationV2DomainEventJson.members) {
+    const typeAst = member.fields.type.ast;
+    const codec: V2EventMemberCodec = {
+      encodeExit: Schema.encodeExit(member as unknown as typeof OrchestrationV2DomainEventJson),
+      decodeExit: Schema.decodeUnknownExit(
+        member as unknown as typeof OrchestrationV2DomainEventJson,
+      ),
+    };
+    if (typeAst._tag === "Literal") {
+      map.set(String(typeAst.literal), codec);
+    } else if (typeAst._tag === "Union") {
+      for (const sub of typeAst.types) {
+        if (sub._tag === "Literal") map.set(String(sub.literal), codec);
+      }
+    }
   }
+  return map;
+})();
+
+const encodeV2EventJsonFast = (
+  event: OrchestrationV2DomainEvent,
+): typeof OrchestrationV2DomainEventJson.Encoded | undefined => {
+  const codec = v2EventCodecsByType.get(event.type);
+  if (codec === undefined) return undefined;
+  const exit = codec.encodeExit(event);
+  return Exit.isSuccess(exit) ? exit.value : undefined;
 };
 
-function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, unknown> {
-  return {
-    ...(event.runId === undefined ? {} : { runId: event.runId }),
-    ...(event.nodeId === undefined ? {} : { nodeId: event.nodeId }),
-    ...(event.driver === undefined ? {} : { driver: event.driver }),
-    ...(event.providerInstanceId === undefined
-      ? {}
-      : { providerInstanceId: event.providerInstanceId }),
-    ...(event.rawEventId === undefined ? {} : { rawEventId: event.rawEventId }),
-    ...(event.cleanup === undefined ? {} : { cleanup: event.cleanup }),
-  };
+const decodeV2EventJsonFast = (
+  eventType: string,
+  raw: unknown,
+): OrchestrationV2DomainEvent | undefined => {
+  const codec = v2EventCodecsByType.get(eventType);
+  if (codec === undefined) return undefined;
+  const exit = codec.decodeExit(raw);
+  return Exit.isSuccess(exit) ? exit.value : undefined;
+};
+
+// The event JSON codec already validated the event; decoding it again is the hot cost in replay
+// and append.
+const V2StoredEventHeaderSchema = OrchestrationV2StoredEvent.mapFields(
+  ({ event: _event, ...fields }) => fields,
+);
+const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(V2StoredEventHeaderSchema);
+const isV2StoredEventSequence = Schema.is(V2StoredEventHeaderSchema.fields.sequence);
+const isV2StoredEventCommandId = Schema.is(V2StoredEventHeaderSchema.fields.commandId);
+const decodeV2StoredEventHeaderFast = (
+  sequence: unknown,
+  commandId: unknown,
+): typeof V2StoredEventHeaderSchema.Type | undefined => {
+  if (!isV2StoredEventSequence(sequence)) return undefined;
+  if (commandId === null) return { sequence, commandId: null };
+  if (isV2StoredEventCommandId(commandId) && commandId.trim() === commandId) {
+    return { sequence, commandId };
+  }
+  return undefined;
+};
+
+// Avoid re-encoding the same domain event payload when ProjectionStore projects it right after append.
+const encodedEventPayloads = new WeakMap<OrchestrationV2DomainEvent, string>();
+
+export function readEncodedEventPayloadJson(event: OrchestrationV2DomainEvent): string | undefined {
+  return encodedEventPayloads.get(event);
+}
+
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const PARSE_FAILED = Symbol("parseFailed");
+const stringifyJsonSync = (value: unknown): string | undefined => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
+};
+const parseJsonSync = (json: string): unknown => {
+  if (typeof json !== "string") return PARSE_FAILED;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return PARSE_FAILED;
+  }
+};
+// Same result as decodeJson; only malformed input pays for the schema's error.
+const parseJson = (json: string) => {
+  const parsed = parseJsonSync(json);
+  return parsed === PARSE_FAILED ? decodeJson(json) : Effect.succeed(parsed);
+};
+
+function stringifyMetadataForV2Event(event: OrchestrationV2DomainEvent): string {
+  const { runId, nodeId, driver, providerInstanceId, rawEventId, cleanup } = event;
+  if (
+    runId === undefined &&
+    nodeId === undefined &&
+    driver === undefined &&
+    providerInstanceId === undefined &&
+    rawEventId === undefined &&
+    cleanup === undefined
+  ) {
+    return "{}";
+  }
+  const metadata: Record<string, unknown> = {};
+  if (runId !== undefined) metadata.runId = runId;
+  if (nodeId !== undefined) metadata.nodeId = nodeId;
+  if (driver !== undefined) metadata.driver = driver;
+  if (providerInstanceId !== undefined) metadata.providerInstanceId = providerInstanceId;
+  if (rawEventId !== undefined) metadata.rawEventId = rawEventId;
+  if (cleanup !== undefined) metadata.cleanup = cleanup;
+  return JSON.stringify(metadata);
 }
 
 // Replay decodes rows one by one; a span per row would trace every replayed event.
 const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
-  const payload = yield* parseJson(row.payload_json);
-  const metadata = yield* parseJson(row.metadata_json);
-  const values =
-    typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>) : {};
-  const event = yield* decodeV2EventJson({
+  const parsedPayload = parseJsonSync(row.payload_json);
+  const payload =
+    parsedPayload === PARSE_FAILED ? yield* decodeJson(row.payload_json) : parsedPayload;
+  let values: Record<string, unknown> | undefined;
+  if (row.metadata_json !== "{}") {
+    const parsedMetadata = parseJsonSync(row.metadata_json);
+    const metadata =
+      parsedMetadata === PARSE_FAILED ? yield* decodeJson(row.metadata_json) : parsedMetadata;
+    if (typeof metadata === "object" && metadata !== null) {
+      values = metadata as Record<string, unknown>;
+    }
+  }
+  const rawEvent: Record<string, unknown> = {
     id: row.event_id,
     threadId: row.stream_id,
     type: row.event_type,
     occurredAt: row.occurred_at,
     payload,
-    ...(values.runId === undefined ? {} : { runId: values.runId }),
-    ...(values.nodeId === undefined ? {} : { nodeId: values.nodeId }),
-    ...(values.driver === undefined ? {} : { driver: values.driver }),
-    ...(values.providerInstanceId === undefined
-      ? {}
-      : { providerInstanceId: values.providerInstanceId }),
-    ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
-    ...(values.cleanup === undefined ? {} : { cleanup: values.cleanup }),
-  });
-  const { sequence, commandId } = yield* decodeV2StoredEventHeader({
-    sequence: row.sequence,
-    commandId: row.command_id,
-  });
-  return { sequence, commandId, event };
+  };
+  if (values !== undefined) {
+    if (values.runId !== undefined) rawEvent.runId = values.runId;
+    if (values.nodeId !== undefined) rawEvent.nodeId = values.nodeId;
+    if (values.driver !== undefined) rawEvent.driver = values.driver;
+    if (values.providerInstanceId !== undefined) {
+      rawEvent.providerInstanceId = values.providerInstanceId;
+    }
+    if (values.rawEventId !== undefined) rawEvent.rawEventId = values.rawEventId;
+    if (values.cleanup !== undefined) rawEvent.cleanup = values.cleanup;
+  }
+  const event =
+    decodeV2EventJsonFast(row.event_type, rawEvent) ?? (yield* decodeV2EventJson(rawEvent));
+  const header =
+    decodeV2StoredEventHeaderFast(row.sequence, row.command_id) ??
+    (yield* decodeV2StoredEventHeader({
+      sequence: row.sequence,
+      commandId: row.command_id,
+    }));
+  return { sequence: header.sequence, commandId: header.commandId, event };
 });
 
 const rowToProjectEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
@@ -464,7 +573,9 @@ const makeEventStore = Effect.gen(function* () {
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
-            ? sql``
+            ? input.threadId !== undefined
+              ? sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
+              : sql`INDEXED BY idx_orchestration_events_application_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
       WHERE sequence > ${input.afterSequence}
@@ -507,9 +618,10 @@ const makeEventStore = Effect.gen(function* () {
       if (prompts.has(promptKey)) return undefined;
       prompts.add(promptKey);
     }
-    const encoded = yield* encodeV2EventJson(event);
+    const encoded = encodeV2EventJsonFast(event) ?? (yield* encodeV2EventJson(event));
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
-    const payloadJson = yield* encodeJson(encoded.payload);
+    const payloadJson = stringifyJsonSync(encoded.payload) ?? (yield* encodeJson(encoded.payload));
+    if (ordinal === undefined) encodedEventPayloads.set(event, payloadJson);
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
     const storedPayload =
       hint !== undefined && subagent !== undefined
@@ -564,7 +676,7 @@ const makeEventStore = Effect.gen(function* () {
         ${commandId ?? null},
         ${event.rawEventId === undefined ? "server" : "provider"},
         ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
-        ${yield* encodeJson(metadataForV2Event(event))},
+        ${stringifyMetadataForV2Event(event)},
         2
       ${
         compareNode === undefined
@@ -616,11 +728,14 @@ const makeEventStore = Effect.gen(function* () {
                 if (oldest !== undefined) promptHints.delete(oldest);
               }
             }
-            const { sequence, commandId } = yield* decodeV2StoredEventHeader({
-              sequence: row?.sequence,
-              commandId: input.commandId ?? null,
-            });
-            stored.push({ sequence, commandId, event });
+            const rawCommandId = input.commandId ?? null;
+            const header =
+              decodeV2StoredEventHeaderFast(row?.sequence, rawCommandId) ??
+              (yield* decodeV2StoredEventHeader({
+                sequence: row?.sequence,
+                commandId: rawCommandId,
+              }));
+            stored.push({ sequence: header.sequence, commandId: header.commandId, event });
           }
         }
         return stored;
