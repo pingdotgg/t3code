@@ -5465,6 +5465,55 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #60536 a stream Claude Code abandons and retries leaves no partial reply behind
+  it.effect("drops the abandoned attempt's partial text after an in-turn API retry", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Say the sentence.");
+      const fullText = "the quick brown fox jumps over the lazy dog.";
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "abandoned-attempt" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "the quick brown fox" },
+        }),
+        // Claude Code synthesizes these stops when the socket drops, then retries.
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.streamDelta({ type: "message_stop" }),
+        F.apiRetry({ attempt: 1, errorStatus: 503, error: "server_error" }),
+        F.streamDelta({ type: "message_start", message: { id: "retried-attempt" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: fullText },
+        }),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.assistantText(fullText, { messageId: "retried-attempt" }),
+        F.result({ result: fullText }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const visibleReplies = h.harness
+        .turnItems()
+        .flatMap((i) =>
+          i.type === "assistant_message" && !(i.status === "cancelled" && i.text.trim() === "")
+            ? [i.text]
+            : [],
+        );
+      assert.deepEqual(visibleReplies, [fullText]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
