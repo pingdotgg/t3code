@@ -191,8 +191,11 @@ function typedAnswer(
       if (!field.integer) return parsed;
       if (!Number.isInteger(parsed)) return undefined;
       if (typeof input === "string" && input !== String(parsed)) {
+        const radixPrefixed = /^0[xob]/i.test(input);
+        // BigDecimal rejects scales beyond 10,000 even for zero (e.g. "0e-10001").
+        if (!radixPrefixed && !/[1-9]/.test(input.replace(/e.*$/i, ""))) return parsed;
         // Check the number as JSON will print it, not just the rounded double.
-        const exact = /^0[xob]/i.test(input)
+        const exact = radixPrefixed
           ? Option.some(BigDecimal.fromBigInt(BigInt(input)))
           : BigDecimal.fromString(input);
         if (

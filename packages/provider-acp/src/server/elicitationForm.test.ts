@@ -167,6 +167,11 @@ describe("parseElicitationForm", () => {
       form.content({ limit: "-9007199254740993", retries: "9007199254740992", threshold: "0.5" }),
       { retries: 9007199254740992, threshold: 0.5 },
     );
+    assert.deepStrictEqual(form.content({ retries: "0e-10001", threshold: "0.5" }), {
+      retries: 0,
+      threshold: 0.5,
+    });
+    assert.isUndefined(form.content({ retries: "1e-400", threshold: "0.5" }));
   });
 
   it("lets optional boolean and single-choice fields be skipped", () => {
