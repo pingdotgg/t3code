@@ -8,6 +8,7 @@ import type {
 import * as Cause from "effect/Cause";
 import { msg, useMessages } from "gt-react";
 
+import { useDocumentVisible } from "../hooks/useDocumentVisible";
 import { usePrimaryEnvironment } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -31,9 +32,10 @@ export function useResourceTelemetry(
       ? (primaryEnvironment?.environmentId ?? null)
       : targetEnvironmentId;
   const canReadDiagnostics = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
+  const documentVisible = useDocumentVisible();
   const resolve = useMessages();
   const query = useEnvironmentQuery(
-    environmentId === null || !canReadDiagnostics
+    environmentId === null || !canReadDiagnostics || !documentVisible
       ? null
       : serverEnvironment.resourceTelemetry({ environmentId, input: {} }),
     resolve,
@@ -74,9 +76,10 @@ export function useResourceTelemetryHistory(
       ? (primaryEnvironment?.environmentId ?? null)
       : targetEnvironmentId;
   const canReadDiagnostics = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
+  const documentVisible = useDocumentVisible();
   const resolve = useMessages();
   return useEnvironmentQuery(
-    environmentId === null || !canReadDiagnostics
+    environmentId === null || !canReadDiagnostics || !documentVisible
       ? null
       : serverEnvironment.resourceTelemetryHistory({ environmentId, input }),
     resolve,
