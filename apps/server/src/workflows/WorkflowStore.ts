@@ -1841,23 +1841,24 @@ export const make = Effect.gen(function* () {
             // rowid breaks ties: of a burst of runs sharing one started_at, the newest are kept.
             sql<RunSummaryRow>`
               SELECT ${summaryColumns} FROM (
-                SELECT ${columns} FROM workflow_runs
-                WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
-                ORDER BY started_at DESC, rowid DESC LIMIT 500
-              )
-              UNION ALL
-              SELECT ${summaryColumns} FROM (
-                SELECT ${columns} FROM workflow_runs
-                WHERE status = 'skipped' AND parent_run_id IS NULL
-                ORDER BY started_at DESC, rowid DESC LIMIT 500
-              )
-              UNION
-              SELECT ${summaryColumns} FROM (
-                SELECT ${columns} FROM workflow_runs
-                WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
-                ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
-              )
-              ORDER BY started_at DESC
+                SELECT * FROM (
+                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
+                  ORDER BY started_at DESC, rowid DESC LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  WHERE status = 'skipped' AND parent_run_id IS NULL
+                  ORDER BY started_at DESC, rowid DESC LIMIT 500
+                )
+                UNION
+                SELECT * FROM (
+                  SELECT ${columns}, rowid AS start_order FROM workflow_runs
+                  WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
+                  ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
+                )
+              ) ORDER BY started_at DESC, start_order DESC
             `
           : sql<RunSummaryRow>`
               SELECT ${columns} FROM workflow_runs WHERE status = ${status}

@@ -19,7 +19,12 @@ import {
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -34,6 +39,7 @@ interface RunStatus {
   readonly status: string;
   readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
   readonly activeAttemptId?: string;
+  readonly userMessageId?: MessageId;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -115,6 +121,8 @@ vi.mock("../../state/threads", async () => {
 const ENV = EnvironmentId.make("env-1");
 const THREAD_A: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-a") };
 const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-b") };
+const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-c") };
+const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
 const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
@@ -123,6 +131,8 @@ function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unkn
   return {
     runs,
     messages,
+    runtimeRequests: [],
+    turnItems: [],
     thread: {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
     },
@@ -160,7 +170,14 @@ function Harness(props: {
     threadDraftTarget: props.threadRef,
     activeThreadId: props.threadRef.threadId,
     serverProjection: projection(
-      [{ id: RUN, status: props.runStatus, modelSelection: savedContent("").modelSelection }],
+      [
+        {
+          id: RUN,
+          status: props.runStatus,
+          modelSelection: savedContent("").modelSelection,
+          userMessageId: MessageId.make("message-1"),
+        },
+      ],
       props.messages,
     ),
     promptRef: props.composer?.promptRef ?? { current: "" },
@@ -256,7 +273,7 @@ const savedContent = (prompt: string) => ({
   environmentContexts: [],
 });
 
-const promptOf = (ref: ScopedThreadRef) =>
+const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
@@ -615,6 +632,38 @@ describe("useQueuedRunEdit", () => {
 
     expect(promptOf(THREAD_A)).toBe("changed");
   });
+
+  it.each([
+    {
+      thread: THREAD_C,
+      runStatus: "queued",
+      editingRunId: RUN,
+      editPrompt: "changed",
+      threadPrompt: "",
+    },
+    {
+      thread: THREAD_D,
+      runStatus: "running",
+      editingRunId: null,
+      editPrompt: "",
+      threadPrompt: "changed",
+    },
+  ])(
+    "after a reload, an edit draft whose run is $runStatus is not lost",
+    async ({ thread, runStatus, ...expected }) => {
+      const { hook } = setup();
+      setRuns(thread, runStatus);
+      // A reload keeps the saved edit draft but not the in-memory edit that pointed at it.
+      const editTarget = queuedRunEditDraftId(thread, RUN);
+      useComposerDraftStore.getState().setPrompt(editTarget, "changed");
+      const message = { id: MessageId.make("message-1"), text: "original", attachments: [] };
+      await using _screen = await render(view(thread, runStatus, hook, [message]));
+
+      expect(requireHook(hook).editingRunId).toBe(expected.editingRunId);
+      expect(promptOf(editTarget)).toBe(expected.editPrompt);
+      expect(promptOf(thread)).toBe(expected.threadPrompt);
+    },
+  );
 
   const RUN_2 = RunId.make("run-2");
   type MidSave = {

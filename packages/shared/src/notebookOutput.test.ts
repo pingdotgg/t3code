@@ -6,6 +6,12 @@ it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
   ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
+  [
+    "Before\nInstalling dependencies with npm\r\u001b[JInstalled\nInstalling tools\rReady\u009b0\0J\nAfter\n",
+    "Before\nInstalled\nReady\nAfter\n",
+  ],
+  ["a\tb\u001b[J", "a\tb"],
+  ["one\u001b]0;window\ntitle\u0007two\nworking\r\u001b[Jok", "onetwo\nok"],
   ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
   ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
   ["FAIL\rPAS\u001b[1b", "PASS"],
@@ -18,6 +24,10 @@ it.each([
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
+  ["web: FAIL\u0085api: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["web: FAIL\u001bEapi: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["a\u001bPpay\u0085load\u001b\\b\u001b[K\n", "ab\n"],
+  ["a\u001bPpayload\u001b\\\u0085b\u001b[K\n", "a\nb\n"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
   (input, expected) => {
