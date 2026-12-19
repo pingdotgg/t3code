@@ -35,6 +35,7 @@ export interface BackgroundCompactionSource {
 export interface BackgroundCompactionStart {
   readonly appThreadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
+  readonly providerSessionId?: ProviderSessionId | undefined;
 }
 
 export interface PreparedBackgroundCompaction extends BackgroundCompactionSource {
@@ -95,12 +96,13 @@ export function invalidatesBackgroundCompaction(
     case "provider-session.detached":
       return (
         event.threadId === source.appThreadId &&
-        (starting || event.payload.providerSessionId === source.providerSessionId)
+        (source.providerSessionId === undefined ||
+          event.payload.providerSessionId === source.providerSessionId)
       );
     case "provider-session.updated":
       return (
         event.threadId === source.appThreadId &&
-        (starting || event.payload.id === source.providerSessionId) &&
+        (source.providerSessionId === undefined || event.payload.id === source.providerSessionId) &&
         (event.payload.status === "stopped" || event.payload.status === "error")
       );
     // Stop and Force stop interrupt the run; Force stop can keep the session for a queued run.

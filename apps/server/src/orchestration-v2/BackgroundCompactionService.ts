@@ -363,6 +363,7 @@ export const make = Effect.gen(function* () {
       ProviderThreadId,
       { readonly providerSessionId: ProviderSessionId; readonly nativeThreadId: string }
     >();
+    const threadSessions = new Map<ProviderThreadId, ProviderSessionId>();
     const sessionThreshold = Effect.fnUntraced(function* (
       threadId: ThreadId,
       providerThreadId: ProviderThreadId,
@@ -438,6 +439,15 @@ export const make = Effect.gen(function* () {
         for (const [id, target] of sessions) {
           if (target.providerSessionId === sessionId) sessions.delete(id);
         }
+        if (
+          event.type === "provider-session.detached" ||
+          (event.type === "provider-session.updated" &&
+            (event.payload.status === "stopped" || event.payload.status === "error"))
+        ) {
+          for (const [id, candidate] of threadSessions) {
+            if (candidate === sessionId) threadSessions.delete(id);
+          }
+        }
         return;
       }
       if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
@@ -449,6 +459,11 @@ export const make = Effect.gen(function* () {
       }
       if (event.type === "provider-thread.updated") {
         sessions.delete(event.payload.id);
+        if (event.payload.providerSessionId === null) {
+          threadSessions.delete(event.payload.id);
+        } else {
+          threadSessions.set(event.payload.id, event.payload.providerSessionId);
+        }
         if (unsupported.get(event.payload.id) !== event.payload.providerSessionId) {
           unsupported.delete(event.payload.id);
         }
@@ -480,9 +495,13 @@ export const make = Effect.gen(function* () {
         )
       )
         return;
+      const providerSessionId =
+        sessions.get(event.payload.providerThreadId)?.providerSessionId ??
+        threadSessions.get(event.payload.providerThreadId);
       const start = {
         appThreadId: event.threadId,
         providerThreadId: event.payload.providerThreadId,
+        ...(providerSessionId === undefined ? {} : { providerSessionId }),
       };
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
