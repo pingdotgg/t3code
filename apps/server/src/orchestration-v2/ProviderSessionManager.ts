@@ -430,6 +430,8 @@ function sessionScopedArtifactThreadId(
   event: ProviderAdapter.ProviderAdapterEvent,
 ): ThreadId | undefined {
   switch (event.type) {
+    case "app_thread.created":
+      return event.renamed === true ? event.appThread.id : undefined;
     case "provider_thread.updated":
       return event.sessionScoped === true
         ? (event.providerThread.appThreadId ?? undefined)
@@ -3481,7 +3483,8 @@ export const layerWithOptions = (
                       );
                       if (
                         current?.runtime !== entry.runtime ||
-                        ((event.type === "provider_thread.updated" ||
+                        ((event.type === "app_thread.created" ||
+                          event.type === "provider_thread.updated" ||
                           event.type === "subagent.updated" ||
                           (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
                           !current.attachedThreadIds.has(threadId))

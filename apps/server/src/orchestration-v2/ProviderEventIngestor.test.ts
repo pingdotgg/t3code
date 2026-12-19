@@ -130,3 +130,30 @@ describe("ProviderEventIngestor plan updates", () => {
     }).pipe(Effect.provide(layer)),
   );
 });
+
+describe("ProviderEventIngestor native renames", () => {
+  it.effect("takes the title and nothing else from a provider's rename", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const thread = yield* (yield* ProjectionStore.ProjectionStoreV2).getThread(threadId);
+      const [event] = yield* (yield* ProviderEventIngestor.ProviderEventIngestorV2).normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-rename"),
+        providerInstanceId: instanceId,
+        threadId,
+        event: {
+          type: "app_thread.created",
+          driver: ProviderDriverKind.make("acp"),
+          appThread: {
+            ...thread,
+            title: "Renamed natively",
+            modelSelection: { instanceId, model: "stale" },
+          },
+          renamed: true,
+        },
+      });
+      assert(event?.type === "thread.metadata-updated");
+      assert.equal(event.payload.title, "Renamed natively");
+      assert.equal(event.payload.modelSelection.model, "test");
+    }).pipe(Effect.provide(layer)),
+  );
+});

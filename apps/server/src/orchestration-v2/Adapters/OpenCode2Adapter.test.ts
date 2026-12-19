@@ -877,6 +877,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .title,
         "Renamed in OpenCode",
       );
+      // Marked as a rename so it applies with no turn running and leaves the model alone.
+      assert.deepEqual(
+        harness.eventsOf("app_thread.created").map((e) => e.renamed),
+        [true],
+      );
+    }),
+  );
+
+  it.effect("does not report its own rename back to the app thread", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...req("session.update", { sessionID: SESSION, title: "Renamed in T3" }),
+        ...promptSeq(),
+        ev("session.renamed", { sessionID: SESSION, title: "Renamed in T3" }),
+        execOk(),
+      ]);
+      yield* thread.applyTitle("Renamed in T3");
+      yield* thread.turn("hi");
+      assert.deepEqual(harness.eventsOf("app_thread.created"), []);
+    }),
+  );
+
+  it.effect("regenerates a title by asking OpenCode to title the session again", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...req("session.update", { sessionID: SESSION, title: "" }),
+        ev("session.renamed", { sessionID: SESSION, title: "Titled by OpenCode" }),
+      ]);
+      assert.equal(yield* thread.regenerateTitle(), "Titled by OpenCode");
     }),
   );
 

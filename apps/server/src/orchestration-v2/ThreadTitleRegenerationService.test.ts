@@ -39,17 +39,24 @@ const modelSelection = {
   model: "gpt-5.1-codex",
 } as const;
 
-const adapter = {
-  instanceId: modelSelection.instanceId,
-  driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("provider execution is disabled in title regeneration tests"),
-} as ProviderAdapter.ProviderAdapter["Service"];
+const makeAdapter = (titlesThreadsNatively: boolean) =>
+  ({
+    instanceId: modelSelection.instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    getCapabilities: () =>
+      Effect.succeed({
+        ...CodexProviderCapabilities,
+        threads: { ...CodexProviderCapabilities.threads, titlesThreadsNatively },
+      }),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: () => Effect.die("provider execution is disabled in title regeneration tests"),
+  }) as ProviderAdapter.ProviderAdapter["Service"];
+const adapter = makeAdapter(false);
 
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly titlesThreadsNatively?: boolean;
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -58,7 +65,9 @@ function makeHarness(
   );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-title-regeneration" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    ProviderAdapterRegistry.layerFromAdapters([
+      options.titlesThreadsNatively === true ? makeAdapter(true) : adapter,
+    ]),
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
@@ -597,6 +606,43 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("leaves a new thread's title to a provider that titles its own sessions", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ titlesThreadsNatively: true });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = yield* createThread({
+          command: "command:title:native:create",
+          thread: "thread:title:native",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:native:message",
+          threadId,
+          text: "Fix the flaky login test",
+        });
+        const initial = yield* armRegeneration({ command: "command:title:native", threadId });
+        yield* service.execute({
+          threadId,
+          requestId: initial,
+          kind: {
+            type: "initial",
+            messageId: MessageId.make("command:title:native:message:message"),
+          },
+        });
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
+        const settled = (yield* threads.getThreadRecords(threadId, [])).thread;
+        assert.equal(settled.title, "Seed title");
+        assert.equal(settled.titleRegeneration, null);
+
+        // With no live session to ask, Regenerate still produces a title.
+        const again = yield* armRegeneration({ command: "command:title:native:again", threadId });
+        yield* service.execute({ threadId, requestId: again, kind: { type: "regenerate" } });
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

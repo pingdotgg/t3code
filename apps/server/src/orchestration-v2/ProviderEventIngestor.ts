@@ -616,11 +616,17 @@ export const layer: Layer.Layer<
             case "app_thread.created": {
               const offered = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
+              // A rename carries the thread as its last turn saw it, so only the title is current.
+              const modelSelection =
+                input.event.renamed === true && existing !== null
+                  ? existing.modelSelection
+                  : offered.modelSelection;
               if (
-                existing !== null &&
-                (input.event.createOnly === true ||
-                  (existing.title === offered.title &&
-                    modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
+                existing === null
+                  ? input.event.renamed === true
+                  : input.event.createOnly === true ||
+                    (existing.title === offered.title &&
+                      modelSelectionsEqual(existing.modelSelection, modelSelection))
               )
                 return [];
               const now = yield* DateTime.now;
@@ -634,7 +640,7 @@ export const layer: Layer.Layer<
                       : {
                           ...existing,
                           title: offered.title,
-                          modelSelection: offered.modelSelection,
+                          modelSelection,
                           updatedAt: now,
                         },
                   occurredAt: now,

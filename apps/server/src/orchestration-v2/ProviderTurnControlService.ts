@@ -89,6 +89,15 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
   >;
+  /** The title the provider gave its native session, or none when no live session can retitle it. */
+  readonly regenerateThreadTitle: (input: {
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<
+    Option.Option<string>,
+    | ProjectionStore.ProjectionStoreV2Error
+    | ProviderSessionManager.ProviderSessionManagerV2Error
+    | ProviderAdapter.ProviderAdapterError
+  >;
   readonly interruptAndAwaitTerminal: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -239,6 +248,20 @@ export const layer: Layer.Layer<
       );
     });
 
+    const liveActiveProviderThread = Effect.fn(
+      "ProviderTurnControlService.liveActiveProviderThread",
+    )(function* (threadId: ThreadId) {
+      const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === thread.activeProviderThreadId,
+      );
+      if (!providerThread?.providerSessionId) return undefined;
+      const session = yield* sessions.get(providerThread.providerSessionId);
+      return Option.isNone(session) ? undefined : { providerThread, session: session.value };
+    });
+
     return ProviderTurnControlServiceV2.of({
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
@@ -261,17 +284,22 @@ export const layer: Layer.Layer<
         },
       ),
       applyThreadTitle: Effect.fn("ProviderTurnControlService.applyThreadTitle")(function* (input) {
-        const { thread, providerThreads } = yield* projections.getThreadRecords(input.threadId, [
-          "providerThreads",
-        ]);
-        const providerThread = providerThreads.find(
-          (candidate) => candidate.id === thread.activeProviderThreadId,
-        );
-        if (!providerThread?.providerSessionId) return;
-        const session = yield* sessions.get(providerThread.providerSessionId);
-        if (Option.isNone(session) || session.value.applyThreadTitle === undefined) return;
-        yield* session.value.applyThreadTitle({ providerThread, title: input.title });
+        const live = yield* liveActiveProviderThread(input.threadId);
+        if (live?.session.applyThreadTitle === undefined) return;
+        yield* live.session.applyThreadTitle({
+          providerThread: live.providerThread,
+          title: input.title,
+        });
       }),
+      regenerateThreadTitle: Effect.fn("ProviderTurnControlService.regenerateThreadTitle")(
+        function* (input) {
+          const live = yield* liveActiveProviderThread(input.threadId);
+          if (live?.session.regenerateThreadTitle === undefined) return Option.none();
+          return Option.some(
+            yield* live.session.regenerateThreadTitle({ providerThread: live.providerThread }),
+          );
+        },
+      ),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {
           const loaded = yield* load({ ...input, operation: "interrupt" });

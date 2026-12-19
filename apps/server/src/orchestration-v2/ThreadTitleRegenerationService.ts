@@ -25,6 +25,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -84,6 +86,21 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const providerTurnControl = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+
+  // Only a session that starts with the thread is titled by its provider; a fork's is a copy.
+  const titledByProvider = Effect.fn("ThreadTitleRegenerationService.titledByProvider")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (thread.forkedFrom !== null || thread.lineage.parentThreadId !== null) return false;
+    // A provider that cannot be read right now must not cost the thread its title.
+    return yield* providerAdapters.get(thread.providerInstanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.map((capabilities) => capabilities.threads.titlesThreadsNatively === true),
+      Effect.orElseSucceed(() => false),
+    );
+  });
 
   const complete = (input: {
     readonly threadId: ThreadId;
@@ -166,6 +183,20 @@ const make = Effect.gen(function* () {
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
+      }
+
+      if (yield* titledByProvider(projection.thread)) {
+        // The provider titles the first message itself, and its rename reaches the thread.
+        if (input.kind.type === "initial") return { status: "unchanged" as const };
+        const native = yield* providerTurnControl.regenerateThreadTitle({
+          threadId: input.threadId,
+        });
+        if (Option.isSome(native)) {
+          return native.value.trim() === projection.thread.title.trim()
+            ? { status: "unchanged" as const }
+            : { status: "renamed" as const, title: native.value };
+        }
+        // No live session can be asked, so the thread is titled the way other providers' are.
       }
 
       const project = yield* projects.get(projection.thread.projectId);

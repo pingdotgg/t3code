@@ -291,6 +291,7 @@ export interface ThreadHandle {
     model: string | ModelSelection,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
   readonly applyTitle: (title: string) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+  readonly regenerateTitle: () => Effect.Effect<string, ProviderAdapter.ProviderAdapterError>;
   readonly compact: (
     text?: string,
     options?: StartTurnOptions,
@@ -1018,6 +1019,17 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             providerThread: refreshProviderThread(),
             title,
           });
+        },
+        regenerateTitle: () => {
+          if (session.regenerateThreadTitle === undefined) {
+            return Effect.fail(
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: adapter.driver,
+                detail: `${adapter.driver} session does not implement regenerateThreadTitle`,
+              }),
+            );
+          }
+          return session.regenerateThreadTitle({ providerThread: refreshProviderThread() });
         },
         compact: Effect.fn("AdapterHarness.compact")(function* (
           text = "/compact",

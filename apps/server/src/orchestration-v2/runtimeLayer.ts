@@ -348,7 +348,13 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      ProjectStore.layer,
+      layerProviderTurnControlServiceProvided,
+    ),
+  ),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(

@@ -291,6 +291,10 @@ interface ThreadState {
   directory: string;
   agent: string;
   title: string | undefined;
+  /** The app thread of the latest turn: a native rename is reported against it. */
+  appThread: OrchestrationV2AppThread | undefined;
+  /** Settled by the next native rename, which answers a title regeneration. */
+  retitle: Deferred.Deferred<string> | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
@@ -701,6 +705,8 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
+// OpenCode titles with a model call and reports no failure, so a missing rename has to end the wait.
+const TITLE_GENERATION_TIMEOUT = "60 seconds";
 
 const deliver = <E>(answer: Effect.Effect<void, E>) =>
   answer.pipe(
@@ -1019,6 +1025,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory,
       agent: "build",
       title: undefined,
+      appThread: undefined,
+      retitle: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
       grants: [],
@@ -3811,6 +3819,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.active !== undefined) yield* endIfSettled(state, state.active);
         return;
       }
+      if (event.type === "session.renamed") {
+        const title = event.data.title;
+        if (state.retitle !== undefined) {
+          yield* Deferred.succeed(state.retitle, title);
+          state.retitle = undefined;
+        }
+        if (title === state.title) return;
+        state.title = title;
+        // Subagent threads are titled by T3, which writes that title to their session.
+        if (state.subagent === undefined && state.appThread !== undefined) {
+          yield* emit({
+            type: "app_thread.created",
+            driver,
+            appThread: { ...state.appThread, title },
+            renamed: true,
+          });
+        }
+        return;
+      }
       if (event.type === "session.model.selected" || event.type === "session.step.started") {
         if (event.type === "session.model.selected") state.model = event.data.model;
         const providerThread = withReportedModel(state.providerThread, event.data.model);
@@ -4508,8 +4535,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const next = title.trim();
       // An empty title asks OpenCode to generate one.
       if (next === "" || next === state.title) return;
-      yield* client.session.update({ sessionID: Session.ID.make(state.sessionId), title: next });
+      const previous = state.title;
+      // Set first: OpenCode's rename event for this write can arrive before the reply.
       state.title = next;
+      yield* client.session
+        .update({ sessionID: Session.ID.make(state.sessionId), title: next })
+        .pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (state.title === next) state.title = previous;
+            }),
+          ),
+        );
     });
 
     const register = (
@@ -5634,6 +5671,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
+              state.appThread = turnInput.appThread;
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
@@ -5953,6 +5991,56 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
         (effect) => effect.pipe(lock.withPermit),
       ),
+      applyThreadTitle: Effect.fn("OpenCode2Adapter.applyThreadTitle")(
+        function* ({ providerThread, title }) {
+          const state = threads.get(providerThread.nativeThreadRef?.nativeId ?? "");
+          if (state === undefined) return;
+          yield* writeTitle(state, title).pipe(
+            Effect.timeout(REQUEST_REPLY_TIMEOUT),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "Could not rename the OpenCode session.",
+                  cause,
+                }),
+            ),
+          );
+        },
+        (effect) => effect.pipe(lock.withPermit),
+      ),
+      // Not under the lock: the answer is a rename event, and events are handled under it.
+      regenerateThreadTitle: Effect.fn("OpenCode2Adapter.regenerateThreadTitle")(function* ({
+        providerThread,
+      }) {
+        const state = threads.get(providerThread.nativeThreadRef?.nativeId ?? "");
+        if (state === undefined) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail: "The OpenCode session is not loaded.",
+          });
+        }
+        const renamed = (state.retitle ??= yield* Deferred.make<string>());
+        return yield* client.session
+          .update({ sessionID: Session.ID.make(state.sessionId), title: "" })
+          .pipe(
+            Effect.andThen(Deferred.await(renamed)),
+            Effect.timeout(TITLE_GENERATION_TIMEOUT),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (state.retitle === renamed) state.retitle = undefined;
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "OpenCode did not title the session.",
+                  cause,
+                }),
+            ),
+          );
+      }),
       stopTask: Effect.fn("OpenCode2Adapter.stopTask")(function* ({ providerThread, taskId }) {
         const shell = shells.get(taskId);
         const state =
