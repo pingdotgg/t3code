@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -143,6 +144,64 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("launches the draft in the selected checkout when several folders share a remote", async () => {
+  const canonicalKey = "github.com/example/atlas";
+  const extraProjects = ["atlas", "atlas-api", "atlas-ui", "atlas-old"].map((title) => ({
+    id: ProjectId.make(title),
+    title,
+    repositoryIdentity: {
+      canonicalKey,
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: `https://${canonicalKey}.git`,
+      },
+    },
+    archivedAt: title === "atlas-old" ? "2026-01-01T00:00:00.000Z" : null,
+  }));
+  using _environment = installFakeEnvironment([], { extraProjects });
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.interrupt,
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-checkout");
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("atlas"));
+  useComposerDraftStore
+    .getState()
+    .setLogicalProjectDraftThreadId(canonicalKey, projectRef, draftId, {
+      envMode: "local",
+      workspaceExplicit: true,
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const folder = page.getByRole("combobox", { name: "Project folder" });
+  await expect.element(folder).toHaveTextContent("/workspace/atlas");
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Check the API");
+  await folder.click();
+  await expect.element(page.getByRole("option", { name: "/workspace/atlas-ui" })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "/workspace/atlas-old" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("option", { name: "/workspace/atlas-api" }).click();
+  await expect.element(folder).toHaveTextContent("/workspace/atlas-api");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]).toMatchObject({
+    projectId: ProjectId.make("atlas-api"),
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text: "Check the API" },
+  });
 });
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {

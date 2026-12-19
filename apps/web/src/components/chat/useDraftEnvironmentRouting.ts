@@ -8,6 +8,7 @@ import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   type EnvironmentId,
+  type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   resolveReportedProviderEnabled,
@@ -86,8 +87,16 @@ export function carryFanoutSelections(
 }
 
 // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
-function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedProjectRef) {
-  return retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000));
+function readDestinationWorkspace(
+  draft: DraftSessionState,
+  projectRef: ScopedProjectRef,
+  ...signals: AbortSignal[]
+) {
+  return retargetDraftWorkspace(
+    draft,
+    projectRef,
+    AbortSignal.any([...signals, AbortSignal.timeout(5_000)]),
+  );
 }
 
 // The base a new worktree starts from follows the draft to another machine when it exists there.
@@ -511,7 +520,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           : gt`Auto balance`
     : undefined;
 
-  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId) => {
+  const onEnvironmentChange = (nextEnvironmentId: EnvironmentId, checkoutId?: ProjectId) => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
@@ -519,6 +528,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (env) => env.environmentId === nextEnvironmentId,
     );
     if (!target) return;
+    // The machine picker has a single representative per machine. An explicit folder wins.
+    const targetProjectId = checkoutId ?? target.projectId;
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),
@@ -565,10 +576,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const workspaceRead =
         workspaceRoot === undefined
           ? Promise.resolve({})
-          : retargetDraftWorkspace(
+          : readDestinationWorkspace(
               draft,
               projectRef,
-              AbortSignal.any([request.controller.signal, controller.signal]),
+              request.controller.signal,
+              controller.signal,
             );
       const base = worktreeBase(draft);
       const [defaultWorkspace, resolvedBase] = await Promise.all([
@@ -638,12 +650,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       setBusyEnvironmentChange((busy) => (busy === request ? null : busy));
     };
     const knownProject = allProjects.find(
-      (project) =>
-        project.environmentId === target.environmentId && project.id === target.projectId,
+      (project) => project.environmentId === target.environmentId && project.id === targetProjectId,
     );
     // The playbook and context files exist only on the machine that prepared them.
     const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
-    if (target.projectId !== null && !knownProject) {
+    if (targetProjectId !== null && !knownProject) {
       finish();
       return;
     }

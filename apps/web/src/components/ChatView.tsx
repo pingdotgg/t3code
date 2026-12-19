@@ -1661,8 +1661,8 @@ export default function ChatView(props: ChatViewProps) {
   // onEnvironmentChange only retargets an unsent draft. machineLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
-  const canChangeEnvironment =
-    hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canRetargetDraft = !machineLocked && draftId !== null && !draftThread?.promotedTo;
+  const canChangeEnvironment = hasMultipleEnvironments && canRetargetDraft;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -4443,6 +4443,8 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          onChooseCheckout={canRetargetDraft ? onEnvironmentChangeStable : null}
+                          automaticEnvironment={automaticEnvironment}
                         />
                       </div>
                     </div>
