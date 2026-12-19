@@ -109,7 +109,7 @@ const setup = Effect.gen(function* () {
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0)),
+    build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
   };
 });
 
