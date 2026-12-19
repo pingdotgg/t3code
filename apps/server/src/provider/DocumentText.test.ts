@@ -1306,4 +1306,34 @@ describe("DocumentText", () => {
       );
     }).pipe(Effect.provide(layer)),
   );
+  it.effect("keeps one pair of stretchy fences around EPUB script bases", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "fences.epub");
+      const math = (body: string) =>
+        `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}</semantics></math>`;
+      const fenced = (open: string, inner: string, close: string) =>
+        `<mrow><mo stretchy="true" form="prefix">${open}</mo>${inner}<mo stretchy="true" form="postfix">${close}</mo></mrow>`;
+      const sum = "<mi>a</mi><mo>+</mo><mi>b</mi>";
+      // Pandoc writes \left( a+b \right)^2 as a script on a stretchy fenced row.
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container><rootfiles><rootfile full-path="EPUB/content.opf"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package><manifest><item id="ch" href="text/ch001.xhtml"/></manifest><spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
+          `<p>Square: ${math(`<msup>${fenced("(", sum, ")")}<mn>2</mn></msup>`)}.</p>` +
+          `<p>Bracket: ${math(`<msup>${fenced("[", sum, "]")}<mn>2</mn></msup>`)}.</p>` +
+          `<p>Index: ${math(`<msub>${fenced("(", sum, ")")}<mi>i</mi></msub>`)}.</p>` +
+          `<p>Pair: ${math(`<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup>`)}.</p>` +
+          "</body></html>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\nSquare: (a+b)^2.\nBracket: [a+b]^2.\nIndex: (a+b)_i.\nPair: ((a)+(b))^2.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
 });
