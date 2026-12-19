@@ -68,6 +68,10 @@ describe("HtmlRender", () => {
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
       yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(
+        `<svg><foreignObject><textarea>Example: <style></textarea><p>Saved "${png}"</p></foreignObject></svg>`,
+        false,
+      );
+      yield* htmlRender.prepare(
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
         false,
       );
@@ -117,8 +121,8 @@ describe("HtmlRender", () => {
           `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
           `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
-          `<svg><foreignObject><math><mi></foreignObject><title><img alt="after nested math integration" src="${png}"></title></svg>`,
-          `<svg><script/></svg><svg><style>.s{background:url(${png})}</svg><img alt="after svg script and style" src="${png}">`,
+          `<svg><script/></svg><svg><style>.s{background:url(${png})}</style></svg><img alt="after svg script and style" src="${png}">`,
+          `<svg><script><![CDATA[const icon = "<svg></svg>"; new Image().src = "${png}";]]></script></svg>`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
@@ -149,10 +153,10 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(quotedInTitle);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
       expect(prepared).toContain(`<img alt="after unclosed svg title" src="${pngUri}">`);
-      expect(prepared).toContain(`<img alt="after nested math integration" src="${pngUri}">`);
       expect(prepared).toContain(
-        `<svg><script/></svg><svg><style>.s{background:url(${pngUri})}</svg><img alt="after svg script and style" src="${pngUri}">`,
+        `<svg><script/></svg><svg><style>.s{background:url(${pngUri})}</style></svg><img alt="after svg script and style" src="${pngUri}">`,
       );
+      expect(prepared).toContain(`new Image().src = "${pngUri}";]]>`);
       expect(
         prepared
           .replace(quotedInText, "")

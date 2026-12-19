@@ -315,7 +315,8 @@ const findLocalImages = (html: string) => {
       if (path === rawPath || !isNetworkPath(path)) images.push({ start, end, path });
     }
   };
-  // Inside SVG/MathML, `title` and friends are ordinary elements and `<x/>` closes itself.
+  // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
+  // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
   let foreignDepth = 0;
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
@@ -334,10 +335,10 @@ const findLocalImages = (html: string) => {
     }
     if (foreignDepth === 0 && name === "plaintext") break;
     const code = CODE_ELEMENT.test(name);
-    if (foreignDepth > 0 ? !code || selfClosing : !code && !TEXT_ELEMENT.test(name)) continue;
+    if ((!code && !TEXT_ELEMENT.test(name)) || (foreignDepth > 0 && selfClosing)) continue;
     const bodyStart = token.index + source.length;
     const close = new RegExp(
-      String.raw`</(${name}${foreignDepth > 0 ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      String.raw`</(${name}${foreignDepth > 0 && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
       "gi",
     );
     close.lastIndex = bodyStart;
