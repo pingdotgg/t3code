@@ -388,6 +388,7 @@ export function ThreadRightPanelPopout(props: {
       >
         <RightPanelSurfaceContent
           surface={activeSurface}
+          surfaces={rightPanelState.surfaces}
           activeSurfaceId={activeSurface?.id ?? null}
           threadRef={threadRef}
           environmentId={environmentId}
