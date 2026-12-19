@@ -320,6 +320,9 @@ function deleteChars(line: Line, col: number, count: number): Line {
   return runs;
 }
 
+const DELETE_CHARS = /^\u001b\[(\d*)P$/u;
+const DELETE_CHARS_RUN = /\u001b\[(\d*)P/uy;
+
 function serializeLine(line: Line): string {
   let out = "";
   let current = "";
@@ -991,9 +994,22 @@ class Terminal {
           }
           return "";
         }
-        this.escape(sequence);
-        index = end - 1;
-        printable = end;
+        let next = end;
+        const deletion = DELETE_CHARS.exec(sequence);
+        if (deletion !== null) {
+          // Each DCH rebuilds the line, so a run of them is applied as one deletion.
+          let count = Math.max(1, Number(deletion[1]) || 1);
+          DELETE_CHARS_RUN.lastIndex = next;
+          for (let more; (more = DELETE_CHARS_RUN.exec(input)) !== null;) {
+            count = Math.min(Number.MAX_SAFE_INTEGER, count + Math.max(1, Number(more[1]) || 1));
+            next = DELETE_CHARS_RUN.lastIndex;
+          }
+          this.lines[this.row] = deleteChars(this.lines[this.row]!, this.col, count);
+        } else {
+          this.escape(sequence);
+        }
+        index = next - 1;
+        printable = next;
       } else if (code === 0x85) {
         this.newline(); // NEL is the C1 form of ESC E.
       } else {
