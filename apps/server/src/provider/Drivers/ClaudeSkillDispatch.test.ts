@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
 
@@ -61,5 +66,52 @@ describe("planClaudeSkillDispatch", () => {
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
     });
+  });
+});
+
+describe("planClaudeSkillDispatch with assistant citations", () => {
+  const citation = (text: string, comment?: string) =>
+    serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("message"),
+      text,
+      start: 0,
+      end: text.length,
+      prefix: "",
+      suffix: "",
+      ...(comment === undefined ? {} : { comment }),
+    });
+
+  // regression: #49850 a $skill in quoted assistant text ran as the native command
+  it("leaves a $skill inside quoted assistant text as plain text", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      `${citation("The empty $review threads. My guess was wrong.", "what did you mean?")}`,
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)).toBeUndefined();
+  });
+
+  it("still dispatches the user's own $skill when a cited quote also holds one", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      `$implement this ${citation("The empty $review threads. My guess was wrong.")}`,
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText.split("\n", 1)[0]).toBe(
+      "/implement this [assistant-quote-1]",
+    );
+  });
+
+  it("dispatches a $skill the user wrote in their comment on a quote", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      citation("The empty $review threads.", "please $implement the fix"),
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(/^\/implement the fix/);
+  });
+
+  it("dispatches a comment's $skill after a Unicode line separator", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      citation("The empty $review threads.", "see above\u2028then $implement the fix"),
+    );
+    expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(/^\/implement the fix/);
   });
 });
