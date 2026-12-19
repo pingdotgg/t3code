@@ -129,6 +129,7 @@ export function FloatingBotFeed({
   threadRef,
   open,
   desktopPanel,
+  pane = false,
   optimisticMessages,
   working,
   onPruneOptimisticMessages,
@@ -141,6 +142,8 @@ export function FloatingBotFeed({
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
+  /** The feed fills a pane of the main window: the chat's type size, on the pane's surface. */
+  readonly pane?: boolean;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
   /** The bot is on a run. The feed shows that as an animation, never as the run's steps. */
   readonly working: boolean;
@@ -620,12 +623,13 @@ export function FloatingBotFeed({
       <div
         ref={scrollRef}
         data-slot="floating-bot-feed"
+        data-pane={pane ? "" : undefined}
         onScroll={handleScroll}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         className={cn(
           "floating-bot-feed flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text",
-          desktopPanel || scrolledFromTop || showJumpLatest
+          desktopPanel || pane || scrolledFromTop || showJumpLatest
             ? "pointer-events-auto"
             : "pointer-events-none",
         )}
@@ -633,7 +637,10 @@ export function FloatingBotFeed({
         <div className="floating-bot-feed-glide-clip flex shrink-0 grow flex-col">
           <div
             ref={contentRef}
-            className="pointer-events-auto relative mt-auto flex shrink-0 flex-col gap-1.5 pt-2"
+            className={cn(
+              "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
+              pane ? "chat-composer-lane gap-3" : "gap-1.5",
+            )}
           >
             <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 
@@ -680,6 +687,7 @@ export function FloatingBotFeed({
                   bubble={bubble}
                   threadRef={threadRef}
                   workspaceRoot={workspaceRoot}
+                  pane={pane}
                   onExpandImage={onExpandImage}
                   onOpenFile={onOpenFile}
                 />
@@ -710,12 +718,14 @@ function FloatingBotBubbleRow({
   bubble,
   threadRef,
   workspaceRoot,
+  pane,
   onExpandImage,
   onOpenFile,
 }: {
   readonly bubble: FloatingBotBubble;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly pane: boolean;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
@@ -726,6 +736,7 @@ function FloatingBotBubbleRow({
           bubble={bubble}
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          pane={pane}
           onExpandImage={onExpandImage}
           onOpenFile={onOpenFile}
         />
@@ -736,6 +747,7 @@ function FloatingBotBubbleRow({
           bubble={bubble}
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          pane={pane}
         />
       );
     case "error":
@@ -744,10 +756,16 @@ function FloatingBotBubbleRow({
           data-floating-bubble-id={bubble.id}
           data-floating-glass-rect="bubble"
           data-floating-glass-radius="12"
-          className="floating-bot-glass-island floating-bot-bubble-error self-start max-w-[92%] rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+          className={cn(
+            "floating-bot-glass-island floating-bot-bubble-error self-start max-w-[92%] rounded-xl text-error-foreground",
+            pane ? "px-3.5 py-2 text-sm" : "px-2.5 py-1.5 text-2xs",
+          )}
         >
           <span className="inline-flex items-start gap-1.5">
-            <AlertCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+            <AlertCircleIcon
+              aria-hidden
+              className={cn("mt-0.5 shrink-0", pane ? "size-4" : "size-3")}
+            />
             <span className="wrap-anywhere">{bubble.message}</span>
             {bubble.count > 1 ? (
               <span className="shrink-0 font-medium tabular-nums opacity-70">×{bubble.count}</span>
@@ -767,12 +785,14 @@ function FloatingBotUserBubble({
   bubble,
   threadRef,
   workspaceRoot,
+  pane,
   onExpandImage,
   onOpenFile,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "user" }>;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly pane: boolean;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
@@ -832,7 +852,8 @@ function FloatingBotUserBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl px-2.5 py-1.5 text-xs leading-snug text-foreground *:last:mb-0",
+        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl text-foreground *:last:mb-0",
+        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
         bubble.pending && "opacity-75",
       )}
     >
@@ -902,7 +923,7 @@ function FloatingBotUserBubble({
         skills={NO_SKILLS}
         markdownCwd={workspaceRoot ?? undefined}
         threadRef={threadRef}
-        className="floating-bot-md text-xs! leading-snug! text-foreground"
+        className={cn("text-foreground", !pane && "floating-bot-md text-xs! leading-snug!")}
       />
     </div>
   );
@@ -912,10 +933,12 @@ function FloatingBotAssistantBubble({
   bubble,
   threadRef,
   workspaceRoot,
+  pane,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "assistant" }>;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly pane: boolean;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
@@ -952,7 +975,10 @@ function FloatingBotAssistantBubble({
       data-floating-bubble-id={bubble.id}
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
-      className="floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug text-foreground"
+      className={cn(
+        "floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl text-foreground",
+        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
+      )}
     >
       <div className="flex items-start gap-1">
         {bubble.botMessage !== undefined ? (
@@ -960,7 +986,7 @@ function FloatingBotAssistantBubble({
             meta={bubble.botMessage}
             expanded={inspectorOpen}
             onToggle={() => setInspectorOpen((open) => !open)}
-            className="-ml-0.5"
+            className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
           />
         ) : null}
         <div className="min-w-0 flex-1">
@@ -972,7 +998,7 @@ function FloatingBotAssistantBubble({
               threadRef={threadRef}
               isStreaming={bubble.streaming}
               mediaSizes={bubble.mediaSizes}
-              className="floating-bot-md text-xs! leading-snug!"
+              {...(pane ? {} : { className: "floating-bot-md text-xs! leading-snug!" })}
             />
           ) : (
             <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
