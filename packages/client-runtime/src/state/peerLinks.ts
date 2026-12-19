@@ -246,6 +246,13 @@ export const threadAwaitsAdoption = (thread: {
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
 
+export const threadCanChangeProject = (
+  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff">,
+): boolean =>
+  thread.lineage.sideChat !== true &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  threadCanStartHandoff(thread.handoff);
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
