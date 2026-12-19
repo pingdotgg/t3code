@@ -187,13 +187,13 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
+type RepositoryRef = Pick<PullRequestRef, "projectId" | "host" | "repository">;
+type ListInput = PullRequestListInput & (RepositoryRef | { readonly repository?: never });
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
   {
-    readonly list: (
-      input: PullRequestListInput,
-    ) => Effect.Effect<PullRequestListResult, PullRequestError>;
+    readonly list: (input: ListInput) => Effect.Effect<PullRequestListResult, PullRequestError>;
     readonly listStats: (
       input: PullRequestListStatsInput,
     ) => Effect.Effect<PullRequestListStatsResult, PullRequestError>;
@@ -1383,7 +1383,7 @@ const make = Effect.gen(function* () {
   });
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const requireProject = (ref: RepositoryRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -1480,6 +1480,7 @@ const make = Effect.gen(function* () {
               ? Effect.succeed(route)
               : withCredentialScope({
                   ...route,
+                  cursorKey: listCursorKey(host, repository),
                   repository,
                   remote: sourceControlDefinitions.repositoryKeyFromRemote(
                     `https://${host}/${repository}`,
@@ -1789,7 +1790,17 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    }: Pick<
+      WorkspaceProjects,
+      "supported" | "unimplemented" | "viewerRoots" | "refinedProjectIdsByHost"
+    > = input.repository === undefined
+      ? yield* listWorkspaceProjects(input)
+      : {
+          supported: [yield* requireProject(input)],
+          unimplemented: new Map(),
+          viewerRoots: new Map(),
+          refinedProjectIdsByHost: new Map(),
+        };
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3856,6 +3867,7 @@ const make = Effect.gen(function* () {
         projectId,
         projectIds,
         host,
+        repository,
         limit,
         query,
         cursorEntries,
@@ -3866,6 +3878,7 @@ const make = Effect.gen(function* () {
         ReadonlyArray<string | ReadonlyArray<string> | null> | null,
         string | null,
         ReadonlyArray<string> | null,
+        string | null,
         string | null,
         number | null,
         string | null,
@@ -3878,10 +3891,11 @@ const make = Effect.gen(function* () {
         ...(projectId === null ? {} : { projectId }),
         ...(projectIds === null ? {} : { projectIds }),
         ...(host === null ? {} : { host }),
+        ...(repository === null ? {} : { repository }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
+      } as ListInput);
     },
     {
       capacity: LIST_CACHE_CAPACITY,
@@ -3912,6 +3926,7 @@ const make = Effect.gen(function* () {
       input.projectId ?? null,
       input.projectIds === undefined ? null : [...input.projectIds].sort(),
       input.host ?? null,
+      input.repository ?? null,
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
