@@ -35,12 +35,23 @@ it("recommends the mncode GitHub installer for legacy launcher protocol on fork/
     databasePath: "/missing/state.sqlite",
     launcherProtocol: 1,
     version: "0.1.17-pr.16076.71",
+    platform: "linux",
   });
 
   expect(result).toMatchObject({ status: "blocked", version: "0.1.17-pr.16076.71" });
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toContain(
     "curl -fsSL https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh | T3CODE_VERSION=0.1.17-pr.16076.71 sh",
+  );
+
+  const windows = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol: 1,
+    version: "0.1.17-pr.16076.71",
+    platform: "win32",
+  });
+  expect(windows.status === "blocked" ? windows.reason : "").toContain(
+    '$env:T3CODE_VERSION="0.1.17-pr.16076.71"; irm https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.ps1 | iex',
   );
 });
 

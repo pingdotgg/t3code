@@ -560,8 +560,9 @@ export const pairCommand = Command.make("pair", {
         const serverVersion = target.descriptor.serverVersion;
         const pairCommand = isForkOrPrBuildVersion(serverVersion)
           ? platform === "win32"
-            ? `${cliInstallVersionCommand(serverVersion, { platform: "win32" })}; t3 pair${baseDirArgs}`
-            : `${cliInstallVersionCommand(serverVersion, { platform: "posix" })} && t3 pair${baseDirArgs}`
+            ? // The installer cannot update this shell's PATH, and an older t3 may come first.
+              `${cliInstallVersionCommand(serverVersion, { platform: "win32" })}; & "$HOME\\.local\\bin\\t3.cmd" pair${baseDirArgs}`
+            : `${cliInstallVersionCommand(serverVersion, { platform: "posix" })} && ~/.local/bin/t3 pair${baseDirArgs}`
           : `npx t3@${serverVersion} pair${baseDirArgs}`;
         return yield* new IncompatibleServerProtocolError({
           serverVersion,

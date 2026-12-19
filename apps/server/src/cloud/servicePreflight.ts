@@ -42,12 +42,14 @@ export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  readonly platform?: NodeJS.Platform;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
   if (!isSupportedLauncherProtocol(launcherProtocol)) {
+    const platform = input.platform === "win32" ? "win32" : "posix";
     const installCommand = isForkOrPrBuildVersion(version)
-      ? cliInstallVersionCommand(version)
+      ? cliInstallVersionCommand(version, { platform })
       : `curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh`;
     return {
       status: "blocked",

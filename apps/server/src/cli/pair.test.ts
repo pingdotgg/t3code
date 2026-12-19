@@ -505,7 +505,10 @@ describe("t3 pair", () => {
           });
 
           const exit = yield* provideCliTestLayers(
-            runCli(["pair", "--base-dir", baseDir]).pipe(Effect.exit),
+            runCli(["pair", "--base-dir", baseDir]).pipe(
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.exit,
+            ),
           );
 
           assert.isTrue(Exit.isFailure(exit));
@@ -516,6 +519,7 @@ describe("t3 pair", () => {
               "https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh",
             );
             assert.include(message, "T3CODE_VERSION=0.1.17-pr.16076.71");
+            assert.include(message, "~/.local/bin/t3 pair --base-dir");
             assert.notInclude(message, "npx t3@0.1.17-pr.16076.71");
           }
         }),

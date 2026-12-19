@@ -192,13 +192,14 @@ if [ -z "$version" ]; then
   esac
   tmp_index="$(mktemp)"
   if [ "$channel" = stable ]; then
-    # release.yml marks only stable releases latest (including fork -pr/-mvn releases).
-    # This is a github.com page, so it is not cut off by a page of newer nightlies or the API quota.
+    # release.yml marks only plain X.Y.Z releases latest; mncode publishes its -pr/-mvn releases
+    # by hand and marks them latest. This is a github.com page, so it is not cut off by a page
+    # of newer nightlies or the API quota.
     fetch "https://github.com/${repo}/releases/latest" "$tmp_index" application/json
     version="$(sed -n \
       -e 's/.*"tag_name": *"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' \
       -e 's/.*"tag_name": *"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-pr\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' \
-      -e 's/.*"tag_name": *"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-mvn\.[0-9A-Za-z.-]*\)".*/\1/p' \
+      -e 's/.*"tag_name": *"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\(-pr\.[0-9][0-9]*\.[0-9][0-9]*\)\{0,1\}-mvn\.[0-9A-Za-z.-]*\)".*/\1/p' \
       "$tmp_index" | head -n 1)"
   else
     page=1

@@ -148,7 +148,7 @@ $channel = if ($env:T3CODE_CHANNEL) { $env:T3CODE_CHANNEL } else { "stable" }
 $version = $env:T3CODE_VERSION
 if (-not $version) {
   $tagPattern = switch ($channel) {
-    "stable" { '^v\d+\.\d+\.\d+(?:-pr\.\d+\.\d+|-mvn\.[0-9A-Za-z.-]+)?$' }
+    "stable" { '^v\d+\.\d+\.\d+(?:-pr\.\d+\.\d+)?(?:-mvn\.[0-9A-Za-z.-]+)?$' }
     "nightly" { '^v\d+\.\d+\.\d+-nightly\.\d+\.\d+$' }
     "preview" { '^v\d+\.\d+\.\d+-preview\.\d+\.\d+$' }
     default { Fail "T3CODE_CHANNEL must be stable, nightly, or preview" }

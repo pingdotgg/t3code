@@ -21,62 +21,67 @@ describe.skipIf(
     (HostProcess.Platform.defaultValue() === "darwin" &&
       HostProcess.Architecture.defaultValue() === "x64"),
 )("installer fork/PR release handling", () => {
-  it("resolves fork -pr stable tags from releases/latest", async () => {
-    const version = "0.1.17-pr.16076.73";
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-fork-latest-"));
-    const target = NodePath.join(root, "home/runtime/versions", version);
-    const server = NodeHttp.createServer((request, response) => {
-      const url = new URL(request.url ?? "/", "http://fixture");
-      if (
-        url.pathname === "/mneves75/mncode/releases/latest" &&
-        request.headers.accept === "application/json"
-      ) {
-        response.end(JSON.stringify({ tag_name: `v${version}` }));
-        return;
+  it.each(["0.1.17-pr.16076.73", "0.1.17-pr.16076.72-mvn.20261219120000.gabcdef123"])(
+    "resolves fork stable tag %s from releases/latest",
+    async (version) => {
+      const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-fork-latest-"));
+      const target = NodePath.join(root, "home/runtime/versions", version);
+      const server = NodeHttp.createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://fixture");
+        if (
+          url.pathname === "/mneves75/mncode/releases/latest" &&
+          request.headers.accept === "application/json"
+        ) {
+          response.end(JSON.stringify({ tag_name: `v${version}` }));
+          return;
+        }
+        response.writeHead(404).end();
+      });
+      try {
+        await NodeFSP.mkdir(target, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+        const origin = `http://127.0.0.1:${address.port}`;
+        const source = await NodeFSP.readFile(
+          NodePath.resolve(import.meta.dirname, "install.sh"),
+          "utf8",
+        );
+        const installer = NodePath.join(root, "install.sh");
+        await NodeFSP.writeFile(
+          installer,
+          source.replace(/https:\/\/(api\.)?github\.com/g, origin),
+        );
+        const { code, output } = await new Promise<{ code: number | null; output: string }>(
+          (resolve, reject) => {
+            const child = NodeChildProcess.spawn("sh", [installer], {
+              env: {
+                ...process.env,
+                T3CODE_VERSION: "",
+                T3CODE_CHANNEL: "stable",
+                T3CODE_HOME: NodePath.join(root, "home"),
+                T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+                T3CODE_RELEASE_BASE_URL: origin,
+              },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let output = "";
+            child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code, output }));
+          },
+        );
+        expect(code, output).toBe(0);
+        expect(output).toContain(`Installed mncode ${version}`);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await NodeFSP.rm(root, { recursive: true, force: true });
       }
-      response.writeHead(404).end();
-    });
-    try {
-      await NodeFSP.mkdir(target, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
-      const origin = `http://127.0.0.1:${address.port}`;
-      const source = await NodeFSP.readFile(
-        NodePath.resolve(import.meta.dirname, "install.sh"),
-        "utf8",
-      );
-      const installer = NodePath.join(root, "install.sh");
-      await NodeFSP.writeFile(installer, source.replace(/https:\/\/(api\.)?github\.com/g, origin));
-      const { code, output } = await new Promise<{ code: number | null; output: string }>(
-        (resolve, reject) => {
-          const child = NodeChildProcess.spawn("sh", [installer], {
-            env: {
-              ...process.env,
-              T3CODE_VERSION: "",
-              T3CODE_CHANNEL: "stable",
-              T3CODE_HOME: NodePath.join(root, "home"),
-              T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-              T3CODE_RELEASE_BASE_URL: origin,
-            },
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          let output = "";
-          child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
-          child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
-          child.on("error", reject);
-          child.on("close", (code) => resolve({ code, output }));
-        },
-      );
-      expect(code, output).toBe(0);
-      expect(output).toContain(`Installed mncode ${version}`);
-    } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await NodeFSP.rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   it("points missing fork/PR archives to GitHub Releases instead of npm install -g", async () => {
     const version = "0.1.17-pr.16076.71";
