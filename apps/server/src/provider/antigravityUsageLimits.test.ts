@@ -1,10 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -387,6 +393,76 @@ describe("Antigravity usage limits", () => {
           executable: Effect.die("not spawned"),
         });
         expect(yield* usage.accountEmail).toBe(expected);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("honors T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS past the 30-second default", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-timeout-" });
+        const profileDirectory = path.join(root, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+
+        const spawned = yield* Deferred.make<void>();
+        const slowSpawner = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+          return Deferred.succeed(spawned, undefined).pipe(
+            Effect.as(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1002),
+                stdin: Sink.drain,
+                stdout: Stream.fromEffect(
+                  Effect.sleep("35 seconds").pipe(
+                    Effect.as(new TextEncoder().encode(JSON.stringify(USAGE_OUTPUT))),
+                  ),
+                ),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode: Effect.sleep("35 seconds").pipe(
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                ),
+                exitStatus: Effect.sleep("35 seconds").pipe(
+                  Effect.as({ _tag: "Exited" as const, code: ChildProcessSpawner.ExitCode(0) }),
+                ),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+          );
+        });
+
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: {
+            PATH: "/usr/bin:/bin",
+            T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS: "60000",
+          },
+          executable: Effect.succeed({
+            executablePath: path.join(root, "agy"),
+            version: "1.5.22",
+          }),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowSpawner));
+
+        const probeFiber = yield* usage.probe.pipe(Effect.forkScoped);
+        yield* Deferred.await(spawned);
+        yield* TestClock.adjust(0);
+        yield* TestClock.adjust("35 seconds");
+
+        const limits = yield* Fiber.join(probeFiber);
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
     );
   });

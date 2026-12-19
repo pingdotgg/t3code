@@ -21,6 +21,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -297,7 +298,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     probe: read.pipe(
       Effect.scoped,
       Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
-      Effect.timeout(PROBE_TIMEOUT_MS),
+      Effect.timeout(
+        resolveProviderProbeTimeoutMs("antigravity", PROBE_TIMEOUT_MS, input.environment),
+      ),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
