@@ -86,6 +86,7 @@ it.effect("reports a window's downloads by their first address and resumes them 
     );
     itemListeners.get("updated")?.({}, "interrupted");
     const reported = send.mock.calls.at(-1)?.[1] as DesktopFileDownload;
+    assert.strictEqual(typeof reported.id, "number");
     assert.deepEqual(reported, {
       id: reported.id,
       url: "https://remote.test/file",

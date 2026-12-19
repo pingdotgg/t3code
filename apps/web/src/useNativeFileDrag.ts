@@ -189,6 +189,8 @@ export function useNativeFileDrag(
           "DownloadURL",
           `application/octet-stream:${link.name}:${link.url}`,
         );
+        // Set again so a link dragged twice counts as the newest, not the next to forget.
+        dragged.delete(link.url);
         dragged.set(link.url, { url: link.url, name: link.name, m });
         for (const url of dragged.keys()) {
           if (dragged.size <= 8) break;
