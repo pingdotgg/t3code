@@ -143,6 +143,54 @@ describe("SpawnWorker", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.live("closes pipes destroyed after exit while a descendant remains alive", () =>
+    Effect.gen(function* () {
+      let descendant: number | undefined;
+      const child = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          SpawnWorker.spawnPiped(
+            process.execPath,
+            [
+              "-e",
+              "const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)'],{detached:true,stdio:['ignore','inherit','inherit']});c.once('spawn',()=>{process.stdout.write(String(c.pid)+'\\n');c.unref()})",
+            ],
+            {},
+          ),
+        ),
+        (child) =>
+          Effect.sync(() => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+            child.kill();
+            if (descendant !== undefined) {
+              try {
+                process.kill(descendant, "SIGKILL");
+              } catch {}
+            }
+          }),
+      );
+      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      descendant = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) => {
+            let output = "";
+            child.stdout.on("data", (chunk) => {
+              output += String(chunk);
+              if (output.endsWith("\n")) resolve(Number(output.trim()));
+            });
+          }),
+      );
+      expect(Number.isSafeInteger(descendant) && descendant > 0).toBe(true);
+      yield* Effect.promise(() => exited);
+      expect(process.kill(descendant, 0)).toBe(true);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      yield* Effect.promise(() => closed);
+      expect(process.kill(descendant, 0)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("kills running commands, detached or not, and on scope interruption", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
