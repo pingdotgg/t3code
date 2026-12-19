@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -76,7 +77,11 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  antigravityModelOptions,
+  AntigravityProviderCapabilities,
+  antigravityThinkingConfig,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -118,6 +123,10 @@ export interface AntigravityAdapterOptions {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
+  /** Options a fresh session reports after selecting the thread's model, before any thread override. */
+  readonly onModelDefaults?: (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  ) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -170,6 +179,7 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const untouchedSessionIds = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
@@ -353,14 +363,25 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
-          Effect.tap(
-            (started) =>
-              options.onSessionStarted?.(started, input.cwd, {
-                resumed:
-                  input.resumeSessionId !== undefined &&
-                  started.sessionId === input.resumeSessionId,
-              }) ?? Effect.void,
-          ),
+          Effect.tap((started) => {
+            const resumed =
+              input.resumeSessionId !== undefined && started.sessionId === input.resumeSessionId;
+            if (resumed) {
+              untouchedSessionIds.delete(started.sessionId);
+              return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
+            }
+            untouchedSessionIds.add(started.sessionId);
+            return Scope.addFinalizer(
+              scope,
+              Effect.sync(() => {
+                untouchedSessionIds.delete(started.sessionId);
+              }),
+            ).pipe(
+              Effect.andThen(
+                options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void,
+              ),
+            );
+          }),
         ),
       } satisfies typeof runtime;
     },
@@ -426,16 +447,36 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
+      startResult,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const model =
+        modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model;
+      // An option or an unlisted 1.3 ID (which encodes a level) sets the thread's own level.
+      const setsLevel =
+        (modelSelection.options?.length ?? 0) > 0 ||
+        (model !== undefined &&
+          !antigravityModelOptions(yield* runtime.getConfigOptions).some(
+            (option) => option.value === model,
+          ));
+      const applied = yield* applyAntigravityAcpModelSelection({
         runtime,
-        model:
-          modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
+        model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      // Until T3 sets a level in a fresh session, the level agy reports for each selected model is
+      // that model's default, as in the catalog probe. Resumed sessions carry a saved level.
+      if (setsLevel) {
+        untouchedSessionIds.delete(startResult.sessionId);
+      } else if (untouchedSessionIds.has(startResult.sessionId) && options.onModelDefaults) {
+        const configOptions = yield* runtime.getConfigOptions;
+        if (antigravityThinkingConfig(configOptions)) {
+          yield* options.onModelDefaults(configOptions);
+        }
+      }
+      return applied;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,

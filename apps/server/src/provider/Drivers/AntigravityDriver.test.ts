@@ -1463,6 +1463,72 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "learns a model's default thinking level from a fresh session without a thread override",
+    () =>
+      Effect.gen(function* () {
+        const levelOf = (snapshot: ServerProvider, slug: string) => {
+          const option = snapshot.models
+            .find((model) => model.slug === slug)
+            ?.capabilities?.optionDescriptors?.find(
+              (descriptor) => descriptor.id === "thought_level",
+            );
+          return option?.type === "select" ? option.currentValue : undefined;
+        };
+
+        const assertClosed = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeHarness({
+              environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+            });
+            const openOn = Effect.fn("openAntigravitySession")(function* (
+              suffix: string,
+              options?: ReadonlyArray<{ readonly id: string; readonly value: string }>,
+            ) {
+              const workspace = yield* h.fs.makeTempDirectoryScoped({
+                prefix: `t3-ag-default-level-${suffix}-`,
+              });
+              const threadId = ThreadId.make(`thread-antigravity-default-level-${suffix}`);
+              const modelSelection = {
+                instanceId: h.instance.instanceId,
+                model: "gemini-test-high",
+                ...(options === undefined ? {} : { options }),
+              };
+              const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                cwd: workspace,
+              });
+              const session = yield* h.instance.orchestrationAdapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(
+                  `provider-session-antigravity-default-level-${suffix}`,
+                ),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            }, Effect.scoped);
+
+            yield* openOn("first");
+            const snapshot = yield* h.instance.snapshot.getSnapshot;
+            expect(levelOf(snapshot, "gemini-test-low")).toBe("high");
+            expect(levelOf(snapshot, "gemini-test-high")).toBe("medium");
+
+            // A thread's own level is not the model's default.
+            yield* openOn("second", [{ id: "thought_level", value: "low" }]);
+            expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-high")).toBe(
+              "medium",
+            );
+            // No hidden catalog session: one agent launch per opened session.
+            expect(h.launches.filter((launch) => launch.agent)).toHaveLength(2);
+            return h.assertClosed;
+          }),
+        );
+        yield* assertClosed;
+      }),
+  );
+
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {
       readonly instance: {

@@ -617,7 +617,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         // A catalog probe records each model's default level and keeps the default model intact.
         yield* harness.provider.onConfigOptionsUpdated(
           [switchedToCarbon, thinking("medium", ["low", "medium", "high"])],
-          { fromCatalogProbe: true },
+          { reportsDefaults: true },
         );
         const probed = yield* harness.provider.snapshot.getSnapshot;
         expect(probed.models.find((model) => model.slug === "neon")?.isDefault).toBe(true);

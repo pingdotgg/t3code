@@ -3950,3 +3950,103 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("Antigravity model defaults", () => {
+  it.effect("reports defaults only until a fresh session sets its own thinking level", () =>
+    Effect.gen(function* () {
+      const defaults: Record<string, string> = { "gemini-a": "high", "gemini-b": "medium" };
+      let model = "gemini-a";
+      let level = "high";
+      const configOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: model,
+          options: Object.keys(defaults).map((value) => ({ value, name: value })),
+        },
+        {
+          id: "thought_level",
+          name: "Thinking",
+          category: "thought_level",
+          type: "select",
+          currentValue: level,
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ];
+      let sessions = 0;
+      const inner = {
+        start: () =>
+          Effect.sync(() => {
+            model = "gemini-a";
+            level = "high";
+            sessions += 1;
+            return {
+              sessionId: `session-${sessions}`,
+              initializeResult: {},
+              sessionSetupResult: { configOptions: configOptions() },
+            };
+          }),
+        getConfigOptions: Effect.sync(configOptions),
+        setModel: (value: string) =>
+          Effect.sync(() => {
+            model = value;
+            level = defaults[value]!;
+          }),
+        setConfigOption: (id: string, value: string) =>
+          Effect.sync(() => {
+            if (id === "thought_level") level = value;
+            // agy accepts a 1.3 ID, selecting its family with the level it encodes.
+            if (id === "model") [model, level] = [value.slice(0, "gemini-b".length), "high"];
+          }),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const reported: Array<string> = [];
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-model-defaults-test"),
+        random: yield* SecureRandom.SecureRandom,
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: () => Effect.succeed(inner),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        onModelDefaults: (options) =>
+          Effect.sync(() => {
+            const [modelOption, thinking] = options;
+            reported.push(`${modelOption?.currentValue}=${thinking?.currentValue}`);
+          }),
+      });
+      const open = Effect.fn("openSession")(function* () {
+        const runtime = yield* flavor.makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        const startResult = yield* runtime.start();
+        return (selection: Omit<ModelSelection, "instanceId">) =>
+          flavor.applyModelSelection!({
+            runtime,
+            startResult,
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity-model-defaults-test"),
+              ...selection,
+            },
+          });
+      });
+
+      const apply = yield* open();
+      yield* apply({ model: "gemini-a" });
+      // A model first offered mid-chat, with no thread level yet.
+      yield* apply({ model: "gemini-b" });
+      yield* apply({ model: "gemini-b", options: [{ id: "thought_level", value: "low" }] });
+      yield* apply({ model: "gemini-a" });
+      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium"]);
+
+      // A 1.3 ID's level is the thread's choice, not the family default.
+      const applyLegacy = yield* open();
+      yield* applyLegacy({ model: "gemini-b-high" });
+      assert.deepEqual(reported, ["gemini-a=high", "gemini-b=medium"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
