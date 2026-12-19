@@ -285,6 +285,12 @@ describe("upgradeLegacyContextMessage", () => {
         fenceLanguage: "diff",
       },
       {
+        body: "\nnote\n``` diff\n+x\n```\n",
+        text: "note",
+        diff: "+x",
+        fenceLanguage: "diff",
+      },
+      {
         body: "\n```ts``` inline at line start\n",
         text: "```ts``` inline at line start",
         diff: "",

@@ -255,11 +255,11 @@ export function parseLegacyReviewCommentBody(rawBody: string): {
         };
       }
       openers.delete(openLength);
-    } else if (isCloser || (!/^\s/.test(info) && !info.includes("`"))) {
+    } else if (!info.includes("`")) {
       openers.set(length, {
         start: match.index,
         bodyStart: match.index + match[0].length,
-        language: info.split(/\s/, 1)[0]!,
+        language: info.trim().split(/\s/, 1)[0]!,
       });
     }
   }
