@@ -3167,6 +3167,7 @@ export default function ChatView(props: ChatViewProps) {
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
           resetAt: limitRecoveryResetAt,
+          isRetry: limitRecoveryResetAt !== (activeThreadShell.runtime?.usageLimitResetAt ?? null),
           stoppedAt:
             limitRecoveryRun.completedAt ??
             limitRecoveryRun.requestedAt ??

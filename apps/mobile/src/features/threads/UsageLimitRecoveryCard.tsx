@@ -76,6 +76,7 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
+  const retryPending = displayPassed && resetAt !== thread.runtime.usageLimitResetAt;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
@@ -85,8 +86,9 @@ export function UsageLimitRecoveryCard({
         minute: "2-digit",
       })
     : null;
-  const resetText =
-    resetDate === null
+  const resetText = retryPending
+    ? gt`Waiting to retry.`
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? gt`Resumes ${{ date: resetDate }}.`
@@ -183,13 +185,15 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : resetDate !== null
-                ? resumesUpcoming
-                  ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                  : resetPassed
-                    ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                    : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
+              : retryPending
+                ? gt`Usage limit reached. Waiting to retry.`
+                : resetDate !== null
+                  ? resumesUpcoming
+                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                    : resetPassed
+                      ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                      : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                  : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.

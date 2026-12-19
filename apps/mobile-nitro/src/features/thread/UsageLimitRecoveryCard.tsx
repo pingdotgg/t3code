@@ -91,10 +91,12 @@ function UsageLimitRecoveryCardContent(props: {
   )
     return null;
   const resumesUpcoming = canSchedule && scheduled && !displayPassed;
+  const retryPending = displayPassed && resetAt !== thread.runtime.usageLimitResetAt;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
-  const resetText =
-    resetDate === null
+  const resetText = retryPending
+    ? m(msg("Waiting to retry."))
+    : resetDate === null
       ? null
       : resumesUpcoming
         ? m(msg`Resumes ${{ date: resetDate }}.`)
@@ -168,17 +170,19 @@ function UsageLimitRecoveryCardContent(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : resetDate !== null
-        ? resumesUpcoming
-          ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-          : resetPassed
-            ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-            : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-        : m(
-            msg(
-              "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-            ),
-          );
+      : retryPending
+        ? m(msg("Usage limit reached. Waiting to retry."))
+        : resetDate !== null
+          ? resumesUpcoming
+            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+            : resetPassed
+              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+          : m(
+              msg(
+                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+              ),
+            );
 
   return (
     <View
