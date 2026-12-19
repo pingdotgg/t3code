@@ -170,6 +170,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -247,6 +248,49 @@ async function setup() {
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
   await setProviders([]);
 }
+
+describe("ProviderAuthenticationSection shared Claude config directory", () => {
+  it("shows the shared-config warning only when Claude instances use the same config directory", async () => {
+    await setup();
+    const sharedHome = "claude:home:/tmp/claude-shared";
+    const existing = {
+      ...provider(),
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      continuation: { groupKey: sharedHome },
+    };
+    const added = {
+      ...provider(),
+      instanceId: ProviderInstanceId.make("claude_work"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      continuation: { groupKey: sharedHome },
+    };
+    await setProviders([existing, added]);
+
+    const section = (provider: ServerProvider) => (
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ProviderAuthenticationSection
+          environmentId={environmentId}
+          environmentLabel="Remote device"
+          instanceId={provider.instanceId}
+          provider={provider}
+          readOnly={false}
+        />
+      </RegistryContext.Provider>
+    );
+
+    await using screen = await render(section(added));
+    await expect.element(screen.getByRole("note")).toBeVisible();
+
+    const separate = {
+      ...added,
+      continuation: { groupKey: "claude:home:/tmp/claude-separate" },
+    };
+    await setProviders([existing, separate]);
+    await screen.rerender(section(separate));
+    expect(page.getByRole("note").elements()).toHaveLength(0);
+  });
+});
 
 describe("EnvironmentProviderSettings routing", () => {
   it("does not substitute another account when the requested instance was removed", async () => {

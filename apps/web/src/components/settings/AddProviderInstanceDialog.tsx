@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -35,6 +35,7 @@ import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolic
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -749,19 +750,37 @@ export function AddProviderInstanceDialog({
               </SettingsGroup>
 
               {!isAcpRegistry && driverSettingsFields.length > 0 ? (
-                <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  <ProviderSettingsForm
-                    definition={driverOption}
-                    value={configDraft}
-                    idPrefix={`add-provider-${driver}`}
-                    variant="settings"
-                    onChange={setConfigDraft}
-                    managed={
-                      driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
-                    }
-                    environmentId={environmentId}
-                  />
-                </SettingsGroup>
+                <div className={cn(wizardStep !== 2 && "hidden")}>
+                  {driver === "claudeAgent" ? (
+                    <div className="px-3 pb-2 sm:px-4">
+                      <Alert variant="info" role="note">
+                        <InfoIcon aria-hidden />
+                        <AlertDescription>
+                          <p className="m-0">
+                            <T>
+                              By default, Claude instances use the same config directory and share
+                              one sign-in and auto-memory. Enter a different{" "}
+                              <code>CLAUDE_CONFIG_DIR</code> path to use a separate account.
+                            </T>
+                          </p>
+                        </AlertDescription>
+                      </Alert>
+                    </div>
+                  ) : null}
+                  <SettingsGroup variant="plain">
+                    <ProviderSettingsForm
+                      definition={driverOption}
+                      value={configDraft}
+                      idPrefix={`add-provider-${driver}`}
+                      variant="settings"
+                      onChange={setConfigDraft}
+                      managed={
+                        driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
+                      }
+                      environmentId={environmentId}
+                    />
+                  </SettingsGroup>
+                </div>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted-foreground">
