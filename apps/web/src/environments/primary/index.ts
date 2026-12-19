@@ -1,4 +1,6 @@
 export {
+  confirmAuthenticatedServerAuthGateState,
+  peekAuthenticatedServerAuthGateState,
   peekPairingTokenFromUrl,
   PrimaryEnvironmentPairingCredentialRejectedError,
   PrimaryEnvironmentRequestError,

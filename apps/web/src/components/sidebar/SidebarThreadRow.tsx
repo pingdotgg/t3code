@@ -86,6 +86,12 @@ import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
+import {
+  isEnvironmentShellStale,
+  readEnvironmentShellLive,
+  useEnvironmentShellLive,
+  useEnvironmentShellStatus,
+} from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -636,10 +642,12 @@ export function SortableThreadRow(
   },
 ) {
   const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
-  const canOperateThread = useEnvironmentScope(
+  const environmentLive = useEnvironmentShellLive(rowProps.thread.environmentId);
+  const hasOperateScope = useEnvironmentScope(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canOperateThread = environmentLive && hasOperateScope;
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
@@ -819,7 +827,9 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  options?: { readonly stale?: boolean },
 ) {
+  const stale = options?.stale === true;
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
@@ -844,7 +854,8 @@ export function resolveSidebarThreadStatus(
           status,
           goal: thread.goal?.status === "active",
           woke: isWoke,
-          unread: isUnread,
+          // A completion read from rows that are not live yet can be old news.
+          unread: isUnread && !stale,
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -1047,11 +1058,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
-  const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const canTriageThread = !useEnvironmentScopeDenied(
+  const shellStatus = useEnvironmentShellStatus(thread.environmentId);
+  const environmentLive = shellStatus === "live";
+  const isStale = !props.preview && isEnvironmentShellStale(shellStatus);
+  const hasOperateScope = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const canOperateThread = environmentLive && hasOperateScope;
+  const triageScopeDenied = useEnvironmentScopeDenied(
     thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !isStale && !triageScopeDenied;
+  const canSettleThread = !isStale && props.settlementSupported;
+  const canUnsnoozeThread = !isStale && props.snoozeSupported;
   const pendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
@@ -1059,8 +1077,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const { leaseLiveStatus: leased, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
     props.isActive,
   );
-  // A preview row draws from its thread alone: its sample checkouts and links don't exist.
-  const leaseLiveStatus = leased && !props.preview;
+  // A preview or not-yet-live row draws from saved state alone without live git/PR queries.
+  const leaseLiveStatus = leased && !props.preview && !isStale;
   const { revealRef } = props;
   const rowRef = (row: HTMLElement | null) => {
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
@@ -1128,6 +1146,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     lastVisitedAt,
     props.wokeAt,
     gt,
+    { stale: isStale },
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,
@@ -1179,8 +1198,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
 
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
-  // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
-  const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  // Preview and not-yet-live rows do not trigger thread prefetches on hover.
+  const intentPrefetch = props.preview || isStale ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef);
   };
@@ -1195,6 +1214,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (
       event.key === "F2" &&
       !isRenaming &&
+      readEnvironmentShellLive(threadRef.environmentId) &&
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
     ) {
       event.preventDefault();
@@ -1207,6 +1227,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
+      !readEnvironmentShellLive(threadRef.environmentId) ||
       !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
       isRenaming ||
       event.metaKey ||
@@ -1292,7 +1313,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  const hasStatusSlotControls = canSettleThread || showSnoozeButton || hasUnsentDraft;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1321,6 +1342,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
+    // Saved or resyncing rows stay dimmed until their environment confirms live state.
+    isStale && status === "ready" && !pendingSync && "opacity-75",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
     props.sortable?.isDragging &&
@@ -1896,11 +1919,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
-        ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        ? canUnsnoozeThread
+        : canSettleThread || (variantAction !== "unsettle" && showSnoozeButton);
     return (
       <li
         data-thread-item={threadKey}
+        data-thread-stale={isStale ? "true" : undefined}
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -2133,7 +2157,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onDismissWoke={handleDismissWoke}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {canSettleThread ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={
@@ -2170,6 +2194,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   return (
     <li
       data-thread-item={threadKey}
+      data-thread-stale={isStale ? "true" : undefined}
       data-sidebar-section={props.section}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
@@ -2306,7 +2331,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onDismissWoke={handleDismissWoke}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {canSettleThread ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={

@@ -56,8 +56,18 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
+import {
+  clearRememberedPrimaryEnvironment,
+  readRememberedPrimaryEnvironmentForCurrentOrigin,
+} from "../connection/platform";
 import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
+import {
+  confirmAuthenticatedServerAuthGateState,
+  peekAuthenticatedServerAuthGateState,
+  peekPairingTokenFromUrl,
+  resolveInitialServerAuthGateState,
+} from "../environments/primary";
+import { clearEnvironmentCache, useEnvironmentShellStatus } from "../state/shell";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
@@ -74,6 +84,30 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
 let hostedPairingPageOpened = false;
+
+const RESERVED_ROOT_SEGMENTS = new Set(["settings", "projects", "draft", "linked", "threads"]);
+
+/** Only `/` and thread/draft routes may paint saved sidebar rows before `/api/auth/session` answers. */
+function isUnconfirmedRouteAllowed(pathname: string): boolean {
+  if (pathname === "/") return true;
+  if (
+    /^\/draft\/[^/]+\/?$/.test(pathname) ||
+    /^\/linked\/[^/]+\/[^/]+\/[^/]+\/?$/.test(pathname) ||
+    /^\/threads\/[^/]+\/[^/]+\/?$/.test(pathname)
+  ) {
+    return true;
+  }
+  const segments = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  return segments.length === 2 && !RESERVED_ROOT_SEGMENTS.has(segments[0]!);
+}
+
+function clearRejectedPrimaryCache(): void {
+  const remembered = readRememberedPrimaryEnvironmentForCurrentOrigin();
+  clearRememberedPrimaryEnvironment();
+  if (remembered !== null) {
+    clearEnvironmentCache(remembered.environmentId);
+  }
+}
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -108,10 +142,45 @@ export const Route = createRootRoute({
       };
     }
 
+    // Returning browser visits on main routes paint saved sidebar rows before `/api/auth/session`
+    // answers, under an explicit `"unconfirmed"` gate state. Settings, utility routes, pairing, and
+    // desktop Electron still await confirmation before rendering.
+    if (
+      !isElectron &&
+      peekPairingTokenFromUrl() === null &&
+      peekAuthenticatedServerAuthGateState()
+    ) {
+      void configureClientTracing();
+      return {
+        authGateState: {
+          status: "authenticated",
+        } as const,
+      };
+    }
+
+    const rememberedPrimary =
+      !isElectron &&
+      peekPairingTokenFromUrl() === null &&
+      isUnconfirmedRouteAllowed(location.pathname)
+        ? readRememberedPrimaryEnvironmentForCurrentOrigin()
+        : null;
+    if (rememberedPrimary !== null) {
+      return {
+        authGateState: {
+          status: "unconfirmed",
+          primaryEnvironmentId: rememberedPrimary.environmentId,
+        } as const,
+        authConfirmation: resolveInitialServerAuthGateState(),
+      };
+    }
+
     const authGateState = await resolveInitialServerAuthGateState();
     if (authGateState.status === "authenticated") {
+      confirmAuthenticatedServerAuthGateState();
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
+    } else {
+      clearRejectedPrimaryCache();
     }
     if (
       authGateState.status === "authenticated" &&
@@ -172,8 +241,15 @@ function RootRouteView() {
 }
 
 function RootRouteBranch() {
+  const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const { authGateState } = Route.useRouteContext();
+  const routeContext = Route.useRouteContext();
+  const { authGateState } = routeContext;
+  const authConfirmation =
+    "authConfirmation" in routeContext ? routeContext.authConfirmation : null;
+  const isUnconfirmed = authGateState.status === "unconfirmed";
+  const unconfirmedPrimaryId = isUnconfirmed ? authGateState.primaryEnvironmentId : null;
+  const unconfirmedPrimaryStatus = useEnvironmentShellStatus(unconfirmedPrimaryId);
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
@@ -185,11 +261,47 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles the background primary auth check and promotes or rejects the unconfirmed gate
+  useEffect(() => {
+    if (!isUnconfirmed) return;
+    const pendingCheck =
+      unconfirmedPrimaryStatus === "live" ? resolveInitialServerAuthGateState() : authConfirmation;
+    if (!pendingCheck) return;
+    let cancelled = false;
+    void pendingCheck.then(
+      (state) => {
+        if (cancelled) return;
+        if (state.status === "authenticated") {
+          confirmAuthenticatedServerAuthGateState();
+          void configureClientTracing();
+          void router.invalidate();
+          return;
+        }
+        clearRejectedPrimaryCache();
+        void router.navigate({ to: "/pair", replace: true });
+      },
+      () => {
+        // Transient network failure: keep saved sidebar rows readable while reconnecting.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [authConfirmation, isUnconfirmed, router, unconfirmedPrimaryStatus]);
+
   if (isShellLessPage(pathname)) return <Outlet />;
 
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
     return hostedPromptLinkLanding;
+  }
+
+  if (isUnconfirmed) {
+    return (
+      <AppSidebarLayout showSidebar>
+        <Outlet />
+      </AppSidebarLayout>
+    );
   }
 
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {

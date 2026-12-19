@@ -29,6 +29,7 @@ import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
+  threadActionRequiresLiveConnection,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
@@ -46,6 +47,7 @@ import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHand
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
+import { readEnvironmentShellLive } from "../state/shell";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
@@ -149,9 +151,11 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const isLive = readEnvironmentShellLive(threadRef.environmentId);
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        isLive,
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
@@ -182,11 +186,13 @@ export function useThreadActionMenu(input: {
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
+      const live = readEnvironmentShellLive(threadRef.environmentId);
       if (
-        threadActionRequiresOperate(action) &&
-        !(isThreadTriageAction(action)
-          ? threadTriagePermitted(threadRef.environmentId)
-          : readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope))
+        (threadActionRequiresLiveConnection(action) && !live) ||
+        (threadActionRequiresOperate(action) &&
+          !(isThreadTriageAction(action)
+            ? threadTriagePermitted(threadRef.environmentId)
+            : readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)))
       ) {
         failureToast(
           m(msg("Thread action unavailable")),

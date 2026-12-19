@@ -103,6 +103,8 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  /** False while the thread's environment has not confirmed a live shell snapshot. */
+  readonly isLive?: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
@@ -177,6 +179,13 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
   ].includes(action);
+}
+
+/** Actions that require a live connection even when they do not need the operate scope. */
+export function threadActionRequiresLiveConnection(action: ThreadActionMenuId): boolean {
+  return (
+    action === "mark-unread" || action === "share-guest" || threadActionRequiresOperate(action)
+  );
 }
 
 /**
@@ -339,14 +348,19 @@ function submenuOrSingle(
   return [{ ...item, children }];
 }
 
-/** Without the operate scope, disable what needs it. A submenu is disabled when all its entries are. */
-function lockForReadOnly(
+/** Disable what needs the operate scope or a live connection. A submenu disables when all entries do. */
+function lockUnavailableItems(
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
+  canOperate: boolean,
   canTriage: boolean,
+  isLive: boolean,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return items.map((item) => {
     const locked =
-      threadActionRequiresOperate(item.id) && !(canTriage && isThreadTriageAction(item.id));
+      (!isLive && threadActionRequiresLiveConnection(item.id)) ||
+      (!canOperate &&
+        threadActionRequiresOperate(item.id) &&
+        !(canTriage && isThreadTriageAction(item.id)));
     if (locked) {
       return {
         ...item,
@@ -357,7 +371,7 @@ function lockForReadOnly(
       };
     }
     if (!item.children) return item;
-    const children = lockForReadOnly(item.children, canTriage);
+    const children = lockUnavailableItems(item.children, canOperate, canTriage, isLive);
     return children.every((child) => child.disabled)
       ? { ...item, disabled: true, children }
       : { ...item, children };
@@ -530,7 +544,10 @@ export function buildSidebarThreadMenuItems(
     ],
   ]);
   const items = withShortcutDetails(groupedItems, state.shortcutLabel);
-  return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
+  const isLive = state.isLive !== false;
+  return state.canOperate && isLive
+    ? items
+    : lockUnavailableItems(items, state.canOperate, state.canTriage === true, isLive);
 }
 
 export function buildThreadActionMenuItems(
@@ -708,5 +725,8 @@ export function buildThreadActionMenuItems(
     },
   ];
   const items = withShortcutDetails(menuItems, state.shortcutLabel);
-  return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
+  const isLive = state.isLive !== false;
+  return state.canOperate && isLive
+    ? items
+    : lockUnavailableItems(items, state.canOperate, state.canTriage === true, isLive);
 }

@@ -30,7 +30,7 @@ import {
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
+  EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -726,6 +726,84 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
+const REMEMBERED_PRIMARY_KEY = "t3code:primary-environment:v1";
+
+interface RememberedPrimaryEnvironment {
+  readonly signature: string;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+const primaryTargetSignature = (target: PrimaryEnvironmentTarget["target"]) =>
+  `primary|${target.httpBaseUrl}|${target.wsBaseUrl}`;
+
+function readRememberedPrimaryEnvironment(signature: string): RememberedPrimaryEnvironment | null {
+  try {
+    const raw =
+      typeof window === "undefined" ? null : window.localStorage.getItem(REMEMBERED_PRIMARY_KEY);
+    const parsed: unknown = raw === null ? null : JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("signature" in parsed) ||
+      !("environmentId" in parsed) ||
+      !("label" in parsed) ||
+      parsed.signature !== signature ||
+      typeof parsed.environmentId !== "string" ||
+      parsed.environmentId.length === 0 ||
+      typeof parsed.label !== "string"
+    ) {
+      return null;
+    }
+    return {
+      signature,
+      environmentId: EnvironmentId.make(parsed.environmentId),
+      label: parsed.label,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readRememberedPrimaryEnvironmentForCurrentOrigin(): RememberedPrimaryEnvironment | null {
+  try {
+    const target = readPrimaryEnvironmentTarget();
+    return target === null
+      ? null
+      : readRememberedPrimaryEnvironment(primaryTargetSignature(target.target));
+  } catch {
+    return null;
+  }
+}
+
+export function clearRememberedPrimaryEnvironment(): void {
+  try {
+    if (typeof window !== "undefined") window.localStorage.removeItem(REMEMBERED_PRIMARY_KEY);
+  } catch {}
+}
+
+function writeRememberedPrimaryEnvironment(value: RememberedPrimaryEnvironment): void {
+  try {
+    if (typeof window !== "undefined")
+      window.localStorage.setItem(REMEMBERED_PRIMARY_KEY, JSON.stringify(value));
+  } catch {}
+}
+
+function rememberedPrimaryRegistration(
+  primaryTarget: PrimaryEnvironmentTarget,
+): PrimaryConnectionRegistration | null {
+  const remembered = readRememberedPrimaryEnvironment(primaryTargetSignature(primaryTarget.target));
+  if (remembered === null) return null;
+  return new PrimaryConnectionRegistration({
+    target: new PrimaryConnectionTarget({
+      environmentId: remembered.environmentId,
+      label: remembered.label,
+      httpBaseUrl: primaryTarget.target.httpBaseUrl,
+      wsBaseUrl: primaryTarget.target.wsBaseUrl,
+    }),
+  });
+}
+
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
@@ -736,6 +814,13 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    const initialPrimaryTopology = readPrimaryEnvironmentTargetResult(
+      readDesktopBootstrapsResult(),
+    );
+    const initialRememberedPrimary =
+      initialPrimaryTopology._tag === "Success" && initialPrimaryTopology.target !== null
+        ? rememberedPrimaryRegistration(initialPrimaryTopology.target)
+        : null;
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
@@ -760,7 +845,7 @@ const layerPlatformConnectionSource = Layer.effect(
         });
       } else if (primaryTopologyRead.target !== null) {
         const primaryTarget = primaryTopologyRead.target;
-        const signature = `primary|${primaryTarget.target.httpBaseUrl}|${primaryTarget.target.wsBaseUrl}`;
+        const signature = primaryTargetSignature(primaryTarget.target);
         const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
         if (
           cached !== undefined &&
@@ -776,9 +861,19 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.option,
           );
           if (Option.isSome(built)) {
+            writeRememberedPrimaryEnvironment({
+              signature,
+              environmentId: built.value.target.environmentId,
+              label: built.value.target.label,
+            });
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else {
+            const remembered = rememberedPrimaryRegistration(primaryTarget);
+            if (remembered !== null) {
+              registrations.push(remembered);
+            }
           }
         }
       }
@@ -885,10 +980,19 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const liveRegistrations = Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
+      Stream.mapEffect(() => buildPlatformRegistrations),
+    );
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations:
+        initialRememberedPrimary === null
+          ? liveRegistrations
+          : Stream.concat(
+              Stream.succeed<ReadonlyArray<PlatformConnectionRegistration>>([
+                initialRememberedPrimary,
+              ]),
+              liveRegistrations,
+            ),
     });
   }),
 );

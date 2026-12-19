@@ -167,6 +167,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
+import { readEnvironmentShellLive } from "../state/shell";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
@@ -197,6 +198,7 @@ import {
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
+  threadActionRequiresLiveConnection,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
@@ -966,10 +968,12 @@ function canOperateThreads(
   threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId">>,
   triage = false,
 ): boolean {
-  return threads.every((thread) =>
-    triage
-      ? threadTriagePermitted(thread.environmentId)
-      : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+  return threads.every(
+    (thread) =>
+      readEnvironmentShellLive(thread.environmentId) &&
+      (triage
+        ? threadTriagePermitted(thread.environmentId)
+        : readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)),
   );
 }
 
@@ -3088,6 +3092,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       id: "mark-unread",
                       label: gt`Mark unread (${{ count: markUnreadThreads.length }})`,
+                      disabled: !markUnreadThreads.every((thread) =>
+                        readEnvironmentShellLive(thread.environmentId),
+                      ),
                     },
                   ]
                 : []),
@@ -3142,11 +3149,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 })
               : selectedThreads;
       if (clicked.value === "settle" && actionTargets.length === 0) return;
-      if (
-        clicked.value !== "mark-unread" &&
+      if (clicked.value === "mark-unread") {
+        if (!markUnreadThreads.every((thread) => readEnvironmentShellLive(thread.environmentId))) {
+          return;
+        }
+      } else if (
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value), messages)
-      )
+      ) {
         return;
+      }
       // Read again: a group can be renamed or removed while the menu is open.
       const joined = joinableGroups(selectedThreads)?.find(
         (g) => clicked.value === `group:${g.id}`,
@@ -3372,6 +3383,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const isLive = readEnvironmentShellLive(threadRef.environmentId);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems(
@@ -3380,6 +3392,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   threadRef.environmentId,
                   AuthOrchestrationOperateScope,
                 ),
+                isLive,
                 canTriage: threadTriagePermitted(threadRef.environmentId),
                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group }
@@ -3427,6 +3440,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
+        )
+          return;
+        if (
+          threadActionRequiresLiveConnection(clicked.value) &&
+          !readEnvironmentShellLive(threadRef.environmentId)
         )
           return;
         if (clicked.value?.startsWith("snooze:")) {

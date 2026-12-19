@@ -377,6 +377,14 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
+export function peekAuthenticatedServerAuthGateState(): boolean {
+  return resolvedAuthenticatedGateState?.status === "authenticated";
+}
+
+export function confirmAuthenticatedServerAuthGateState(): void {
+  resolvedAuthenticatedGateState = { status: "authenticated" };
+}
+
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
