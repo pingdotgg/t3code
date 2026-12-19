@@ -49,36 +49,30 @@ it("uploads the decoded 16-bit samples only after the recording is finished", as
   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
 });
 
-it("preserves every sample without reporting upload windows as speech timings", async () => {
+it("uploads the full recording once without fabricating speech timings when onSegments is set", async () => {
   const decoded = new Uint8Array(27_000 * 32 + 1).subarray(1).fill(1);
-  decoded.fill(0, 11_450 * 32, 11_550 * 32);
-  const windows: number[][] = [];
-  const words = ["Move this up.", "", "Remove this."];
   const onSegments = vi.fn();
+  const upload = vi.fn(async (pcm: SpeechPcm) => {
+    if (!("s16le" in pcm)) throw new Error("Expected PCM16");
+    expect(pcm.s16le).toBe(decoded);
+    return "Do not delete the file.";
+  });
   const transcriber = createEnvironmentTranscriber({
     canSend: () => true,
     prepare: async () => "en",
     decode: async () => decoded,
-    upload: async (pcm) => {
-      if (!("s16le" in pcm)) throw new Error("Expected PCM16");
-      windows.push([pcm.s16le.byteOffset - decoded.byteOffset, pcm.s16le.byteLength]);
-      return words.shift() ?? "";
-    },
+    upload,
   });
   const signal = new AbortController().signal;
   const recording = await transcriber.prepare({ signal, onSegments });
   await expect(recording.transcribe("file:///walk.m4a", { signal })).resolves.toBe(
-    "Move this up. Remove this.",
+    "Do not delete the file.",
   );
-  expect(windows).toEqual([
-    [0, 11_500 * 32],
-    [11_500 * 32, 12_000 * 32],
-    [23_500 * 32, 3_500 * 32],
-  ]);
+  expect(upload).toHaveBeenCalledOnce();
   expect(onSegments).not.toHaveBeenCalled();
 });
 
-it("stops uploading later windows and withholds partial text when the grant is revoked", async () => {
+it("withholds text when the grant is revoked during upload", async () => {
   let allowed = true;
   const onSegments = vi.fn();
   const upload = vi.fn(async () => {

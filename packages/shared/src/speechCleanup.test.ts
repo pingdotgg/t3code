@@ -40,7 +40,22 @@ describe("dictation cleanup", () => {
     expect(cleanSpeechTranscript("What I want is a dark theme", "clean", "en")).toBe(
       "What I want is a dark theme.",
     );
+    expect(cleanSpeechTranscript("what happened to the button", "clean", "en")).toBe(
+      "What happened to the button?",
+    );
+    expect(cleanSpeechTranscript("who broke the build", "clean", "en")).toBe(
+      "Who broke the build?",
+    );
     expect(cleanSpeechTranscript("What is this", "clean", "en")).toBe("What is this?");
+    expect(cleanSpeechTranscript('Print "hello um world".', "clean", "en")).toBe(
+      'Print "hello um world".',
+    );
+    expect(cleanSpeechTranscript("Print 'hello um world'.", "clean", "en")).toBe(
+      "Print 'hello um world'.",
+    );
+    expect(cleanSpeechTranscript("I don't um can't do that", "clean", "en")).toBe(
+      "I don't can't do that.",
+    );
     expect(cleanSpeechTranscript("Where should we move this", "clean", "en")).toBe(
       "Where should we move this?",
     );

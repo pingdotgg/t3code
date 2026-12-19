@@ -55,7 +55,7 @@ function fillerPattern(language: string, cue: string) {
 const opening =
   /^(?:a|an|the|it|this|that|there|we|you|he|she|they|can|could|would|should|will|do|does|did|is|are|let|please|hey|hello|hi|just|okay|ok|so|now|who|what|when|where|why|how|add|change|build|check|create|delete|fix|give|help|keep|make|move|open|remove|run|set|show|tell|test|try|update|use|write)(?=[ ’'!?,]|\.(?:\s|$)|$)/i;
 const question =
-  /^(?:(?:can|could|would|will|do|did) you|(?:who|what|when|where|why|how) (?:am|is|are|was|were|do|does|did|can|could|would|will|should|have|has|had|might|must)|what about|how (?:about|many|much|long|often))\b/i;
+  /^(?:(?:can|could|would|will|do|did) you|(?:who|what|when|where|why|how)(?:[’'](?:s|re|ve|d|ll)\b| (?:am|is|are|was|were|do|does|did|can|could|would|will|should|have|has|had|might|must)\b)|(?:who|what) (?!(?:i|we|you|he|she|they|it|this|that|these|those|the|a|an|my|our|your|his|her|their|its|some|any|no|all|every|each|both|few|many|most|other|such)\b)[a-z]+|what about\b|how (?:about|many|much|long|often)\b)/i;
 const stutter =
   /(?<!\S)(i|we|you|he|she|they|it|the|a|an|to|could|would|let)(?:(?:,?[ \t]+|-[ \t]*)\1)+(?=\s|[,.!?](?:\s|$)|$)/gi;
 
@@ -100,12 +100,13 @@ export function cleanSpeechFragments(
     return result.replace(/(?<!\S)i(?=\s|[’']|[,.!?](?:\s|$)|$)/g, "I");
   }
   const parts = fragments.map((text) => {
-    const filtered = text.includes("`")
-      ? text
-          .split(/(`[^`]*`)/)
-          .map((part, index) => (index % 2 === 0 ? cleanPhrase(part) : part))
-          .join("")
-      : cleanPhrase(text);
+    const filtered =
+      text.includes("`") || text.includes('"') || text.includes("'")
+        ? text
+            .split(/(`[^`]*`|"(?:\\.|[^"\\])*"|(?<!\w)'(?:\\.|[^'\\])*'(?!\w))/)
+            .map((part, index) => (index % 2 === 0 ? cleanPhrase(part) : part))
+            .join("")
+        : cleanPhrase(text);
     const result = filtered.trim();
     return filtered === text ? result : result.replace(/^[, ]+|[, ]+$/g, "");
   });
