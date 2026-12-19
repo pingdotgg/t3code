@@ -367,20 +367,17 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
-  const editKey = queuedEditDraftKey(key, edit.runId);
-  if (edit.originalText !== "") {
-    let records: ReadonlyArray<ComposerContextRecord> = [];
-    if (edit.context?.records.length) {
-      const referenced = new Set(
-        collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
-      );
-      // The message keeps its own attachments; non-attachment chips travel with the edit draft.
-      records = edit.context.records.filter(
-        (record) => !("attachmentId" in record) && referenced.has(record.contextId),
-      );
-    }
-    restoreComposerDraft(editKey, edit.originalText, records);
-  }
+  const referenced = new Set(
+    collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
+  );
+  // The message keeps its own attachments; its mentions travel with the edit draft.
+  restoreComposerDraft(
+    queuedEditDraftKey(key, edit.runId),
+    edit.originalText,
+    (edit.context?.records ?? []).filter(
+      (record) => !("attachmentId" in record) && referenced.has(record.contextId),
+    ),
+  );
   queuedRunEdits.begin(key, edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,
@@ -444,7 +441,7 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  // The composer draft holds non-attachment chips; the message's own attachment records stay on edit.context.
+  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
       !("attachmentId" in record) ||
