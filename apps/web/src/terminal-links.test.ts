@@ -416,6 +416,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["sed: file my app/fix.sed line 2: unknown command: `k'", "my app/fix.sed"],
+    ["sed: file /tmp/my app/fix.sed line 2: unknown command: `k'", "/tmp/my app/fix.sed"],
+  ])("opens the spaced script path of the GNU sed error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text: `${path}:2`, start: 10, end: 10 + path.length },
+    ]);
+  });
+
+  it.each([
     ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
     ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
   ])("opens the program of the awk error %j at its line", (line, path, text) => {
