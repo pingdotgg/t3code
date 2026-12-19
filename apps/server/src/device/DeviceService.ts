@@ -134,6 +134,8 @@ const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
   if (error.step === "probe") return sshProbeFailureMessage(error);
+  const agentStartFailure = SshDeviceHost.agentStartFailureDetail(error);
+  if (agentStartFailure) return agentStartFailure;
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
   return undefined;

@@ -7,8 +7,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import {
+  agentStateDirectoryRefusal,
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+} from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
@@ -234,6 +239,121 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
             process.kill(pid, "SIGKILL");
           } catch {}
         }
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    });
+  }),
+);
+
+it.effect("agent tools start below T3 folders that group or others could write", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-agent-"));
+      const run = (mode: "start" | "agent-start" | "stop") =>
+        NodeChildProcess.spawnSync(process.execPath, [], {
+          input: remoteDeviceScript("owner", mode),
+          env: {
+            HOME: home,
+            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+            ANDROID_HOME: NodePath.join(home, "sdk"),
+          },
+          encoding: "utf8",
+        });
+      const mode = async (directory: string) => (await NodeFSP.stat(directory)).mode & 0o777;
+      try {
+        const t3 = NodePath.join(home, ".t3");
+        const device = NodePath.join(t3, "device");
+        const state = NodePath.join(device, "hosts/owner");
+        // The hosts folder lives elsewhere, as when device data is moved to another disk.
+        const linkedHosts = NodePath.join(home, "elsewhere");
+        const tool = async (name: string, version: string, entry: string, source: string) => {
+          const install = NodePath.join(device, "tools", `${name}@${version}`);
+          const file = NodePath.join(install, "node_modules", name, entry);
+          await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), version);
+          await NodeFSP.writeFile(file, source);
+        };
+        await completeSdk(NodePath.join(home, "sdk"));
+        await tool(
+          "expo-device-hub",
+          DEVICE_HUB_VERSION,
+          "dist/server/cli.mjs",
+          `import * as http from "node:http";
+const args = process.argv.slice(2);
+http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
+  console.log("  Local:   http://localhost/?token=printed-token");
+});`,
+        );
+        // Stands in for agent-device: before starting or stopping its daemon it refuses a state
+        // directory below one that group or others can write, following links as the real one does.
+        await tool(
+          "agent-device",
+          AGENT_DEVICE_VERSION,
+          "bin/agent-device.mjs",
+          `import * as childProcess from "node:child_process";
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as path from "node:path";
+const args = process.argv.slice(2);
+const stateDir = args.includes("--state-dir") ? args[args.indexOf("--state-dir") + 1] : process.env.AGENT_DEVICE_STATE_DIR;
+const record = path.join(stateDir, "daemon.json");
+if (args[0] === "serve") {
+  const server = http.createServer((_request, response) => response.end("ok"));
+  server.listen(0, "127.0.0.1", () => {
+    fs.writeFileSync(record, JSON.stringify({ pid: process.pid, httpPort: server.address().port, token: "daemon-token" }));
+    console.log("ready");
+  });
+} else {
+  for (let ancestor = path.dirname(stateDir); ancestor !== path.dirname(process.env.HOME); ancestor = path.dirname(ancestor)) {
+    const mode = fs.statSync(ancestor).mode;
+    if ((mode & 0o022) === 0 || (mode & 0o1000) !== 0) continue;
+    const message = "Refusing to use the daemon state directory " + stateDir + ": " + ancestor + " is writable by group or others, so another account can steer the path.";
+    console.log(JSON.stringify({ success: false, error: { code: "COMMAND_FAILED", message, details: { reason: "daemon_state_root_unsafe" } } }));
+    process.exit(1);
+  }
+  if (args[0] === "daemon") {
+    process.kill(JSON.parse(fs.readFileSync(record, "utf8")).pid, "SIGKILL");
+  } else {
+    const daemon = childProcess.spawn(process.execPath, [process.argv[1], "serve", "--state-dir", stateDir], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    daemon.stdout.once("data", () => {
+      daemon.stdout.destroy();
+      daemon.unref();
+      console.log(JSON.stringify({ success: true, data: { devices: [] } }));
+    });
+  }
+}`,
+        );
+        await NodeFSP.mkdir(NodePath.join(linkedHosts, "owner"), { recursive: true, mode: 0o700 });
+        await NodeFSP.symlink(linkedHosts, NodePath.join(device, "hosts"));
+        await NodeFSP.chmod(t3, 0o775);
+        await NodeFSP.chmod(device, 0o777);
+        await NodeFSP.chmod(linkedHosts, 0o775);
+
+        // A link's target is not T3's to change, so the user is told what agent-device refused.
+        const refused = run("agent-start");
+        expect(refused.status).toBe(1);
+        expect(await mode(linkedHosts)).toBe(0o775);
+        expect(agentStateDirectoryRefusal(`npm warn config\n${refused.stderr}`)).toBe(
+          `Agent tools could not start on this host. Refusing to use the daemon state directory ${state}: ${NodePath.join(device, "hosts")} is writable by group or others, so another account can steer the path.`,
+        );
+        expect(agentStateDirectoryRefusal("npm error code E401\n")).toBeUndefined();
+
+        await NodeFSP.chmod(linkedHosts, 0o755);
+        const started = run("agent-start");
+        expect(started.stderr).toBe("");
+        expect(JSON.parse(started.stdout).daemonPort).toBeGreaterThan(0);
+        expect([await mode(t3), await mode(device), await mode(linkedHosts)]).toEqual([
+          0o755, 0o755, 0o755,
+        ]);
+
+        // Agent tools turned off: the leftover daemon is stopped, which agent-device checks as well.
+        await NodeFSP.chmod(t3, 0o775);
+        expect(run("start").stderr).toBe("");
+        expect(await mode(t3)).toBe(0o755);
+        await expect(NodeFSP.access(NodePath.join(state, "daemon.json"))).rejects.toThrow();
+      } finally {
+        run("stop");
         await NodeFSP.rm(home, { recursive: true, force: true });
       }
     });

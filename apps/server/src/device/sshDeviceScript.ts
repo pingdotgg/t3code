@@ -1,6 +1,19 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
+const STATE_DIRECTORY_REFUSED = "agent-device refused its state directory: ";
+
+/**
+ * The one line of a failed agent start that is safe to show. It holds paths on the host and
+ * agent-device's own wording; the rest of the bootstrap's stderr can carry npm output.
+ */
+export const agentStateDirectoryRefusal = (stderr: string): string | undefined => {
+  const line = stderr.split(/\r?\n/u).find((entry) => entry.startsWith(STATE_DIRECTORY_REFUSED));
+  return line === undefined
+    ? undefined
+    : `Agent tools could not start on this host. ${line.slice(STATE_DIRECTORY_REFUSED.length)}`;
+};
+
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 export const remoteDeviceEnvironment = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -28,6 +41,7 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const stateDirectoryRefused = ${JSON.stringify(STATE_DIRECTORY_REFUSED)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -41,6 +55,19 @@ const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
+// agent-device refuses a state directory below one that group or others can write, and mkdir
+// leaves existing directories as they are. Only real directories of this user inside ~/.t3 lose
+// those bits. Links, sticky directories and everything above stay for agent-device to judge.
+const closeStateAncestors = () => {
+  for (const dir of [path.dirname(root), root, path.dirname(state)]) {
+    let fd;
+    try { fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW); } catch { continue; }
+    try {
+      const info = fs.fstatSync(fd);
+      if (info.uid === process.getuid() && (info.mode & 0o022) && !(info.mode & 0o1000)) fs.fchmodSync(fd, info.mode & 0o7755);
+    } finally { fs.closeSync(fd); }
+  }
+};
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
   const prefix = name + '@';
@@ -170,6 +197,8 @@ async function install(name, version, entry) {
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  // Stopping a daemon goes through the same check as starting one.
+  if (mode === 'agent-start' || read(path.join(state, 'daemon.json'))) closeStateAncestors();
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -259,14 +288,22 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
     daemon = null;
   }
+  let started;
   if (!daemon) {
     fs.rmSync(daemonFile, { force: true });
     const env = { ...process.env, AGENT_DEVICE_STATE_DIR: state, AGENT_DEVICE_DAEMON_SERVER_MODE: 'http', AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0', AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' };
     delete env.AGENT_DEVICE_DAEMON_BASE_URL; delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN; delete env.AGENT_DEVICE_CONFIG;
-    run(process.execPath, [agentEntry, 'devices', '--json'], { env });
+    started = run(process.execPath, [agentEntry, 'devices', '--json'], { env });
     daemon = read(daemonFile);
   }
-  if (!daemon || !await healthy(daemon.httpPort, '/health')) throw Error('agent-device daemon did not become ready in ' + state);
+  if (!daemon || !await healthy(daemon.httpPort, '/health')) {
+    let refusal;
+    try {
+      const error = JSON.parse(started.stdout).error;
+      if (error.details.reason === 'daemon_state_root_unsafe') refusal = String(error.message).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 1000);
+    } catch {}
+    throw Error(refusal ? stateDirectoryRefused + refusal : 'agent-device daemon did not become ready in ' + state + (started ? ' (exit status ' + started.status + ')' : ''));
+  }
   write(agentFile, { entryPath: agentEntry });
   agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };
   }

@@ -27,7 +27,12 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import {
+  agentStateDirectoryRefusal,
+  quoteRemoteArg,
+  remoteDeviceEnvironment,
+  remoteDeviceScript,
+} from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
@@ -121,6 +126,11 @@ const bootstrap = (
   );
 
 const isSshCommandError = Schema.is(SshCommandError);
+
+export const agentStartFailureDetail = (error: DeviceHost.DeviceHostError): string | undefined =>
+  error.step === "agent-start" && isSshCommandError(error.cause) && error.cause.exitCode === 1
+    ? agentStateDirectoryRefusal(error.cause.stderr)
+    : undefined;
 
 // ssh exits 255 for its own failures; the remote bootstrap never does.
 const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], RegExp]> = [
@@ -573,7 +583,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           )
           .pipe(Effect.result);
         if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
+        yield* onStatus(
+          "failed",
+          agentStartFailureDetail(result.failure) ?? result.failure.message,
+        );
         if (connectionScope && connectionScope !== scope)
           yield* Scope.close(connectionScope, Exit.void);
         connectionScope = scope;
