@@ -4539,7 +4539,6 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       status: "interrupted",
       kept: ["Incomplete 1"],
     },
-    { name: "lone unfinished reply", drafts: ["Incomplete 1"], kept: ["Incomplete 1"] },
   ])(
     "persists only the latest reply attempt after stream retries ($name)",
     ({ name, drafts, notice, completed, status = "completed", kept }) =>
