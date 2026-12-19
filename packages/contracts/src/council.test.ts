@@ -7,6 +7,7 @@ import {
   CouncilAddFindingInput,
   CouncilAddParticipantInput,
   CouncilAppendMessageInput,
+  CouncilBackforthInput,
   CouncilCreateSessionInput,
   CouncilEvent,
   CouncilEventType,
@@ -48,6 +49,7 @@ const decodeUnknownCreateSessionInput = Schema.decodeUnknownSync(CouncilCreateSe
 const decodeAddParticipantInput = Schema.decodeSync(CouncilAddParticipantInput);
 const decodeAddFindingInput = Schema.decodeSync(CouncilAddFindingInput);
 const decodeAppendMessageInput = Schema.decodeSync(CouncilAppendMessageInput);
+const decodeBackforthInput = Schema.decodeSync(CouncilBackforthInput);
 const decodeEvent = Schema.decodeSync(CouncilEvent);
 
 describe("council contracts", () => {
@@ -230,5 +232,42 @@ describe("council contracts", () => {
         occurredAt: NOW,
       }),
     ).toThrow();
+  });
+
+  it("validates CouncilBackforthInput participant count and maxRounds bounds", () => {
+    const model = { instanceId: "codex", model: "gpt-5" };
+    expect(
+      decodeBackforthInput({
+        projectId: "proj-1",
+        hostThreadId: "thread-1",
+        title: "Debate",
+        question: "Compare options",
+        participants: [{ modelSelection: model }, { modelSelection: model }],
+        maxRounds: 3,
+      }).maxRounds,
+    ).toBe(3);
+
+    expect(() =>
+      decodeBackforthInput({
+        projectId: "proj-1",
+        hostThreadId: "thread-1",
+        title: "Too few",
+        question: "Compare",
+        participants: [{ modelSelection: model }],
+      }),
+    ).toThrow();
+
+    for (const badRounds of [0, 11]) {
+      expect(() =>
+        decodeBackforthInput({
+          projectId: "proj-1",
+          hostThreadId: "thread-1",
+          title: "Bad rounds",
+          question: "Compare",
+          participants: [{ modelSelection: model }, { modelSelection: model }],
+          maxRounds: badRounds,
+        }),
+      ).toThrow();
+    }
   });
 });

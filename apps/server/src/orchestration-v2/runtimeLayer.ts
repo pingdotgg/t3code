@@ -73,6 +73,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as CouncilStore from "../council/CouncilStore.ts";
 import * as CouncilAskService from "../council/CouncilAskService.ts";
+import * as CouncilBackforthService from "../council/CouncilBackforthService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -331,6 +332,11 @@ const layerCouncilAskProvided = CouncilAskService.layer.pipe(
     Layer.mergeAll(CouncilStore.layer, layerThreadLaunchProvided, layerThreadManagementProvided),
   ),
 );
+const layerCouncilBackforthProvided = CouncilBackforthService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(CouncilStore.layer, layerThreadLaunchProvided, layerThreadManagementProvided),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -460,6 +466,7 @@ export const layerProduction = Layer.mergeAll(
   layerFeedbackStoreProvided,
   CouncilStore.layer,
   layerCouncilAskProvided,
+  layerCouncilBackforthProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),

@@ -176,6 +176,7 @@ import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as CouncilStore from "./council/CouncilStore.ts";
 import * as CouncilAskService from "./council/CouncilAskService.ts";
+import * as CouncilBackforthService from "./council/CouncilBackforthService.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -3384,8 +3385,12 @@ const layerWsRpc = (
           new WorkflowRequestError({ message: error.message });
         const councilStore = yield* CouncilStore.CouncilStore;
         const councilAsk = yield* CouncilAskService.CouncilAskService;
-        const toCouncilRequestError = (error: CouncilAskService.CouncilServiceError) =>
-          new CouncilRequestError({ message: error.message });
+        const councilBackforth = yield* CouncilBackforthService.CouncilBackforthService;
+        const toCouncilRequestError = (
+          error:
+            | CouncilAskService.CouncilServiceError
+            | CouncilBackforthService.CouncilBackforthServiceError,
+        ) => new CouncilRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -3934,6 +3939,8 @@ const layerWsRpc = (
             workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.councilAsk]: (input) =>
             councilAsk.ask(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilBackforth]: (input) =>
+            councilBackforth.run(input).pipe(Effect.mapError(toCouncilRequestError)),
           [WS_METHODS.councilGetSession]: (input) =>
             councilStore
               .getSessionSnapshot(input.sessionId)

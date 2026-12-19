@@ -311,6 +311,36 @@ export const CouncilAskResult = Schema.Struct({
 });
 export type CouncilAskResult = typeof CouncilAskResult.Type;
 
+export const CouncilBackforthParticipantInput = Schema.Struct({
+  participantId: Schema.optional(CouncilParticipantId),
+  modelSelection: ModelSelection,
+  threadId: Schema.optional(ThreadId),
+});
+export type CouncilBackforthParticipantInput = typeof CouncilBackforthParticipantInput.Type;
+
+export const CouncilBackforthInput = Schema.Struct({
+  sessionId: Schema.optional(CouncilSessionId),
+  projectId: ProjectId,
+  hostThreadId: ThreadId,
+  title: TrimmedNonEmptyString,
+  question: TrimmedNonEmptyString,
+  participants: Schema.Array(CouncilBackforthParticipantInput).check(Schema.isMinLength(2)),
+  maxRounds: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
+  idempotencyKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type CouncilBackforthInput = typeof CouncilBackforthInput.Type;
+
+export const CouncilBackforthResult = Schema.Struct({
+  session: CouncilSession,
+  participants: Schema.Array(CouncilParticipant),
+  roundsCompleted: NonNegativeInt,
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilBackforthResult = typeof CouncilBackforthResult.Type;
+
 export const CouncilGetSessionInput = Schema.Struct({
   sessionId: CouncilSessionId,
 });

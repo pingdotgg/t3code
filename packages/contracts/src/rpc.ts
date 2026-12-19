@@ -460,6 +460,8 @@ import {
 import {
   CouncilAskInput,
   CouncilAskResult,
+  CouncilBackforthInput,
+  CouncilBackforthResult,
   CouncilEvent,
   CouncilGetSessionInput,
   CouncilListEventsInput,
@@ -726,6 +728,7 @@ export const WS_METHODS = {
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
   councilAsk: "council.ask",
+  councilBackforth: "council.backforth",
   councilGetSession: "council.getSession",
   councilListSessions: "council.listSessions",
   councilListEvents: "council.listEvents",
@@ -2635,6 +2638,12 @@ const WsCouncilAskRpc = Rpc.make(WS_METHODS.councilAsk, {
   error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilBackforthRpc = Rpc.make(WS_METHODS.councilBackforth, {
+  payload: CouncilBackforthInput,
+  success: CouncilBackforthResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsCouncilGetSessionRpc = Rpc.make(WS_METHODS.councilGetSession, {
   payload: CouncilGetSessionInput,
   success: CouncilSessionSnapshot,
@@ -2911,6 +2920,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
   WsCouncilAskRpc,
+  WsCouncilBackforthRpc,
   WsCouncilGetSessionRpc,
   WsCouncilListSessionsRpc,
   WsCouncilListEventsRpc,
