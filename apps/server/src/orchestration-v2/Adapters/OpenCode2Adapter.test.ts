@@ -945,6 +945,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
+    [
+      "usage_limit",
+      {
+        type: "provider.go-limit",
+        message:
+          "OpenCode Go monthly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
+        status: 429,
+      },
+      undefined,
+    ],
   ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
