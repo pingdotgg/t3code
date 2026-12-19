@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { BotWithLiveState, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -36,6 +37,7 @@ export function BotWorkspaceRightPanel({
   readonly onSelectThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const baseId = useId();
 
   const tabs: ReadonlyArray<{
     readonly id: BotWorkspaceTab;
@@ -55,12 +57,44 @@ export function BotWorkspaceRightPanel({
   return (
     <aside
       aria-label={gt`Bot workspace panel`}
-      className="flex h-full w-full flex-col border-l bg-background md:w-96 md:shrink-0"
+      className="flex h-full w-full flex-col border-s bg-background md:w-96 md:shrink-0"
     >
       <div
         role="tablist"
         aria-label={gt`Bot sections`}
         className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5"
+        onKeyDown={(event) => {
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          ) {
+            return;
+          }
+          const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          const current = Array.from(buttons).findIndex((button) => button === event.target);
+          if (current < 0 || tabs.length === 0) return;
+          const isRtl = getComputedStyle(event.currentTarget).direction === "rtl";
+          const forwardKey = isRtl ? "ArrowLeft" : "ArrowRight";
+          const backwardKey = isRtl ? "ArrowRight" : "ArrowLeft";
+          const next =
+            event.key === forwardKey
+              ? (current + 1) % tabs.length
+              : event.key === backwardKey
+                ? (current + tabs.length - 1) % tabs.length
+                : event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? tabs.length - 1
+                    : -1;
+          if (next < 0) return;
+          event.preventDefault();
+          const nextTab = tabs[next];
+          if (nextTab) onSelectTab(nextTab.id);
+          buttons[next]?.focus();
+        }}
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -68,12 +102,15 @@ export function BotWorkspaceRightPanel({
           return (
             <button
               key={tab.id}
+              id={`${baseId}-tab-${tab.id}`}
               role="tab"
               type="button"
               aria-selected={selected}
+              aria-controls={`${baseId}-panel-${tab.id}`}
+              tabIndex={selected ? 0 : -1}
               onClick={() => onSelectTab(tab.id)}
               className={cn(
-                "relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                "relative inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2",
                 selected
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -89,7 +126,13 @@ export function BotWorkspaceRightPanel({
         })}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div
+        role="tabpanel"
+        id={`${baseId}-panel-${activeTab}`}
+        aria-labelledby={`${baseId}-tab-${activeTab}`}
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-hidden focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+      >
         {activeTab === "threads" ? (
           <BotThreadsTab
             environmentId={environmentId}

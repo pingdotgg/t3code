@@ -1839,7 +1839,7 @@ function CheckoutGitActionsControl({
                 <span
                   role="group"
                   aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
-                  className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
+                  className="ml-auto flex h-5 min-w-14 shrink-0 items-center justify-end gap-2 ps-2 font-mono tabular-nums"
                 >
                   <span
                     aria-hidden="true"
@@ -1863,7 +1863,7 @@ function CheckoutGitActionsControl({
                   </span>
                 </span>
               ) : gitStatusError ? null : (
-                <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
+                <span className="ml-auto flex h-5 min-w-14 shrink-0 items-center justify-end gap-2 self-center ps-2">
                   <Skeleton shape="pill" className="h-3 w-5" />
                   <Skeleton shape="pill" className="h-3 w-5" />
                   <span className="sr-only">
