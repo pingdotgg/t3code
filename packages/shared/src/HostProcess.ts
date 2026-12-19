@@ -145,6 +145,11 @@ export const UserId = Context.Reference<number | undefined>("@t3tools/shared/Hos
   defaultValue: () => process.getuid?.(),
 });
 
+export const AvailableMemoryBytes = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/AvailableMemoryBytes",
+  { defaultValue: () => process.availableMemory },
+);
+
 export const TotalMemoryBytes = Context.Reference<() => number>(
   "@t3tools/shared/HostProcess/TotalMemoryBytes",
   {
