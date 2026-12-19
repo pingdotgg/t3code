@@ -228,6 +228,58 @@ const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
 
 /**
+ * The subagents and side chats under the thread at `parentKey`, at any depth and across
+ * environments (a delegated task is a child too), that ask the user something. Reads only shell
+ * summaries, so no child transcript is needed.
+ */
+export function collectChildThreadInputs(
+  threadsByEnvironment: Iterable<
+    readonly [EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>]
+  >,
+  parentKey: string,
+): Array<{ readonly environmentId: EnvironmentId; readonly thread: OrchestrationV2ThreadShell }> {
+  const children = new Map<
+    string,
+    Array<{ environmentId: EnvironmentId; thread: OrchestrationV2ThreadShell }>
+  >();
+  const addChild = (
+    parent: ScopedThreadRef,
+    environmentId: EnvironmentId,
+    thread: OrchestrationV2ThreadShell,
+  ) => {
+    const siblings = children.get(threadKey(parent));
+    if (siblings) siblings.push({ environmentId, thread });
+    else children.set(threadKey(parent), [{ environmentId, thread }]);
+  };
+  for (const [environmentId, threads] of threadsByEnvironment) {
+    for (const thread of threads) {
+      const parent = thread.lineage.parentThreadId;
+      if (
+        parent !== null &&
+        (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
+      ) {
+        addChild({ environmentId, threadId: parent }, environmentId, thread);
+      } else if (thread.delegatedFrom !== undefined) {
+        addChild(thread.delegatedFrom, environmentId, thread);
+      }
+    }
+  }
+  const seen = new Set<string>([parentKey]);
+  const pending = [parentKey];
+  const asking: Array<{ environmentId: EnvironmentId; thread: OrchestrationV2ThreadShell }> = [];
+  for (const parent of pending) {
+    for (const { environmentId, thread } of children.get(parent) ?? []) {
+      const childKey = threadKey({ environmentId, threadId: thread.id });
+      if (seen.has(childKey)) continue;
+      seen.add(childKey);
+      pending.push(childKey);
+      if (asksParent(thread)) asking.push({ environmentId, thread });
+    }
+  }
+  return asking;
+}
+
+/**
  * The threads to flag for a subagent's live approval, up its
  * subagent chain and through a side chat to its parent. `delegated` are tasks this
  * environment's threads delegated to linked environments, with what each one, or its
@@ -298,7 +350,11 @@ const sameRequests = (
 };
 
 export function childThreadInputsTitle(
-  children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
+  children: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "hasPendingApprovals"> & {
+      readonly lineage: { readonly sideChat?: boolean | undefined };
+    }
+  >,
   resolve: M = mSource,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;

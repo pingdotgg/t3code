@@ -88,6 +88,10 @@
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
     },
+    "./thread-link-picker": {
+      "types": "./src/threadLinkPicker.ts",
+      "default": "./src/threadLinkPicker.ts"
+    },
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
@@ -248,6 +252,10 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/thread-retention": {
+      "types": "./src/state/threadRetention.ts",
+      "default": "./src/state/threadRetention.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
@@ -307,6 +315,10 @@
     "./state/attachment-uploads": {
       "types": "./src/state/attachmentUploads.ts",
       "default": "./src/state/attachmentUploads.ts"
+    },
+    "./state/attachment-upload-queue": {
+      "types": "./src/state/attachmentUploadQueue.ts",
+      "default": "./src/state/attachmentUploadQueue.ts"
     },
     "./text-paste": {
       "types": "./src/textPaste.ts",
@@ -612,6 +624,10 @@
       "types": "./src/state/threadSubagents.ts",
       "default": "./src/state/threadSubagents.ts"
     },
+    "./state/thread-tag-filter": {
+      "types": "./src/state/threadTagFilter.ts",
+      "default": "./src/state/threadTagFilter.ts"
+    },
     "./state/thread-undo": {
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
@@ -683,10 +699,6 @@
     "./change-request-links": {
       "types": "./src/changeRequestLinks.ts",
       "default": "./src/changeRequestLinks.ts"
-    },
-    "./thread-link-picker": {
-      "types": "./src/threadLinkPicker.ts",
-      "default": "./src/threadLinkPicker.ts"
     },
     "./thread-pull-requests": {
       "types": "./src/threadPullRequests.ts",

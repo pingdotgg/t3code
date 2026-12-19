@@ -62,7 +62,7 @@ const refused = (error: { readonly message: string }) =>
  * Sends one approval call to `environmentId` with this account's T3 Connect session. Its
  * address comes from the relay, which only grants access to the environment's owner.
  */
-const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval")(
+export const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval")(
   function* (input: {
     readonly environmentId: EnvironmentId;
     readonly call: ConnectMcpApprovalCall;

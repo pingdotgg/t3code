@@ -8,7 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
+const APPS = ["apps/web", "apps/mobile", "apps/desktop", "apps/web-effect"];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
 let drifted = false;

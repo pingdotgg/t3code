@@ -1,0 +1,235 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
+import {
+  type LinkedPrompt,
+  promptLinkDeepLink,
+  promptLinkRepositoryName,
+} from "@t3tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { msg, part, plural } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { currentLocale, localeOf, messagesFor } from "../../i18n/messages.ts";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Checkbox,
+  LinkButton,
+  StandalonePage,
+} from "../../ui/index.ts";
+
+// apps/web/src/components/promptLinks/HostedPromptLinkLanding.tsx: what a prompt link on the
+// hosted app will open, with "Open in desktop app" and, once a computer is connected here,
+// "Continue here".
+
+const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
+
+interface LinkSummary {
+  readonly title: string;
+  readonly description: string;
+  readonly prompt: LinkedPrompt | null;
+  readonly details: ReadonlyArray<string>;
+}
+
+function summarize(
+  appPath: string,
+  m: M,
+): { ok: true; value: LinkSummary } | { ok: false; error: string } {
+  const promptHeader = {
+    title: m(msg("Open this prompt")),
+    description: m(msg("It opens as a draft. Nothing runs until you press Send.")),
+  };
+  const url = new URL(appPath, "https://app.invalid");
+  if (url.pathname !== "/new") {
+    const prompt = parseThreadLinkPrompt(url.search, m, { locale: localeOf(m) });
+    if (!prompt.ok) return prompt;
+    return {
+      ok: true,
+      value:
+        prompt.value === null
+          ? {
+              title: m(msg("Open this thread")),
+              description: m(
+                msg("It opens in T3 Code if you're connected to the machine it runs on."),
+              ),
+              prompt: null,
+              details: [],
+            }
+          : {
+              ...promptHeader,
+              prompt: prompt.value,
+              details: [m(msg("Opens one of your threads."))],
+            },
+    };
+  }
+  const link = parseNewThreadLink(url.search, m, { locale: localeOf(m) });
+  if (!link.ok) return link;
+  if (link.value.kind === "pull-request") {
+    const { repository, number } = link.value.pullRequest;
+    return {
+      ok: true,
+      value: {
+        ...promptHeader,
+        prompt: link.value.prompt,
+        details: [
+          m(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
+        ],
+      },
+    };
+  }
+  const { repository, provider, model } = link.value;
+  return {
+    ok: true,
+    value: {
+      ...promptHeader,
+      prompt: link.value.prompt,
+      details: [
+        repository
+          ? m(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
+          : m(msg("No project")),
+        ...(provider
+          ? [m(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
+          : []),
+      ],
+    },
+  };
+}
+
+/** Sends the page to the desktop app's deep link, as "Open in desktop app" does. */
+class OpenDeepLink extends Command.Service<OpenDeepLink>()("prompt-links/OpenDeepLink", {
+  args: { url: Schema.String },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ url }) =>
+      Effect.sync(() => {
+        window.location.href = url;
+      }),
+    ),
+  );
+}
+
+const Msg = UiSchema.TaggedEnum({
+  ToggledRemember: { remember: Schema.Boolean },
+  PressedOpenInApp: {},
+  PressedContinueHere: {},
+});
+
+export const HostedPromptLinkLandingEvents = UiSchema.TaggedEnum({
+  Chose: { choice: Schema.Literals(["app", "browser"]), remember: Schema.Boolean },
+});
+
+export const HostedPromptLinkLanding = Html.component({
+  name: "HostedPromptLinkLanding",
+  props: Schema.Struct({
+    appPath: Schema.String,
+    canContinue: Schema.Boolean,
+    openInAppRemembered: Schema.Boolean,
+  }),
+  model: Schema.Struct({ remember: Schema.Boolean }),
+  message: Msg,
+  events: HostedPromptLinkLandingEvents,
+  reads: { i18n: I18n },
+})
+  .make({
+    // A remembered "open in the app" opens it at once.
+    init: ($) => {
+      const step = $.set({ remember: false });
+      const summary = summarize($.props.appPath, messagesFor(currentLocale()));
+      return $.props.openInAppRemembered && summary.ok
+        ? step.run(OpenDeepLink.make({ url: promptLinkDeepLink($.props.appPath) }))
+        : step;
+    },
+    update: {
+      ToggledRemember: ($, { remember }) => $.evolve({ remember }),
+      PressedOpenInApp: ($) =>
+        $.emit(HostedPromptLinkLandingEvents.Chose({ choice: "app", remember: $.model.remember })),
+      PressedContinueHere: ($) =>
+        $.emit(
+          HostedPromptLinkLandingEvents.Chose({ choice: "browser", remember: $.model.remember }),
+        ),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const summary = summarize(h.props.appPath, m);
+      if (!summary.ok) {
+        return StandalonePage.Root(h, {
+          children: [
+            StandalonePage.Header(h, {
+              title: m(msg("Could not open the link")),
+              description: summary.error,
+            }),
+          ],
+        });
+      }
+      const { title, description, prompt, details } = summary.value;
+      const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
+      const hidden = prompt?.hiddenCharacters ?? 0;
+      return StandalonePage.Root(h, {
+        children: [
+          StandalonePage.Header(h, { title, description }),
+          hidden > 0
+            ? Alert(h, { variant: "error" })
+                .class("mt-5")
+                .children(
+                  AlertTitle(h).children(
+                    m(msg("This prompt had hidden characters, it may be malicious")),
+                  ),
+                  AlertDescription(h).children(
+                    m(
+                      msg`${plural(
+                        { count: hidden },
+                        {
+                          one: part`T3 Code removed ${{ count: hidden }} hidden character. Read the prompt before you send it.`,
+                          other: part`T3 Code removed ${{ count: hidden }} hidden characters. Read the prompt before you send it.`,
+                        },
+                      )}`,
+                    ),
+                  ),
+                )
+            : null,
+          prompt === null
+            ? null
+            : h.pre
+                .class(
+                  "mt-5 max-h-72 overflow-auto rounded-lg border border-border bg-background p-3 text-sm whitespace-pre-wrap",
+                )
+                .children(prompt.text),
+          details.length > 0
+            ? h.p.class("mt-3 text-xs text-muted-foreground").children(details.join(" · "))
+            : null,
+          h.div.class("mt-6 flex flex-wrap gap-2").children(
+            LinkButton(h, { href: promptLinkDeepLink(h.props.appPath), external: false })
+              .on("click", Msg.PressedOpenInApp())
+              .children(onPhone ? m(msg("Open in app")) : m(msg("Open in desktop app"))),
+            h.props.canContinue
+              ? Button(h, { variant: "outline", onPress: Msg.PressedContinueHere() }).children(
+                  m(msg("Continue here")),
+                )
+              : null,
+            LinkButton(h, {
+              href: DESKTOP_DOWNLOAD_URL,
+              variant: "ghost",
+              external: false,
+            }).children(m(msg("Get T3 Code"))),
+          ),
+          h.label.class("mt-4 flex items-center gap-2 text-sm text-muted-foreground").children(
+            Checkbox(h, {
+              key: "remember",
+              checked: model.remember,
+              onCheckedChange: (remember) => Msg.ToggledRemember({ remember }),
+            }),
+            m(msg("Remember my choice")),
+          ),
+        ],
+      });
+    },
+  })
+  .pipe(Component.provide(OpenDeepLink.layer));

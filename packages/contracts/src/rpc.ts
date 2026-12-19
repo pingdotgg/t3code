@@ -1062,7 +1062,7 @@ const ThreadHandoffProjectChoice = Schema.Struct({
 });
 export type ThreadHandoffProjectChoice = typeof ThreadHandoffProjectChoice.Type;
 
-const ThreadHandoffOption = Schema.Struct({
+export const ThreadHandoffOption = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
   projectId: Schema.NullOr(ProjectId),

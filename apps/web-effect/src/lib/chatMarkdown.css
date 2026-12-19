@@ -1,0 +1,347 @@
+/*
+ * Chat markdown as apps/web draws it (.chat-markdown in apps/web/src/index.css). Scoped under
+ * `.t3-chat-markdown` on top of the shared `.t3-words-markdown` rules, so the doubled class wins.
+ */
+.t3-words-markdown.t3-chat-markdown {
+  line-height: 1.625;
+  overflow-wrap: anywhere;
+}
+/* Unlayered, so it would beat a caller's `text-*` utilities; leave those alone. */
+.t3-words-markdown.t3-chat-markdown:not([class*="text-"]) {
+  font-size: 0.875rem;
+  color: color-mix(in srgb, var(--t3-text) 90%, transparent);
+}
+.t3-words-markdown.t3-chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25rem 0 0.5rem;
+  color: var(--t3-text);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.t3-words-markdown.t3-chat-markdown h1 {
+  font-size: 1.25rem;
+}
+.t3-words-markdown.t3-chat-markdown h2 {
+  font-size: 1.125rem;
+}
+.t3-words-markdown.t3-chat-markdown h3 {
+  font-size: 1rem;
+}
+.t3-words-markdown.t3-chat-markdown :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+.t3-words-markdown.t3-chat-markdown h6 {
+  color: var(--t3-text-muted);
+}
+.t3-words-markdown.t3-chat-markdown :is(p, ul, ol, blockquote) {
+  margin: 0.65rem 0;
+}
+.t3-words-markdown.t3-chat-markdown ul {
+  padding-left: 0;
+  padding-inline-start: 1.25rem;
+  list-style-type: disc;
+}
+.t3-words-markdown.t3-chat-markdown ol {
+  --list-gutter: max(1.25rem, var(--list-marker-sans, 0px));
+  padding-left: 0;
+  padding-inline-start: var(--list-gutter, 1.25rem);
+  list-style-type: decimal;
+}
+.t3-words-markdown.t3-chat-markdown ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+.t3-words-markdown.t3-chat-markdown ul ul {
+  list-style-type: circle;
+}
+.t3-words-markdown.t3-chat-markdown ul ul ul {
+  list-style-type: square;
+}
+.t3-words-markdown.t3-chat-markdown ol ol {
+  list-style-type: lower-alpha;
+}
+.t3-words-markdown.t3-chat-markdown ol ol ol {
+  list-style-type: lower-roman;
+}
+.t3-words-markdown.t3-chat-markdown li.task-list-item {
+  list-style-type: none;
+}
+.t3-words-markdown.t3-chat-markdown li.task-list-item input[type="checkbox"] {
+  margin-block: 0 0.15em;
+  margin-inline: calc(-1 * var(--list-gutter, 1.25rem)) 0.35em;
+  vertical-align: middle;
+}
+.t3-words-markdown.t3-chat-markdown img {
+  display: inline-block;
+}
+.t3-words-markdown.t3-chat-markdown strong {
+  font-weight: 700;
+}
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] {
+  font-weight: normal;
+  font-style: normal;
+}
+.t3-words-markdown.t3-chat-markdown [data-markdown-math] > svg {
+  font-size: 1.21em;
+}
+.t3-words-markdown.t3-chat-markdown blockquote {
+  padding: 0;
+  padding-inline-start: 0.8rem;
+  border-left: 0;
+  border-inline-start: 2px solid color-mix(in srgb, currentcolor 35%, transparent);
+  color: inherit;
+}
+.dark .t3-words-markdown.t3-chat-markdown hr {
+  border-color: var(--t3-text-muted);
+}
+
+/* Links as apps/web draws them: info-colored, no underline, a dotted one on hover or focus. */
+.t3-words-markdown.t3-chat-markdown a {
+  color: var(--info-foreground);
+  text-decoration: none;
+}
+.t3-words-markdown.t3-chat-markdown a:not([data-markdown-image-link]):is(:hover, :focus-visible) {
+  background-image: radial-gradient(circle, currentcolor 0.75px, transparent 1px);
+  background-position: left bottom;
+  background-repeat: repeat-x;
+  background-size: 4px 2px;
+}
+.t3-chat-link-lead {
+  white-space: nowrap;
+}
+.t3-chat-link-lead-wrap,
+.t3-chat-link-break {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.t3-chat-link-icon {
+  margin-inline: 0.25em 0.2em;
+}
+.t3-chat-link-favicon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  vertical-align: -0.125em;
+}
+.t3-chat-link-favicon-image {
+  border-radius: 0.125rem;
+}
+
+/* Footnotes, as GitHub renders them. */
+.t3-words-markdown.t3-chat-markdown section[data-footnotes] {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--t3-border);
+  padding-top: 0.75rem;
+  color: var(--t3-text-muted);
+  font-size: 0.75rem;
+}
+.t3-words-markdown.t3-chat-markdown section[data-footnotes] ol {
+  margin: 0;
+}
+.t3-words-markdown.t3-chat-markdown section[data-footnotes] li + li {
+  margin-top: 0.35rem;
+}
+.t3-words-markdown.t3-chat-markdown :is(a[data-footnote-ref], a[data-footnote-backref]) {
+  display: inline-flex;
+  min-width: 1rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+.t3-words-markdown.t3-chat-markdown li {
+  margin: 0;
+}
+.t3-words-markdown.t3-chat-markdown li + li {
+  margin-top: 0.25rem;
+}
+.t3-words-markdown.t3-chat-markdown > :first-child {
+  margin-top: 0;
+}
+.t3-words-markdown.t3-chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+.t3-words-markdown.t3-chat-markdown :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  background: color-mix(in srgb, var(--t3-text) 10%, transparent);
+  color: var(--t3-text);
+}
+
+/* Code blocks (every markdown surface): a language header with icon actions, then the code. */
+.t3-chat-codeblock {
+  margin: 0.65rem 0;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--t3-border) 70%, transparent);
+  background: var(--t3-secondary);
+  line-height: 1.375;
+}
+.dark .t3-chat-codeblock {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--t3-input) 32%, transparent);
+}
+.t3-chat-codeblock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 6px 6px 0 12px;
+  user-select: none;
+  color: var(--t3-text-muted);
+}
+.t3-words-markdown.t3-chat-markdown .t3-chat-codeblock-header {
+  color: color-mix(in srgb, var(--t3-text) 72%, transparent);
+}
+.t3-chat-codeblock-language {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+}
+.t3-chat-codeblock-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+.t3-chat-codeblock-button {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius, 0.375rem);
+  background: transparent;
+  color: var(--t3-text-muted);
+  cursor: pointer;
+}
+.t3-chat-codeblock-button:hover,
+.t3-chat-codeblock-button[aria-pressed="true"] {
+  background: var(--t3-secondary);
+  color: var(--t3-text);
+}
+.t3-chat-codeblock-button:focus-visible {
+  outline: 2px solid var(--t3-focus);
+  outline-offset: -2px;
+}
+.t3-words-markdown .t3-chat-codeblock pre {
+  margin: 0;
+  padding: 0.8rem 0.9rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent !important;
+  font-size: 13px;
+  line-height: 1.375;
+  overflow-x: auto;
+}
+.t3-words-markdown .t3-chat-codeblock pre::before {
+  content: none;
+}
+.t3-words-markdown .t3-chat-codeblock[data-wrap="true"] pre code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Tables: row separators only, outer columns flush with the prose. */
+.t3-words-markdown.t3-chat-markdown .t3-chat-table {
+  margin: 0.65rem 0;
+}
+.t3-chat-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.t3-chat-table-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0.125rem -0.25rem 0;
+  user-select: none;
+}
+.t3-words-markdown.t3-chat-markdown table {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  overflow: visible;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.t3-words-markdown.t3-chat-markdown :is(th, td) {
+  max-width: 24rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.t3-words-markdown.t3-chat-markdown :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+.t3-words-markdown.t3-chat-markdown :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+.t3-words-markdown.t3-chat-markdown thead th {
+  padding-block: 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--t3-border) 60%, transparent);
+  font-weight: 600;
+}
+.t3-words-markdown.t3-chat-markdown tbody td {
+  border-bottom: 1px solid color-mix(in srgb, var(--t3-border) 60%, transparent);
+}
+
+/* apps/web MarkdownFileLink: an inline-level chip, so triple-click selection runs through it. */
+.t3-chat-file-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: clip;
+  border-radius: 0.25rem;
+  color: var(--context-chip-mention, #0d9ab4);
+  font-weight: 500;
+  line-height: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+/* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
+   room and the negative margin keeps the layout. (Safari lacks overflow-clip-margin.) */
+:is(em, i) .t3-chat-file-link {
+  padding-inline-end: 0.15em;
+  margin-inline-end: -0.15em;
+}
+.t3-chat-file-link-icon {
+  display: inline-block;
+  margin-inline-end: 0.2em;
+  vertical-align: -0.125em;
+}
+.t3-chat-file-link-label {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+/* apps/web's sent messages (`user-message-markdown`). */
+.t3-words-markdown.t3-chat-markdown.user-message-markdown ol {
+  list-style-type: decimal;
+}
+/* Spaces typed at a line's start, which Markdown would drop. pre-wrap so a wide indent wraps;
+   not selectable, so a copy carries the text as it was written. */
+.t3-words-markdown.t3-chat-markdown.user-message-markdown [data-leading-whitespace] {
+  white-space: pre-wrap;
+  user-select: none;
+}
+.t3-words-markdown.t3-chat-markdown.user-message-markdown :not(pre) > code {
+  background: color-mix(in srgb, var(--contrast-message-foreground) 10%, transparent);
+  color: var(--contrast-message-foreground);
+}

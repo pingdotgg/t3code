@@ -1,0 +1,21 @@
+import "./index.css";
+
+import { beforeEach } from "vite-plus/test";
+import { commands } from "vite-plus/test/browser";
+
+declare module "vite-plus/test/browser" {
+  interface BrowserCommands {
+    /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
+    resetPointer: () => Promise<void>;
+    /** Defined in vite.config.ts. Moves Playwright's mouse to a point in `steps` moves. */
+    movePointer: (x: number, y: number, steps: number) => Promise<void>;
+    /** Defined in vite.config.ts. Presses and releases the primary button where the mouse is. */
+    pressPointer: () => Promise<void>;
+  }
+}
+
+// Playwright's mouse outlives each test, so whatever the next test mounts under its last position
+// starts hovered. Before each test, not after: a timed-out test can still move it afterwards.
+beforeEach(async () => {
+  await commands.resetPointer();
+});

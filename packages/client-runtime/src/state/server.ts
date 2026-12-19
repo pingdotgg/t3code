@@ -553,7 +553,7 @@ function serverUpdateStateForProgressEvent(
   };
 }
 
-function serverUpdateStateForServerVersion(
+export function serverUpdateStateForServerVersion(
   state: ServerUpdateState,
   serverVersion: string | null,
 ): ServerUpdateState {
@@ -674,7 +674,9 @@ export interface ServerUpdateRunOptions {
  * reconnect, and validates the resumed process. apps/web wraps it in an atom command; clients
  * without atoms call it directly.
  */
-const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerUpdateRunOptions) {
+export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
+  options: ServerUpdateRunOptions,
+) {
   const { target, setState } = options;
   const serializeAccept = options.serializeAccept ?? identityAccept;
   let targetVersion = target.input.targetVersion;

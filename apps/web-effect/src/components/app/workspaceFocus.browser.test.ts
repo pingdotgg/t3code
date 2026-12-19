@@ -1,0 +1,100 @@
+import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { vi } from "vite-plus/test";
+
+import { WorkspaceFocus, workspaceAreaAttrs } from "./workspaceFocus.ts";
+
+const area = (parent: HTMLElement, name: string, order: number) => {
+  const element = document.createElement("div");
+  for (const [key, value] of Object.entries(workspaceAreaAttrs(name, order)))
+    element.setAttribute(key, value);
+  const button = document.createElement("button");
+  button.textContent = name;
+  element.append(button);
+  parent.append(element);
+  return { element, button };
+};
+
+const chat = (parent: HTMLElement) => {
+  const conversation = area(parent, "conversation", 1);
+  const composer = area(parent, "composer", 2);
+  const send = document.createElement("button");
+  send.setAttribute("aria-label", "Send message");
+  send.textContent = "Send";
+  composer.element.append(send);
+  return { conversation, composer, send };
+};
+
+it.effect.each([
+  { source: "side chat prompt", change: "removed" },
+  { source: "side chat Send button", change: "disabled" },
+  { source: "main Send button", change: "disabled" },
+])(
+  "keeps recovery from a $source that is $change in its own chat, as apps/web (#53781)",
+  ({ source, change }) =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(WorkspaceFocus.layer);
+      // The main chat comes first in DOM order; a side chat reuses its area names and labels.
+      const main = chat(root.appendChild(document.createElement("div")));
+      const pane = root.appendChild(document.createElement("div"));
+      pane.setAttribute("data-side-chat-pane", "side-1");
+      const side = chat(pane);
+      const own = source.startsWith("main") ? main : side;
+      const control = source.endsWith("prompt")
+        ? own.conversation.element.appendChild(document.createElement("button"))
+        : own.send;
+      control.focus();
+      if (change === "disabled") control.disabled = true;
+      else control.remove();
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button)),
+      );
+    }),
+);
+
+it.effect(
+  "F6 visits a side chat's areas in the panel's place in the cycle, as apps/web (#54299)",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      const focus = yield* Layer.build(WorkspaceFocus.layer).pipe(
+        Effect.map((context) => Context.get(context, WorkspaceFocus)),
+      );
+      const sidebar = area(root, "sidebar", 0);
+      const conversation = area(root, "conversation", 1);
+      const composer = area(root, "composer", 2);
+      const panel = area(root, "panel", 4);
+      const pane = panel.element.appendChild(document.createElement("div"));
+      const sideConversation = area(pane, "conversation", 1);
+      const sideComposer = area(pane, "composer", 2);
+      const terminal = area(root, "terminal", 5);
+      const cycle = [
+        sidebar,
+        conversation,
+        composer,
+        sideConversation,
+        sideComposer,
+        panel,
+        terminal,
+      ].map((entry) => entry.element);
+      const focusedArea = () => document.activeElement?.closest("[data-workspace-area]");
+      sidebar.button.focus();
+      for (const expected of [...cycle.slice(1), sidebar.element]) {
+        yield* focus.move(1);
+        expect(focusedArea()).toBe(expected);
+      }
+      for (const expected of cycle.toReversed()) {
+        yield* focus.move(-1);
+        expect(focusedArea()).toBe(expected);
+      }
+    }),
+);

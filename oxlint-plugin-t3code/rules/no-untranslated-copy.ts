@@ -303,6 +303,26 @@ const nonCopyAncestors = (node: ESTree.Node) => {
 
 const insideNonCopyElement = (node: ESTree.Node) => nonCopyAncestors(node).size > 0;
 
+// Effect UI builders (`h.code.class(…).children(…)`, `Kbd(h).children(…)`): the element is named
+// somewhere along the receiver chain.
+const builtOnNonCopyElement = (receiver: ESTree.Node) => {
+  for (let current: ESTree.Node | undefined = receiver; current;) {
+    if (current.type === "MemberExpression") {
+      const name = Option.getOrUndefined(getPropertyName(current.property));
+      if (name !== undefined && NON_COPY_ELEMENTS.has(name)) return true;
+      current = current.object;
+    } else if (current.type === "CallExpression") {
+      if (current.callee.type === "Identifier" && NON_COPY_ELEMENTS.has(current.callee.name)) {
+        return true;
+      }
+      current = current.callee;
+    } else {
+      return false;
+    }
+  }
+  return false;
+};
+
 // Inside only <code>, a plain sentence is copy: capitalized words, no code punctuation.
 const isPlainSentenceInCode = (ancestors: ReadonlySet<string>, raw: string) => {
   const text = normalize(raw);
@@ -403,7 +423,23 @@ export default defineRule({
       CallExpression(node) {
         const name = calleeName(node.callee);
         if (name === undefined) return;
-        if (name === "setAttribute") {
+        // Effect UI element builders: `.children(…)` is JSX children, `.attr(…)` an attribute.
+        if (name === "children" && node.callee.type === "MemberExpression") {
+          if (builtOnNonCopyElement(node.callee.object)) return;
+          for (const argument of node.arguments) {
+            const children = unwrapExpression(argument);
+            if (Option.isSome(children) && children.value.type === "ArrayExpression") {
+              for (const element of children.value.elements) reportLeaves(element);
+            } else {
+              reportLeaves(argument);
+            }
+          }
+          return;
+        }
+        if (
+          name === "setAttribute" ||
+          (name === "attr" && node.callee.type === "MemberExpression")
+        ) {
           const attribute = unwrapExpression(node.arguments[0]);
           if (
             Option.isSome(attribute) &&

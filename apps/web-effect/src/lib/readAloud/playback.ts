@@ -1,0 +1,204 @@
+import type { PlaybackClock, SpeechPlayback, SpokenWord } from "@t3tools/client-runtime/read-aloud";
+import {
+  READ_ALOUD_LEVEL_INTERVAL_MS,
+  readAloudLevel,
+  smoothReadAloudLevel,
+  spokenWordAt,
+} from "@t3tools/shared/read-aloud";
+
+/** apps/web's system voices: the browser's speech synthesis, highlighted by its word boundaries. */
+export function systemPlayback(
+  text: string,
+  voice: string,
+  speed: number,
+  language: string,
+): SpeechPlayback {
+  if (!("speechSynthesis" in window))
+    throw new Error("System voices are not available in this browser.");
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = speed;
+  if (language !== "auto") utterance.lang = language;
+  utterance.voice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
+  let done: () => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const finished = new Promise<void>((resolve, fail) => {
+    done = resolve;
+    reject = fail;
+  });
+  utterance.onend = () => done();
+  utterance.onerror = () => reject(new Error("The system voice could not read this response."));
+  const listeners = new Set<(word: SpokenWord | null) => void>();
+  // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
+  utterance.onboundary = (event) => {
+    if (event.name !== "word") return;
+    const word = spokenWordAt(text, event.charIndex);
+    for (const listener of listeners) listener(word);
+  };
+  let started = false;
+  return {
+    play: async () => {
+      if (started) speechSynthesis.resume();
+      else {
+        started = true;
+        speechSynthesis.resume();
+        speechSynthesis.speak(utterance);
+      }
+    },
+    pause: () => speechSynthesis.pause(),
+    stop: () => {
+      utterance.onerror = null;
+      speechSynthesis.cancel();
+      done();
+    },
+    finished,
+    words: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** What `createEnvironmentReadAloud().start` resolves with. */
+interface EnvironmentSpeech {
+  readonly url: string;
+  readonly rate: (speed: number) => number;
+  readonly urlAt: (seconds: number) => string;
+  readonly timedWords: (
+    clock: () => PlaybackClock,
+    levels: boolean,
+  ) => {
+    readonly subscribe: (listener: (word: SpokenWord | null) => void) => () => void;
+    readonly refresh: () => void;
+    readonly followLevels: (listener: (level: number) => void) => () => void;
+    readonly secondsAt: (at: number) => number | undefined;
+    readonly stop: () => void;
+  };
+}
+
+// Each one moves the media clock or starts or stops it.
+const CLOCK_EVENTS = ["play", "playing", "pause", "seeked", "ratechange", "waiting"] as const;
+
+/** apps/web's environment playback: the environment's live MP3 stream in an audio element. */
+export function audioPlayback(speech: EnvironmentSpeech, speed: number): SpeechPlayback {
+  const audio = new Audio();
+  // CORS mode, like the environment's API requests, so the waveform can read what plays.
+  audio.crossOrigin = "anonymous";
+  audio.src = speech.url;
+  audio.defaultPlaybackRate = audio.playbackRate = speech.rate(speed);
+  // Where in the speech the element's audio starts, once a seek opened it again.
+  let opensAt = 0;
+  let done: () => void = () => {};
+  const finished = new Promise<void>((resolve, reject) => {
+    done = resolve;
+    audio.onended = () => resolve();
+    audio.onerror = () => reject(new Error("Could not play the generated speech."));
+  });
+  let timed: ReturnType<EnvironmentSpeech["timedWords"]> | null = null;
+  // Safari cannot capture the audio element's output, so the meter follows the loudness the
+  // environment measured instead.
+  const measured = !canCapturePlayback(audio);
+  const timedWords = () => {
+    if (timed) return timed;
+    const created = speech.timedWords(
+      () => ({
+        seconds: opensAt + audio.currentTime,
+        rate: audio.playbackRate,
+        playing: !audio.paused,
+      }),
+      measured,
+    );
+    for (const type of CLOCK_EVENTS) audio.addEventListener(type, created.refresh);
+    return (timed = created);
+  };
+  return {
+    play: () => audio.play(),
+    pause: () => audio.pause(),
+    stop: () => {
+      if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
+      timed?.stop();
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      done();
+    },
+    finished,
+    words: (listener) => timedWords().subscribe(listener),
+    seek: (at) => {
+      const seconds = timed?.secondsAt(at);
+      if (seconds === undefined) return false;
+      if (seekable(audio, seconds - opensAt)) audio.currentTime = seconds - opensAt;
+      else {
+        // A live stream ignores seeks beyond what the browser can seek; the environment opens
+        // the audio there instead.
+        const playing = !audio.paused;
+        opensAt = seconds;
+        audio.src = speech.urlAt(seconds);
+        if (playing) void audio.play().catch(() => {});
+      }
+      timed?.refresh();
+      return true;
+    },
+    setSpeed: (next) => {
+      audio.defaultPlaybackRate = audio.playbackRate = speech.rate(next);
+      timed?.refresh();
+    },
+    levels: (listener) =>
+      measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
+  };
+}
+
+function seekable(audio: HTMLAudioElement, seconds: number) {
+  for (let index = 0; index < audio.seekable.length; index++)
+    if (audio.seekable.start(index) <= seconds && seconds <= audio.seekable.end(index)) return true;
+  return false;
+}
+
+const SAMPLES = 1024;
+
+type CapturableAudio = HTMLAudioElement & { captureStream?: () => MediaStream };
+
+/** Whether `audio`'s output can be captured to measure; Safari's cannot. */
+const canCapturePlayback = (audio: CapturableAudio) => typeof audio.captureStream === "function";
+
+/**
+ * How loud `audio` plays, read from a captured copy of its output so playback never depends on
+ * Web Audio. Browsers without `captureStream`, such as Safari, report nothing.
+ */
+function playbackLevels(audio: CapturableAudio, listener: (level: number) => void) {
+  const capture = audio.captureStream;
+  if (!capture) return () => {};
+  let context: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let level = 0;
+  const samples = new Float32Array(SAMPLES);
+  const tick = () => {
+    if (audio.paused) {
+      if (level) listener((level = 0));
+      return;
+    }
+    if (!analyser) {
+      // A captured stream gets its audio track once the element plays.
+      const stream = capture.call(audio);
+      if (!stream.getAudioTracks().length) return;
+      context = new AudioContext();
+      source = context.createMediaStreamSource(stream);
+      analyser = context.createAnalyser();
+      analyser.fftSize = SAMPLES;
+      source.connect(analyser);
+    }
+    analyser.getFloatTimeDomainData(samples);
+    let energy = 0;
+    for (const sample of samples) energy += sample * sample;
+    level = smoothReadAloudLevel(level, readAloudLevel(energy / samples.length));
+    listener(level);
+  };
+  const timer = setInterval(tick, READ_ALOUD_LEVEL_INTERVAL_MS);
+  return () => {
+    clearInterval(timer);
+    source?.disconnect();
+    void context?.close();
+  };
+}
