@@ -262,6 +262,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+    ["app: my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "my app/main.c:3"],
+    ["app: /tmp/my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "/tmp/my app/main.c:3"],
   ])("opens the source file of the failed assert %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
@@ -276,6 +278,8 @@ describe("extractTerminalLinks", () => {
     ["In file included from main.c:1:", "main.c:1", 22],
     ["In file included from b.h:1,", "b.h:1", 22],
     ["                 from main.c:1:", "main.c:1", 22],
+    ["In file included from release src/main.c:1:", "release src/main.c:1", 22],
+    ["                 from ./first dir/path.h:17,", "./first dir/path.h:17", 22],
   ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
@@ -820,6 +824,47 @@ describe("extractTerminalLinks", () => {
     ]);
     expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
   });
+
+  it.each([
+    [
+      "    at load (/tmp/queue:old/source dir/index.js:14:6)",
+      [
+        [
+          "/tmp/queue:old/source dir/index.js:14:6",
+          13,
+          52,
+          "/tmp/queue:old/source",
+          "dir/index.js:14:6",
+        ],
+      ],
+    ],
+    [
+      "    at /tmp/a.js: see /tmp/b.js:3:4",
+      [
+        ["/tmp/a.js", 7, 16],
+        ["/tmp/b.js:3:4", 22, 35],
+      ],
+    ],
+    [
+      "    at file:///tmp/a.mjs:1:2 /tmp/b.js:3:4",
+      [
+        ["file:///tmp/a.mjs#L1C2", 7, 28],
+        ["/tmp/b.js:3:4", 29, 42],
+      ],
+    ],
+  ])(
+    "reads a colon in the Node stack frame %j as part of its path unless it ends one",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          link.end,
+          ...(link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
 
   it.each([
     ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],
