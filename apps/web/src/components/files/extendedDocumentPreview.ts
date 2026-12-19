@@ -871,6 +871,27 @@ const RTF_LIST_BULLETS = new Map([
   [0xf0a7, "\u25aa"],
 ]);
 
+// It writes other characters in the Symbol font as U+F020 to U+F0FF too, with the font named but
+// not always marked \fcharset2. The printable Adobe Symbol encoding, 16 to a row, matching the
+// server's Word mapping; blank entries are glyph pieces.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const RTF_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -968,6 +989,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
+  const symbolNamedFonts = new Set<number>();
+  // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
+  let fontName: { depth: number; text: string } | undefined;
+  const symbolCharacter = (code: number) => {
+    if (code < 0xf020 || code > 0xf0ff || !symbolNamedFonts.has(state.font)) return;
+    const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
+    return glyph === " " && code !== 0xf020 ? undefined : glyph;
+  };
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -1046,6 +1075,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
+    if (state.fontTable && fontName?.depth === stack.length) {
+      if (value !== 0x3b) fontName.text += String.fromCharCode(value);
+      else {
+        if (fontName.text.trim().toLowerCase() === "symbol") symbolNamedFonts.add(state.font);
+        fontName = undefined;
+      }
+    }
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
@@ -1162,6 +1198,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
           symbolFonts.delete(arg);
+          symbolNamedFonts.delete(arg);
+          fontName = { depth: stack.length, text: "" };
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1284,7 +1322,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
-          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
+          emit(
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+              symbolCharacter(code) ||
+              String.fromCharCode(code),
+          );
         else if (!hidden()) {
           flush();
           startParagraph();
