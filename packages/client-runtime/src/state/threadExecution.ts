@@ -39,7 +39,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentLabel,
   getProviderOptionStatedValue,
-  resolveReportedModel,
+  resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -387,7 +387,7 @@ export function formatSubagentEffort(input: {
   const { modelSlug, modelSelection: selection, provider } = input;
   if (!provider || !selection || !modelSlug) return null;
   const selectionSlug =
-    resolveReportedModel(provider.driver, selection.model, provider.models) ??
+    resolveSelectableModel(provider.driver, selection.model, provider.models) ??
     selection.model.trim();
   if (selectionSlug !== modelSlug) return null;
   if (provider.models.some((model) => model.slug === modelSlug)) {

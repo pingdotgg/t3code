@@ -400,6 +400,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     selfInvocation,
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
+    listedModels: Effect.succeed(["gemini-4", "gemini-4-neon"]),
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
     ...(options.onSessionEvent ? { onSessionEvent: options.onSessionEvent } : {}),
@@ -2682,13 +2683,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const lastSub = agy.harness.subagents().at(-1);
         assert.equal(lastSub?.status, "idle");
         assert.equal(lastSub?.result, "Updated README.md and verified all tests pass.");
-        assert.equal(lastSub?.model, "gemini-4-neon-high");
+        assert.equal(lastSub?.model, "gemini-4-neon");
         assert.isTrue(
           agy.harness
             .eventsOf("subagent.updated")
-            .some(
-              (e) => e.subagent.status === "running" && e.subagent.model === "gemini-4-neon-high",
-            ),
+            .some((e) => e.subagent.status === "running" && e.subagent.model === "gemini-4-neon"),
         );
       }).pipe(Effect.provide(layerSession)),
   );

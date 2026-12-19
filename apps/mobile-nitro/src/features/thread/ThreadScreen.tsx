@@ -58,7 +58,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
@@ -1165,12 +1165,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? (providers?.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
         null)
       : null;
-  const providerSubagentModel =
+  // Providers can report dated model ids or aliases.
+  const providerSubagentModelSlug =
     providerSubagentProvider && shell
-      ? (providerSubagentProvider.models.find(
-          (candidate) => candidate.slug === shell.modelSelection.model,
-        ) ?? null)
+      ? resolveSelectableModel(
+          providerSubagentProvider.driver,
+          shell.modelSelection.model,
+          providerSubagentProvider.models,
+        )
       : null;
+  const providerSubagentModel =
+    providerSubagentProvider?.models.find(
+      (candidate) => candidate.slug === providerSubagentModelSlug,
+    ) ?? null;
 
   const title = shell?.title ?? params.title;
   // A running git action shows here, like apps/mobile's progress toast.

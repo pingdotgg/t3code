@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
   applyClaudePromptEffortPrefix,
@@ -10,7 +10,6 @@ import {
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
-  resolveReportedModel,
   withImplicitFastModeDefault,
 } from "./model.ts";
 
@@ -207,24 +206,5 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
-  });
-});
-
-describe("resolveReportedModel", () => {
-  const models = [
-    { slug: "gemini-4", name: "Gemini 4" },
-    { slug: "gemini-4-neon", name: "Gemini 4 Neon" },
-  ];
-
-  it("maps an Antigravity thought-level ID to its longest listed family", () => {
-    expect(
-      resolveReportedModel(ProviderDriverKind.make("antigravity"), "gemini-4-neon-high", models),
-    ).toBe("gemini-4-neon");
-  });
-
-  it("leaves other providers' unlisted models unresolved", () => {
-    expect(
-      resolveReportedModel(ProviderDriverKind.make("codex"), "gemini-4-neon-high", models),
-    ).toBeNull();
   });
 });

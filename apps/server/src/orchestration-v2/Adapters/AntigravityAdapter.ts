@@ -76,7 +76,10 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  AntigravityProviderCapabilities,
+  legacyAntigravityFamily,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -111,6 +114,8 @@ export interface AntigravityAdapterOptions {
   >;
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
+  /** The catalog's model slugs, to map a transcript's thought-level ID to the listed family. */
+  readonly listedModels?: Effect.Effect<ReadonlyArray<string>>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -505,15 +510,28 @@ export function makeAntigravityAcpAdapterFlavor(
             siblings,
             finalize,
           }) =>
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
+            Effect.all([
+              readAntigravitySubagentTranscript({
+                profileDirectory,
+                rootSessionId: sessionId,
+                nativeTaskId,
+                childSessionId,
+                launch,
+                siblings,
+                finalize,
+              }),
+              options.listedModels ?? Effect.succeed([]),
+            ]).pipe(
+              // agy names the model with its thought level (`gemini-4-neon-low`); the catalog lists the family.
+              Effect.map(([transcript, listed]) =>
+                transcript.model === undefined || listed.includes(transcript.model)
+                  ? transcript
+                  : {
+                      ...transcript,
+                      model: legacyAntigravityFamily(listed, transcript.model) ?? transcript.model,
+                    },
+              ),
+            ),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,

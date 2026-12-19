@@ -522,25 +522,6 @@ export function resolveSelectableModel(
   return resolved ? resolved.slug : null;
 }
 
-/**
- * The catalog model a provider reports having run. agy names it with its thought level
- * (`gemini-4-neon-low`) where the catalog lists the family, as the server's `legacyAntigravityFamily`.
- */
-export function resolveReportedModel(
-  provider: ProviderDriverKind,
-  value: string | null | undefined,
-  options: ReadonlyArray<SelectableModelOption>,
-): string | null {
-  const resolved = resolveSelectableModel(provider, value, options);
-  const reported = value?.trim();
-  if (resolved !== null || provider !== "antigravity" || !reported) return resolved;
-  return options.reduce<string | null>(
-    (family, { slug }) =>
-      reported.startsWith(`${slug}-`) && slug.length > (family?.length ?? 0) ? slug : family,
-    null,
-  );
-}
-
 function trimOrNull<T extends string>(value: T | null | undefined): T | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim() as T;

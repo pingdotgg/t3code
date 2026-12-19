@@ -1193,6 +1193,9 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
+    const listedModels = provider.snapshot.getSnapshot.pipe(
+      Effect.map((snapshot) => snapshot.models.map((model) => model.slug)),
+    );
     const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
       Effect.map(
         (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
@@ -1229,6 +1232,7 @@ export const AntigravityDriver: ProviderDriver<
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,
+          listedModels,
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>

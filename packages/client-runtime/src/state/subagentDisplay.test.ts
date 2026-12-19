@@ -1,8 +1,6 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  resolveSubagentMetadata,
   subagentCardDetail,
   subagentCardPreview,
   subagentDetailPreview,
@@ -62,29 +60,5 @@ describe("subagent card text", () => {
     const result = "Child task ended with status completed";
     expect(subagentCardDetail(result)).toBeNull();
     expect(subagentCardPreview({ status: "completed", result })).toBeNull();
-  });
-});
-
-describe("resolveSubagentMetadata", () => {
-  it("resolves an Antigravity transcript model with a thought-level suffix to its catalog family", () => {
-    const provider = {
-      driver: ProviderDriverKind.make("antigravity"),
-      models: [
-        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-      ],
-    };
-    const catalog = resolveSubagentMetadata({ model: "gemini-4-neon", provider });
-    expect(catalog.modelSlug).toBe("gemini-4-neon");
-    for (const model of ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high"]) {
-      const metadata = resolveSubagentMetadata({
-        model,
-        modelSelection: { model },
-        provider,
-      });
-      expect([metadata.modelSlug, metadata.modelLabel]).toEqual([
-        catalog.modelSlug,
-        catalog.modelLabel,
-      ]);
-    }
   });
 });

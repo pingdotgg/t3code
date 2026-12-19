@@ -5,7 +5,7 @@ import type {
   OrchestrationProjectShell,
   ServerProvider,
 } from "@t3tools/contracts";
-import { formatModelSlugName, resolveReportedModel } from "@t3tools/shared/model";
+import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
@@ -103,7 +103,7 @@ export function resolveSubagentMetadata(
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
   const slug = input.provider
-    ? resolveReportedModel(input.provider.driver, model, input.provider.models)
+    ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
