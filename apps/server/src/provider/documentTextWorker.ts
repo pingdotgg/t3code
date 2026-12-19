@@ -3374,7 +3374,6 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const doc = readText(main, styleRunHidden);
       if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
-      applyTasks?.(doc);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
@@ -3402,6 +3401,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           if (body) reference.children = [`[Note: ${body}]`];
         }
       }
+      applyTasks?.(doc);
       if (styles) {
         const outlines = new Map<string, number | string | undefined>();
         const headings = new Map<string, string>();
