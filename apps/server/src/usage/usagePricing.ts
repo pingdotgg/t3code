@@ -159,9 +159,12 @@ const FIRST_PARTY_PROVIDERS = new Set([
   "deepseek",
   "gemini",
   "meta",
+  "minimax",
   "mistral",
+  "moonshot",
   "openai",
   "xai",
+  "zai",
 ]);
 
 /** Drops models missing input or output rates to avoid understating cost. */
