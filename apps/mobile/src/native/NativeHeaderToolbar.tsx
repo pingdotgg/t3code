@@ -47,7 +47,7 @@ type NativeStackOptionsWithToolbar = NativeStackNavigationOptions & {
   unstable_headerToolbarItems?: () => NativeToolbarItem[];
 };
 
-// SF Symbols has no robot, so subagents use the same Tabler robot as their rows elsewhere.
+// SF Symbols has no robot, so subagents use the same Lucide Bot as web and their rows elsewhere.
 const ROBOT_ICON = require("../../assets/icons/robot.png");
 
 function iconFromProp(icon: unknown): NativeStackHeaderIcon | undefined {
