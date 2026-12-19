@@ -474,6 +474,20 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
+        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
+        const staleModels = {
+          ...encodedPayload.databases[corruptedKey],
+          m: [[1532, null]],
+        };
+        assert.strictEqual(
+          decodeAntigravityUsageCache({
+            ...encodedPayload,
+            version: 2,
+            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
+          }).size,
+          0,
+        );
+
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(
             readAntigravityUsageFromCache([dir], 1780400000000, reloadedCache),
