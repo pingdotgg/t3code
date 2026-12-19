@@ -1,7 +1,8 @@
 import {
-  alternateComposerDispatchAction,
+  resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { isBotThreadId, type ThreadId } from "@t3tools/contracts";
 import { mSource, msg, type Msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -27,8 +28,30 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
   restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };
 
+export function resolveComposerSendDispatchMode(input: {
+  readonly threadId: ThreadId;
+  readonly running: boolean;
+  readonly canSteer: boolean;
+  readonly setupRunning: boolean;
+  readonly followUpBehavior: FollowUpBehavior;
+  /** An approval redirect must steer the waiting turn instead of queueing behind it. */
+  readonly redirectsApproval: boolean;
+  readonly override: ActiveTurnComposerAction | undefined;
+}): ActiveTurnComposerAction | null {
+  if (input.setupRunning) return "queue";
+  const activeTurnDefault = input.redirectsApproval ? "steer" : input.followUpBehavior;
+  const action = resolveComposerDispatchMode({
+    running: input.running && input.canSteer,
+    alternateModifier: input.override !== undefined && input.override !== activeTurnDefault,
+    activeTurnDefault,
+    alwaysSteer: isBotThreadId(input.threadId),
+  });
+  return action === "auto" ? null : action;
+}
+
 export function resolveComposerSendPresentation(
   input: {
+    readonly threadId: ThreadId;
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
@@ -57,13 +80,22 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  const alternate = alternateComposerDispatchAction(action);
+  const actionFor = (alternateModifier: boolean) =>
+    resolveComposerDispatchMode({
+      running: true,
+      alternateModifier,
+      activeTurnDefault: input.followUpBehavior,
+      canSteer: input.canSteer,
+      alwaysSteer: isBotThreadId(input.threadId),
+    }) as ActiveTurnComposerAction;
+  const action = actionFor(false);
+  const alternate = actionFor(true);
+  const offersFollowUpChoice = alternate !== action;
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: offersFollowUpChoice ? alternate : null,
+    offersFollowUpChoice,
   };
 }
