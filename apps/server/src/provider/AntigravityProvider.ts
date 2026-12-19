@@ -297,6 +297,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 ) {
   const usesCredentials =
     options.auth?.type === "gemini-api-key" || options.auth?.type === "agent-platform";
+  const authenticatedAccount = {
+    status: "authenticated",
+    type: options.auth?.type ?? "oauth-personal",
+    label: options.auth?.label ?? "Google account",
+  } as const;
+  const canReadUsage = (draft: ServerProviderDraft) =>
+    draft.auth.status !== "unauthenticated" ||
+    (authenticatedAccount.type === "oauth-personal" &&
+      (draft.usageLimits?.unavailable !== undefined ||
+        draft.usageLimits?.needsUsageAccess === true));
   const signInMessage = usesCredentials
     ? `Connect with ${options.auth.label} to use Antigravity and load models.`
     : SIGN_IN_MESSAGE;
@@ -419,9 +429,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           if (signInRequired) return clearAccountMetadata(probed);
           return SubscriptionRef.update(metadata, (state) => {
             const { draft } = state;
-            const recovering = draft.auth.status === "unauthenticated";
-            const cliRead =
-              "cliEmail" in result && (!recovering || !!draft.usageLimits?.unavailable);
+            const cliRead = "cliEmail" in result && canReadUsage(draft);
             return {
               ...state,
               // An older health check or session must not relabel these windows.
@@ -429,7 +437,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               draft: {
                 ...draft,
                 auth: cliRead
-                  ? { ...(recovering ? initialDraft.auth : draft.auth), email: cliEmail }
+                  ? {
+                      ...(draft.auth.status === "unauthenticated"
+                        ? authenticatedAccount
+                        : draft.auth),
+                      email: cliEmail,
+                    }
                   : draft.auth,
                 usageLimits: cliRead
                   ? probed
@@ -655,9 +668,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           status: "ready",
           version: started.initializeResult.agentInfo?.version || draft.version,
           auth: {
-            status: "authenticated",
-            type: options.auth?.type ?? "oauth-personal",
-            label: options.auth?.label ?? "Google account",
+            ...authenticatedAccount,
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
@@ -809,7 +820,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
-    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+    // A concurrent sign-in cancels the quota read. The draft already reflects the reset,
+    // so the next session may skip writing the same modes.
+    yield* Effect.uninterruptible(rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO));
   });
 
   const signedOut = resetUsage.pipe(
@@ -865,11 +878,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (
-          draft.installed &&
-          (draft.auth.status !== "unauthenticated" || draft.usageLimits?.unavailable)
-        )
-          yield* refreshUsage();
+        if (draft.installed && canReadUsage(draft)) yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

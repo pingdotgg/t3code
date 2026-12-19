@@ -923,11 +923,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("invalidates stale session metadata on quota sign-out and allows a fresh read", () =>
+  it.effect.each([false, true])("recovers after quota sign-out (regrant: %s)", (regrant) =>
     Effect.gen(function* () {
       let email: string | undefined = "first@example.com";
       let cached: string | undefined;
+      let allowed = true;
       const harness = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
         readAccountEmail: Effect.sync(() => cached),
         probeUsage: Effect.sync(() => {
           cached = email;
@@ -962,12 +964,23 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         supportsTextGeneration: false,
         usageLimits: { unavailable: { message: "Sign in" } },
       });
+      if (regrant) {
+        allowed = false;
+        yield* refresh({ fresh: true });
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits?.needsUsageAccess).toBe(
+          true,
+        );
+        allowed = true;
+      }
       email = "second@example.com";
       const back = yield* harness.nextPublish(
         (s) => s.auth.email === email && !!s.usageLimits?.windows.length,
       );
       yield* refresh({ fresh: true });
-      expect((yield* back)?.auth.email).toBe(email);
+      expect(yield* back).toMatchObject({
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth-personal", label: "Google account", email },
+      });
     }),
   );
 
