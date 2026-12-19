@@ -334,7 +334,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     const capture = { capture: true, signal: controller.signal };
     const clear = () => setPointer(null);
     const onKey = (event: KeyboardEvent) => {
-      if (event[key] !== pointer) clear();
+      setPointer((current) => (event[key] === current ? current : null));
     };
     view.addEventListener("keydown", onKey, capture);
     view.addEventListener("keyup", onKey, capture);
