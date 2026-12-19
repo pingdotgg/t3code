@@ -7,6 +7,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  SourceControlProviderError,
   SourceControlProviderKind,
   ThreadId,
   type OrchestrationProjectShell,
@@ -333,6 +334,58 @@ describe("ThreadPullRequestServiceV2 reads", () => {
 
         expect(lookups.slice(lookupsBeforeIdle)).toEqual([]);
       }).pipe(Effect.provide(dependencies));
+    }),
+  );
+
+  it.effect("stops asking the host about a repository it reported missing", () =>
+    Effect.gen(function* () {
+      const first = makeThread("missing-repo-a", { branch: "feature/a" });
+      const second = makeThread("missing-repo-b", { branch: "feature/b" });
+      const project = defaultProject({ id: first.projectId });
+      const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const lookups: Array<string> = [];
+      const startupSweep = yield* Deferred.make<void>();
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [first, second],
+        domainEvents: Stream.fromQueue(domainEvents),
+        onPullRequestSnapshot: () => Deferred.succeed(startupSweep, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: (input) =>
+            Effect.suspend(() => {
+              lookups.push(input.branch);
+              return Effect.fail(
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "listChangeRequests",
+                  cwd: input.cwd,
+                  reason: "not-found",
+                  detail:
+                    "GitHub could not find the repository acme/project on github.com, or the credential cannot see it.",
+                }),
+              );
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(false) },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.await(startupSweep);
+        yield* service.drain;
+        lookups.length = 0;
+
+        yield* Queue.offer(domainEvents, checkpointCapturedEvent(first.id));
+        yield* service.drain;
+        yield* Queue.offer(domainEvents, checkpointCapturedEvent(second.id));
+        yield* service.drain;
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.offer(domainEvents, checkpointCapturedEvent(first.id, "event:again"));
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(lookups).toEqual(["feature/a"]);
     }),
   );
 
