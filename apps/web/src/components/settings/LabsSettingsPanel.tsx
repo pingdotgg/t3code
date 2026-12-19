@@ -124,6 +124,7 @@ function LabsSettings() {
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
+        <CompactSyncRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
@@ -273,6 +274,27 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function CompactSyncRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("compact-sync")}
+      devicePreference
+      description={gt`Use less data when syncing with your machines. Takes effect the next time the app connects.`}
+      control={
+        <Switch
+          checked={settings.compactSyncEnabled}
+          onCheckedChange={(checked) => updateSettings({ compactSyncEnabled: Boolean(checked) })}
+          aria-label={gt`Compact sync`}
         />
       }
     />

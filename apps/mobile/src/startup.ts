@@ -1,5 +1,7 @@
+import { setCompactWireEnabled, waitForSavedCompactWire } from "@t3tools/client-runtime/rpc";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as SplashScreen from "expo-splash-screen";
 import { Dimensions, Platform } from "react-native";
 
@@ -9,6 +11,7 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import type { Preferences } from "./persistence/mobile-preferences";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { shellCachesReadAtom } from "./state/shell";
@@ -79,7 +82,20 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+/** Sessions wait for the saved switch before their first socket; a later change applies to the next. */
+function startCompactSync(): () => void {
+  const apply = (preferences: Preferences) =>
+    setCompactWireEnabled(preferences.compactSyncEnabled === true);
+  waitForSavedCompactWire(
+    Effect.runPromise(AtomRegistry.getResult(appAtomRegistry, mobilePreferencesAtom)).then(apply),
+  );
+  return appAtomRegistry.subscribe(mobilePreferencesAtom, (preferences) => {
+    if (AsyncResult.isSuccess(preferences)) apply(preferences.value);
+  });
+}
+
 const startupDisposers = [
+  startCompactSync(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),

@@ -272,6 +272,8 @@ const Preferences = Schema.Struct({
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's unstable-features warning is accepted. */
   labsWarningAccepted: Schema.Boolean,
+  /** The Labs Compact sync switch, read when a connection opens. */
+  compactSyncEnabled: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
@@ -341,6 +343,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
+  compactSyncEnabled: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   navigationTabOrder: [],
@@ -524,6 +527,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.labsWarningAccepted,
       DEFAULT_PREFERENCES.labsWarningAccepted,
     ),
+    compactSyncEnabled: boolOr(record.compactSyncEnabled, DEFAULT_PREFERENCES.compactSyncEnabled),
     useLastProjectForNewThreads: boolOr(
       record.useLastProjectForNewThreads,
       DEFAULT_PREFERENCES.useLastProjectForNewThreads,

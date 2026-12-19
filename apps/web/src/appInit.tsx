@@ -3,6 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { setCompactWireEnabled, waitForSavedCompactWire } from "@t3tools/client-runtime/rpc";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
@@ -42,6 +43,7 @@ import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
+  ensureClientSettingsHydrated,
   getClientSettings,
   isClientSettingsHydrated,
   subscribeClientSettingsHydration,
@@ -137,6 +139,13 @@ function startClientAppearance(): void {
   subscribeClientSettings(apply);
   subscribeLocalStorageKey(TYPOGRAPHY_ADVANCED_STORAGE_KEY, apply);
   apply();
+}
+
+/** Sessions wait for the saved switch before their first socket; a later change applies to the next. */
+function startCompactSync(): void {
+  const apply = () => setCompactWireEnabled(getClientSettings().compactSyncEnabled);
+  waitForSavedCompactWire(ensureClientSettingsHydrated().then(apply));
+  subscribeClientSettings(apply);
 }
 
 function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
@@ -294,6 +303,7 @@ export function startAppServices(): AppRouter {
   guardDomAgainstPageTranslation();
 
   startClientAppearance();
+  startCompactSync();
   startI18n();
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
