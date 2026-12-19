@@ -69,10 +69,39 @@ function mergeReviewDiffPreviewCompletion(
   return completion;
 }
 
+const fileFingerprintIndexCache = new WeakMap<
+  NonNullable<ReviewDiffPreviewSource["files"]>,
+  Map<string, string | undefined>
+>();
+
+const fingerprintKey = (path: string, previousPath: string | null | undefined) =>
+  previousPath === undefined
+    ? path
+    : previousPath === null
+      ? `${path}\0\0`
+      : `${path}\0${previousPath}`;
+
 /** The server's content fingerprint for a file, from a preview source or a patch read. */
-const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) =>
-  source?.files?.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
-    ?.fingerprint;
+const fileFingerprint = (source: ReviewDiffPreviewSource | undefined, file: ReviewFile) => {
+  const files = source?.files;
+  if (files === undefined || files.length === 0) return undefined;
+  if (files.length <= 16) {
+    return files.find((stat) => stat.path === file.path && stat.previousPath === file.previousPath)
+      ?.fingerprint;
+  }
+  let index = fileFingerprintIndexCache.get(files);
+  if (index === undefined) {
+    index = new Map();
+    for (const stat of files) {
+      const key = fingerprintKey(stat.path, stat.previousPath);
+      if (!index.has(key)) {
+        index.set(key, stat.fingerprint);
+      }
+    }
+    fileFingerprintIndexCache.set(files, index);
+  }
+  return index.get(fingerprintKey(file.path, file.previousPath));
+};
 
 export function createReviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
