@@ -17,6 +17,7 @@ import {
   isRichTextBoldShortcut,
   isRichTextFormattingShortcut,
   isSidebarToggleShortcut,
+  isTerminalClearShortcut,
   isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
@@ -768,6 +769,29 @@ describe("findStepFromShortcut", () => {
     assert.isNull(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "MacIntel"));
     assert.strictEqual(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "Win32"), 1);
     assert.isNull(findStepFromShortcut(event({ key: "g", metaKey: true }), "Win32"));
+  });
+});
+
+describe("isTerminalClearShortcut", () => {
+  it("matches Cmd+K and Ctrl+L by physical key on a non-Latin layout", () => {
+    assert.isTrue(
+      isTerminalClearShortcut(event({ key: "л", code: "KeyK", metaKey: true }), "MacIntel"),
+    );
+    assert.isTrue(
+      isTerminalClearShortcut(event({ key: "д", code: "KeyL", ctrlKey: true }), "Linux x86_64"),
+    );
+  });
+
+  it("matches the typed letter on a Latin layout", () => {
+    assert.isFalse(
+      isTerminalClearShortcut(event({ key: "t", code: "KeyK", metaKey: true }), "MacIntel"),
+    );
+    assert.isFalse(
+      isTerminalClearShortcut(event({ key: "n", code: "KeyL", ctrlKey: true }), "Linux x86_64"),
+    );
+    assert.isTrue(
+      isTerminalClearShortcut(event({ key: "k", code: "KeyV", metaKey: true }), "MacIntel"),
+    );
   });
 });
 
