@@ -291,6 +291,8 @@ interface ThreadState {
   directory: string;
   agent: string;
   title: string | undefined;
+  /** The root thread as of its last turn, which a native rename retitles. */
+  appThread?: OrchestrationV2AppThread;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
@@ -3798,6 +3800,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (sessionId === undefined) return;
       const state = threads.get(sessionId);
       if (state === undefined) return;
+      if (event.type === "session.renamed") {
+        const title = event.data.title.trim();
+        if (title === "" || title === state.title) return;
+        state.title = title;
+        if (state.subagent === undefined && state.appThread !== undefined) {
+          yield* emit({
+            type: "app_thread.created",
+            driver,
+            appThread: { ...state.appThread, title },
+            titleOnly: true,
+          });
+        }
+        return;
+      }
       if (event.type === "rpc.opencode.goal.changed") {
         if (!supportsNativeGoals()) return;
         const goal = yield* decodeGoal(event.data["goal"]).pipe(Effect.result);
@@ -5634,6 +5650,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
+              state.appThread = turnInput.appThread;
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
@@ -5971,6 +5988,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 detail: script
                   ? "Could not stop the OpenCode script."
                   : "Could not stop the OpenCode shell.",
+                cause,
+              }),
+          ),
+        );
+      }),
+      applyThreadTitle: Effect.fn("OpenCode2Adapter.applyThreadTitle")(function* ({
+        providerThread,
+        title,
+      }) {
+        const nativeId = providerThread.nativeThreadRef?.nativeId;
+        const state = nativeId == null ? undefined : threads.get(nativeId);
+        if (state === undefined) return;
+        yield* writeTitle(state, title).pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "Could not rename the OpenCode session.",
                 cause,
               }),
           ),

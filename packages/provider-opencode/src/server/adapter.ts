@@ -497,6 +497,8 @@ interface OpenCodeThreadState {
   compactionModel?: string;
   providerThread: OrchestrationV2ProviderThread;
   appThread: OrchestrationV2AppThread | null;
+  /** The native session title last seen or written, so only a change retitles the thread. */
+  title?: string;
   activeTurn: ActiveOpenCodeTurn | null;
   readonly providerTurns: Map<string, OrchestrationV2ProviderTurn>;
   readonly runtimeRequests: Map<string, OrchestrationV2RuntimeRequest>;
@@ -3343,6 +3345,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   relatedSessionOwners.set(info.id, owner);
                 }
               }
+              const state = event.type === "session.updated" ? threads.get(info.id) : undefined;
+              const title = state === undefined ? "" : info.title.trim();
+              if (state === undefined || title === "" || title === state.title) return;
+              state.title = title;
+              if (state.parentSubagent === null && state.appThread !== null) {
+                yield* emitProviderEvent({
+                  type: "app_thread.created",
+                  driver: OPENCODE_PROVIDER,
+                  appThread: { ...state.appThread, title },
+                  titleOnly: true,
+                });
+              }
               return;
             }
             case "session.deleted":
@@ -3605,6 +3619,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (existing !== undefined) {
             existing.providerThread = providerThread;
             if (appThread !== null) existing.appThread = appThread;
+            existing.title = nativeSession.title;
             if (nativeSession.permission !== undefined)
               existing.permission = nativeSession.permission;
             return existing;
@@ -3614,6 +3629,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             nativeSessionId: nativeSession.id,
             providerThread,
             appThread,
+            title: nativeSession.title,
             activeTurn: null,
             providerTurns: new Map(),
             runtimeRequests: new Map(),
@@ -5057,6 +5073,29 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 ),
               ),
           ),
+          applyThreadTitle: Effect.fn("OpencodeAdapter.applyThreadTitle")(function* ({
+            providerThread,
+            title,
+          }) {
+            const state = threads.get(providerThread.nativeThreadRef?.nativeId ?? "");
+            const next = title.trim();
+            if (state === undefined || next === "" || next === state.title) return;
+            const sessionID = state.nativeSessionId;
+            yield* sdkCall("session.update", { sessionID, title: next }, () =>
+              client.session.update({ sessionID, title: next }),
+            ).pipe(
+              Effect.timeout("10 seconds"),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: OPENCODE_PROVIDER,
+                    detail: "Could not rename the OpenCode session.",
+                    cause,
+                  }),
+              ),
+            );
+            state.title = next;
+          }),
           interruptTurn: Effect.fn("OpencodeAdapter.interruptTurn")(
             function* (interruptInput) {
               const sessionId = nativeThreadId(interruptInput.providerThread);

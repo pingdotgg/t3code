@@ -616,11 +616,14 @@ export const layer: Layer.Layer<
             case "app_thread.created": {
               const offered = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
+              const titleOnly = input.event.titleOnly === true;
               if (
-                existing !== null &&
-                (input.event.createOnly === true ||
-                  (existing.title === offered.title &&
-                    modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))
+                (existing === null && titleOnly) ||
+                (existing !== null &&
+                  (input.event.createOnly === true ||
+                    (existing.title === offered.title &&
+                      (titleOnly ||
+                        modelSelectionsEqual(existing.modelSelection, offered.modelSelection)))))
               )
                 return [];
               const now = yield* DateTime.now;
@@ -634,7 +637,9 @@ export const layer: Layer.Layer<
                       : {
                           ...existing,
                           title: offered.title,
-                          modelSelection: offered.modelSelection,
+                          modelSelection: titleOnly
+                            ? existing.modelSelection
+                            : offered.modelSelection,
                           updatedAt: now,
                         },
                   occurredAt: now,

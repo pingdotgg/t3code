@@ -430,6 +430,9 @@ function sessionScopedArtifactThreadId(
   event: ProviderAdapter.ProviderAdapterEvent,
 ): ThreadId | undefined {
   switch (event.type) {
+    // A native rename can arrive while no run is subscribed.
+    case "app_thread.created":
+      return event.titleOnly === true ? event.appThread.id : undefined;
     case "provider_thread.updated":
       return event.sessionScoped === true
         ? (event.providerThread.appThreadId ?? undefined)

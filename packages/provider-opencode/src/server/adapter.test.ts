@@ -928,6 +928,35 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("keeps the thread title and the native session title in sync", () =>
+    Effect.gen(function* () {
+      const titles: Array<string | undefined> = [];
+      const { harness, thread, push, threadId } = yield* openHarness({
+        suffix: "title-sync",
+        session: {
+          update: async (i: { sessionID: string; title?: string }) => (
+            titles.push(i.title),
+            ok(sess(i.sessionID))
+          ),
+        },
+      });
+      yield* thread.startTurn("hello");
+      yield* push({
+        type: "session.updated",
+        properties: { info: sess("root", { title: "Renamed in OpenCode" }) },
+      });
+      const renamed = yield* harness.awaitEventOf(
+        "app_thread.created",
+        (e) => e.titleOnly === true,
+      );
+      assert.equal(renamed.appThread.id, threadId);
+      assert.equal(renamed.appThread.title, "Renamed in OpenCode");
+
+      yield* thread.applyTitle("Renamed in T3");
+      assert.deepStrictEqual(titles, ["Renamed in T3"]);
+    }),
+  );
+
   it.effect("applies runtime policy changes to legacy and active subagent sessions", () =>
     Effect.gen(function* () {
       const [full, sup] = [
