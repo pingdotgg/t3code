@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- An incremental digest of a streamed file.
+import * as NodeCrypto from "node:crypto";
+
 import { field } from "../unknownField.ts";
 
 // Reads Claude Code's undocumented session transcript. Anything this does not recognize makes
@@ -12,6 +15,12 @@ export const CLAUDE_COMPACTION_TITLE = "T3 Code (background compaction)";
 
 const queuedCommand = (entry: Entry) =>
   field(field(entry, "attachment"), "type") === "queued_command";
+
+const isEnqueue = (entry: Entry) =>
+  field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue";
+
+const isCompactCommand = (content: unknown) =>
+  typeof content === "string" && content.startsWith("<command-name>/compact</command-name>");
 
 const TASK_NOTIFICATION = "<task-notification>";
 
@@ -69,37 +78,125 @@ const blockIds = (entry: Entry, type: "tool_use" | "tool_result") => {
   });
 };
 
-/** Only a running writer can still complete an unfinished final line. */
-function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | undefined {
-  const lines = text.split("\n");
+// Tool output, mostly screenshots stored twice per result, is nearly all of a long session's
+// bytes and nothing here reads it. Only entries that can be copied into a fork are kept whole.
+const outputDropped = new WeakSet<Entry>();
+
+const drop = (value: unknown, key: string) =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.hasOwn(value, key) &&
+  Reflect.deleteProperty(value, key);
+
+function dropToolOutput(entry: Entry) {
+  let dropped = drop(entry, "toolUseResult");
+  if (!CHAIN_TYPES.has(field(entry, "type"))) dropped = drop(entry, "data") || dropped;
+  const content = field(field(entry, "message"), "content");
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (field(block, "type") === "tool_result") dropped = drop(block, "content") || dropped;
+    }
+  }
+  if (dropped) outputDropped.add(entry);
+}
+
+/** Splits bytes on "\n" as `String.split("\n")` does, one chunk at a time. */
+export function claudeTranscriptLines(onLine: (line: Uint8Array) => void) {
+  let pending: Array<Uint8Array> = [];
+  const take = (piece: Uint8Array) => {
+    const line = pending.length === 0 ? piece : Buffer.concat([...pending, piece]);
+    pending = [];
+    return line;
+  };
+  return {
+    push(chunk: Uint8Array) {
+      let start = 0;
+      for (let end = chunk.indexOf(0x0a); end >= 0; end = chunk.indexOf(0x0a, start)) {
+        onLine(take(chunk.subarray(start, end)));
+        start = end + 1;
+      }
+      if (start < chunk.length) pending.push(chunk.subarray(start));
+    },
+    /** The piece after the last newline, empty when the input ends with one. */
+    end: () => take(new Uint8Array()),
+  };
+}
+
+export interface ClaudeTranscriptReadOptions {
+  /** Only a running writer can still complete an unfinished final line. */
+  readonly live?: boolean;
+  /** Keeps entries after the first one with this id whole, so they can be copied. */
+  readonly keepAfter?: string;
+  /** Hashes the bytes, to tell later whether the file changed. */
+  readonly digest?: boolean;
+}
+
+/**
+ * Parses a transcript fed in chunks without holding its text. `entries` is undefined when a line
+ * is not a JSON object.
+ */
+export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}) {
   const entries: Array<Entry> = [];
-  for (const [index, line] of lines.entries()) {
-    if (line.trim() === "") continue;
+  const hash = options.digest ? NodeCrypto.createHash("sha256") : undefined;
+  let failed = false;
+  let keep = false;
+  let backgroundTasks = false;
+  let endsWithNewline = false;
+  // Decoded as one string would be: only the file's own first byte order mark is dropped.
+  let decoder = new TextDecoder();
+  const parse = (bytes: Uint8Array, last: boolean) => {
+    const line = decoder.decode(bytes);
+    decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+    if (line.includes('"backgroundTaskId"')) backgroundTasks = true;
+    if (failed || line.trim() === "") return;
     let entry: unknown;
     try {
       entry = JSON.parse(line);
     } catch {
-      if (live && index === lines.length - 1) break;
-      return undefined;
+      if (!(options.live && last)) failed = true;
+      return;
     }
-    if (typeof entry !== "object" || entry === null) return undefined;
+    if (typeof entry !== "object" || entry === null) {
+      failed = true;
+      return;
+    }
+    if (!keep) dropToolOutput(entry);
     entries.push(entry);
-  }
-  return entries;
+    if (options.keepAfter !== undefined && uuidOf(entry) === options.keepAfter) keep = true;
+  };
+  const lines = claudeTranscriptLines((line) => parse(line, false));
+  return {
+    push(chunk: Uint8Array) {
+      if (chunk.length === 0) return;
+      hash?.update(chunk);
+      endsWithNewline = chunk[chunk.length - 1] === 0x0a;
+      lines.push(chunk);
+    },
+    end() {
+      parse(lines.end(), true);
+      return {
+        entries: failed ? undefined : (entries as ReadonlyArray<Entry>),
+        /** Whether any line mentions a background task. */
+        backgroundTasks,
+        endsWithNewline,
+        digest: hash?.digest("hex"),
+      };
+    },
+  };
 }
+
+export type ClaudeTranscript = ReturnType<ReturnType<typeof claudeTranscriptReader>["end"]>;
+
+export function readClaudeTranscriptText(text: string, options?: ClaudeTranscriptReadOptions) {
+  const reader = claudeTranscriptReader(options);
+  reader.push(Buffer.from(text));
+  return reader.end();
+}
+
+type Entries = ReadonlyArray<Entry> | undefined;
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
-  return unusedCompaction(parseTranscript(text), interruptedCut);
-}
-
-/** The copy's parsed entries for `claudePreparedCompactionTail`, when it is an unused compaction. */
-export function parseUnusedClaudeCompaction(text: string): ReadonlyArray<object> | undefined {
-  const entries = parseTranscript(text);
-  return unusedCompaction(entries) ? entries : undefined;
-}
-
-function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interruptedCut?: string) {
+export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: string) {
   const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
   if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
   // Only cleanup may accept Claude's queued task notification: a failed copy is still
@@ -145,9 +242,29 @@ function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interrupted
             field(boundary, "logicalParentUuid") === uuidOf(entry))
       );
     }
-    if (field(entry, "type") === "queue-operation" && field(entry, "operation") === "enqueue") {
+    if (isEnqueue(entry)) {
       const content = field(entry, "content");
       if (content === "/compact") return true;
+      // A prompt.submit plugin can strip content from every enqueue, including ordinary prompts.
+      // Only infer /compact for a single enqueue followed by the copy's own command.
+      if (content === undefined) {
+        const sessionId = field(entry, "sessionId");
+        return (
+          typeof sessionId === "string" &&
+          field(title, "sessionId") === sessionId &&
+          !entries.some((row) => row !== entry && isEnqueue(row) && !copiedOrSidechain(row)) &&
+          entries.some(
+            (row, i) =>
+              i > index &&
+              field(row, "type") === "user" &&
+              field(row, "sessionId") === sessionId &&
+              !copiedOrSidechain(row) &&
+              field(row, "isCompactSummary") !== true &&
+              field(row, "rowSource") === "local" &&
+              isCompactCommand(field(field(row, "message"), "content")),
+          )
+        );
+      }
       const unclaimed = notifications.get(content) ?? 0;
       notifications.set(content, unclaimed - 1);
       return unclaimed > 0;
@@ -156,36 +273,32 @@ function unusedCompaction(entries: ReadonlyArray<Entry> | undefined, interrupted
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (
-      typeof content === "string" &&
-      /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
+      isCompactCommand(content) ||
+      (typeof content === "string" && /^<local-command-(caveat|stdout)>/.test(content))
     );
   });
 }
 
 // On resume Claude queues a notification for inherited background tasks. Its result can
-// arrive before /compact's boundary. Only the parent session owns those tasks.
-export function detachClaudeCompactionTasks(copy: string, sourceSessionId: string) {
-  if (!isUnusedClaudeCompaction(copy)) return undefined;
-  const lines = copy.split("\n");
-  for (const [index, line] of lines.entries()) {
-    if (!line.includes('"backgroundTaskId"')) continue;
-    const entry: unknown = JSON.parse(line);
-    if (
-      field(entry, "type") !== "user" ||
-      field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
-    )
-      continue;
-    const result = field(entry, "toolUseResult");
-    if (
-      typeof result !== "object" ||
-      result === null ||
-      typeof field(result, "backgroundTaskId") !== "string"
-    )
-      continue;
-    Reflect.deleteProperty(result, "backgroundTaskId");
-    lines[index] = JSON.stringify(entry);
-  }
-  return lines.join("\n");
+// arrive before /compact's boundary. Only the parent session owns those tasks. The copy must
+// be an unused compaction; this rewrites one of its lines.
+export function detachClaudeCompactionTask(line: string, sourceSessionId: string) {
+  if (!line.includes('"backgroundTaskId"')) return line;
+  const entry: unknown = JSON.parse(line);
+  if (
+    field(entry, "type") !== "user" ||
+    field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
+  )
+    return line;
+  const result = field(entry, "toolUseResult");
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    typeof field(result, "backgroundTaskId") !== "string"
+  )
+    return line;
+  Reflect.deleteProperty(result, "backgroundTaskId");
+  return JSON.stringify(entry);
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
@@ -320,8 +433,7 @@ function tailWithParallelCalls(
 }
 
 /** The newest completed entry on the session's active branch, the point to copy it at. */
-export function claudeCompactionCutPoint(transcript: string): string | undefined {
-  const entries = parseTranscript(transcript, true);
+export function claudeCompactionCutPoint(entries: Entries): string | undefined {
   const chain = entries === undefined ? undefined : activeChain(entries);
   if (entries === undefined || chain === undefined) return undefined;
   // Every tool call up to the cut must have its result by then, or the tail would carry a result
@@ -370,15 +482,15 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
  * the source entry it came from, as Claude's own fork does; `size` is how many ids it takes.
  */
 export function claudePreparedCompactionTail(input: {
-  readonly source: string;
-  readonly sourceLive?: boolean;
+  /** Read with `keepAfter: cutPoint`, so the tail is whole. */
+  readonly source: Entries;
   readonly settledCursor?: string | null | undefined;
   readonly copy: ReadonlyArray<object>;
   readonly sourceSessionId: string;
   readonly copySessionId: string;
   readonly cutPoint: string;
 }) {
-  const sourceEntries = parseTranscript(input.source, input.sourceLive);
+  const sourceEntries = input.source;
   const copyEntries = input.copy;
   const sourceChain = sourceEntries === undefined ? undefined : activeChain(sourceEntries);
   if (sourceEntries === undefined || sourceChain === undefined) {
@@ -405,7 +517,7 @@ export function claudePreparedCompactionTail(input: {
   if (copyHeadUuid === undefined) return undefined;
 
   const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
-  if (tail === undefined) return undefined;
+  if (tail === undefined || tail.some((entry) => outputDropped.has(entry))) return undefined;
   if (
     input.settledCursor != null &&
     !sourceChain.some((entry) => uuidOf(entry) === input.settledCursor) &&
@@ -499,13 +611,12 @@ export function claudePreparedCompactionTail(input: {
  * neither is here; `sources` lists the sessions this one copied entries from.
  */
 export function claudeCursorInTranscript(
-  transcript: string,
+  entries: Entries,
   cursor: string,
 ): { readonly uuid: string | undefined; readonly sources: ReadonlyArray<string> } {
-  const entries = parseTranscript(transcript) ?? [];
   const sources = new Set<string>();
   let copied: string | undefined;
-  for (const entry of entries) {
+  for (const entry of entries ?? []) {
     const uuid = uuidOf(entry);
     if (uuid === cursor) return { uuid, sources: [] };
     const forkedFrom = field(entry, "forkedFrom");
@@ -518,11 +629,11 @@ export function claudeCursorInTranscript(
 
 /** The entry copied from `sourceUuid` of `sourceSessionId`, when this transcript holds one. */
 export function claudeCopyOf(
-  transcript: string,
+  entries: Entries,
   sourceSessionId: string,
   sourceUuid: string,
 ): string | undefined {
-  for (const entry of parseTranscript(transcript) ?? []) {
+  for (const entry of entries ?? []) {
     const forkedFrom = field(entry, "forkedFrom");
     if (
       field(forkedFrom, "sessionId") === sourceSessionId &&

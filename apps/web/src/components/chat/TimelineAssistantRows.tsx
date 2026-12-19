@@ -95,10 +95,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const visibleText = useSmoothText(text, Boolean(ctx.smoothResponses && row.message.streaming));
+  const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
-      ? gt`(empty response)`
-      : visibleText;
+    emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : visibleText;
 
   return (
     <>
@@ -124,6 +123,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              // Adding offsets only at completion replaces static list HTML and clears selections.
+              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
