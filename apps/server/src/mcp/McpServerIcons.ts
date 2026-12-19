@@ -19,6 +19,7 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 const MAX_ICON_BYTES = 24 * 1024;
 const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT = "4 seconds";
+const ORIGIN_BUDGET = "2 seconds";
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
 
@@ -52,15 +53,41 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
  * (for `example.com:8443` too): `mcp.axiom.co` falls back to `axiom.co`, never a suffix such as
  * `co.uk` or `vercel.app`, and a name under no listed suffix, like `app.localhost`, has none.
  */
-export function faviconCandidates(url: URL): ReadonlyArray<string> {
-  const own = `${url.protocol}//${url.host}/favicon.ico`;
+export function faviconOrigins(url: URL): ReadonlyArray<string> {
+  const own = url.origin;
   const { domain, isIcann, isPrivate } = parse(url.hostname, { allowPrivateDomains: true });
   const fallback =
-    domain === null || !(isIcann || isPrivate)
-      ? undefined
-      : `${url.protocol}//${domain}/favicon.ico`;
+    domain === null || !(isIcann || isPrivate) ? undefined : `${url.protocol}//${domain}`;
   return fallback === undefined || fallback === own ? [own] : [own, fallback];
 }
+
+/**
+ * The first favicon `probe` finds, each origin's paths before the next origin. An origin with
+ * another after it gets half the lookup, so a slow probe still leaves the next one time.
+ */
+export const firstFavicon = Effect.fn("McpServerIcons.firstFavicon")(function* (
+  origins: ReadonlyArray<string>,
+  probe: (url: string) => Effect.Effect<string | undefined>,
+) {
+  for (const [index, origin] of origins.entries()) {
+    const paths = Effect.gen(function* () {
+      for (const path of ["/favicon.ico", "/favicon.png", "/apple-touch-icon.png"]) {
+        const icon = yield* probe(origin + path);
+        if (icon !== undefined) return icon;
+      }
+      return undefined;
+    });
+    const icon =
+      index < origins.length - 1
+        ? yield* paths.pipe(
+            Effect.timeout(ORIGIN_BUDGET),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : yield* paths;
+    if (icon !== undefined) return icon;
+  }
+  return undefined;
+});
 
 /**
  * Where a redirect may go: only within the origin it came from. Another site's name can resolve to
@@ -178,11 +205,9 @@ const make = Effect.gen(function* () {
           source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
       }
-      for (const candidate of faviconCandidates(destination)) {
-        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
-        if (icon !== undefined) return icon;
-      }
-      return undefined;
+      return yield* firstFavicon(faviconOrigins(destination), (candidate) =>
+        image(candidate).pipe(Effect.orElseSucceed(() => undefined)),
+      );
     },
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
     Effect.timeout(LOOKUP_TIMEOUT),
