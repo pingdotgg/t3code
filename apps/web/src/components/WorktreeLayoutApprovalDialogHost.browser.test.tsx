@@ -52,7 +52,7 @@ vi.mock(
 
 import { act, render } from "../../test/render";
 import { ensureWorktreeLayoutApproved } from "../worktreeLayoutApproval";
-import { WorktreeLayoutApprovalDialogHost } from "./WorktreeLayoutApprovalDialogHost";
+import { WorktreeLayoutApprovalDialogContent } from "./WorktreeLayoutApprovalDialogHost";
 
 const ask = (command: string) => {
   state.commands = [{ kind: "create", command, approved: false }];
@@ -62,7 +62,7 @@ const ask = (command: string) => {
 describe("worktree layout approval dialog", () => {
   it("does not approve a request that replaced the one on screen when the press began", async () => {
     state.approved = [];
-    await using _screen = await render(<WorktreeLayoutApprovalDialogHost />, { router: false });
+    await using _screen = await render(<WorktreeLayoutApprovalDialogContent />, { router: false });
     let first: ReturnType<typeof ask> | undefined;
     await act(() => {
       first = ask("./scripts/new-workspace.sh");

@@ -17,7 +17,6 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
-import { DialogWindow } from "./DialogWindow";
 
 export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, string> = {
   create: msg("Runs when a worktree thread starts, and when its folder is restored"),
@@ -25,24 +24,6 @@ export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, s
 };
 
 /** Asks before a project's own worktree commands run for the first time, or after they change. */
-export function WorktreeLayoutApprovalDialogHost() {
-  const { request, open } = useSyncExternalStore(
-    subscribeWorktreeLayoutApprovalHost,
-    readWorktreeLayoutApprovalState,
-    readWorktreeLayoutApprovalState,
-  );
-
-  const decline = () => {
-    if (request !== null) respondToWorktreeLayoutApproval(request.id, false);
-  };
-
-  return (
-    <DialogWindow open={open} onWindowClosed={decline}>
-      <WorktreeLayoutApprovalDialogContent />
-    </DialogWindow>
-  );
-}
-
 export function WorktreeLayoutApprovalDialogContent() {
   const m = useMessages();
   const { request, open } = useSyncExternalStore(

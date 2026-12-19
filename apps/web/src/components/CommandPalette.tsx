@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   dispatchCommandPalette,
@@ -11,8 +11,9 @@ import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import type { CommandPaletteReturnContext } from "./CommandPalette.logic";
 import { CommandDialog } from "./ui/command";
 
+const loadCommandPaletteDialog = () => import("./CommandPaletteDialog");
 const LazyCommandPaletteDialog = lazy(() =>
-  import("./CommandPaletteDialog").then((module) => ({ default: module.CommandPaletteDialog })),
+  loadCommandPaletteDialog().then((module) => ({ default: module.CommandPaletteDialog })),
 );
 
 export function CommandPalette({ children }: { children: ReactNode }) {
@@ -20,6 +21,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const state = useCommandPaletteStore();
   const [hasOpened, setHasOpened] = useState(state.open);
   if (state.open && !hasOpened) setHasOpened(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms the palette chunk after startup so keys typed on first open are not lost while it loads
+  useEffect(() => {
+    const timer = setTimeout(() => void loadCommandPaletteDialog(), 2_000);
+    return () => clearTimeout(timer);
+  }, []);
 
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
