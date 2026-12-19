@@ -20,6 +20,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import { turnBudgetTokens } from "../usage/turnTokenCounts.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  evaluateAcquireDelegateLease,
+  evaluateTurnUsagePause,
+} from "./StretchBudgetStateMachine.ts";
 
 export class StretchBudgetError extends Schema.TaggedError<StretchBudgetError>()(
   "StretchBudgetError",
@@ -424,7 +428,16 @@ const make = Effect.gen(function* () {
   const acquireDelegateLease = Effect.fn("StretchBudgetService.acquireDelegateLease")(function* (
     input: AcquireDelegateLeaseInput,
   ): Effect.fn.Return<AcquireLeaseResult, StretchBudgetError> {
-    if (input.depth >= input.limits.maxDepth) {
+    const preDecision = evaluateAcquireDelegateLease({
+      paused: false,
+      depth: input.depth,
+      maxDepth: input.limits.maxDepth,
+      liveDelegates: 0,
+      maxLiveDelegates: Math.max(1, input.limits.maxLiveDelegatesPerStretch),
+      totalDelegates: 0,
+      maxTotalDelegates: Math.max(1, input.limits.maxTotalDelegatesPerStretch),
+    });
+    if (preDecision.action === "refuse_max_depth") {
       return {
         status: "refused",
         reason: "max_depth",
@@ -512,12 +525,20 @@ const make = Effect.gen(function* () {
           }
 
           const current = yield* readStretchRow(input.stretchId, "acquireDelegateLease");
-          if (current.paused_at !== null) {
+          const decision = evaluateAcquireDelegateLease({
+            paused: current.paused_at !== null,
+            depth: input.depth,
+            maxDepth: input.limits.maxDepth,
+            liveDelegates: current.live_delegates,
+            maxLiveDelegates: input.limits.maxLiveDelegatesPerStretch,
+            totalDelegates: current.total_delegates,
+            maxTotalDelegates: input.limits.maxTotalDelegatesPerStretch,
+          });
+          if (decision.action === "refuse_paused") {
             const snapshot = yield* decodeRow(current, "acquireDelegateLease");
             return { status: "paused" as const, snapshot };
           }
-
-          if (current.total_delegates >= input.limits.maxTotalDelegatesPerStretch) {
+          if (decision.action === "pause_max_total_delegates") {
             const snapshot = yield* pauseStretchCas(
               input.stretchId,
               "max_total_delegates",
@@ -526,7 +547,6 @@ const make = Effect.gen(function* () {
             );
             return { status: "paused" as const, snapshot };
           }
-
           const snapshot = yield* decodeRow(current, "acquireDelegateLease");
           return { status: "refused" as const, reason: "max_live_delegates" as const, snapshot };
         }),
@@ -642,21 +662,20 @@ const make = Effect.gen(function* () {
             return { paused: true, snapshot };
           }
 
-          const maxRuns =
-            row.initiator === "user"
-              ? input.limits.maxRunsPerStretch
-              : Math.min(
-                  input.limits.maxRunsPerStretch,
-                  input.limits.maxUnattendedRunsPerStretch ?? input.limits.maxRunsPerStretch,
-                );
-
-          const tokenBudgetExceeded =
-            input.limits.stretchUncachedTokenBudget !== undefined &&
-            row.uncached_tokens_used >= input.limits.stretchUncachedTokenBudget;
-          const runsLimitExceeded = row.runs_count >= maxRuns;
-
-          if (tokenBudgetExceeded || runsLimitExceeded) {
-            const pauseReason = tokenBudgetExceeded ? "stretch_uncached_token_budget" : "max_runs";
+          const pauseReason = evaluateTurnUsagePause({
+            initiator: row.initiator as StretchInitiator,
+            alreadyPaused: row.paused_at !== null,
+            runsCount: row.runs_count,
+            uncachedTokensUsed: row.uncached_tokens_used,
+            maxRunsPerStretch: input.limits.maxRunsPerStretch,
+            ...(input.limits.maxUnattendedRunsPerStretch === undefined
+              ? {}
+              : { maxUnattendedRunsPerStretch: input.limits.maxUnattendedRunsPerStretch }),
+            ...(input.limits.stretchUncachedTokenBudget === undefined
+              ? {}
+              : { stretchUncachedTokenBudget: input.limits.stretchUncachedTokenBudget }),
+          });
+          if (pauseReason !== null) {
             const snapshot = yield* pauseStretchCas(
               input.stretchId,
               pauseReason,

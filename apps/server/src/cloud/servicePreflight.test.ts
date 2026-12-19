@@ -120,6 +120,33 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         }).status,
       ).toBe("blocked");
 
+      const forkLedger = new NodeSqlite.DatabaseSync(
+        path.join(path.dirname(databasePath), "fork-ledger.sqlite"),
+      );
+      forkLedger.exec(
+        "CREATE TABLE mncode_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      forkLedger.prepare("INSERT INTO mncode_migrations VALUES (?, ?)").run(1, "AgentControlPlane");
+      const forkLedgerPath = path.join(path.dirname(databasePath), "fork-ledger.sqlite");
+      expect(
+        runServicePreflight({
+          databasePath: forkLedgerPath,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+        }).status,
+      ).toBe("ready");
+      forkLedger
+        .prepare("UPDATE mncode_migrations SET name = ? WHERE migration_id = ?")
+        .run("UnexpectedMigration", 1);
+      forkLedger.close();
+      const forkConflict = runServicePreflight({
+        databasePath: forkLedgerPath,
+        launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+      });
+      expect(forkConflict).toMatchObject({ status: "blocked" });
+      expect(forkConflict.status === "blocked" ? forkConflict.reason : "").toContain(
+        'Fork migration 1 is recorded as "UnexpectedMigration"',
+      );
+
       const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();
