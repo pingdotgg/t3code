@@ -60,6 +60,9 @@ export type T3McpToolSummaryAction =
   | "widget-set"
   | "widget-list"
   | "widget-delete"
+  | "panel-widget-set"
+  | "panel-widget-list"
+  | "panel-widget-delete"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -457,6 +460,12 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_widget_delete: tool(
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",
+  ),
+  t3_panel_widget_set: tool(["Set", "Setting", "Set", "a panel widget"], "panel-widget-set"),
+  t3_panel_widget_list: tool(["List", "Listing", "Listed", "panel widgets"], "panel-widget-list"),
+  t3_panel_widget_delete: tool(
+    ["Delete", "Deleting", "Deleted", "a panel widget"],
+    "panel-widget-delete",
   ),
   t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   t3_mcp_server_update: tool(

@@ -14556,6 +14556,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget du panneau défini ", ["count"], " fois"],
+        "other": ["Widgets du panneau définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget du panneau ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets du panneau listés ", ["count"], " fois"],
+        "other": ["Widgets du panneau listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets du panneau ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget du panneau supprimé ", ["count"], " fois"],
+        "other": ["Widgets du panneau supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget du panneau ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
   "c2b9464a71145c2c": "Choisir un widget",
   "25bccb6a4e3571f5": "Ce fil n'a pas été chargé. Vérifiez que son environnement est connecté.",
   "159da61a487ae4d0": ["Envoyé à ", ["title"], "."],

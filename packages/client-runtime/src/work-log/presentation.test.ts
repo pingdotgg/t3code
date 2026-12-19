@@ -217,14 +217,14 @@ describe("workEntriesViewedImages", () => {
   });
 });
 
-describe("summarizeToolGroup read counts", () => {
-  const read = (id: string, filePath: string, offset?: number): WorkLogPresentationEntry => ({
+describe("summarizeToolGroup tool calls", () => {
+  const call = (id: string, toolName: string, input: unknown): WorkLogPresentationEntry => ({
     id,
     createdAt: "2026-11-27T00:00:00.000Z",
-    label: "Read",
+    label: toolName,
     tone: "tool",
     itemType: "dynamic_tool",
-    toolTitle: "Read",
+    toolTitle: toolName,
     toolLifecycleStatus: "completed",
     structuredPayload: {
       id: TurnItemId.make(id),
@@ -242,10 +242,16 @@ describe("summarizeToolGroup read counts", () => {
       completedAt: null,
       updatedAt: DateTime.makeUnsafe("2026-11-27T00:00:00.000Z"),
       type: "dynamic_tool",
-      toolName: "Read",
-      input: offset === undefined ? { file_path: filePath } : { file_path: filePath, offset },
+      toolName,
+      input,
     },
   });
+  const read = (id: string, filePath: string, offset?: number) =>
+    call(
+      id,
+      "Read",
+      offset === undefined ? { file_path: filePath } : { file_path: filePath, offset },
+    );
 
   it("counts a file read in several chunks once, as edits do", () => {
     expect(
@@ -255,6 +261,28 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+
+  it("counts panel widgets apart from Home Screen widgets", () => {
+    expect(
+      summarizeToolGroup([
+        call("home", "mcp__t3-code__t3_widget_set", {}),
+        call("panel-1", "mcp__t3-code__t3_panel_widget_set", {}),
+        call("panel-2", "mcp__t3-code__t3_panel_widget_set", {}),
+      ]).summary,
+    ).toBe("Set a Home Screen widget 1 time and set panel widgets 2 times");
+  });
+
+  it("ranks panel widget changes above listing them", () => {
+    expect(
+      summarizeToolGroup([
+        call("list", "mcp__t3-code__t3_panel_widget_list", {}),
+        call("set", "mcp__t3-code__t3_panel_widget_set", {}),
+        call("delete", "mcp__t3-code__t3_panel_widget_delete", {}),
+      ]).summary,
+    ).toBe(
+      "Set a panel widget 1 time, deleted a panel widget 1 time, and performed 1 other action",
+    );
   });
 });
 

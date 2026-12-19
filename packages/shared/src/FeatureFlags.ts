@@ -16,6 +16,8 @@ const config = Config.all({
   secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
   /** Agent-made phone Home Screen widgets, which only the unreleased Nitro app can place yet. */
   homeWidgets: Config.Boolean("home_widgets").pipe(Config.withDefault(false)),
+  /** Agent-made right panel widgets, which can refresh from a project file. */
+  panelWidgets: Config.Boolean("panel_widgets").pipe(Config.withDefault(false)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
   githubAppClientId: Config.option(Config.String("github_app_client_id")),
 });

@@ -14495,6 +14495,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget do painel ", ["count"], " vez"],
+        "other": ["Definiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou definir widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets do painel ", ["count"], " vez"],
+        "other": ["Listou os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets do painel ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget do painel ", ["count"], " vez"],
+        "other": ["Excluiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "c2b9464a71145c2c": "Escolha um widget",
   "25bccb6a4e3571f5": "Essa conversa não carregou. Verifique se o ambiente dela está conectado.",
   "159da61a487ae4d0": ["Enviado para ", ["title"], "."],

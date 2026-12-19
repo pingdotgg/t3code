@@ -10085,6 +10085,14 @@
   "c49793ad30124210": "Maximize panel",
   "624adfca6a962529": ["Restore panel size (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximize panel (", ["shortcut"], ")"],
+  "2d7fcaf609822631": ["Delete widget ", ["title"]],
+  "6ee3ce2737d810e6": [
+    "Delete the widget \"",
+    ["title"],
+    "\"? It goes away for every thread of this project."
+  ],
+  "a889f3e7a3a881fa": "No widgets yet",
+  "ef87a9371ce3eb9b": "Ask an agent to add one that follows a JSON file in this project.",
   "e899a947a2091ee6": "Key name",
   "0754bbb9be3c7dbc": "Paste as is",
   "9b20df3e21a3d401": "Rename",
@@ -23080,10 +23088,13 @@
   "d5955ff43dc976f4": "Thread pop-out windows",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "1157f537c401b4c1": "Show subagents",
+  "8c1e267face293f7": "Show widgets",
   "812a2837be6f89a7": "This thread has no subagents yet.",
   "af78759c2937cec5": "No subagents in this thread yet.",
   "9a471246c0b75e69": "Subagents",
   "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
+  "3c71faa090ef19a2": "Widgets",
+  "e8cd768a31cb4e26": "See the widgets agents made for this project.",
   "37369a29116b293b": "Back to subagents",
   "8d085c9ed0273724": "Stop entire workflow",
   "e7f34f4a3a1ad8ad": "Stop subagent",
@@ -23395,6 +23406,66 @@
       {
         "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
         "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a panel widget ", ["count"], " time"],
+        "other": ["Set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a panel widget ", ["count"], " time"],
+        "other": ["Tried to set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed panel widgets ", ["count"], " time"],
+        "other": ["Listed panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list panel widgets ", ["count"], " time"],
+        "other": ["Tried to list panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a panel widget ", ["count"], " time"],
+        "other": ["Deleted panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a panel widget ", ["count"], " time"],
+        "other": ["Tried to delete panel widgets ", ["count"], " times"]
       }
     ]
   ],

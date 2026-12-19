@@ -472,6 +472,13 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
 
+export const PANEL_WIDGET_DATA_METHOD = "t3/panel-widget/data";
+
+/** Gives a panel widget's page the parsed content of its refresh file. */
+export function panelWidgetDataMessage(data: unknown) {
+  return { jsonrpc: "2.0", method: PANEL_WIDGET_DATA_METHOD, params: { data } } as const;
+}
+
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {
     jsonrpc: "2.0",

@@ -10279,6 +10279,14 @@
   "c49793ad30124210": "Maximizar painel",
   "624adfca6a962529": ["Restaurar tamanho do painel (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximizar painel (", ["shortcut"], ")"],
+  "2d7fcaf609822631": ["Excluir o widget ", ["title"]],
+  "6ee3ce2737d810e6": [
+    "Excluir o widget \"",
+    ["title"],
+    "\"? Ele sairá de todas as threads deste projeto."
+  ],
+  "a889f3e7a3a881fa": "Nenhum widget ainda",
+  "ef87a9371ce3eb9b": "Peça a um agente para adicionar um que acompanhe um arquivo JSON deste projeto.",
   "e899a947a2091ee6": "Nome da chave",
   "0754bbb9be3c7dbc": "Colar como está",
   "9b20df3e21a3d401": "Renomear",
@@ -23386,10 +23394,13 @@
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
   "1157f537c401b4c1": "Mostrar subagentes",
+  "8c1e267face293f7": "Mostrar widgets",
   "812a2837be6f89a7": "Esta conversa ainda não tem subagentes.",
   "af78759c2937cec5": "Ainda não há subagentes nesta conversa.",
   "9a471246c0b75e69": "Subagentes",
   "87c43dba480dd8e0": "Acompanhe e abra os subagentes em execução nesta conversa.",
+  "3c71faa090ef19a2": "Widgets",
+  "e8cd768a31cb4e26": "Veja os widgets que os agentes criaram para este projeto.",
   "37369a29116b293b": "Voltar para subagentes",
   "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
   "e7f34f4a3a1ad8ad": "Parar subagente",
@@ -23712,6 +23723,66 @@
       {
         "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
         "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget do painel ", ["count"], " vez"],
+        "other": ["Definiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou definir widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets do painel ", ["count"], " vez"],
+        "other": ["Listou os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets do painel ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget do painel ", ["count"], " vez"],
+        "other": ["Excluiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets do painel ", ["count"], " vezes"]
       }
     ]
   ],

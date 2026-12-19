@@ -142,7 +142,10 @@ export class WorkspaceFileSystem extends Context.Service<
     ) => Effect.Effect<FilesystemGetMetadataResult>;
 
     readonly readFile: (
-      input: ProjectReadFileInput,
+      input: ProjectReadFileInput & {
+        /** Refuses every path that leads out of the root, where a person's own read may follow it. */
+        readonly contained?: boolean;
+      },
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
@@ -257,7 +260,7 @@ export const make = Effect.gen(function* () {
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
 
-  /** Both paths must already be real paths. */
+  /** Both paths must already be real paths. Windows' `path.relative` ignores their case. */
   const isInsideRealRoot = (realWorkspaceRoot: string, realPath: string) => {
     const relative = path.relative(realWorkspaceRoot, realPath);
     return !(
@@ -294,7 +297,7 @@ export const make = Effect.gen(function* () {
    * in to its host with the user's NTLM credentials.
    */
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
-    input: ProjectReadFileInput,
+    input: Parameters<WorkspaceFileSystem["Service"]["readFile"]>[0],
   ) {
     const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
@@ -303,8 +306,9 @@ export const make = Effect.gen(function* () {
         ? expandHomePath(requestedPath, yield* HostProcess.HomeDirectory)
         : yield* toHostPath(requestedPath);
     if (
-      isNetworkPath(hostPath) &&
-      !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd))
+      (input.contained === true && path.isAbsolute(hostPath)) ||
+      (isNetworkPath(hostPath) &&
+        !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd)))
     ) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
@@ -406,7 +410,7 @@ export const make = Effect.gen(function* () {
     });
     // A link out of the workspace reads like an absolute path would; writes still refuse it.
     const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
-    if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
+    if (outsideRoot && (input.contained === true || isNetworkPath(resolved.realTargetPath))) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -418,7 +422,47 @@ export const make = Effect.gen(function* () {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
       outsideRoot,
+      ...(input.contained === true ? { containedIn: realWorkspaceRoot } : {}),
     };
+  });
+
+  /**
+   * Where an open file really is. O_NOFOLLOW guards only the last name, so a folder that became a
+   * link after the path was resolved leads the open elsewhere. Linux names the file behind a
+   * descriptor. Other hosts cannot, so there the path must still resolve to the file that is open.
+   */
+  const locateOpenFile = Effect.fn("WorkspaceFileSystem.locateOpenFile")(function* (
+    handle: NodeFSP.FileHandle,
+    openedPath: string,
+    input: ProjectReadFileInput,
+  ) {
+    const platform = yield* HostProcess.Platform;
+    const resolveRealpath = yield* Realpath;
+    return yield* Effect.tryPromise({
+      try: async () => {
+        if (platform === "linux") return NodeFSP.readlink(`/proc/self/fd/${handle.fd}`);
+        const realPath = await resolveRealpath(openedPath);
+        const [opened, named] = await Promise.all([
+          handle.stat({ bigint: true }),
+          NodeFSP.stat(realPath, { bigint: true }),
+        ]);
+        if (opened.dev !== named.dev || opened.ino !== named.ino) {
+          throw Object.assign(new Error("The file was replaced while it was opened."), {
+            code: "ESTALE",
+          });
+        }
+        return realPath;
+      },
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: openedPath,
+          operationPath: openedPath,
+          operation: "realpath-target",
+          cause,
+        }),
+    });
   });
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
@@ -447,7 +491,10 @@ export const make = Effect.gen(function* () {
         try: () =>
           NodeFSP.open(
             realTargetPath,
-            NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
+            NodeFS.constants.O_RDONLY |
+              (NodeFS.constants.O_NONBLOCK ?? 0) |
+              // The path is resolved, so a link here was swapped in after the containment check.
+              (input.contained === true ? (NodeFS.constants.O_NOFOLLOW ?? 0) : 0),
           ),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
@@ -468,6 +515,20 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
+          if (target.containedIn !== undefined) {
+            const openPath = yield* locateOpenFile(handle, realTargetPath, input);
+            if (
+              !isInsideRealRoot(target.containedIn, openPath) ||
+              (yield* isServerInternalPath(openPath))
+            ) {
+              return yield* new WorkspaceFilePathEscapeError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedWorkspaceRoot: target.containedIn,
+                resolvedPath: openPath,
+              });
+            }
+          }
           const stat = yield* Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>

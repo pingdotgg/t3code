@@ -886,6 +886,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "theme-set":
     case "widget-set":
     case "widget-delete":
+    case "panel-widget-set":
+    case "panel-widget-delete":
     case "mcp-server-update":
     case "mcp-server-remove":
     case "attachment-prepare":

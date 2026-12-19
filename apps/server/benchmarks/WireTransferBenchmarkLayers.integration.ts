@@ -55,6 +55,7 @@ import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import * as HomeWidgets from "../src/homeWidgets.ts";
+import * as PanelWidgets from "../src/panelWidgets.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as Keybindings from "../src/keybindings.ts";
 import * as EventLoopMonitor from "../src/observability/EventLoopMonitor.ts";
@@ -120,6 +121,7 @@ import { layerThreadWorktreeRestore } from "../src/workspace/restoreMissingWorkt
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { FLEET_PROJECT_IDENTITY } from "./TransferBudgetV2Fixture.integration.ts";
@@ -631,6 +633,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ProjectCloneTracker.layer,
     ProjectSetupScriptRunner.layer,
     TextGeneration.layer,
+    PanelWidgets.layer.pipe(Layer.provide(WorkspaceFileSystem.layer)),
     Layer.effect(
       ManagedProjectFolders.ManagedProjectFolders,
       Effect.map(ManagedProjectFolders.ManagedProjectFolders, (base) =>
