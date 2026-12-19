@@ -1066,7 +1066,8 @@ export const LinkRequestCard = Html.component({
             })
               .attr("autocomplete", "off")
               .attr("placeholder", m(msg("Paste the code")))
-              .attr("aria-label", m(msg("Pairing code"))),
+              .attr("aria-label", m(msg("Pairing code")))
+              .attr("data-broadcast-field", ""),
           ),
           NativeSelect(h, {
             label: m(msg("Access")),

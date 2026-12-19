@@ -948,7 +948,8 @@ export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["gu
               : [
                   Input(h, { value: share.url, size: "sm" })
                     .attr("readonly", "")
-                    .attr("aria-label", m(msg("Guest link"))),
+                    .attr("aria-label", m(msg("Guest link")))
+                    .attr("data-broadcast-field", ""),
                   share.expiresAt !== null &&
                     h.p
                       .class("text-xs text-muted-foreground")

@@ -83,7 +83,6 @@ import {
   showsProjectMachine,
 } from "../../lib/projectGroups.ts";
 import { type EnvironmentEntry, environmentDisplayLabel } from "../../services/Environments.ts";
-import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
 import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
@@ -309,12 +308,13 @@ export function AppView(
   }
 
   if (model.route._tag === "Guest") {
-    return h.div
-      .class("contents")
-      .children(
-        GuestView(h, { fallback: pageFallback(h, m), props: { theme: model.theme } }),
-        ImageLightboxRelay(h, {}),
-      );
+    return h.div.class("contents").children(
+      GuestView(h, {
+        fallback: pageFallback(h, m),
+        props: { theme: model.theme, broadcasting: model.broadcastMode },
+      }),
+      ImageLightboxRelay(h, {}),
+    );
   }
 
   if (model.route._tag === "ConnectAgent") {
@@ -1040,8 +1040,6 @@ export function AppView(
             }),
             pageOf(h, model, page),
           ),
-        model.broadcastMode &&
-          h.div.key("broadcast-mode").attr("hidden", "").onMount(MaskBroadcastText({})),
         // The pop-outs' own windows: each lives as long as its element.
         ...model.threadPopouts.map((item) =>
           h.div

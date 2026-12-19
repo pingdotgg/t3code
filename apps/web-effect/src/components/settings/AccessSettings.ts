@@ -85,6 +85,7 @@ import {
 } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsAccess } from "../../queries/settings/GetAgentsAccess.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";
 import { READ_ONLY_SCOPES, STANDARD_SCOPES, TERMINAL_OPERATE_SCOPE } from "./AgentsScopes.ts";
@@ -828,7 +829,10 @@ const PairingLinkRow = (
                   "bg-warning",
                   m(msg`Link created at ${{ time: formatAccessTimestamp(link.createdAt) }}`),
                 ),
-                h.h3.class("text-sm font-medium text-foreground").children(name),
+                h.h3
+                  .attr("data-broadcast-private", "")
+                  .class("text-sm font-medium text-foreground")
+                  .children(name),
               ),
             h.p
               .class("text-xs text-muted-foreground")
@@ -949,6 +953,7 @@ const PairingLinkRow = (
                   )
                   .children(
                     h.code
+                      .attr("data-broadcast-private", "")
                       .attr("title", qrUrl)
                       .class("min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground")
                       .children(qrUrl),
@@ -1050,6 +1055,7 @@ const RevealDialog = (
           ),
           Dialog.Panel(h).children(
             Textarea(h)
+              .attr("data-broadcast-field", "")
               .attr("readonly", "")
               .attr("rows", String(isUrl ? 4 : 3))
               .value(value),
@@ -1119,6 +1125,7 @@ const ClientRow = (
     .children(
       h.div.class(ITEM_ROW_INNER).children(
         h.div
+          .attr("data-broadcast-private", "")
           .class("min-w-0 flex-1 space-y-1")
           .children(
             h.div
@@ -1393,6 +1400,7 @@ const CreateDialog = (
               })
                 .attr("placeholder", m(msg("e.g. Living room iPad")))
                 .attr("dir", "auto")
+                .attr("data-broadcast-field", "")
                 .attr("autofocus", "")
                 .on("keydown", ({ key, composing }) =>
                   key === "Enter" && !composing
@@ -1519,10 +1527,13 @@ const AuthorizedClients = (
   model: typeof AccessSettingsModel.Type,
   grants: SessionGrantsResult | null,
   network: DesktopNetworkAccess | null,
+  broadcasting: boolean,
   m: Messages,
 ) => {
   const canRead = grantsScope(grants, AuthAccessReadScope);
   const canWrite = grantsScope(grants, AuthAccessWriteScope);
+  // apps/web: a broadcast can show the rows but not revoke them, so no click ends a session on air.
+  const canRevokeRow = canWrite && !broadcasting;
   // apps/web leaves the section out for a session that can neither read nor change access.
   if (!canRead && !canWrite) return null;
   const value = AsyncResult.isSuccess(access) ? access.value : null;
@@ -1555,7 +1566,7 @@ const AuthorizedClients = (
     pickedEndpoint: model.shareEndpoint,
     revoking: model.revoking,
     nowMs: model.nowMs,
-    canWrite,
+    canWrite: canRevokeRow,
     canCopy: canCopyToClipboard(),
     copied: model.copied?.text ?? null,
   };
@@ -1703,7 +1714,14 @@ const AuthorizedClients = (
                             : [
                                 ...links.map(linkRow),
                                 ...sessions.map((session) =>
-                                  ClientRow(h, session, model.revoking, model.nowMs, canWrite, m),
+                                  ClientRow(
+                                    h,
+                                    session,
+                                    model.revoking,
+                                    model.nowMs,
+                                    canRevokeRow,
+                                    m,
+                                  ),
                                 ),
                               ],
                       }),
@@ -1802,6 +1820,7 @@ export const AccessSettings = Html.component({
       query: GetSessionGrants,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
     // The MCP URL row prefers the T3 Connect tunnel's address for the backend this app runs.
     linkState: {
       query: GetCloudLinkState,
@@ -2234,6 +2253,11 @@ export const AccessSettings = Html.component({
           model,
           grants,
           Option.getOrNull(AsyncResult.value(h.queries.network)),
+          // apps/web counts a broadcast as on until the settings load.
+          Option.match(AsyncResult.value(h.queries.client), {
+            onNone: () => true,
+            onSome: (settings) => settings.broadcastMode,
+          }),
           m,
         ),
         model.reveal === null
@@ -2285,6 +2309,7 @@ export const AccessSettings = Html.component({
       SetEnvironmentPinned.layer,
       GetAgentsAccess.layer,
       GetSessionGrants.layer,
+      LiveClientSettings.layer,
       GetDesktopNetworkAccess.layer,
       LiveServerUpdate.layer,
       GetCloudLinkState.layer,

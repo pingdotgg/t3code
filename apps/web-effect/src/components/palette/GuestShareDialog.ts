@@ -171,7 +171,8 @@ export const GuestShareDialogNoDeps = GuestShareDialogDef.make({
                 : [
                     Input(h, { value: model.url, size: "sm" })
                       .attr("readonly", "")
-                      .attr("aria-label", m(msg("Guest link"))),
+                      .attr("aria-label", m(msg("Guest link")))
+                      .attr("data-broadcast-field", ""),
                     model.expiresAt !== null &&
                       h.p
                         .class("text-xs text-muted-foreground")

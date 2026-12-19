@@ -12,6 +12,7 @@ describe("AccessSettings", () => {
       const s = yield* Story.make(AccessSettings, props);
       s.keepPending("access")
         .keepPending("grants")
+        .keepPending("client")
         .send({ _tag: "CompletedCopy", label: "code", text: "code-fake", error: null })
         .expectExact(WaitBeforeCopyReset);
       assert.deepStrictEqual(s.model.copied, { text: "code-fake", copy: 1 });
@@ -22,6 +23,7 @@ describe("AccessSettings", () => {
       s.given((model) => ({ ...model, copied: { text: "link-fake", copy: 3 } }))
         .keepPending("access")
         .keepPending("grants")
+        .keepPending("client")
         .send({ _tag: "ElapsedCopyFeedback", copy: 2 });
       assert.deepStrictEqual(s.model.copied, { text: "link-fake", copy: 3 });
     }),
