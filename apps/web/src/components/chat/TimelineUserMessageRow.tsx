@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -20,10 +19,8 @@ import {
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
-import { environmentCatalog } from "../../connection/catalog";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironmentMachines } from "../../state/environments";
+import { useEnvironmentLabel, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -428,8 +425,6 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   );
 }
 
-const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
-
 /**
  * Where a thread that moved from another machine picks up; what is above it happened there.
  * Drawn as a context handoff is, with the two machines in place of the two models.
@@ -440,19 +435,8 @@ function ThreadMovedRow(props: {
 }) {
   const gt = useGT();
   const machines = useEnvironmentMachines();
-  const fromLabel = useAtomValue(
-    props.fromEnvironmentId === null
-      ? NO_ENVIRONMENT_CATALOG_ATOM
-      : environmentCatalog.catalogValueAtom,
-    (catalog) =>
-      props.fromEnvironmentId === null || catalog === null
-        ? null
-        : (catalog.entries.get(props.fromEnvironmentId)?.target.label ?? null),
-  );
-  const toLabel = useAtomValue(
-    environmentCatalog.catalogValueAtom,
-    (catalog) => catalog.entries.get(props.toEnvironmentId)?.target.label ?? null,
-  );
+  const fromLabel = useEnvironmentLabel(props.fromEnvironmentId);
+  const toLabel = useEnvironmentLabel(props.toEnvironmentId);
   const endpoint = (environmentId: EnvironmentId, label: string) => (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <EnvironmentMachineIcon
@@ -714,15 +698,7 @@ function UserTimelineRow({
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironmentId = row.message.linkedSender?.environmentId ?? null;
-  const hasLinkedSenderEnvironment = useAtomValue(
-    linkedSenderEnvironmentId === null
-      ? NO_ENVIRONMENT_CATALOG_ATOM
-      : environmentCatalog.catalogValueAtom,
-    (catalog) =>
-      linkedSenderEnvironmentId !== null &&
-      catalog !== null &&
-      catalog.entries.has(linkedSenderEnvironmentId),
-  );
+  const hasLinkedSenderEnvironment = useEnvironmentLabel(linkedSenderEnvironmentId) !== null;
   const canOpenSender =
     senderRef !== null && (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
