@@ -660,7 +660,14 @@ function formatOfficeMathScript(node: XmlNode) {
   const limit = parts.find((child) => child.name === "lim");
   const sub = node.name === "limLow" ? limit : parts.find((child) => child.name === "sub");
   const sup = node.name === "limUpp" ? limit : parts.find((child) => child.name === "sup");
-  if (!base || !hasVisibleText(base)) return;
+  if (!base) return;
+  // Pandoc puts left scripts on a zero-width space before the symbol, e.g. {}_6^14 C.
+  const emptyBase = !hasVisibleText(base);
+  if (emptyBase) {
+    if (!["sSub", "sSup", "sSubSup"].includes(node.name) || base.officeHiddenContent) return;
+    if (!text(base).every((part) => typeof part === "string" && /^[\s\u200b]*$/u.test(part)))
+      return;
+  }
   if (node.name === "sSup" || node.name === "limUpp" ? sub !== undefined : !sub) return;
   if (node.name === "sSub" || node.name === "limLow" ? sup !== undefined : !sup) return;
   for (const child of node.children) {
@@ -672,11 +679,11 @@ function formatOfficeMathScript(node: XmlNode) {
   const showSup = sup && hasVisibleText(sup);
   if (!showSub && !showSup) return;
   const leading = node.name === "sPre";
-  const prime = !leading && showSup && isPrimeScript(sup);
+  const prime = !leading && !emptyBase && showSup && isPrimeScript(sup);
   if (prime && !showSub) return;
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
-  node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
+  node.children = leading || emptyBase ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
   if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
@@ -885,7 +892,13 @@ function formatMathmlExpression(
 
   const [left, right, upper] = operands;
   const paired = node.name === "msubsup" || node.name === "munderover";
-  if (!left || !right || operands.length !== (paired ? 3 : 2) || !hasVisibleText(left)) return;
+  if (!left || !right || operands.length !== (paired ? 3 : 2)) return;
+  // Pandoc uses an empty mi or mrow as the base for left scripts.
+  const emptyBase = !hasVisibleText(left);
+  if (emptyBase) {
+    if (!["msub", "msup", "msubsup"].includes(node.name)) return;
+    if (!["mi", "mrow"].includes(left.name) || left.hasText || children(left).length) return;
+  }
   let limitOperator: string | undefined;
   let rightAccent = false;
   let upperAccent = false;
@@ -917,7 +930,7 @@ function formatMathmlExpression(
 
   const fraction = node.name === "mfrac";
   const superscript = node.name === "msup" || node.name === "mover";
-  if (superscript && isPrimeScript(right)) return;
+  if (superscript && !emptyBase && isPrimeScript(right)) return;
   node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
     node.children = [left, ", ", right];
@@ -937,13 +950,17 @@ function formatMathmlExpression(
       );
     };
     const operator = fraction ? "/" : superscript ? "^" : "_";
-    if (limitOperator) node.mathmlScriptBase = left;
-    node.children = limitOperator ? [limitOperator] : group(left);
+    const base = emptyBase ? "{}" : limitOperator;
+    if (base) node.mathmlScriptBase = left;
+    node.children = base ? [base] : group(left);
     // Keep the accent on the operator, before either limit.
     if (rightAccent) node.children.push(right);
     if (upperAccent && upper) node.children.push(upper);
     if (showRight) node.children.push(operator, ...group(right));
-    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    if (showUpper)
+      node.children.push(
+        ...(!emptyBase && isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]),
+      );
   }
 }
 
