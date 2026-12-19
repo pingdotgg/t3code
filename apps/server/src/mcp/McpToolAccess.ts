@@ -1,4 +1,9 @@
 import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
   type EnvironmentId,
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
@@ -136,15 +141,37 @@ const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-const writingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(loadCaller()),
-  Effect.tap(assertLiveCaller),
-);
+const requireClientScope = (required: AuthEnvironmentScope) =>
+  McpInvocationContext.McpInvocationContext.pipe(
+    Effect.flatMap(({ client }) =>
+      client?.scopes !== undefined && !client.scopes.includes(required)
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: `This tool requires the ${required} scope.`,
+            }),
+          )
+        : Effect.void,
+    ),
+  );
 
-const orchestratingCaller = refuseReadOnlyClient.pipe(
-  Effect.andThen(readCaller()),
-  Effect.tap(assertLiveCaller),
-);
+const writingCallerFor = (required: AuthEnvironmentScope) =>
+  refuseReadOnlyClient.pipe(
+    Effect.andThen(requireClientScope(required)),
+    Effect.andThen(loadCaller()),
+    Effect.tap(assertLiveCaller),
+  );
+
+const writingCaller = writingCallerFor(AuthOrchestrationOperateScope);
+
+const orchestratingCallerFor = (required: AuthEnvironmentScope) =>
+  refuseReadOnlyClient.pipe(
+    Effect.andThen(requireClientScope(required)),
+    Effect.andThen(readCaller()),
+    Effect.tap(assertLiveCaller),
+  );
+
+const orchestratingCaller = orchestratingCallerFor(AuthOrchestrationOperateScope);
 
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
@@ -152,8 +179,9 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
 
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
-    (params: P) => handle(params),
-    () => Effect.void,
+    (params: P) =>
+      requireClientScope(AuthOrchestrationReadScope).pipe(Effect.flatMap(() => handle(params))),
+    () => requireClientScope(AuthOrchestrationReadScope),
   );
 
 // Each of these reads holds one of the server's four SQLite readers for seconds on a large
@@ -226,15 +254,17 @@ export const writesOwnerWork = <P, A, E, R>(
 };
 
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
-export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare(
+export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) => {
+  const caller = writingCallerFor(AuthSourceControlWriteScope);
+  return declare(
     (params: P) =>
-      writingCaller.pipe(
+      caller.pipe(
         Effect.tap((caller) => assertNotLinked(caller, "start work here that is not its link's")),
         Effect.flatMap(() => handle(params)),
       ),
-    () => writingCaller,
+    () => caller,
   );
+};
 
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
@@ -374,25 +404,34 @@ export const writesEnvironment = <P, A, E, R>(
      * everything already here as it was.
      */
     readonly linkedCallers?: "allowed";
+    readonly scope?: AuthEnvironmentScope;
+    readonly requiresOperate?: (params: P) => boolean;
   },
 ) => {
-  const check = orchestratingCaller.pipe(
-    Effect.tap((caller) =>
-      options?.linkedCallers === "allowed"
-        ? Effect.void
-        : assertNotLinked(caller, changesEnvironment),
-    ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
-    ),
-  );
-  return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
-    // Linked work never reaches a link at all; that is checked as the call goes.
-    () =>
-      orchestratingCaller.pipe(
-        Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+  const caller = orchestratingCallerFor(options?.scope ?? AuthSettingsWriteScope);
+  const callerFor = (params: P) =>
+    options?.requiresOperate?.(params)
+      ? caller.pipe(Effect.tap(() => requireClientScope(AuthOrchestrationOperateScope)))
+      : caller;
+  const check = (params: P) =>
+    callerFor(params).pipe(
+      Effect.tap((caller) =>
+        options?.linkedCallers === "allowed"
+          ? Effect.void
+          : assertNotLinked(caller, changesEnvironment),
       ),
+      Effect.tap((caller) =>
+        assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
+      ),
+    );
+  return declare(
+    (params: P) => {
+      const authorized = check(params);
+      return authorized.pipe(Effect.flatMap(() => handle(params, authorized)));
+    },
+    // Linked work never reaches a link at all; that is checked as the call goes.
+    (params) =>
+      callerFor(params).pipe(Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired))),
   );
 };
 

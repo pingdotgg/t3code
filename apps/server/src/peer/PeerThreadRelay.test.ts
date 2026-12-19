@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthSettingsWriteScope,
   EnvironmentId,
   EventId,
   type OrchestrationV2DomainEvent,
@@ -270,6 +271,14 @@ it.effect("serves a thread only to a link's own session", () =>
       expect(yield* statusOf({})).toBe(401);
       // An outside agent's session reads through `/mcp`, never here.
       expect(yield* statusOf({ authorization: `Bearer ${agent.token}` })).toBe(403);
+      const narrowLink = yield* b.auth.issueMcpClientSession({
+        label: "Settings only",
+        access: "full-access",
+        scopes: [AuthSettingsWriteScope],
+        peerLink: true,
+        client: { deviceType: "bot" },
+      });
+      expect(yield* statusOf({ authorization: `Bearer ${narrowLink.token}` })).toBe(403);
       // A browser page never holds a link's token, so no page's request is served.
       expect(yield* statusOf({ authorization: linkBearer, origin: "https://app.t3.codes" })).toBe(
         403,

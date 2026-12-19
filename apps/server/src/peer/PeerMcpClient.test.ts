@@ -1,4 +1,5 @@
 import { NodeHttpServer } from "@effect/platform-node";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,11 +29,13 @@ const toolkit = Toolkit.make(
   Tool.make("probe", {
     description: "Returns this request's mode limits.",
     success: Result,
+    failure: OrchestratorMcpFailure,
     dependencies: [McpInvocationContext.McpInvocationContext],
   }),
   Tool.make("hold", {
     description: "Holds a tool request open.",
     success: Result,
+    failure: OrchestratorMcpFailure,
     dependencies: [McpInvocationContext.McpInvocationContext],
   }),
 );

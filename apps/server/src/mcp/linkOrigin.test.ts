@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -215,11 +217,12 @@ const clientScope = (
   sessionId: string,
   linked: boolean,
   access: McpInvocationContext.McpClientCaller["access"],
+  scopes?: McpInvocationContext.McpClientCaller["scopes"],
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment:box"),
   requestNamespace: `client:${sessionId}`,
   thread: undefined,
-  client: { sessionId, label: `T3 Code · ${sessionId}`, access, linked },
+  client: { sessionId, label: `T3 Code · ${sessionId}`, access, linked, ...(scopes && { scopes }) },
   capabilities: new Set(["orchestration", "worktree", "pull-requests"]),
   issuedAt: 0,
 });
@@ -724,6 +727,49 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));
       assert.deepEqual(yield* groupOf(parent), shared);
+    }),
+  );
+
+  it.effect("saving project scripts needs both settings and orchestration grants", () =>
+    Effect.gen(function* () {
+      const settingsOnly = clientScope("settings", false, "full-access", [AuthSettingsWriteScope]);
+      const operateOnly = clientScope("operate", false, "full-access", [
+        AuthOrchestrationOperateScope,
+      ]);
+      const both = clientScope("both", false, "full-access", [
+        AuthSettingsWriteScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-script-grant-" });
+      const project = { title: "Scripts", workspaceRoot };
+      const scripts = [
+        { id: "test", name: "Test", command: "vp test", icon: "test", runOnWorktreeCreate: false },
+      ];
+      for (const [tool, args] of [
+        ["t3_project_create", { ...project, scripts }],
+        ["t3_project_update", { projectId, scripts }],
+        ["t3_project_update", { projectId, scripts: [] }],
+      ] as const) {
+        assert.equal(failureCode(yield* call(settingsOnly, tool, args)), "capability_denied");
+        assert.equal(failureCode(yield* call(operateOnly, tool, args)), "capability_denied");
+        assert.equal(
+          failureCode(yield* call(settingsOnly, tool, { ...args, environmentId: "remote" })),
+          "capability_denied",
+        );
+      }
+      const created = yield* call(both, "t3_project_create", { ...project, scripts });
+      assert.equal(created.isError, false, JSON.stringify(created.content));
+      const id = (created.structuredContent as { id: ProjectId }).id;
+      const edited = yield* call(settingsOnly, "t3_project_update", {
+        projectId: id,
+        title: "New",
+      });
+      assert.equal(edited.isError, false, JSON.stringify(edited.content));
+      assert.deepEqual((edited.structuredContent as { scripts: unknown }).scripts, scripts);
+      const cleared = yield* call(both, "t3_project_update", { projectId: id, scripts: [] });
+      assert.equal(cleared.isError, false, JSON.stringify(cleared.content));
+      assert.deepEqual((cleared.structuredContent as { scripts: unknown }).scripts, []);
     }),
   );
 

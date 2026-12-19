@@ -3,6 +3,8 @@ import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   type AuthAccessTokenResult,
@@ -12,6 +14,7 @@ import {
   type AuthConnectDevice,
   type AuthCreatePairingCredentialInput,
   type AuthEnvironmentScope,
+  type AuthGrantScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AuthSessionId,
@@ -25,6 +28,7 @@ import {
   type DpopFailureReason as DpopFailureReasonType,
   EnvironmentAuthCredentialFailureReason,
   type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType,
+  mcpClientGrantedScopes,
   mcpClientScopes,
 } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
@@ -102,6 +106,7 @@ export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   /** Another T3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
@@ -665,6 +670,8 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueMcpClientSession: (input: {
       readonly label: string;
       readonly access: AuthMcpClientAccess;
+      /** Scopes the client requested; the session gets those the level allows, never more. */
+      readonly scopes?: ReadonlyArray<AuthGrantScope>;
       readonly peerLink: boolean;
       readonly client: AuthClientMetadata;
       /**
@@ -1716,9 +1723,15 @@ export const make = Effect.gen(function* () {
           const client = {
             sessionId: session.sessionId,
             label: session.client.label ?? "MCP client",
-            access: session.scopes.includes(AuthOrchestrationOperateScope)
+            access: session.scopes.some(
+              (scope) =>
+                scope === AuthOrchestrationOperateScope ||
+                scope === AuthSettingsWriteScope ||
+                scope === AuthSourceControlWriteScope,
+            )
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
+            scopes: session.scopes,
             peerLink: session.peerLink === true,
           } satisfies McpClientSession;
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
@@ -1755,7 +1768,7 @@ export const make = Effect.gen(function* () {
       .issue({
         subject: MCP_CLIENT_SUBJECT,
         method: "bearer-access-token",
-        scopes: mcpClientScopes(input.access),
+        scopes: mcpClientGrantedScopes(input.access, input.scopes),
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,

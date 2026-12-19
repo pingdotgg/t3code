@@ -6,7 +6,7 @@ import {
   AuthMcpRegistrationError,
   type EnvironmentCloudLinkStateResult,
   EnvironmentHttpApi,
-  mcpClientScopes,
+  mcpClientGrantedScopes,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -192,9 +192,15 @@ export const layerWithLinkState = <E = never>(
                 ? {}
                 : {
                     csrfToken: session.csrfToken,
-                    oneClickAccess: AuthMcpClientAccess.literals.filter((access) =>
-                      mcpClientScopes(access).every((scope) => session.scopes.includes(scope)),
-                    ),
+                    oneClickAccess: AuthMcpClientAccess.literals.filter((access) => {
+                      const granted = mcpClientGrantedScopes(access, resolved.requestedScopes);
+                      // A level granting none of the requested scopes is refused at
+                      // approval, so it must not be offered as one-click approvable.
+                      return (
+                        granted.length > 0 &&
+                        granted.every((scope) => session.scopes.includes(scope))
+                      );
+                    }),
                   }),
             };
           }),

@@ -53,6 +53,7 @@ const ProbeToolkit = Toolkit.make(
     success: Probe,
     failure: OrchestratorMcpFailure,
     failureMode: "return",
+    dependencies: [McpInvocationContext.McpInvocationContext],
   }),
 );
 

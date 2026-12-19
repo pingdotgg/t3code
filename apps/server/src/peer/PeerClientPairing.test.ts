@@ -199,6 +199,14 @@ it.effect("only a full-access link's own session reaches the box's pairing route
         client: { deviceType: "bot" },
       });
       expect(yield* askBox(b, agent.token)).toBe(403);
+      const narrowLink = yield* b.auth.issueMcpClientSession({
+        label: "Narrow link",
+        access: "full-access",
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        peerLink: true,
+        client: { deviceType: "bot" },
+      });
+      expect(yield* askBox(b, narrowLink.token)).toBe(403);
 
       // An agent's thread credential, which a link-started agent holds too, is not a session.
       const registry = yield* McpSessionRegistry.layer.pipe(
