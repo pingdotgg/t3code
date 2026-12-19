@@ -69,6 +69,8 @@ import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
 import * as SpeechService from "./speech/SpeechService.ts";
 import * as CloudSpeech from "./speech/CloudSpeech.ts";
+import * as GptLiveBroker from "./voice/GptLiveBroker.ts";
+import * as VoiceBridge from "./voice/VoiceBridge.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
@@ -1096,8 +1098,14 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(
-    OpenRouterSignIn.layer.pipe(
-      Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+    Layer.mergeAll(
+      OpenRouterSignIn.layer.pipe(
+        Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+      ),
+      GptLiveBroker.layer.pipe(
+        Layer.provideMerge(VoiceBridge.layer),
+        Layer.provide(SecretResolver.layer),
+      ),
     ),
   ),
   Layer.provide(layerServerSettings),

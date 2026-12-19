@@ -253,6 +253,17 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import {
+  VoiceBridgeError,
+  VoiceBridgeSessionEvent,
+  VoiceLiveCloseSessionInput,
+  VoiceLiveCloseSessionResult,
+  VoiceLiveExecuteToolInput,
+  VoiceLiveExecuteToolResult,
+  VoiceLiveStartSessionInput,
+  VoiceLiveStartSessionResult,
+  VoiceLiveSubscribeEventsInput,
+} from "./voiceBridge.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -727,6 +738,10 @@ export const WS_METHODS = {
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
+  voiceLiveStartSession: "voiceLive.startSession",
+  voiceLiveExecuteTool: "voiceLive.executeTool",
+  voiceLiveCloseSession: "voiceLive.closeSession",
+  voiceLiveSubscribeEvents: "voiceLive.subscribeEvents",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -2723,6 +2738,31 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsVoiceLiveStartSessionRpc = Rpc.make(WS_METHODS.voiceLiveStartSession, {
+  payload: VoiceLiveStartSessionInput,
+  success: VoiceLiveStartSessionResult,
+  error: Schema.Union([VoiceBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsVoiceLiveExecuteToolRpc = Rpc.make(WS_METHODS.voiceLiveExecuteTool, {
+  payload: VoiceLiveExecuteToolInput,
+  success: VoiceLiveExecuteToolResult,
+  error: Schema.Union([VoiceBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsVoiceLiveCloseSessionRpc = Rpc.make(WS_METHODS.voiceLiveCloseSession, {
+  payload: VoiceLiveCloseSessionInput,
+  success: VoiceLiveCloseSessionResult,
+  error: Schema.Union([VoiceBridgeError, EnvironmentAuthorizationError]),
+});
+
+const WsVoiceLiveSubscribeEventsRpc = Rpc.make(WS_METHODS.voiceLiveSubscribeEvents, {
+  payload: VoiceLiveSubscribeEventsInput,
+  success: VoiceBridgeSessionEvent,
+  error: Schema.Union([VoiceBridgeError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2793,6 +2833,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
+  WsVoiceLiveStartSessionRpc,
+  WsVoiceLiveExecuteToolRpc,
+  WsVoiceLiveCloseSessionRpc,
+  WsVoiceLiveSubscribeEventsRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,

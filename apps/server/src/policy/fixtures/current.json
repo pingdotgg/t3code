@@ -142,6 +142,7 @@
       "locked": true
     },
     "usagePriceOverrides": { "value": {}, "locked": true },
+    "voiceLiveEnabled": { "value": false, "locked": true },
     "workflowSkippedRunsKept": { "value": 500, "locked": true },
     "workflowsEnabled": { "value": false, "locked": true },
     "worktreeCleanup": { "value": { "mode": "off" }, "locked": true },

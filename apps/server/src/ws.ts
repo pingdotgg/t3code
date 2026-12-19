@@ -176,6 +176,8 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
+import * as GptLiveBroker from "./voice/GptLiveBroker.ts";
+import * as VoiceBridge from "./voice/VoiceBridge.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
@@ -3390,6 +3392,8 @@ const layerWsRpc = (
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
+        const voiceBridge = yield* VoiceBridge.VoiceBridge;
+        const gptLiveBroker = yield* GptLiveBroker.GptLiveBroker;
         const pullRequests = yield* PullRequestService.PullRequestService;
         const issues = yield* IssueService.IssueService;
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -4000,6 +4004,22 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(guestShares.create(input)),
             ),
+          [WS_METHODS.voiceLiveStartSession]: (input) =>
+            gptLiveBroker.startSession(input, currentSessionId),
+          [WS_METHODS.voiceLiveExecuteTool]: (input) =>
+            Effect.annotateCurrentSpan({ "voice.tool": input.name }).pipe(
+              Effect.andThen(
+                voiceBridge.executeTool(input.sessionId, currentSessionId, {
+                  callId: input.callId,
+                  name: input.name,
+                  argumentsJson: input.argumentsJson,
+                }),
+              ),
+            ),
+          [WS_METHODS.voiceLiveCloseSession]: (input) =>
+            gptLiveBroker.closeSession(input.sessionId, currentSessionId, input.reason),
+          [WS_METHODS.voiceLiveSubscribeEvents]: (input) =>
+            voiceBridge.streamEvents(input.sessionId, currentSessionId),
           [WS_METHODS.secretsAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(secretRequests.answer(input)),
@@ -5196,6 +5216,8 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const voiceBridge = yield* VoiceBridge.VoiceBridge;
+    const gptLiveBroker = yield* GptLiveBroker.GptLiveBroker;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5246,6 +5268,12 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(VoiceBridge.VoiceBridge, voiceBridge),
+                  Layer.succeed(GptLiveBroker.GptLiveBroker, gptLiveBroker),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
