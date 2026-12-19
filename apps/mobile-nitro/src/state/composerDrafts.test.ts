@@ -6,10 +6,23 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+const { writeCacheFile, removeCacheFiles, environmentClears, hooks } = vi.hoisted(() => ({
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+  hooks: {
+    effect: undefined as (() => void | (() => void)) | undefined,
+    appState: undefined as ((phase: string) => void) | undefined,
+  },
+}));
+
+vi.mock("react", () => ({
+  useEffect: (effect: () => void | (() => void)) => {
+    hooks.effect = effect;
+  },
+}));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => ({ drafts: {}, ready: false, error: null }),
 }));
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
@@ -32,6 +45,9 @@ vi.mock("../platform/native.ts", () => ({
       }),
     writeCacheFile,
     removeCacheFiles,
+    setAppStateListener: (listener: ((phase: string) => void) | undefined) => {
+      hooks.appState = listener;
+    },
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -126,4 +142,34 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
+});
+
+it("flushes pending PR review drafts on background and unmount", async () => {
+  const { usePullRequestReviewDraft } = await import("./pullRequestReviewDrafts.ts");
+  const store = usePullRequestReviewDraft({
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    repository: "t3/code",
+    number: 42,
+  });
+  const cleanup = hooks.effect?.();
+  await store.flush();
+
+  store.update((draft) => ({ ...draft, summary: "Backgrounded" }));
+  hooks.appState?.("background");
+  await Promise.resolve();
+  expect(writeCacheFile).toHaveBeenLastCalledWith(
+    "pull-request-drafts.json",
+    expect.stringContaining("Backgrounded"),
+  );
+  await store.flush();
+
+  store.update((draft) => ({ ...draft, summary: "Unmounted" }));
+  cleanup?.();
+  expect(hooks.appState).toBeUndefined();
+  await Promise.resolve();
+  expect(writeCacheFile).toHaveBeenLastCalledWith(
+    "pull-request-drafts.json",
+    expect.stringContaining("Unmounted"),
+  );
 });

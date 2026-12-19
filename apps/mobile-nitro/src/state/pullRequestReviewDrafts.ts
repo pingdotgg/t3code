@@ -11,6 +11,7 @@ import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -88,6 +89,13 @@ export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestR
   // Retry the file read on reopen, never on the render that reports a failed read.
   useEffect(() => {
     void load();
+    const stopAppState = onAppStateChange((phase) => {
+      if (phase !== "active") void flush();
+    });
+    return () => {
+      stopAppState();
+      void flush();
+    };
   }, []);
   const snapshot = useAtomValue(state);
   const key = pullRequestReviewKey(params);
