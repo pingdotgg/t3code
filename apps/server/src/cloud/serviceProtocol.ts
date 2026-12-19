@@ -141,6 +141,11 @@ export type ServiceLauncherChildMessage =
   | {
       readonly type: "prepared";
       readonly updateId: string;
+    }
+  | {
+      /** The trial is still running migrations. Launchers that predate it ignore it. */
+      readonly type: "migrating";
+      readonly updateId: string;
     };
 
 export type ServiceLauncherParentMessage =
@@ -368,7 +373,8 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
-  return value.type === "prepared" && typeof value.updateId === "string"
+  return (value.type === "prepared" || value.type === "migrating") &&
+    typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
 }
