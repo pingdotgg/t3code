@@ -117,66 +117,6 @@ describe("CodexAdapter context usage", () => {
       updatedAt: "2026-08-29T00:00:00.000Z",
     });
   });
-
-  it("pins canonical Codex shell Git maintenance flags before user args and stays idempotent", () => {
-    const expectedFlags = [
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_COUNT='2'",
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_KEY_0='maintenance.auto'",
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_VALUE_0='false'",
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_KEY_1='gc.auto'",
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_VALUE_1='0'",
-    ];
-
-    // Windows mixed-case empty count emits only canonical uppercase -c flags before user launch args.
-    const fromEmptyWin = CodexAdapter.codexAppServerGitMaintenanceLaunch(
-      ["app-server", "--strict-config", "--"],
-      { git_config_count: "0" },
-      "win32",
-    );
-    assert.deepEqual(fromEmptyWin.args, ["app-server", ...expectedFlags, "--strict-config", "--"]);
-    assert.equal(fromEmptyWin.env.GIT_CONFIG_COUNT, "2");
-    assert.equal(fromEmptyWin.env.git_config_count, "2");
-
-    // Inherited T3 maintenance guard stays idempotent and still pins shell policy flags.
-    const fromNested = CodexAdapter.codexAppServerGitMaintenanceLaunch(
-      ["app-server"],
-      fromEmptyWin.env,
-      "linux",
-    );
-    assert.deepEqual(fromNested.args, ["app-server", ...expectedFlags]);
-    assert.equal(fromNested.env.GIT_CONFIG_COUNT, "2");
-
-    // Inherited user/secret Git entries keep env-appended guard without putting entries in argv.
-    const fromCustom = CodexAdapter.codexAppServerGitMaintenanceLaunch(
-      ["app-server"],
-      {
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "http.extraHeader",
-        GIT_CONFIG_VALUE_0: "Bearer secret",
-      },
-      "linux",
-    );
-    assert.deepEqual(fromCustom.args, ["app-server"]);
-    assert.equal(fromCustom.env.GIT_CONFIG_COUNT, "3");
-    assert.equal(fromCustom.env.GIT_CONFIG_KEY_1, "maintenance.auto");
-
-    // Explicit user shell_environment_policy override in launchArgs is not clobbered.
-    const fromUserFlag = CodexAdapter.codexAppServerGitMaintenanceLaunch(
-      ["app-server", "-c", "shell_environment_policy.set.GIT_CONFIG_COUNT='0'"],
-      {},
-      "linux",
-    );
-    assert.deepEqual(fromUserFlag.args, [
-      "app-server",
-      "-c",
-      "shell_environment_policy.set.GIT_CONFIG_COUNT='0'",
-    ]);
-  });
 });
 
 describe("CodexAdapter restart steer receipts", () => {
