@@ -400,6 +400,56 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "refuses a contained file whose folder became a link after the check",
+      () =>
+        Effect.gen(function* () {
+          const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* Effect.flatMap(makeTempDir, fileSystem.realPath);
+          const outsideDir = yield* Effect.flatMap(makeTempDir, fileSystem.realPath);
+          yield* writeTextFile(cwd, "kept/status.json", "inside");
+          yield* writeTextFile(outsideDir, "status.json", "secret");
+          // `data` is already swapped on disk; the first answer is the one from before the swap.
+          yield* fileSystem.symlink(outsideDir, path.join(cwd, "data"));
+          const checked = path.join(cwd, "data", "status.json");
+          const read = (
+            platform: NodeJS.Platform,
+            relativePath: string,
+            answers: Array<string> = [],
+          ) =>
+            workspaceFileSystem.readFile({ cwd, relativePath, contained: true }).pipe(
+              Effect.map((file) => file.contents),
+              Effect.catch((error) => Effect.succeed(error._tag)),
+              Effect.provideService(HostProcess.Platform, platform),
+              Effect.provideService(WorkspaceFileSystem.Realpath, (target) =>
+                Promise.resolve(target === cwd ? cwd : (answers.shift() ?? target)),
+              ),
+            );
+
+          // Linux names the open file; "freebsd" stands for the hosts that cannot.
+          const host = yield* HostProcess.Platform;
+          for (const platform of new Set<NodeJS.Platform>([host, "freebsd"])) {
+            const stillSwapped = [checked, path.join(outsideDir, "status.json")];
+            const swappedBack = [checked, path.join(cwd, "kept", "status.json")];
+            expect([
+              platform,
+              yield* read(platform, "kept/status.json"),
+              yield* read(platform, "data/status.json", stillSwapped),
+              yield* read(platform, "data/status.json", swappedBack),
+            ]).toEqual([
+              platform,
+              "inside",
+              "WorkspaceFilePathEscapeError",
+              platform === "linux"
+                ? "WorkspaceFilePathEscapeError"
+                : "WorkspaceFileSystemOperationError",
+            ]);
+          }
+        }),
+    );
+
     it.effect("drops a multibyte character split by the read limit", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

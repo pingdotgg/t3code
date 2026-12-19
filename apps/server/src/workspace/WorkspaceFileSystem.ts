@@ -422,7 +422,47 @@ export const make = Effect.gen(function* () {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
       outsideRoot,
+      ...(input.contained === true ? { containedIn: realWorkspaceRoot } : {}),
     };
+  });
+
+  /**
+   * Where an open file really is. O_NOFOLLOW guards only the last name, so a folder that became a
+   * link after the path was resolved leads the open elsewhere. Linux names the file behind a
+   * descriptor. Other hosts cannot, so there the path must still resolve to the file that is open.
+   */
+  const locateOpenFile = Effect.fn("WorkspaceFileSystem.locateOpenFile")(function* (
+    handle: NodeFSP.FileHandle,
+    openedPath: string,
+    input: ProjectReadFileInput,
+  ) {
+    const platform = yield* HostProcess.Platform;
+    const resolveRealpath = yield* Realpath;
+    return yield* Effect.tryPromise({
+      try: async () => {
+        if (platform === "linux") return NodeFSP.readlink(`/proc/self/fd/${handle.fd}`);
+        const realPath = await resolveRealpath(openedPath);
+        const [opened, named] = await Promise.all([
+          handle.stat({ bigint: true }),
+          NodeFSP.stat(realPath, { bigint: true }),
+        ]);
+        if (opened.dev !== named.dev || opened.ino !== named.ino) {
+          throw Object.assign(new Error("The file was replaced while it was opened."), {
+            code: "ESTALE",
+          });
+        }
+        return realPath;
+      },
+      catch: (cause) =>
+        new WorkspaceFileSystemOperationError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: openedPath,
+          operationPath: openedPath,
+          operation: "realpath-target",
+          cause,
+        }),
+    });
   });
 
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
@@ -475,6 +515,20 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
+          if (target.containedIn !== undefined) {
+            const openPath = yield* locateOpenFile(handle, realTargetPath, input);
+            if (
+              !isInsideRealRoot(target.containedIn, openPath) ||
+              (yield* isServerInternalPath(openPath))
+            ) {
+              return yield* new WorkspaceFilePathEscapeError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedWorkspaceRoot: target.containedIn,
+                resolvedPath: openPath,
+              });
+            }
+          }
           const stat = yield* Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
