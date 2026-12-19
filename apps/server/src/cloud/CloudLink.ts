@@ -744,11 +744,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     });
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [runtimeBytes, markerBytes] = yield* Effect.all([
+        const [runtimeBytes, markerBytes, revoked] = yield* Effect.all([
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+          secrets.get(CLOUD_LINK_REVOKED),
         ]);
-        if (Option.isNone(runtimeBytes)) return false;
+        // A revoked link waits for registration, which clears the mark if the relay still accepts it.
+        if (Option.isNone(runtimeBytes) || Option.isSome(revoked)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
         // The tunnel's ingress targets the origin the relay confirmed, and another process can
