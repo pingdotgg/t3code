@@ -13,26 +13,53 @@ function maskFields(id: string) {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- WebView script and stylesheet
   return `(() => {
     const root = document.documentElement;
-    const mask = document.createElement("style");
-    mask.id = "${id}";
-    mask.textContent = 'input:not([type=button],[type=submit],[type=reset],[type=image],[type=checkbox],[type=radio],[type=range],[type=color]), textarea, [contenteditable]:not([contenteditable=false]) { opacity: 0 !important; transition: none !important; }';
-    mask.dataset.inert = String(root.inert);
-    document.head.append(mask);
+    const fields = 'input:not([type=button],[type=submit],[type=reset],[type=image],[type=checkbox],[type=radio],[type=range],[type=color]), textarea, [contenteditable]:not([contenteditable=false])';
+    const masks = new Map();
+    const inert = root.inert;
+    window["${id}"] = () => {
+      for (const mask of masks.values()) mask.remove();
+      root.inert = inert;
+      delete window["${id}"];
+    };
+    function* scopes(scope) {
+      yield scope;
+      for (const element of scope.querySelectorAll("*")) {
+        if (element.shadowRoot) yield* scopes(element.shadowRoot);
+        if (element.localName === "iframe") {
+          const child = element.contentDocument;
+          if (!child?.documentElement) yield null;
+          else yield* scopes(child);
+        }
+      }
+    }
+    const fail = () => window.ReactNativeWebView.postMessage("${id}:failed");
     document.activeElement?.blur?.();
     root.inert = true;
+    for (const scope of scopes(document)) {
+      if (!scope) return fail();
+      const owner = scope.ownerDocument ?? scope;
+      const mask = owner.createElement("style");
+      mask.textContent = fields + " { opacity: 0 !important; transition: none !important; }";
+      masks.set(scope, mask);
+      (scope === owner ? owner.head ?? owner.documentElement : scope).append(mask);
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (mask.isConnected && mask.sheet && root.inert) window.ReactNativeWebView.postMessage(mask.id);
+      if (!root.inert || !root.isConnected) return fail();
+      for (const scope of scopes(document)) {
+        const mask = masks.get(scope);
+        if (!mask?.isConnected || !mask.sheet) return fail();
+        for (const field of scope.querySelectorAll(fields)) {
+          const style = field.ownerDocument.defaultView?.getComputedStyle(field);
+          if (style?.opacity !== "0" || style.display === "contents") return fail();
+        }
+      }
+      window.ReactNativeWebView.postMessage("${id}");
     }));
   })(); true;`;
 }
 
 function restoreFields(id: string) {
-  return `(() => {
-    const mask = document.getElementById("${id}");
-    if (!mask) return;
-    document.documentElement.inert = mask.dataset.inert === "true";
-    mask.remove();
-  })(); true;`;
+  return `window["${id}"]?.(); true;`;
 }
 
 export function ScrawlWebView({
@@ -55,9 +82,10 @@ export function ScrawlWebView({
   const original = (url: string) => withoutFragment(url) === withoutFragment(props.source.uri);
   const loaded = document === "ready" && !suspended;
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const measured = useRef(size);
   const ready = loaded && size.width > 0 && size.height > 0;
   const active = scrawl?.active === true && ready;
-  const masking = active && scrawl.masking;
+  const maskSize = active && scrawl.masking ? size : null;
   const reportReady = useStableCallback((value: boolean) => scrawl?.onReady(value));
   const mask = useRef<{
     id: string;
@@ -76,7 +104,7 @@ export function ScrawlWebView({
   const ensureMask = useStableCallback(() => {
     if (mask.current) return mask.current;
     const view = viewRef.current;
-    if (!masking || !view) return null;
+    if (!maskSize || !view) return null;
     const id = `t3-scrawl-${uuidv4()}`;
     const ready = Promise.withResolvers<boolean>();
     const timeout = setTimeout(() => ready.resolve(false), 3000);
@@ -96,13 +124,13 @@ export function ScrawlWebView({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore interactive fields as soon as the drawing surface leaves the WebView
   useLayoutEffect(() => {
-    if (!masking) return;
+    if (!maskSize) return;
     ensureMask();
     return () => {
       mask.current?.restore();
       mask.current = null;
     };
-  }, [masking, ensureMask]);
+  }, [maskSize, ensureMask]);
 
   const capture = useStableCallback(async () => {
     const target = frameRef?.current;
@@ -112,7 +140,7 @@ export function ScrawlWebView({
     return captureScrawlScreen(
       target,
       size,
-      () => mask.current !== cycle || frameRef.current !== target,
+      () => mask.current !== cycle || frameRef.current !== target || measured.current !== size,
     );
   });
 
@@ -124,15 +152,15 @@ export function ScrawlWebView({
         style={backgroundColor ? { backgroundColor } : undefined}
         collapsable={false}
         ref={frameRef}
-        pointerEvents={masking ? "none" : "auto"}
+        pointerEvents={maskSize ? "none" : "auto"}
         onLayout={({
           nativeEvent: {
             layout: { width, height },
           },
         }) => {
-          setSize((current) =>
-            current.width === width && current.height === height ? current : { width, height },
-          );
+          if (measured.current.width === width && measured.current.height === height) return;
+          measured.current = { width, height };
+          setSize(measured.current);
         }}
       >
         <WebView<object>
@@ -149,7 +177,9 @@ export function ScrawlWebView({
           onMessage={(event) => {
             const pending = mask.current;
             if (pending && event.nativeEvent.data === pending.id) pending.ready.resolve(true);
-            else if (!masking) props.onMessage?.(event);
+            else if (pending && event.nativeEvent.data === `${pending.id}:failed`)
+              pending.ready.resolve(false);
+            else if (!maskSize) props.onMessage?.(event);
           }}
           onShouldStartLoadWithRequest={(request) => {
             if (active && request.isTopFrame !== false && !original(request.url)) return false;
@@ -191,9 +221,9 @@ export function ScrawlWebView({
           }}
         />
       </View>
-      {masking ? (
+      {maskSize && scrawl.drawing ? (
         <DictationMarkupOverlay
-          key={`${size.width}:${size.height}`}
+          key={`${maskSize.width}:${maskSize.height}`}
           tool="pen"
           store={scrawl.store}
           canvasBottom={scrawl.canvasBottom}

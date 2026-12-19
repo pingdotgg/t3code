@@ -45,8 +45,9 @@ describe("resolveComposerSendPresentation", () => {
       followUpBehavior: "queue",
       preferSteer: true,
     });
-    expect(blocked.label).toBe("Steer");
-    expect(blocked.action).toBe("steer");
+    expect(blocked.label).toBe("Choose how to send this message");
+    expect(blocked.icon).toBe("ellipsis");
+    expect(blocked.action).toBeNull();
     expect(blocked.alternate).toBe("queue");
     expect(blocked.offersFollowUpChoice).toBe(true);
   });

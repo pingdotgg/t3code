@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { View, type ViewInstance } from "react-native";
 
 import * as Dialog from "../../../components/ui/Dialog";
-import { isAppActive, useAppForeground } from "../../../lib/appState";
+import { isAppActive, useAppActive } from "../../../lib/appState";
 import { useStableCallback } from "../../../lib/useStableCallback";
 import { workspaceRoutesOf } from "../../layout/workspace-overlay-routes";
 import { useGlobalVoiceInput } from "../../voice-input/VoiceInputProvider";
@@ -12,7 +12,11 @@ import { DictationMarkupMosaic } from "./DictationMarkupMosaic";
 import { DictationMarkupOverlay } from "./DictationMarkupOverlay";
 import { captureScrawlScreen, type ScrawlCapture } from "./ScrawlCanvas";
 import { ScrawlMaskContext } from "./ScrawlPrivacy";
-import { dictationMarkupStore, useDictationMarkupState } from "./dictationMarkupStore";
+import {
+  dictationMarkupStore,
+  useDictationMarkupState,
+  useScrawlMasking,
+} from "./dictationMarkupStore";
 import { matchesScrawlOrigin } from "./scrawlWorkspaceRoute";
 import { useScrawlLocation } from "./useScrawlLocation";
 
@@ -24,7 +28,7 @@ export function ScrawlWorkspace(props: {
   const { state } = props;
   const { overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
   const current = useScrawlLocation(overlays.length ? undefined : state.routes[state.index]);
-  const foreground = useAppForeground();
+  const foreground = useAppActive();
   const voice = useGlobalVoiceInput();
   const markup = useDictationMarkupState();
   const view = useRef<ViewInstance>(null);
@@ -32,6 +36,7 @@ export function ScrawlWorkspace(props: {
   const currentRef = useRef(current);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture reads the latest committed route key across animation frames
   useLayoutEffect(() => {
+    if (currentRef.current?.key !== current?.key) dictationMarkupStore.closeOverlay();
     currentRef.current = current;
   }, [current]);
 
@@ -57,10 +62,7 @@ export function ScrawlWorkspace(props: {
       dictationMarkupStore.clearSession(markup.ownerKey);
       return;
     }
-    if (phase !== "recording" && markup.activeTool !== null) {
-      dictationMarkupStore.closeOverlay();
-    }
-  }, [markup.activeTool, markup.ownerKey, voice.ownerKey, voice.rawAudio, voice.state]);
+  }, [markup.ownerKey, voice.ownerKey, voice.rawAudio, voice.state]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close the drawing overlay if the user leaves foreground or enters an uncapturable route
   useEffect(() => {
@@ -96,9 +98,10 @@ export function ScrawlWorkspace(props: {
     return captureScrawlScreen(node, measured, stale);
   });
 
+  const masking = useScrawlMasking(dictationMarkupStore, markup, voice.state.phase);
   const activeTool =
     canCapture &&
-    voice.state.phase === "recording" &&
+    masking &&
     !voice.rawAudio &&
     voice.ownerKey !== null &&
     voice.ownerKey === markup.ownerKey
@@ -113,13 +116,15 @@ export function ScrawlWorkspace(props: {
         ref={view}
         onLayout={({ nativeEvent: { layout } }) => {
           if (layout.width !== size.current.width || layout.height !== size.current.height) {
+            if (size.current.width > 0 && size.current.height > 0)
+              dictationMarkupStore.closeOverlay();
             size.current = { width: layout.width, height: layout.height };
           }
         }}
       >
         <ScrawlMaskContext value={activeTool !== null}>{props.children}</ScrawlMaskContext>
       </View>
-      {activeTool !== null ? (
+      {activeTool !== null && voice.state.phase === "recording" ? (
         <DictationMarkupOverlay
           tool={activeTool}
           canvasBottom={markup.canvasBottom}

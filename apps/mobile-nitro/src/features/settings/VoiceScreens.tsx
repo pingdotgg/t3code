@@ -51,6 +51,7 @@ import {
   readPreferences,
   savePreferences,
 } from "../../state/preferences.ts";
+import type { Preferences } from "../../state/preferences.logic.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -664,17 +665,23 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  const labels = {
+    dictationEnabled: m(msg("Enable dictation")),
+    rawAudioEnabled: m(msg("Raw audio")),
+    speechCleanupStyle: m(msg("Cleanup style")),
+    speechCleanupGrant: m(msg("Clean up transcripts")),
+  };
+  async function saveSetting<K extends keyof typeof labels>(key: K, value: Preferences[K]) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message: labels[key],
         confirmTitle: m(msg("Retry")),
       });
-      if (retry && readPreferences()[key] === value) void saveToggle(key, value);
+      if (retry && readPreferences()[key] === value) void saveSetting(key, value);
     }
   }
 
@@ -682,14 +689,14 @@ export function VoiceScreen() {
     <SettingsPage>
       <GroupedSection>
         <ToggleRow
-          title={m(msg("Enable dictation"))}
+          title={labels.dictationEnabled}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("dictationEnabled", value)}
+          onChange={(value) => void saveSetting("dictationEnabled", value)}
         />
       </GroupedSection>
       <GroupedSection
-        title={m(msg("Cleanup style"))}
+        title={labels.speechCleanupStyle}
         footer={
           style === "off"
             ? m(msg("Keep the original transcript and skip model cleanup."))
@@ -706,18 +713,20 @@ export function VoiceScreen() {
               { value: "clean", label: m(msg("Clean")) },
             ]}
             selected={style}
-            onSelect={(speechCleanupStyle) => void savePreferences({ speechCleanupStyle })}
+            onSelect={(speechCleanupStyle) =>
+              void saveSetting("speechCleanupStyle", speechCleanupStyle)
+            }
           />
         </View>
         <ToggleRow
-          title={m(msg("Clean up transcripts"))}
+          title={labels.speechCleanupGrant}
           description={m(
             msg("Send only dictated text to the cleanup model on the draft’s environment."),
           )}
           value={style !== "off" && Boolean(cleanupGrant)}
           disabled={!preferencesLoaded || style === "off"}
           onChange={(enabled) =>
-            void savePreferences({ speechCleanupGrant: enabled ? randomUUID() : null })
+            void saveSetting("speechCleanupGrant", enabled ? randomUUID() : null)
           }
         />
       </GroupedSection>
@@ -831,13 +840,13 @@ export function VoiceScreen() {
 
       <GroupedSection>
         <ToggleRow
-          title={m(msg("Raw audio"))}
+          title={labels.rawAudioEnabled}
           description={m(
             msg("Attach a recording instead of transcribing it when the model supports audio."),
           )}
           value={rawAudioEnabled === true}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+          onChange={(value) => void saveSetting("rawAudioEnabled", value)}
         />
       </GroupedSection>
 

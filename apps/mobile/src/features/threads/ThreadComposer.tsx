@@ -886,7 +886,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       followUp ?? (hasActiveDictationMarkup && props.activeThreadBusy ? "steer" : undefined);
     voiceInput.queueSend(nativePasteSubmit.afterDictation(resolvedFollowUp));
   };
-  const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const submitDraft = (followUp?: ActiveTurnComposerAction) => {
+    const send = isRecordingDictation ? handleDictationSend : handleSend;
+    const { action, alternate, label } = sendPresentation;
+    if (!followUp && action === null && alternate !== null) {
+      if (!canTapSend) return;
+      void Dialog.choose(label, [
+        { text: messages(FOLLOW_UP_ACTION_LABEL[alternate]), onPress: () => void send(alternate) },
+      ]);
+      return;
+    }
+    return send(followUp);
+  };
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined

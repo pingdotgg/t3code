@@ -18,7 +18,11 @@ import { WorkspaceFileWebPreview } from "../WorkspaceFileWebPreview";
 import { DictationMarkupMosaic } from "./DictationMarkupMosaic";
 import type { ScrawlCanvasProps } from "./ScrawlCanvas";
 import { ScrawlControls } from "./ScrawlControls";
-import { createDictationMarkupStore, useDictationMarkupState } from "./dictationMarkupStore";
+import {
+  createDictationMarkupStore,
+  useDictationMarkupState,
+  useScrawlMasking,
+} from "./dictationMarkupStore";
 import { composeDictationMarkup } from "./finalizeDictationMarkup";
 import { useScrawlDelivery, type ScrawlPayload } from "./useScrawlDelivery";
 
@@ -70,11 +74,18 @@ export function ScrawlDocument(props: {
     [],
   );
 
-  const deliverPayload = async (payload: ScrawlPayload) => {
+  const deliverPayload = async (payload: ScrawlPayload, signal?: AbortSignal) => {
+    if (signal?.aborted) {
+      releasePayloadAttachment(payload);
+      return;
+    }
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
     deliveryAbortRef.current = controller;
     setSending(true);
     const result = await delivery.send(payload, controller.signal).finally(() => {
+      signal?.removeEventListener("abort", abort);
       if (deliveryAbortRef.current === controller) deliveryAbortRef.current = null;
       setSending(false);
     });
@@ -140,11 +151,12 @@ export function ScrawlDocument(props: {
         });
       });
       if (!message.text) return null;
-      await deliverPayload({ id: uuidv4(), ...message });
+      await deliverPayload({ id: uuidv4(), ...message }, signal);
       return message.text;
     },
   });
   const active = voice.isBusy || sending;
+  const masking = useScrawlMasking(store, markup, voice.state.phase);
   const drawing = voice.state.phase === "recording" && markup.activeTool === "pen";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release native screenshots on cancellation, voice errors, or leaving the document
@@ -199,7 +211,8 @@ export function ScrawlDocument(props: {
       }
     },
     store,
-    masking: drawing,
+    masking,
+    drawing,
     canvasBottom: markup.canvasBottom,
   };
 

@@ -321,11 +321,10 @@ export class VoiceInputSession {
       onStateChange: (state) => {
         if (this.disposed) return;
         const previousPhase = this.snapshot.state.phase;
+        // Preparing a saved batch retry skips recording and keeps the original duration.
         if (
-          state.phase === "preparing" ||
-          (state.phase === "recording" &&
-            previousPhase !== "preparing" &&
-            previousPhase !== "recording")
+          (state.phase === "preparing" && previousPhase === "idle") ||
+          (state.phase === "recording" && previousPhase !== "recording")
         ) {
           this.scopeLevel = INITIAL_VOICE_SCOPE_LEVEL;
           this.elapsedSeconds = null;

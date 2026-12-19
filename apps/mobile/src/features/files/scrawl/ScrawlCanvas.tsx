@@ -24,6 +24,7 @@ export interface ScrawlCanvasProps {
   readonly onReady: (ready: boolean) => void;
   readonly store: DictationMarkupStore;
   readonly masking: boolean;
+  readonly drawing: boolean;
   readonly canvasBottom: number;
 }
 

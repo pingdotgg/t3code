@@ -132,8 +132,9 @@ function scrawl() {
   document.body.append(frame);
   const page = frame.contentDocument!;
   const postMessage = vi.fn((data: string) => native.page!.onMessage?.({ nativeEvent: { data } }));
+  const webWindow = { ReactNativeWebView: { postMessage } };
   native.inject.mockImplementation((script) => {
-    new Function("window", "document", script)({ ReactNativeWebView: { postMessage } }, page);
+    new Function("window", "document", script)(webWindow, page);
   });
   onTestFinished(() => {
     act(() => root.unmount());
@@ -158,6 +159,7 @@ function scrawl() {
             onCaptureError: vi.fn(),
             store,
             masking: drawing,
+            drawing,
             canvasBottom: 60,
           }}
         />,
@@ -192,7 +194,7 @@ it("keeps the page interactive until Pen masks fields and waits for the current 
   render(true);
   await expect(first).rejects.toThrow();
   expect(opacity()).toEqual(original);
-  expect(page.documentElement.inert).toBe(false);
+  expect(page.documentElement.inert).toBeFalsy();
   render(true, true);
   const retry = onCapture.mock.calls[1]![0];
   const acknowledge = (index: number) =>
@@ -210,6 +212,31 @@ it("keeps the page interactive until Pen masks fields and waits for the current 
   expect(container.querySelector("span")?.previousElementSibling).toBe(frameRef.current);
   render(false);
   expect(opacity()).toEqual(original);
+});
+
+it("masks nested frame editors and refuses to capture inaccessible frames", async () => {
+  const { page, render, onCapture } = scrawl();
+  page.body.innerHTML = '<iframe sandbox="allow-same-origin"></iframe>';
+  const child = page.querySelector("iframe")!.contentDocument!;
+  const editor = child.createElement("textarea");
+  child.body.append(editor);
+  const opacity = () => child.defaultView!.getComputedStyle(editor).opacity;
+  const initial = opacity();
+  render(true, true);
+  await expect(onCapture.mock.calls[0]![0]).resolves.toMatchObject({ width: 360 });
+  expect(opacity()).toBe("0");
+  render(true);
+  expect(opacity()).toBe(initial);
+
+  child.body.insertAdjacentHTML("beforeend", "<iframe sandbox></iframe>");
+  const nested = child.querySelector("iframe")!;
+  Object.defineProperty(nested, "contentDocument", { value: null });
+  native.snapshot.mockClear();
+  render(true, true);
+  await expect(onCapture.mock.calls[1]![0]).rejects.toThrow();
+  expect(native.snapshot).not.toHaveBeenCalled();
+  render(false);
+  expect(opacity()).toBe(initial);
 });
 
 it("prevents navigation while recording and refuses captures of another page on the same server", async () => {

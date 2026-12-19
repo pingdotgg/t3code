@@ -131,7 +131,7 @@ export function ScrawlControls(props: {
                     hitSlop={{ top: 7, bottom: 7, left: 2, right: 7 }}
                     className="items-center justify-center rounded-full active:opacity-70"
                     style={{ width: 30, height: 30 }}
-                    onPress={voice.stop}
+                    onPress={phase === "preparing" ? voice.cancel : voice.stop}
                   >
                     <SymbolView
                       name="stop.fill"

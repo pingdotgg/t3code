@@ -121,6 +121,13 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("preserves revoked speech cleanup consent across unrelated writes", async () => {
+    await savePreferencesPatch({ speechCleanupGrant: "old-grant" });
+    await savePreferencesPatch({ speechCleanupGrant: null });
+    await savePreferencesPatch({ baseFontSize: 19 });
+    expect((await loadPreferences()).speechCleanupGrant).toBeNull();
+  });
+
   it("falls back to secure storage when SQLite cannot save preferences", async () => {
     mocks.setDatabaseFailures(true, true);
     await expect(savePreferencesPatch({ baseFontSize: 19 })).resolves.toEqual({ baseFontSize: 19 });

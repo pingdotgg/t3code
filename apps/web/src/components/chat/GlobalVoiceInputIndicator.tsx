@@ -44,7 +44,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
       <div
         className={cn(
           VOICE_LEVEL_PILL_SURFACE,
-          "flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag] [&_button:enabled]:pointer-events-auto",
+          "flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag] [&_button:enabled]:pointer-events-auto [&_[tabindex='0']]:pointer-events-auto",
         )}
       >
         {state.phase !== "error" ? (

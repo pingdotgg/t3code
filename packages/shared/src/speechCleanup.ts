@@ -53,9 +53,11 @@ function fillerPattern(language: string, cue: string) {
 // Restrict case changes to common English openings. An unknown first word
 // could be a name, a command, or a case-sensitive identifier.
 const opening =
-  /^(?:a|an|the|it|this|that|there|we|you|he|she|they|can|could|would|should|will|do|does|did|is|are|let|please|hey|hello|hi|just|okay|ok|so|now|what|when|where|why|how|add|change|build|check|create|delete|fix|give|help|keep|make|move|open|remove|run|set|show|tell|test|try|update|use|write)(?=[ ’'!?,]|\.(?:\s|$)|$)/i;
+  /^(?:a|an|the|it|this|that|there|we|you|he|she|they|can|could|would|should|will|do|does|did|is|are|let|please|hey|hello|hi|just|okay|ok|so|now|who|what|when|where|why|how|add|change|build|check|create|delete|fix|give|help|keep|make|move|open|remove|run|set|show|tell|test|try|update|use|write)(?=[ ’'!?,]|\.(?:\s|$)|$)/i;
+const question =
+  /^(?:(?:can|could|would|will|do|did) you|(?:who|what|when|where|why|how) (?:am|is|are|was|were|do|does|did|can|could|would|will|should|have|has|had|might|must)|what about|how (?:about|many|much|long|often))\b/i;
 const stutter =
-  /(?<!\S)(i|we|you|he|she|they|it|the|a|an|to|can|could|would|let)(?:(?:,?[ \t]+|-[ \t]*)\1)+(?=\s|[,.!?](?:\s|$)|$)/gi;
+  /(?<!\S)(i|we|you|he|she|they|it|the|a|an|to|could|would|let)(?:(?:,?[ \t]+|-[ \t]*)\1)+(?=\s|[,.!?](?:\s|$)|$)/gi;
 
 export function cleanSpeechTranscript(
   text: string,
@@ -64,6 +66,17 @@ export function cleanSpeechTranscript(
   correctionCue = "",
 ): string {
   if (style === "off" || !text) return text;
+  return cleanSpeechFragments([text], style, locale, correctionCue)[0]!;
+}
+
+/** Timing boundaries split one utterance. Preserve indices, including empty filler-only fragments. */
+export function cleanSpeechFragments(
+  fragments: readonly string[],
+  style: SpeechCleanupStyle | undefined,
+  locale?: string,
+  correctionCue = "",
+): string[] {
+  if (style === "off") return [...fragments];
   const language = locale?.split(/[-_]/, 1)[0]?.toLowerCase();
   const english = language === "en";
   const cue = correctionCue.trim();
@@ -86,27 +99,39 @@ export function cleanSpeechTranscript(
     if (!cue) result = result.replace(stutter, "$1");
     return result.replace(/(?<!\S)i(?=\s|[’']|[,.!?](?:\s|$)|$)/g, "I");
   }
-  const filtered = text.includes("`")
-    ? text
-        .split(/(`[^`]*`)/)
-        .map((part, index) => (index % 2 === 0 ? cleanPhrase(part) : part))
-        .join("")
-    : cleanPhrase(text);
-  let result = filtered.trim();
-  if (filtered !== text) result = result.replace(/^[, ]+|[, ]+$/g, "");
-  if (!style || !english || !result) return result;
+  const parts = fragments.map((text) => {
+    const filtered = text.includes("`")
+      ? text
+          .split(/(`[^`]*`)/)
+          .map((part, index) => (index % 2 === 0 ? cleanPhrase(part) : part))
+          .join("")
+      : cleanPhrase(text);
+    const result = filtered.trim();
+    return filtered === text ? result : result.replace(/^[, ]+|[, ]+$/g, "");
+  });
+  if (!style || !english) return parts;
+  const start = parts.findIndex(Boolean);
+  if (start === -1) return parts;
+  const end = parts.findLastIndex(Boolean);
+  if (!cue) {
+    parts[start] = parts[start]!.replace(
+      /^(can)(?:,?[ \t]+can)+(?=[ \t]+(?:i|we|you|he|she|they|it)\b)/i,
+      "$1",
+    );
+  }
+  const result = parts.filter(Boolean).join(" ");
   const first = opening.exec(result)?.[0];
   if (style === "casual") {
-    if (result.length > 120 || /[.!?]\s|[\r\n]/.test(result)) return result;
-    if (first && /^[A-Z][a-z]*$/.test(first))
-      result = first.toLowerCase() + result.slice(first.length);
-    if (/(?:\b[A-Za-z]\.){2,}$/.test(result)) return result;
-    return result.replace(/(?<=[^\s.])\.$/, "");
+    if (result.length > 120 || /[.!?]\s|[\r\n]/.test(result)) return parts;
+    if (first && first !== "Will" && /^[A-Z][a-z]*$/.test(first))
+      parts[start] = first.toLowerCase() + parts[start]!.slice(first.length);
+    if (!/(?:\b[A-Za-z]\.){2,}$/.test(result))
+      parts[end] = parts[end]!.replace(/(?<=[^\s.])\.$/, "");
+    return parts;
   }
-  if (first && /^[a-z]+$/.test(first)) result = result[0]!.toUpperCase() + result.slice(1);
+  if (first && /^[a-z]+$/.test(first))
+    parts[start] = first[0]!.toUpperCase() + parts[start]!.slice(1);
   if ((first || result.startsWith("I ")) && / [a-z]+$/.test(result) && !result.includes("\n"))
-    result += /^(?:who|what|when|where|why|how|(?:can|could|would|will|do|did) you)\b/i.test(result)
-      ? "?"
-      : ".";
-  return result;
+    parts[end] += question.test(result) ? "?" : ".";
+  return parts;
 }

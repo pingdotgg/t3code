@@ -14,6 +14,7 @@ export interface ComposerSendPresentation {
     | "arrow.up"
     | "tray.and.arrow.up"
     | "checkmark"
+    | "ellipsis"
     | "list.number"
     | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
@@ -58,20 +59,25 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
+  if (input.preferSteer && !input.canSteer) {
+    return {
+      label: resolve(msg("Choose how to send this message")),
+      icon: "ellipsis",
+      action: null,
+      alternate: "queue",
+      offersFollowUpChoice: true,
+    };
+  }
   const action: ActiveTurnComposerAction = input.canSteer
     ? input.preferSteer
       ? "steer"
       : input.followUpBehavior
-    : input.preferSteer
-      ? "steer"
-      : "queue";
-  const alternate = alternateComposerDispatchAction(action);
-  const offersChoice = input.canSteer || input.preferSteer === true;
+    : "queue";
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: offersChoice ? alternate : null,
-    offersFollowUpChoice: offersChoice,
+    alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+    offersFollowUpChoice: input.canSteer,
   };
 }

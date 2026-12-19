@@ -127,6 +127,26 @@ describe("getLocalVoiceTranscriber", () => {
       );
     },
   );
+  it("keeps the timing of a question split across Apple Speech phrases", async () => {
+    const segments = [
+      { startMs: 0, endMs: 4000, text: "can you move this button to" },
+      { startMs: 4000, endMs: 6000, text: "the right of the image?" },
+    ];
+    mocks.prepare.mockResolvedValue("en-US");
+    mocks.transcribeSegments.mockResolvedValue(segments);
+    const signal = new AbortController().signal;
+    const onSegments = vi.fn();
+    const transcriber = (await getLocalVoiceTranscriber())!;
+    const prepared = await transcriber.prepare({ signal, onSegments });
+    await expect(prepared.transcribe("file:///walk.m4a", { signal })).resolves.toBe(
+      "Can you move this button to the right of the image?",
+    );
+    expect(onSegments).toHaveBeenCalledWith([
+      { ...segments[0], text: "Can you move this button to" },
+      segments[1],
+    ]);
+  });
+
   it.each([true, false])(
     "preserves the full Apple transcript with usable timing %s",
     async (timed) => {

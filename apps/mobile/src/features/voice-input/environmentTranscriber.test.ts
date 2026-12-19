@@ -49,7 +49,7 @@ it("uploads the decoded 16-bit samples only after the recording is finished", as
   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
 });
 
-it("preserves every sample and the gap between narrated views when cutting at a pause", async () => {
+it("preserves every sample without reporting upload windows as speech timings", async () => {
   const decoded = new Uint8Array(27_000 * 32 + 1).subarray(1).fill(1);
   decoded.fill(0, 11_450 * 32, 11_550 * 32);
   const windows: number[][] = [];
@@ -75,10 +75,7 @@ it("preserves every sample and the gap between narrated views when cutting at a 
     [11_500 * 32, 12_000 * 32],
     [23_500 * 32, 3_500 * 32],
   ]);
-  expect(onSegments).toHaveBeenCalledWith([
-    { startMs: 0, endMs: 11_500, text: "Move this up." },
-    { startMs: 23_500, endMs: 27_000, text: "Remove this." },
-  ]);
+  expect(onSegments).not.toHaveBeenCalled();
 });
 
 it("stops uploading later windows and withholds partial text when the grant is revoked", async () => {

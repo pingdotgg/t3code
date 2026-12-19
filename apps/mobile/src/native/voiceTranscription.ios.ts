@@ -1,5 +1,5 @@
 import type { SpeechCleanupStyle } from "@t3tools/contracts";
-import { cleanSpeechTranscript } from "@t3tools/shared/speechCleanup";
+import { cleanSpeechFragments, cleanSpeechTranscript } from "@t3tools/shared/speechCleanup";
 import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
 import { getNativeLocales, msg } from "gt-react-native";
@@ -160,14 +160,13 @@ async function transcribeVoiceRecording(
     if (onSegments && native.transcribeAppleSpeechSegments) {
       const raw = await native.transcribeAppleSpeechSegments(uri, locale);
       throwIfVoiceTranscriptionAborted(signal);
+      const fragments = raw.map(({ text }) => text);
+      const cleaned = cleanSpeechFragments(fragments, style, locale);
       const segments =
         style === "off"
           ? raw
           : raw
-              .map((segment) => ({
-                ...segment,
-                text: cleanSpeechTranscript(segment.text, style, locale),
-              }))
+              .map((segment, index) => ({ ...segment, text: cleaned[index]! }))
               .filter((segment) => segment.text.length > 0);
       if (
         segments.every(
@@ -176,7 +175,7 @@ async function transcribeVoiceRecording(
         )
       )
         onSegments(segments);
-      return cleanSpeechTranscript(raw.map(({ text }) => text).join(" "), style, locale);
+      return cleanSpeechTranscript(fragments.join(" "), style, locale);
     }
     const text = await native.transcribeWithAppleSpeech(uri, locale);
     throwIfVoiceTranscriptionAborted(signal);

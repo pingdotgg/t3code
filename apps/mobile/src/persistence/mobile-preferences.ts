@@ -499,7 +499,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isSpeechCleanupStyle(parsed.speechCleanupStyle)) {
     preferences.speechCleanupStyle = parsed.speechCleanupStyle;
   }
-  if (typeof parsed.speechCleanupGrant === "string") {
+  if (typeof parsed.speechCleanupGrant === "string" || parsed.speechCleanupGrant === null) {
     preferences.speechCleanupGrant = parsed.speechCleanupGrant;
   }
   if (typeof parsed.dictationEnabled === "boolean") {

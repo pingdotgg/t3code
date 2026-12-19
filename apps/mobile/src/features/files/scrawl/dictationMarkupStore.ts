@@ -1,5 +1,6 @@
+import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { uuidv4 } from "../../../lib/uuid";
 import { releaseScrawlCapture } from "./ScrawlCanvas";
@@ -282,4 +283,22 @@ export const dictationMarkupStore = createDictationMarkupStore();
 
 export function useDictationMarkupState(store = dictationMarkupStore): DictationMarkupState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+// Stop removes the ink surface immediately, but its last stroke may still need the masked frame.
+export function useScrawlMasking(
+  store: DictationMarkupStore,
+  markup: DictationMarkupState,
+  phase: VoiceInputPhase,
+) {
+  const { activeTool, origin, ownerKey } = markup;
+  const finishing = phase === "transcribing" || phase === "post-processing";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release native privacy masks after the final capture and stroke have settled
+  useEffect(() => {
+    if (!finishing || !ownerKey || !activeTool) return;
+    void store.waitForPendingCaptures(ownerKey).then(() => {
+      if (store.getSnapshot().origin === origin) store.closeOverlay();
+    });
+  }, [activeTool, finishing, origin, ownerKey, store]);
+  return activeTool !== null && (phase === "recording" || finishing);
 }

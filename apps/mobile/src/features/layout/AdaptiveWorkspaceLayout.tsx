@@ -1012,7 +1012,8 @@ function AdaptiveWorkspaceLayoutContent(
       value={
         inspectorSheetOpen ||
         railOverlay ||
-        !!primarySidebarSearchQuery ||
+        (!!primarySidebarSearchQuery &&
+          (panes.primarySidebarVisible || props.workspaceRouteName === "Home")) ||
         (panes.auxiliaryPaneVisible && !inspectorBelongsToPage)
       }
     >

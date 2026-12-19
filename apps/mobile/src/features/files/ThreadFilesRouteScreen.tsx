@@ -1210,17 +1210,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     previewUri &&
     filePreviewKind({ name: relativePath }) === "html"
   ) {
-    return withInspector(
+    return (
       <ScrawlDocument
         key={JSON.stringify([threadId, previewKey])}
         thread={{ environmentId, threadId }}
         name={basename(relativePath)}
         uri={previewUri}
         htmlRender={false}
-        header={header}
+        header={withInspector(header)}
         onBack={handleBack}
         onRetry={handleRetryPreview}
-      />,
+      />
     );
   }
   return withInspector(

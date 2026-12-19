@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { Image } from "expo-image";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BackHandler,
@@ -145,6 +146,7 @@ export function DictationMarkupOverlay(props: {
     readonly width: number;
     readonly height: number;
   }>({ width: windowSize.width, height: windowSize.height });
+  const [snapshot, setSnapshot] = useState<DictationMarkupScreen | null>(null);
   const [activeMark, setActiveMark] = useState<InkMark | null>(null);
   const [fadingStrokes, setFadingStrokes] = useState<readonly DictationMarkupStroke[]>([]);
   const activeMarkRef = useRef<InkMark | null>(null);
@@ -158,7 +160,7 @@ export function DictationMarkupOverlay(props: {
   const closeOverlay = useStableCallback(props.onClose);
   const captureFailed = useStableCallback(() => props.onCaptureError());
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures one clean live screen snapshot in the background while keeping the UI transparent and interactive
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures the masked native viewport once for both the drawing surface and the final attachment
   useLayoutEffect(() => {
     let unmounted = false;
     const { ownerKey, origin } = store.getSnapshot();
@@ -185,6 +187,7 @@ export function DictationMarkupOverlay(props: {
         }
         if (!unmounted) {
           screenRef.current = screen;
+          setSnapshot(screen);
         }
         return screen;
       },
@@ -397,6 +400,26 @@ export function DictationMarkupOverlay(props: {
         }
       }}
     >
+      {snapshot ? (
+        <View
+          pointerEvents="none"
+          className="absolute inset-x-0 top-0 overflow-hidden"
+          style={{ bottom: props.canvasBottom }}
+        >
+          <Image
+            source={{ uri: snapshot.uri }}
+            style={{ width: snapshot.width, height: snapshot.height }}
+            contentFit="fill"
+            cachePolicy="none"
+            transition={0}
+            onError={() => {
+              if (screenRef.current !== snapshot) return;
+              store.failCapture(store.getSnapshot().origin);
+              captureFailed();
+            }}
+          />
+        </View>
+      ) : null}
       {/* Ink renders over the full viewport so coordinates match the full screen snapshot. */}
       <View pointerEvents="none" className="absolute inset-0">
         {fadingStrokes.map((stroke) => (

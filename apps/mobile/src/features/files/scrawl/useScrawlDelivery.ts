@@ -180,12 +180,9 @@ async function deliverScrawl(
     );
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
-      if (isAtomCommandOutcomeUnknown(result) || shouldRetryThreadOutboxDelivery(error))
-        return "unconfirmed";
       if (
-        isDispatchError(error) &&
-        error.cause instanceof Error &&
-        error.cause.name === "OrchestratorDispatchError"
+        isAtomCommandOutcomeUnknown(result) ||
+        (!isDispatchError(error) && shouldRetryThreadOutboxDelivery(error))
       )
         return "unconfirmed";
     }

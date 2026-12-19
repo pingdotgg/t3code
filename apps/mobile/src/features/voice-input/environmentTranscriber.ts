@@ -6,7 +6,6 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
-  type VoiceTranscriptSegment,
 } from "@t3tools/client-runtime/voice-input";
 import type { SpeechPcm } from "@t3tools/shared/speech";
 
@@ -87,7 +86,7 @@ export function createEnvironmentTranscriber(input: {
             check(signal);
             return text;
           }
-          const segments: VoiceTranscriptSegment[] = [];
+          const phrases: string[] = [];
           const pcm = new DataView(decoded.buffer, decoded.byteOffset, decoded.byteLength);
           for (let start = 0; start < decoded.byteLength;) {
             const end = nextWindowEnd(pcm, start);
@@ -95,17 +94,11 @@ export function createEnvironmentTranscriber(input: {
               await input.upload({ s16le: decoded.subarray(start, end) }, signal, cleanupStyle)
             ).trim();
             check(signal);
-            if (text) {
-              segments.push({
-                startMs: Math.round(start / PCM_BYTES_PER_MS),
-                endMs: Math.round(end / PCM_BYTES_PER_MS),
-                text,
-              });
-            }
+            if (text) phrases.push(text);
             start = end;
           }
-          onSegments(segments);
-          return segments.map(({ text }) => text).join(" ");
+          // Upload boundaries include silence. Only recognizers can supply speech timings.
+          return phrases.join(" ");
         },
       };
     },

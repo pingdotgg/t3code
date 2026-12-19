@@ -16,7 +16,7 @@ Open a visual reply full screen in a writable thread. Tap the mic in the bottom 
 
 **Stop sends immediately** to the thread you opened the page from. Recording also stops and sends after five minutes. Tap **×** to cancel before then.
 
-Your agent gets the filename, any narration, and one image showing up to nine marked views. Timestamps connect your words to the marks when available. Your composer draft stays untouched.
+Your agent gets the filename and any narration. If you draw a mark, the agent also gets one image showing up to nine marked views. Timestamps connect your words to the marks when available. Your composer draft stays untouched.
 
 To point out something in the conversation itself, use [screen annotation](./voice-input.md#annotate-a-screen-on-mobile).
 

@@ -18,6 +18,7 @@ describe("dictation cleanup", () => {
     ["URLParser reads um-hum and uh-oh.", "URLParser reads um-hum and uh-oh"],
     ["TypeScript, iOS, NASA and C#.", "TypeScript, iOS, NASA and C#"],
     ["Hmm, um, uh.", ""],
+    ["Will fixed the bug.", "Will fixed the bug"],
     ["Well...", "Well..."],
     ["I-I like C and I really really do.", "I like C and I really really do"],
     ["Um, Run git add .", "run git add ."],
@@ -35,6 +36,16 @@ describe("dictation cleanup", () => {
     );
     expect(cleanSpeechTranscript("um can you check this", "clean", "en")).toBe(
       "Can you check this?",
+    );
+    expect(cleanSpeechTranscript("What I want is a dark theme", "clean", "en")).toBe(
+      "What I want is a dark theme.",
+    );
+    expect(cleanSpeechTranscript("What is this", "clean", "en")).toBe("What is this?");
+    expect(cleanSpeechTranscript("Where should we move this", "clean", "en")).toBe(
+      "Where should we move this?",
+    );
+    expect(cleanSpeechTranscript("Check whether the can can be recycled.", "clean", "en")).toBe(
+      "Check whether the can can be recycled.",
     );
     expect(cleanSpeechTranscript("Hmm, i like C.", "clean", "en")).toBe("I like C.");
     expect(cleanSpeechTranscript("Um, one.\n\nUh, two.", "clean", "en")).toBe("one.\n\ntwo.");
