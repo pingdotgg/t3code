@@ -14688,5 +14688,7 @@
   "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",
   "8e0d3ef2d381d5f3": "Dossier du bot",
   "4fc83d1c1f8d08dc": "Dossier par défaut",
-  "a146667c98003bd7": "Le dossier dans lequel le bot travaille. Laissez vide pour utiliser le dossier par défaut."
+  "a146667c98003bd7": "Le dossier dans lequel le bot travaille. Laissez vide pour utiliser le dossier par défaut.",
+  "037392339fe1d1d1": [["summary"], " : ", ["message"], ", ", ["count"], " fois de suite"],
+  "85f4633df91c9002": "Messages uniquement"
 }

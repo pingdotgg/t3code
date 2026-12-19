@@ -227,6 +227,8 @@ export interface Preferences {
   readonly showAgentStartedThreads?: boolean;
   /** The client `botEnvironmentId` setting: whose bot this device shows. Unset follows the primary. */
   readonly botEnvironmentId?: EnvironmentId;
+  /** Unset means on: the bot's conversation shows its messages without the steps of its runs. */
+  readonly botCleanView?: boolean;
   /** Per thread key, where a feed that remembers its position was left before its end. */
   readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
@@ -345,6 +347,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListTab?: ThreadListTab;
     showAgentStartedThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
+    botCleanView?: boolean;
     threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -602,6 +605,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isEnvironmentId(parsed.botEnvironmentId)) {
     preferences.botEnvironmentId = parsed.botEnvironmentId;
+  }
+  if (typeof parsed.botCleanView === "boolean") {
+    preferences.botCleanView = parsed.botCleanView;
   }
   if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
     preferences.threadFeedPositions = Object.fromEntries(

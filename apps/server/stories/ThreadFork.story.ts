@@ -50,6 +50,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       });
       const parent = Thread.ref("portable-parent");
       const child = Thread.ref("portable-child");
+      const side = Thread.ref("portable-side");
       return portableStory(
         Story.runningTurn(parent, "base context"),
         Story.emit(Provider.assistantMessage(parent, "PARENT_DISCOVERY_42")),
@@ -58,10 +59,22 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.fork(parent, child, { title: "Portable fork" })),
         Story.when(Thread.send(child, "build on discovery")),
 
-        // No Provider.forkThread call; startTurn carries the source thread's history inline.
-        Story.turnStarts(child, /PARENT_DISCOVERY_42[\s\S]*build on discovery/),
+        // No Provider.forkThread call; startTurn carries the source thread's history inline and
+        // points omitted items at the fork, which still shows them once the source is deleted.
+        Story.turnStarts(
+          child,
+          /t3_thread_read\(\{threadId:"thread:portable-child"[\s\S]*PARENT_DISCOVERY_42[\s\S]*build on discovery/,
+        ),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
+
+        // A side chat does not show its parent's items, so they are read through the parent.
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "side question")),
+        Story.turnStarts(
+          side,
+          /t3_thread_read\(\{threadId:"thread:portable-parent"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
+        ),
       );
     },
   );

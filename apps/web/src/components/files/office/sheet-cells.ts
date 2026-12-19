@@ -237,10 +237,11 @@ export function skipHidden(
   selection: Selection,
   hidden: HiddenSpans,
   merges: readonly CellRange[],
+  bounds: CellAddr = lastCell,
 ): Selection {
   const focus = {
-    row: clear(from.row, selection.focus.row, hidden.rows, lastCell.row),
-    col: clear(from.col, selection.focus.col, hidden.columns, lastCell.col),
+    row: clear(from.row, selection.focus.row, hidden.rows, bounds.row),
+    col: clear(from.col, selection.focus.col, hidden.columns, bounds.col),
   };
 
   if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;

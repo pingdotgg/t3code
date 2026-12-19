@@ -1961,7 +1961,7 @@ describe("buildThreadFeed", () => {
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
-      return row?.type === "thinking" ? row.label : undefined;
+      return row?.type === "thinking" && row.waitingOnSubagents ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
     expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");
@@ -2135,6 +2135,120 @@ describe("buildThreadFeed", () => {
       "wake",
       "thinking:",
     ]);
+  });
+  it("shows the bot's conversation as its messages, with the requests and errors to see", () => {
+    const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+    const inRun = (run: string, name: string, second: number) => ({
+      ...base(name, at(second), second),
+      runId: RunId.make(run),
+    });
+    const say = (run: string, name: string, second: number): OrchestrationV2TurnItem => ({
+      ...assistantMessage(at(second)),
+      ...inRun(run, name, second),
+      messageId: MessageId.make(name),
+      text: name,
+    });
+    const ask = (
+      run: string,
+      name: string,
+      second: number,
+      createdBy: "user" | "agent" = "user",
+    ): OrchestrationV2TurnItem => ({
+      ...userMessage(at(second)),
+      ...inRun(run, name, second),
+      messageId: MessageId.make(name),
+      createdBy,
+      text: name,
+    });
+    const send = (
+      run: string,
+      name: string,
+      second: number,
+      final: boolean,
+    ): OrchestrationV2TurnItem => ({
+      ...inRun(run, name, second),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__send_message",
+      input: {},
+      output: { sentMessage: name, emotion: { label: "happy" }, final },
+    });
+    const fail = (run: string, name: string, second: number, message: string) =>
+      ({
+        ...inRun(run, name, second),
+        type: "error",
+        status: "failed",
+        failure: { class: "provider_error", message, code: null, retryable: true },
+      }) satisfies OrchestrationV2TurnItem;
+    const step = (run: string, name: string, second: number): OrchestrationV2TurnItem => ({
+      ...command(at(second)),
+      ...inRun(run, name, second),
+    });
+    const rows = (
+      items: ReadonlyArray<OrchestrationV2TurnItem>,
+      unfinished: ReadonlyArray<string> = [],
+      latestRun: ThreadFeedLatestRun | null = null,
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected(item, index))),
+        latestRun,
+        new Set(),
+        new Set(),
+        latestRun ? at(1) : null,
+        false,
+        undefined,
+        {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          botCleanView: { unfinishedRunIds: new Set(unfinished.map((run) => RunId.make(run))) },
+        },
+      ).map((row) =>
+        row.type === "activity-group"
+          ? `${row.id}x${row.activities[0]?.repeatCount ?? 1}`
+          : row.type === "sent-message"
+            ? `sent:${row.text}`
+            : row.type === "message"
+              ? row.message.text
+              : row.type,
+      );
+
+    const plain = [ask("a", "asked", 1), step("a", "step", 2), say("a", "plain reply", 3)];
+    const fromAgent = [ask("b", "agent prompt", 4, "agent"), say("b", "agent reply", 5)];
+    const sent = [
+      ask("c", "asked again", 6),
+      send("c", "update", 7, false),
+      say("c", "aside", 8),
+      send("c", "final", 9, true),
+    ];
+    // A task that fails the same way on every run leaves nothing between its errors.
+    const failures = [
+      ask("d", "task 1", 10, "agent"),
+      fail("d", "down-1", 11, "Provider is down"),
+      ask("e", "task 2", 12, "agent"),
+      fail("e", "down-2", 13, "Provider is down"),
+      ask("f", "task 3", 14, "agent"),
+      fail("f", "down-3", 15, "Provider is down"),
+      fail("f", "other", 16, "Out of memory"),
+    ];
+    expect(rows([...plain, ...fromAgent, ...sent, ...failures])).toEqual([
+      "asked",
+      "plain reply",
+      "asked again",
+      "sent:update",
+      "sent:final",
+      "local:thread-1:down-1x3",
+      "local:thread-1:otherx1",
+    ]);
+    // A stopped run left no reply, and a run's text is none while it goes on.
+    expect(rows(plain, ["a"])).toEqual(["asked"]);
+    const running = (run: string) => ({
+      runId: RunId.make(run),
+      status: "running" as const,
+      startedAt: at(1),
+      completedAt: null,
+    });
+    expect(rows(plain, ["a"], running("a"))).toEqual(["asked", "thinking"]);
+    // After its final reply the bot only repeats that text to end the run.
+    expect(rows(sent, ["c"], running("c"))).toEqual(["asked again", "sent:update", "sent:final"]);
   });
 });
 

@@ -873,6 +873,8 @@ class Terminal {
         this.escape(sequence);
         index = end - 1;
         printable = end;
+      } else if (code === 0x85) {
+        this.newline(); // NEL is the C1 form of ESC E.
       } else {
         this.control(code);
       }
