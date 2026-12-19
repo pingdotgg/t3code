@@ -4,9 +4,11 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeCodexUsageLimit,
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
+  codexUsageLimitResetAt,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
@@ -106,6 +108,67 @@ describe("codexRateLimitsToLimits", () => {
       },
     ]);
   });
+
+  // regression: #60456
+  it("marks workspace-blocked and denied ordinary usage without clobbering ordinary timed limits", () => {
+    const futureReset = 1_784_714_400; // 2026-07-22T10:00:00Z
+    const pastReset = 1_784_000_000; // 2026-07-14T03:33:20Z
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        ordinaryUsageAllowed: false,
+        snapshot: {
+          limitId: "codex",
+          planType: "team",
+          rateLimitReachedType: "workspace_owner_credits_depleted",
+          primary: { usedPercent: 0, resetsAt: futureReset, windowDurationMins: 300 },
+          secondary: { usedPercent: 100, resetsAt: futureReset, windowDurationMins: 10080 },
+        },
+      }).usageBlocked,
+    ).toBe(true);
+
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        ordinaryUsageAllowed: false,
+        snapshot: {
+          limitId: "codex",
+          planType: "team",
+          rateLimitReachedType: null,
+          primary: { usedPercent: 0, resetsAt: futureReset, windowDurationMins: 300 },
+          secondary: { usedPercent: 100, resetsAt: pastReset, windowDurationMins: 10080 },
+        },
+      }).usageBlocked,
+    ).toBe(true);
+
+    // Ordinary timed session limit keeps its per-window percentage and reset countdown.
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        ordinaryUsageAllowed: false,
+        snapshot: {
+          limitId: "codex",
+          planType: "plus",
+          rateLimitReachedType: "rate_limit_reached",
+          primary: { usedPercent: 100, resetsAt: futureReset, windowDurationMins: 300 },
+          secondary: { usedPercent: 30, resetsAt: futureReset, windowDurationMins: 10080 },
+        },
+      }).usageBlocked,
+    ).toBeUndefined();
+
+    // Model-specific Spark snapshot cannot block the main Codex allowance.
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: {
+          limitId: "codex_bengalfox",
+          rateLimitReachedType: "workspace_owner_credits_depleted",
+          primary: { usedPercent: 0, windowDurationMins: 300 },
+        },
+      }).usageBlocked,
+    ).toBeUndefined();
+  });
 });
 
 describe("codexRateLimitsToUpdate", () => {
@@ -151,6 +214,30 @@ describe("codexRateLimitsToUpdate", () => {
         windowDurationMins: 10080,
       },
     ]);
+  });
+
+  it("emits usageBlocked transitions only on main Codex state changes", () => {
+    const blocked = {
+      limitId: "codex",
+      rateLimitReachedType: "workspace_owner_credits_depleted",
+    };
+    expect(
+      codexRateLimitsToUpdate({ limitId: "codex", rateLimitReachedType: null }),
+    ).toBeUndefined();
+    expect(
+      codexRateLimitsToUpdate({
+        limitId: "codex_bengalfox",
+        rateLimitReachedType: "workspace_owner_credits_depleted",
+      }),
+    ).toBeUndefined();
+    expect(codexRateLimitsToUpdate(blocked)).toEqual({ windows: [], usageBlocked: true });
+    expect(codexRateLimitsToUpdate(blocked, blocked)).toBeUndefined();
+    expect(
+      codexRateLimitsToUpdate({ limitId: "codex", rateLimitReachedType: null }, blocked),
+    ).toEqual({
+      windows: [],
+      usageBlocked: false,
+    });
   });
 });
 
@@ -205,8 +292,6 @@ describe("mergeCodexRateLimits", () => {
   });
 });
 
-import { codexUsageLimitResetAt } from "./codexUsageLimits.ts";
-
 describe("codexUsageLimitResetAt", () => {
   it("waits for every exhausted window and never invents an unknown reset", () => {
     expect(
@@ -219,6 +304,21 @@ describe("codexUsageLimitResetAt", () => {
     expect(
       codexUsageLimitResetAt({ primary: { usedPercent: 50, resetsAt: 2000000000 } }),
     ).toBeNull();
+    expect(
+      activeCodexUsageLimit({
+        limitId: "codex",
+        rateLimitReachedType: "workspace_owner_credits_depleted",
+        primary: { usedPercent: 0, resetsAt: 2000000000 },
+        secondary: { usedPercent: 100, resetsAt: 2000100000 },
+      }),
+    ).toEqual({ resetAt: null });
+    expect(
+      activeCodexUsageLimit({
+        limitId: "codex",
+        ordinaryUsageAllowed: false,
+        primary: { usedPercent: 0, resetsAt: 2000000000 },
+      }),
+    ).toEqual({ resetAt: null });
   });
 });
 

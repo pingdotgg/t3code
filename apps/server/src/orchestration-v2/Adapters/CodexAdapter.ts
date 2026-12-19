@@ -6004,7 +6004,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const response = yield* client
             .request("account/rateLimits/read", null)
             .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          const base = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          const read =
+            response.ordinaryUsageAllowed === undefined
+              ? base
+              : { ...base, ordinaryUsageAllowed: response.ordinaryUsageAllowed };
           // A notification that landed during the read is newer than it.
           yield* Ref.update(rateLimitSnapshot, (current) =>
             current === sent ? mergeCodexRateLimits(current, read) : current,
