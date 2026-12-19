@@ -48,7 +48,11 @@ const OPENCODE_PRESENTATION = {
 class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()("OpenCodeProbeError", {
   cause: Schema.optional(Schema.Defect()),
   detail: Schema.String,
-}) {}
+}) {
+  override get message(): string {
+    return "OpenCode provider probe failed.";
+  }
+}
 
 const isOpenCodeProbeError = Schema.is(OpenCodeProbeError);
 
