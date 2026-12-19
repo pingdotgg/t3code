@@ -16,14 +16,6 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
-  it.each(["./release tools/deploy.sh", "./release tools/deploy"])(
-    "links the failing Bash script %s at the reported line",
-    (path) => {
-      const line = `${path}: line 3: missing_tool: command not found`;
-      expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([`${path}:3`]);
-    },
-  );
-
   it("links Bash script errors from script names with spaces", () => {
     expect(
       extractTerminalLinks("deploy job.sh: line 3: missing_tool: command not found").map(
@@ -35,6 +27,11 @@ describe("extractTerminalLinks", () => {
         "/tmp/release tools/build.sh: line 9: repo/bin: No such file or directory",
       ).map((link) => link.text),
     ).toEqual(["/tmp/release tools/build.sh:9", "repo/bin"]);
+    expect(
+      extractTerminalLinks("./release tools/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["./release tools/deploy:3"]);
   });
 
   it.each([
