@@ -317,10 +317,11 @@ const CHECKS_STATE_PRESENTATION = {
 >;
 
 export function pullRequestChecksStatePresentation(
-  state: PullRequestChecksState,
+  state: PullRequestChecksState | "cancelled",
   resolve: MessageResolver = mSource,
 ) {
-  const presentation = CHECKS_STATE_PRESENTATION[state];
+  const presentation =
+    state === "cancelled" ? CHECK_STATUS_PRESENTATION.cancelled : CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
 }
 
@@ -637,7 +638,7 @@ export function pullRequestChecksCountLabel(
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
-  const failed = count(["failure", "cancelled"]);
+  const failed = count(["failure"]);
   if (failed > 0) {
     return resolve(
       msg`${plural(
@@ -673,7 +674,8 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  return null;
+  const cancelled = count(["cancelled"]);
+  return cancelled ? resolve(msg`${{ cancelled }} cancelled`) : null;
 }
 
 export function summarizePullRequestChecks(
@@ -684,9 +686,7 @@ export function summarizePullRequestChecks(
   const actionRequired = checks.filter((check) => check.status === "action-required");
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
   const otherActionRequired = actionRequired.length - workflowApprovalRequired;
-  const failed = checks.filter(
-    (check) => check.status === "failure" || check.status === "cancelled",
-  ).length;
+  const failed = checks.filter((check) => check.status === "failure").length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const passed = checks.filter((check) => check.status === "success").length;
   if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
@@ -730,6 +730,8 @@ export function summarizePullRequestChecks(
     );
   }
   if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
+  const cancelled = checks.filter((check) => check.status === "cancelled").length;
+  if (cancelled) return resolve(msg`${{ cancelled }} cancelled`);
   return passed === checks.length
     ? resolve(msg("All checks passed"))
     : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);

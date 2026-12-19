@@ -126,8 +126,7 @@ export const CHECK_PRIORITY = {
   success: 6,
 } as const satisfies Record<PullRequestCheck["status"], number>;
 
-export const isFailingCheck = (check: PullRequestCheck) =>
-  check.status === "failure" || check.status === "cancelled";
+export const isFailingCheck = (check: PullRequestCheck) => check.status === "failure";
 
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(
@@ -166,6 +165,14 @@ export function pullRequestChecksSummary(
       ),
       icon: "clock",
       tone: "warning",
+    } as const;
+  const cancelled = checks.filter((check) => check.status === "cancelled").length;
+  if (cancelled)
+    return {
+      title: resolve(msg`${{ cancelled }} cancelled`),
+      count,
+      icon: "minus",
+      tone: "muted",
     } as const;
   if (passed)
     return {

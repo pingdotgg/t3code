@@ -15348,6 +15348,7 @@
   "d9d94f6262580527": [["actionRequired"], " de ", ["total"], " esperando una acción"],
   "e9b143ff56fcc911": [["failed"], " fallidas"],
   "65188586054eb059": [["failed"], " de ", ["total"], " fallando"],
+  "7be2ab9542691991": ["Canceladas: ", ["cancelled"]],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " superadas"],
   "e8e00a75a64613fd": [

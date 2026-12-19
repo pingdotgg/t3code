@@ -15426,6 +15426,7 @@
   "d9d94f6262580527": [["actionRequired"], " sur ", ["total"], " en attente d’action"],
   "e9b143ff56fcc911": [["failed"], " en échec"],
   "65188586054eb059": [["failed"], " sur ", ["total"], " en échec"],
+  "7be2ab9542691991": ["Annulées : ", ["cancelled"]],
   "6ec90227c1607200": "Tous les checks sont passés",
   "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " réussis"],
   "e8e00a75a64613fd": [

@@ -323,18 +323,19 @@ export function isPullRequestConflicting(
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
 
-export type PullRequestChecksState = "none" | "pending" | "failing" | "passing";
+export type PullRequestChecksState = "none" | "pending" | "failing" | "cancelled" | "passing";
 
 export function classifyPullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState {
   if (checks.length === 0) return "none";
-  if (checks.some((check) => check.status === "failure" || check.status === "cancelled")) {
+  if (checks.some((check) => check.status === "failure")) {
     return "failing";
   }
   if (checks.some((check) => check.status === "pending" || check.status === "action-required")) {
     return "pending";
   }
+  if (checks.some((check) => check.status === "cancelled")) return "cancelled";
   return "passing";
 }
 
@@ -343,9 +344,7 @@ export function describePullRequestChecks(
   resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
-  const failed = checks.filter(
-    (check) => check.status === "failure" || check.status === "cancelled",
-  ).length;
+  const failed = checks.filter((check) => check.status === "failure").length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
   const passed = checks.filter((check) => check.status === "success").length;
@@ -363,6 +362,8 @@ export function describePullRequestChecks(
     );
   }
   if (parts.length === 0) {
+    const cancelled = checks.filter((check) => check.status === "cancelled").length;
+    if (cancelled) return resolve(msg`${{ cancelled }} cancelled`);
     return passed === total
       ? resolve(msg("All checks passed"))
       : resolve(msg`${{ passed }} of ${{ total }} passing`);
@@ -392,7 +393,7 @@ export function resolveThreadPanelPullRequestAction(
   }
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
-  if (checks === "pending") return null;
+  if (checks === "pending" || checks === "cancelled") return null;
   return canPerformPullRequestAction(detail, "merge") &&
     allowedPullRequestMergeMethods(detail).length > 0
     ? "merge"

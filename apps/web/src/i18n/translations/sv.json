@@ -15284,6 +15284,7 @@
   "d9d94f6262580527": [["actionRequired"], " av ", ["total"], " väntar på åtgärd"],
   "e9b143ff56fcc911": [["failed"], " misslyckades"],
   "65188586054eb059": [["failed"], " av ", ["total"], " misslyckas"],
+  "7be2ab9542691991": ["Avbrutna: ", ["cancelled"]],
   "6ec90227c1607200": "Alla kontroller godkända",
   "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
   "e8e00a75a64613fd": [

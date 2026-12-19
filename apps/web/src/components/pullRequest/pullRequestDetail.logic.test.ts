@@ -42,6 +42,7 @@ import {
   pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
+  describePullRequestChecks,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
@@ -928,6 +929,16 @@ describe("the compact row's single action slot", () => {
       checks: [check("success")],
       ...overrides,
     }) as NonNullable<Parameters<typeof resolveThreadPanelPullRequestAction>[0]>;
+
+  it("counts failures separately from cancelled checks", () => {
+    expect(
+      resolveThreadPanelPullRequestAction(openDetail({ checks: [check("cancelled")] })),
+    ).toBeNull();
+    expect(describePullRequestChecks([check("success"), check("cancelled")])).toBe("1 cancelled");
+    expect(describePullRequestChecks([check("failure"), check("cancelled")])).toBe(
+      "1 of 2 failing",
+    );
+  });
 
   it("ranks conflicts above everything, then draft, then failing checks", () => {
     expect(

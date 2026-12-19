@@ -15159,6 +15159,7 @@
   "d9d94f6262580527": [["actionRequired"], " of ", ["total"], " awaiting action"],
   "e9b143ff56fcc911": [["failed"], " failed"],
   "65188586054eb059": [["failed"], " of ", ["total"], " failing"],
+  "7be2ab9542691991": [["cancelled"], " cancelled"],
   "6ec90227c1607200": "All checks passed",
   "60da053abc3c4c8d": [["passed"], " of ", ["total"], " passing"],
   "e8e00a75a64613fd": [

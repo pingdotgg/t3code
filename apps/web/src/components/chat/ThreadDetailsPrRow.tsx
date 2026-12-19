@@ -376,8 +376,8 @@ export function ThreadDetailsPrRow({
                       status={
                         checksState === "failing"
                           ? "failure"
-                          : checksState === "pending"
-                            ? "pending"
+                          : checksState === "pending" || checksState === "cancelled"
+                            ? checksState
                             : "success"
                       }
                     />
