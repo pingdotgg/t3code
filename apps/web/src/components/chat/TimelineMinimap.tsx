@@ -289,7 +289,12 @@ export function TimelineMinimap({
       )}
       {activeItem ? (
         // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
-        <div className="pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 select-none">
+        <div
+          className={cn(
+            "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 select-none",
+            !hasPersistentGutter && "transition-opacity duration-150 starting:opacity-0",
+          )}
+        >
           <div
             className="absolute top-1/2 -translate-y-1/2"
             style={{
