@@ -166,7 +166,12 @@ export function nextThreadAnnouncement(
   if (next.runStatus === "rolled_back") {
     return { memory: { ...memory, turnRunId: null, settledRunId: next.runId }, announcement: null };
   }
-  if (outcome === null) return { memory, announcement: null };
+  if (outcome === null) {
+    // Work stopped before any run existed, e.g. a failed first send; the retry is a new turn.
+    return turnRunId === "unknown" && next.runId === null && next.runStatus === null
+      ? { memory: { ...memory, turnRunId: null }, announcement: null }
+      : { memory, announcement: null };
+  }
   // Work stopped without a new run, e.g. a send that failed; the retry is a new turn.
   if (next.runId === previous.settledRunId) {
     return { memory: { ...memory, turnRunId: null }, announcement: null };

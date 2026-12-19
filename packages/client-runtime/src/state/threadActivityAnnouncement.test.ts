@@ -41,6 +41,19 @@ describe("nextThreadAnnouncement", () => {
     ).toEqual(["Working", "Done"]);
   });
 
+  it("announces Working again when retrying after a failed first send", () => {
+    expect(
+      speak([
+        idle(null, null),
+        busy("working", null, null),
+        idle(null, null),
+        busy("working", null, null),
+        busy("working", firstRun, "running"),
+        idle(firstRun, "completed"),
+      ]),
+    ).toEqual(["Working", "Working", "Done"]);
+  });
+
   it("stays silent when a thread opens mid-turn or after one", () => {
     expect(speak([idle(firstRun, "completed"), idle(firstRun, "completed")])).toEqual([]);
     expect(speak([busy(), busy()])).toEqual([]);
