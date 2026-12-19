@@ -190,6 +190,27 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });
 
+  it("keeps a read's denial until a read restores usage", () => {
+    const denied = { checkedAt, windows: [session, weekly], ordinaryUsageDenied: true };
+    // The stream only knows the workspace reason; clearing it leaves the denial.
+    expect(
+      applyUsageLimitsUpdate({
+        previous: denied,
+        checkedAt: "2026-09-03T12:00:05.000Z",
+        update: { windows: [{ ...session, usedPercent: 0 }], usageBlocked: false },
+      }),
+    ).toMatchObject({ ordinaryUsageDenied: true });
+    const unknown = { checkedAt: "2026-09-03T12:01:00.000Z", windows: [session, weekly] };
+    const stillDenied = resolveUsageLimitsAfterProbe({ published: denied, probed: unknown });
+    expect(stillDenied).toMatchObject({ ordinaryUsageDenied: true });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: stillDenied,
+        probed: { ...unknown, checkedAt: "2026-09-03T12:02:00.000Z", ordinaryUsageDenied: false },
+      }),
+    ).toMatchObject({ ordinaryUsageDenied: false });
+  });
+
   it("keeps a newer streamed usageBlocked over an older probe without overriding a newer probe flag", () => {
     const streamedBlock = applyUsageLimitsUpdate({
       previous: published,

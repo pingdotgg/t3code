@@ -157,18 +157,18 @@ export function codexRateLimitsToLimits(input: {
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > checkedAtMs),
   );
-  // Only block via ordinaryUsageAllowed when no active plan window already explains the limit,
-  // so ordinary timed session/weekly limits retain their per-window percentages and reset timers.
-  const usageBlocked =
-    isCodexWorkspaceBlocked(mainSnapshot) ||
-    ((input.ordinaryUsageAllowed ?? mainSnapshot.ordinaryUsageAllowed) === false &&
-      !hasActiveExhaustedPlanWindow);
+  // A denial an active plan window already explains keeps that window's percentage and reset.
+  // Null means unknown, so it leaves the field out and the last known answer stands.
+  const allowed = input.ordinaryUsageAllowed;
+  const ordinaryUsageDenied =
+    typeof allowed === "boolean" ? !allowed && !hasActiveExhaustedPlanWindow : undefined;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
-      usageBlocked,
+      usageBlocked: isCodexWorkspaceBlocked(mainSnapshot),
     }),
+    ...(ordinaryUsageDenied !== undefined ? { ordinaryUsageDenied } : {}),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
@@ -239,6 +239,11 @@ export function mergeCodexRateLimits(
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
   };
+}
+
+/** Codex refused ordinary usage for a reason no window reset lifts. */
+export function isCodexUsageBlocked(snapshot: CodexRateLimitSnapshot | undefined): boolean {
+  return isCodexWorkspaceBlocked(snapshot) || snapshot?.ordinaryUsageAllowed === false;
 }
 
 export function activeCodexUsageLimit(

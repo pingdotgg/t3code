@@ -51,6 +51,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   zeroSpendCap: Schema.optional(Schema.Boolean),
   /** Backend blocked ordinary usage (for example, depleted workspace credits). */
   usageBlocked: Schema.optional(Schema.Boolean),
+  /** An account read denied ordinary usage. Streamed updates cannot see this, so only a read clears it. */
+  ordinaryUsageDenied: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(

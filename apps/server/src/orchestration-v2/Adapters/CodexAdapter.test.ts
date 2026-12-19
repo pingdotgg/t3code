@@ -4171,6 +4171,21 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       ),
     },
     {
+      name: "message-reset-undated-window",
+      rateLimits: { limitId: "codex", primary: { usedPercent: 100, resetsAt: null } },
+      error: {
+        message: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+      expectedClass: "usage_limit" as const,
+      expectedResetAt: DateTime.formatIso(
+        DateTime.makeZonedUnsafe(
+          { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        ),
+      ),
+    },
+    {
       name: "exhausted-500-to-429",
       notification: {
         message: "Provider stopped.",
@@ -4257,6 +4272,11 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
+              if ("rateLimits" in testCase) {
+                yield* controller.emitNotification("account/rateLimits/updated", {
+                  rateLimits: testCase.rateLimits,
+                });
+              }
               if ("notification" in testCase && testCase.notification) {
                 yield* controller.emitError({
                   threadId,

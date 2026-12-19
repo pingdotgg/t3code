@@ -139,7 +139,7 @@ describe("codexRateLimitsToLimits", () => {
           primary: { usedPercent: 0, resetsAt: futureReset, windowDurationMins: 300 },
           secondary: { usedPercent: 100, resetsAt: pastReset, windowDurationMins: 10080 },
         },
-      }).usageBlocked,
+      }).ordinaryUsageDenied,
     ).toBe(true);
 
     // Ordinary timed session limit keeps its per-window percentage and reset countdown.
@@ -154,8 +154,8 @@ describe("codexRateLimitsToLimits", () => {
           primary: { usedPercent: 100, resetsAt: futureReset, windowDurationMins: 300 },
           secondary: { usedPercent: 30, resetsAt: futureReset, windowDurationMins: 10080 },
         },
-      }).usageBlocked,
-    ).toBeUndefined();
+      }).ordinaryUsageDenied,
+    ).toBe(false);
 
     // Model-specific Spark snapshot cannot block the main Codex allowance.
     expect(

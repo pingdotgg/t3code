@@ -13,7 +13,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  isUsageBlocked,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -237,10 +241,18 @@ function reconcileQuota(
       typeof model !== "string" &&
       provider.driver === "opencode" &&
       usageLimits.credentialFingerprint?.startsWith("workspace:");
-    if (!workspace && !usageLimits.windows.length) continue;
+    const blocked = isUsageBlocked(usageLimits);
+    if (!workspace && !blocked && !usageLimits.windows.length) continue;
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
+    // A blocked account has no reset: hold until a report shows it lifted.
+    if (blocked) {
+      if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
+      if (next?.reset !== Infinity)
+        next = { at: confirmedAt, auth, reset: Infinity, ...(model !== undefined && { model }) };
+      continue;
+    }
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)

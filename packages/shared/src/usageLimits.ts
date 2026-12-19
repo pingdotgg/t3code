@@ -50,10 +50,14 @@ const blockedWindow = (window: ServerProviderUsageWindow): ServerProviderUsageWi
   windowDurationMins: undefined,
 });
 
+export function isUsageBlocked(limits: ServerProviderUsageLimits | undefined): boolean {
+  return limits?.usageBlocked === true || limits?.ordinaryUsageDenied === true;
+}
+
 export function effectiveUsageWindows(
   limits: ServerProviderUsageLimits,
 ): ReadonlyArray<ServerProviderUsageWindow> {
-  if (!limits.usageBlocked) return limits.windows;
+  if (!isUsageBlocked(limits)) return limits.windows;
   if (limits.windows.length === 0) return [BLOCKED_USAGE_WINDOW];
   return limits.windows.map(blockedWindow);
 }
@@ -80,7 +84,7 @@ export function exhaustedUsageWindow(
   model?: string | null,
 ) {
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
-  if (provider?.usageLimits?.usageBlocked) {
+  if (isUsageBlocked(provider?.usageLimits)) {
     const first = windows[0];
     return first ? blockedWindow(first) : BLOCKED_USAGE_WINDOW;
   }
@@ -806,7 +810,7 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
-  if (account.limits.usageBlocked) {
+  if (isUsageBlocked(account.limits)) {
     return {
       account,
       window: blockedWindow(reported),
@@ -955,7 +959,7 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 && !limits.usageBlocked ? "No limits reported." : null;
+  return limits.windows.length === 0 && !isUsageBlocked(limits) ? "No limits reported." : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {
@@ -1205,7 +1209,7 @@ export function collectProviderUsageLimits(
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
-      return key && (limits.windows.length > 0 || limits.usageBlocked) && !limits.unavailable
+      return key && (limits.windows.length > 0 || isUsageBlocked(limits)) && !limits.unavailable
         ? [key]
         : [];
     }),

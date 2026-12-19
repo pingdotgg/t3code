@@ -45,6 +45,7 @@ import {
   codexTimeZone,
   codexUsageLimitResetAt,
   activeCodexUsageLimit,
+  isCodexUsageBlocked,
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
 import {
@@ -1506,7 +1507,9 @@ function failureResetAt(
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
   const active = activeCodexUsageLimit(snapshot, text?.failedAt);
-  if (active !== undefined) return active.resetAt;
+  if (active?.resetAt) return active.resetAt;
+  // A blocked account has no reset, whatever time the message names.
+  if (active && isCodexUsageBlocked(snapshot)) return null;
   return text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone);
 }
 

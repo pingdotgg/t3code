@@ -188,6 +188,9 @@ export function applyUsageLimitsUpdate(input: {
     ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(previous?.ordinaryUsageDenied !== undefined
+      ? { ordinaryUsageDenied: previous.ordinaryUsageDenied }
+      : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -214,6 +217,27 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 }
 
 export function resolveUsageLimitsAfterProbe(input: {
+  readonly published: ServerProviderUsageLimits | undefined;
+  readonly probed: ServerProviderUsageLimits | undefined;
+  readonly retainedWorkspace?: ServerProvider | undefined;
+}): ServerProviderUsageLimits | undefined {
+  const resolved = resolveProbe(input);
+  const { published, probed } = input;
+  // Callers pass the same account only, and a read that cannot tell does not restore usage.
+  if (
+    resolved &&
+    resolved !== published &&
+    probed &&
+    !probed.unavailable &&
+    probed.ordinaryUsageDenied === undefined &&
+    published?.ordinaryUsageDenied === true
+  ) {
+    return { ...resolved, ordinaryUsageDenied: true };
+  }
+  return resolved;
+}
+
+function resolveProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
