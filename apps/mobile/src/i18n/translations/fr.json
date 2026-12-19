@@ -13443,6 +13443,8 @@
   "808c9b0a602e6e89": "Dernières 24 heures",
   "dffc5fdf9ef947ab": "7 derniers jours",
   "64b1023f84cd0e93": "30 derniers jours",
+  "b670613867803a6f": "Impossible de lire l'utilisation des tokens.",
+  "c854dec61eb51f0a": "Aucune utilisation de tokens sur cette période.",
   "1517292c613e1db1": "90 derniers jours",
   "987fe73f83ddde4a": [["error"], " Affichage des totaux enregistrés."],
   "8307e928c5f662f2": "Déconnecté · utilisation enregistrée affichée",
@@ -14676,6 +14678,73 @@
   "beee4dc6e979f540": "Fermer les agents et tâches",
   "26ea1bc60a71e117": "En attente de votre réponse",
   "dedfe7bf8e5fe003": "En cours",
+  "eda926d112e4fc91": "Types de tokens",
+  "0e01074cc43f8d7d": "Coût estimé",
+  "8a7787e36d302109": "Inconnu",
+  "d924c7145f0ef1f5": "Aux prix catalogue de l'API. Une facture d'abonnement est différente.",
+  "076a528d2c6605a5": "Principal",
+  "e17537fab9705fe2": "Routines",
+  "093bd32b540051c5": "Tâches déléguées",
+  "341fb96f3b34be88": [["hour"], " aujourd’hui"],
+  "5f147898039c1cbb": [["hour"], " hier"],
+  "5b1bfab58992edac": "Utilisation dans le temps",
+  "0f80253bfc75844a": "Détail",
+  "78026a1190107d3a": "Par source",
+  "afa080e52a3fa77e": "Par élément",
+  "971989dd105acb00": "Routine supprimée",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution"],
+        "other": [["count"], " exécutions"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " de contexte"],
+  "0e03c68fcddc00fc": [
+    "Hors totaux : ",
+    ["tokens"],
+    " tokens pour le compactage et les sous-agents intégrés."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour n'a signalé aucun nombre de tokens."],
+        "other": [["count"], " tours n'ont signalé aucun nombre de tokens."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tour n'a pas de prix connu et n'est pas compté dans le coût."],
+        "other": [["count"], " tours n'ont pas de prix connu et ne sont pas comptés dans le coût."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tâche déléguée s'est exécutée sur une autre machine, qui en conserve l'utilisation."
+        ],
+        "other": [
+          ["count"],
+          " tâches déléguées se sont exécutées sur d'autres machines, qui en conservent l'utilisation."
+        ]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
   "1477103e6c05821b": "En attente de fusion",
   "d78bdbb002ba1373": "Tâches en attente",
   "2a07de473917dfa0": "Tâches en cours",
@@ -14684,6 +14753,7 @@
   "4fdfde178cb118dd": "Les fils que le bot démarre apparaissent ici dès qu’il a un groupe de fils. Activez Groupes de fils pour qu’il en ait un.",
   "0c9bdd5306173034": "Le bot n’a encore démarré aucun agent.",
   "35d7078e0edb4728": "Tâches",
+  "8989dd321826d18b": "Tokens",
   "1c921624673c6e99": ["Code · ", ["count"]],
   "7f7d1bafd540ad32": "Code",
   "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",

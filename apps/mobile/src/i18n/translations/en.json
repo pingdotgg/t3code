@@ -13177,6 +13177,8 @@
   "808c9b0a602e6e89": "Past 24 hours",
   "dffc5fdf9ef947ab": "Past 7 days",
   "64b1023f84cd0e93": "Past 30 days",
+  "b670613867803a6f": "Could not read token usage.",
+  "c854dec61eb51f0a": "No token usage in this window.",
   "1517292c613e1db1": "Past 90 days",
   "987fe73f83ddde4a": [["error"], " Showing saved totals."],
   "8307e928c5f662f2": "Disconnected · showing saved usage",
@@ -14394,6 +14396,67 @@
   "beee4dc6e979f540": "Close agents and to-dos",
   "26ea1bc60a71e117": "Waiting on you",
   "dedfe7bf8e5fe003": "Running",
+  "eda926d112e4fc91": "Token types",
+  "0e01074cc43f8d7d": "Estimated cost",
+  "8a7787e36d302109": "Unknown",
+  "d924c7145f0ef1f5": "At API list prices. A subscription bill differs.",
+  "076a528d2c6605a5": "Main",
+  "e17537fab9705fe2": "Routines",
+  "093bd32b540051c5": "Delegations",
+  "341fb96f3b34be88": [["hour"], " today"],
+  "5f147898039c1cbb": [["hour"], " yesterday"],
+  "5b1bfab58992edac": "Usage over time",
+  "0f80253bfc75844a": "Breakdown",
+  "78026a1190107d3a": "By source",
+  "afa080e52a3fa77e": "By item",
+  "971989dd105acb00": "Deleted routine",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run"],
+        "other": [["count"], " runs"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " context"],
+  "0e03c68fcddc00fc": [
+    "Not in the totals: ",
+    ["tokens"],
+    " tokens for compaction and built-in subagents."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn reported no token counts."],
+        "other": [["count"], " turns reported no token counts."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turn has no known price and is left out of the cost."],
+        "other": [["count"], " turns have no known price and are left out of the cost."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " delegated task ran on another machine, which keeps its usage."],
+        "other": [["count"], " delegated tasks ran on other machines, which keep their usage."]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
   "1477103e6c05821b": "Waiting for merge",
   "d78bdbb002ba1373": "Waiting to-dos",
   "2a07de473917dfa0": "To-dos in progress",
@@ -14402,6 +14465,7 @@
   "4fdfde178cb118dd": "Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.",
   "0c9bdd5306173034": "The bot has started no agents yet.",
   "35d7078e0edb4728": "To-dos",
+  "8989dd321826d18b": "Tokens",
   "1c921624673c6e99": ["Coding · ", ["count"]],
   "7f7d1bafd540ad32": "Coding",
   "c10e3d1fe1c22b07": "Could not read the to-do list.",

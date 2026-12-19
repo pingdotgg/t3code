@@ -75,6 +75,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { useSubagentElapsed } from "../threads/ThreadAgentsSheet";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
+import { BotTokenUsagePage } from "./BotTokenUsagePage";
 
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
@@ -184,7 +185,7 @@ export function useBotWorkDrawer() {
 
 type BotWorkDrawer = ReturnType<typeof useBotWorkDrawer>;
 
-/** The drawer over the bot's conversation: what the bot started, and its to-do list. */
+/** The drawer over the bot's conversation: what the bot started, its to-do list, and its tokens. */
 export function BotWorkPanel(props: {
   readonly drawer: BotWorkDrawer;
   readonly environmentId: EnvironmentId;
@@ -359,9 +360,18 @@ function BotWorkContent(props: {
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const tab: BotWorkTab =
-    (AsyncResult.isSuccess(preferences) ? preferences.value.botWorkLastTab : undefined) ?? "coding";
-  const page = useDerivedValue(() => withTiming(tab === "todos" ? 1 : 0, PAGE_TIMING));
+  const servesTokens =
+    useEnvironmentServerConfig(props.environmentId)?.environment.capabilities.botTokenUsage ===
+    true;
+  const tabs: ReadonlyArray<BotWorkTab> = servesTokens
+    ? ["coding", "todos", "tokens"]
+    : ["coding", "todos"];
+  const savedTab = AsyncResult.isSuccess(preferences)
+    ? preferences.value.botWorkLastTab
+    : undefined;
+  const tab: BotWorkTab = savedTab !== undefined && tabs.includes(savedTab) ? savedTab : "coding";
+  const pageIndex = tabs.indexOf(tab);
+  const page = useDerivedValue(() => withTiming(pageIndex, PAGE_TIMING));
   const pagerStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -page.value * width }],
   }));
@@ -535,17 +545,38 @@ function BotWorkContent(props: {
                   : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
             },
             { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
+            ...(servesTokens
+              ? [
+                  {
+                    value: "tokens" as const,
+                    label: gt({ context: "tab, the bot's token usage" })`Tokens`,
+                  },
+                ]
+              : []),
           ]}
         />
       </View>
       <View className="flex-1 overflow-hidden">
-        <Animated.View className="flex-1 flex-row" style={[{ width: width * 2 }, pagerStyle]}>
+        <Animated.View
+          className="flex-1 flex-row"
+          style={[{ width: width * tabs.length }, pagerStyle]}
+        >
           <BotWorkPage shown={tab === "coding"} width={width}>
             {agentRows}
           </BotWorkPage>
           <BotWorkPage shown={tab === "todos"} width={width}>
             {todoRows}
           </BotWorkPage>
+          {servesTokens ? (
+            <BotWorkPage shown={tab === "tokens"} width={width}>
+              <BotTokenUsagePage
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                shown={tab === "tokens"}
+                launchedThreads={agents.some((agent) => agent.kind === "thread")}
+              />
+            </BotWorkPage>
+          ) : null}
         </Animated.View>
       </View>
     </View>

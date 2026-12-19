@@ -13440,6 +13440,8 @@
   "808c9b0a602e6e89": "Letzte 24 Stunden",
   "dffc5fdf9ef947ab": "Letzte 7 Tage",
   "64b1023f84cd0e93": "Letzte 30 Tage",
+  "b670613867803a6f": "Token-Nutzung konnte nicht gelesen werden.",
+  "c854dec61eb51f0a": "Keine Token-Nutzung in diesem Zeitraum.",
   "1517292c613e1db1": "Letzte 90 Tage",
   "987fe73f83ddde4a": [["error"], " Gespeicherte Summen werden angezeigt."],
   "8307e928c5f662f2": "Getrennt · gespeicherte Nutzung wird angezeigt",
@@ -14668,6 +14670,73 @@
   "beee4dc6e979f540": "Agenten und To-dos schließen",
   "26ea1bc60a71e117": "Wartet auf dich",
   "dedfe7bf8e5fe003": "Läuft",
+  "eda926d112e4fc91": "Token-Arten",
+  "0e01074cc43f8d7d": "Geschätzte Kosten",
+  "8a7787e36d302109": "Unbekannt",
+  "d924c7145f0ef1f5": "Zu API-Listenpreisen. Eine Abo-Rechnung fällt anders aus.",
+  "076a528d2c6605a5": "Hauptchat",
+  "e17537fab9705fe2": "Routinen",
+  "093bd32b540051c5": "Delegierte Aufgaben",
+  "341fb96f3b34be88": ["heute ", ["hour"]],
+  "5f147898039c1cbb": ["gestern ", ["hour"]],
+  "5b1bfab58992edac": "Nutzung im Zeitverlauf",
+  "0f80253bfc75844a": "Aufschlüsselung",
+  "78026a1190107d3a": "Nach Quelle",
+  "afa080e52a3fa77e": "Nach Eintrag",
+  "971989dd105acb00": "Gelöschte Routine",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausführung"],
+        "other": [["count"], " Ausführungen"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " Kontext"],
+  "0e03c68fcddc00fc": [
+    "Nicht in den Summen: ",
+    ["tokens"],
+    " Tokens für Komprimierung und integrierte Subagenten."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keine Token-Zahlen gemeldet."],
+        "other": [["count"], " Runden haben keine Token-Zahlen gemeldet."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Runde hat keinen bekannten Preis und fehlt in den Kosten."],
+        "other": [["count"], " Runden haben keinen bekannten Preis und fehlen in den Kosten."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegierte Aufgabe lief auf einem anderen Rechner, der ihre Nutzung erfasst."
+        ],
+        "other": [
+          ["count"],
+          " delegierte Aufgaben liefen auf anderen Rechnern, die ihre Nutzung erfassen."
+        ]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
   "1477103e6c05821b": "Wartet auf Merge",
   "d78bdbb002ba1373": "Wartende To-dos",
   "2a07de473917dfa0": "To-dos in Arbeit",
@@ -14676,6 +14745,7 @@
   "4fdfde178cb118dd": "Threads, die der Bot startet, erscheinen hier, sobald er eine Thread-Gruppe hat. Schalte Thread-Gruppen ein, damit er eine bekommt.",
   "0c9bdd5306173034": "Der Bot hat noch keine Agenten gestartet.",
   "35d7078e0edb4728": "To-dos",
+  "8989dd321826d18b": "Tokens",
   "1c921624673c6e99": ["Coding · ", ["count"]],
   "7f7d1bafd540ad32": "Coding",
   "c10e3d1fe1c22b07": "Die To-do-Liste konnte nicht gelesen werden.",

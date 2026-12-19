@@ -14469,6 +14469,8 @@
   "808c9b0a602e6e89": "Ostatnie 24 godziny",
   "dffc5fdf9ef947ab": "Ostatnie 7 dni",
   "64b1023f84cd0e93": "Ostatnie 30 dni",
+  "b670613867803a6f": "Nie udało się odczytać użycia tokenów.",
+  "c854dec61eb51f0a": "Brak użycia tokenów w tym okresie.",
   "1517292c613e1db1": "Ostatnie 90 dni",
   "987fe73f83ddde4a": [["error"], " Wyświetlam zapisane sumy."],
   "8307e928c5f662f2": "Rozłączono · wyświetlanie zapisanego użycia",
@@ -15747,6 +15749,87 @@
   "beee4dc6e979f540": "Zamknij agentów i zadania",
   "26ea1bc60a71e117": "Czeka na Twoją odpowiedź",
   "dedfe7bf8e5fe003": "W toku",
+  "eda926d112e4fc91": "Typy tokenów",
+  "0e01074cc43f8d7d": "Szacowany koszt",
+  "8a7787e36d302109": "Nieznany",
+  "d924c7145f0ef1f5": "Według cen katalogowych API. Rachunek za subskrypcję jest inny.",
+  "076a528d2c6605a5": "Główny",
+  "e17537fab9705fe2": "Rutyny",
+  "093bd32b540051c5": "Delegowane zadania",
+  "341fb96f3b34be88": [["hour"], " dzisiaj"],
+  "5f147898039c1cbb": [["hour"], " wczoraj"],
+  "5b1bfab58992edac": "Użycie w czasie",
+  "0f80253bfc75844a": "Podział",
+  "78026a1190107d3a": "Według źródła",
+  "afa080e52a3fa77e": "Według pozycji",
+  "971989dd105acb00": "Usunięta rutyna",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " uruchomienie"],
+        "few": [["count"], " uruchomienia"],
+        "many": [["count"], " uruchomień"],
+        "other": [["count"], " uruchomienia"]
+      }
+    ]
+  ],
+  "ede4e6ca8e8a4810": [["tokens"], " kontekstu"],
+  "0e03c68fcddc00fc": [
+    "Poza sumami: ",
+    ["tokens"],
+    " tokenów na kompaktowanie i wbudowane subagenty."
+  ],
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tura nie zgłosiła liczby tokenów."],
+        "few": [["count"], " tury nie zgłosiły liczby tokenów."],
+        "many": [["count"], " tur nie zgłosiło liczby tokenów."],
+        "other": [["count"], " tury nie zgłosiło liczby tokenów."]
+      }
+    ]
+  ],
+  "50aeed6a63b782f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tura nie ma znanej ceny i nie wlicza się do kosztu."],
+        "few": [["count"], " tury nie mają znanej ceny i nie wliczają się do kosztu."],
+        "many": [["count"], " tur nie ma znanej ceny i nie wlicza się do kosztu."],
+        "other": [["count"], " tury nie ma znanej ceny i nie wlicza się do kosztu."]
+      }
+    ]
+  ],
+  "72761dd76cd0356c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " delegowane zadanie działało na innym komputerze, który przechowuje jego użycie."
+        ],
+        "few": [
+          ["count"],
+          " delegowane zadania działały na innych komputerach, które przechowują ich użycie."
+        ],
+        "many": [
+          ["count"],
+          " delegowanych zadań działało na innych komputerach, które przechowują ich użycie."
+        ],
+        "other": [
+          ["count"],
+          " delegowanego zadania działało na innych komputerach, które przechowują ich użycie."
+        ]
+      }
+    ]
+  ],
+  "0d7bc4a6b90d1832": "Wątki uruchomione przez bota nie są liczone.",
   "1477103e6c05821b": "Czeka na scalenie",
   "d78bdbb002ba1373": "Oczekujące zadania",
   "2a07de473917dfa0": "Zadania w toku",
@@ -15755,6 +15838,7 @@
   "4fdfde178cb118dd": "Wątki uruchomione przez bota pojawią się tutaj, gdy bot będzie miał grupę wątków. Włącz Grupy wątków, aby ją otrzymał.",
   "0c9bdd5306173034": "Bot nie uruchomił jeszcze żadnych agentów.",
   "35d7078e0edb4728": "Zadania",
+  "8989dd321826d18b": "Tokeny",
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
   "7f7d1bafd540ad32": "Kodowanie",
   "c10e3d1fe1c22b07": "Nie udało się odczytać listy zadań.",
