@@ -4,6 +4,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
@@ -1140,7 +1141,7 @@ export function ThreadGroupDialog(
   memberCount = 0,
 ) {
   const removing = dialog.kind === "dissolve";
-  const name = dialog.name.trim();
+  const name = threadGroupName(dialog.name) ?? "";
   const named =
     dialog.kind === "add"
       ? groups.find((group) => group.name.toLowerCase() === name.toLowerCase())
@@ -1279,7 +1280,7 @@ function GroupIconPreview(
   dialog: NonNullable<SidebarModel["groupDialog"]>,
   memberCount: number,
 ) {
-  const shownName = dialog.name.trim() || (dialog.group?.name ?? "");
+  const shownName = threadGroupName(dialog.name) ?? dialog.group?.name ?? "";
   return h.div.class("space-y-1.5").children(
     h.div.class("flex h-6 items-center justify-between gap-2").children(
       h.span.class("text-sm font-medium").children(m(msg("Preview"))),

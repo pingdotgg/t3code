@@ -18,6 +18,7 @@ import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-histor
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import {
   EnvironmentId,
   ProjectId,
@@ -1476,7 +1477,8 @@ export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
     const dialog = $.model.groupDialog;
     if (dialog === null || dialog === undefined || dialog.saving === true) return $.model;
     const ctx = ctxFor($);
-    const name = dialog.name.trim();
+    // apps/web: control characters, such as a pasted tab, become spaces.
+    const name = threadGroupName(dialog.name) ?? "";
     const saving = { groupDialog: { ...dialog, saving: true } };
     if (dialog.kind !== "add") {
       const group = dialog.group;
