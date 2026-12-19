@@ -212,3 +212,33 @@ describe("openUrlInPreview from a link", () => {
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
   });
 });
+
+describe("openFileInPreview", () => {
+  it.each([
+    [false, { _tag: "workspace-file", threadId: threadRef.threadId, path: "/repo/index.html" }],
+    [true, { _tag: "draft-workspace-file", cwd: "/repo", path: "index.html" }],
+  ] as const)(
+    "asks for a resource the server can resolve when draft is %s",
+    async (draft, resource) => {
+      vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
+      const createAssetUrl = vi.fn(async () =>
+        AsyncResult.success({ relativeUrl: "/assets/index.html", expiresAt: 0 }),
+      );
+
+      await openFileInPreview({
+        threadRef,
+        filePath: "/repo/index.html",
+        workspaceRoot: "/repo",
+        draft,
+        httpBaseUrl: "http://localhost:3000",
+        createAssetUrl,
+        openPreview: async () => AsyncResult.success(snapshot),
+      });
+
+      expect(createAssetUrl).toHaveBeenCalledExactlyOnceWith({
+        environmentId: threadRef.environmentId,
+        input: { resource },
+      });
+    },
+  );
+});
