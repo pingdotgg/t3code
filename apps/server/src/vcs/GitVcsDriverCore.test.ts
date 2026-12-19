@@ -6058,6 +6058,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(cwd, ["add", "tracked.txt"]);
             yield* git(cwd, ["commit", "-m", "add tracked file"]);
             yield* driver.statusDetailsLocal(cwd);
+            yield* TestClock.adjust("1 second");
             yield* fileSystem.utimes(file, 1_600_000_100, 1_600_000_100);
             yield* driver.statusDetailsLocal(cwd);
 
