@@ -132,6 +132,7 @@ import {
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  canInstallRecommendedVersion,
   classifyProviderEnvironmentAccess,
   compareProviderEnvironmentBaseOrder,
   isProviderSettingsEnvironmentAvailable,
@@ -1395,15 +1396,12 @@ function ProviderInstanceRow({
     : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
-  const canInstallRecommended =
-    !readOnly &&
-    explicitInstance !== undefined &&
-    liveProvider !== undefined &&
-    liveProvider.enabled &&
-    liveProvider.auth.status === "authenticated" &&
-    Boolean(liveProvider.compatibilityAdvisory?.message) &&
-    Boolean(recommendedVersion) &&
-    liveProvider.versionAdvisory?.canInstallVersion === true;
+  const canInstallRecommended = canInstallRecommendedVersion({
+    readOnly,
+    instanceConfigured: explicitInstance !== undefined,
+    provider: liveProvider,
+    recommendedVersion,
+  });
 
   return (
     <ProviderInstanceCard
@@ -1549,7 +1547,7 @@ function ProviderInstanceRow({
         });
       }}
       onInstallRecommended={
-        canInstallRecommended
+        canInstallRecommended && liveProvider !== undefined
           ? () => {
               void actions.runProviderUpdate(liveProvider, recommendedVersion ?? undefined);
             }
