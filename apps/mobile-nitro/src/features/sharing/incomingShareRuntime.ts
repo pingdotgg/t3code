@@ -50,16 +50,12 @@ async function applyShareToTarget(
   share: ParsedIncomingShare,
   target: ScopedThreadRef,
 ): Promise<void> {
-  await waitForComposerDraftsLoaded().catch(() => undefined);
   const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
   globalVoiceSession.cancelPendingSend(key);
-  const { text } = share;
-  if (text) {
-    whenComposerDraftsLoaded(() => {
-      globalVoiceSession.cancelPendingSend(key);
-      queueComposerDraft(target, mergeSharedText(readComposerDraft(key).text, text), "append");
-    });
+  if (share.text) {
+    const merged = mergeSharedText(readComposerDraft(key).text, share.text);
+    queueComposerDraft(target, merged, "append");
   }
   const { warnings } = await addSharedAttachmentFiles({
     key,
@@ -124,6 +120,14 @@ async function ingestOnce(): Promise<void> {
   }
   if (payloads.length === 0) {
     pendingClearFingerprint = null;
+    return;
+  }
+
+  try {
+    await waitForComposerDraftsLoaded();
+  } catch {
+    // The platform keeps the share until its text can go after the saved draft.
+    whenComposerDraftsLoaded(triggerIngest);
     return;
   }
 

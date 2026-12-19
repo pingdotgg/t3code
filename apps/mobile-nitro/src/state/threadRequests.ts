@@ -29,6 +29,7 @@ import { Atom } from "effect/reactivity";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, whenComposerDraftsLoaded } from "./composerDrafts.ts";
+import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
@@ -56,6 +57,8 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
   if (unsentAnswers.length > 0) {
     whenComposerDraftsLoaded(() => {
+      const { entries } = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+      if (!entries.has(environmentId)) return;
       const text = readComposerDraft(`${environmentId}:${threadId}`).text;
       queueComposerDraft(
         { environmentId, threadId },
