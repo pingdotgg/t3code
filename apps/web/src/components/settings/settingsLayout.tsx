@@ -640,7 +640,7 @@ export function useSettingsControlLock({
             : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
           : lackingPermissionMessage()
         : environmentWide
-          ? gt`Environment-wide setting. Select an environment to change it.`
+          ? gt`Environment-wide setting. Select All projects to change it.`
           : deviceReadOnly
             ? gt`Saved on this device. Select All projects to change it.`
             : undefined);
