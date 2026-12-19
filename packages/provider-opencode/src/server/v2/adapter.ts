@@ -290,6 +290,8 @@ interface ThreadState {
   starts: number;
   directory: string;
   agent: string;
+  agentFresh: boolean;
+  beforePlan: string | undefined;
   title: string | undefined;
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
@@ -755,9 +757,6 @@ const sameModel = (left: ModelRef, right: ModelRef | undefined) =>
   left.id === right?.id &&
   (left.variant ?? "default") === (right?.variant ?? "default");
 
-const agentFor = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
-  input.runtimePolicy.interactionMode === "plan" ? "plan" : "build";
-
 const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   return match === null ? undefined : { name: match[1]!, text: match[2] ?? "" };
@@ -1018,6 +1017,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       starts: 0,
       directory,
       agent: "build",
+      agentFresh: true,
+      beforePlan: undefined,
       title: undefined,
       rules: undefined,
       policy: input.runtimePolicy,
@@ -3811,6 +3812,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.active !== undefined) yield* endIfSettled(state, state.active);
         return;
       }
+      if (event.type === "session.agent.selected") {
+        state.agentFresh = true;
+        state.beforePlan = event.data.agent === "plan" ? event.data.previous : undefined;
+        state.agent = event.data.agent;
+        return;
+      }
       if (event.type === "session.model.selected" || event.type === "session.step.started") {
         if (event.type === "session.model.selected") state.model = event.data.model;
         const providerThread = withReportedModel(state.providerThread, event.data.model);
@@ -4267,6 +4274,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
         state.mcp = undefined;
+        state.agentFresh = false;
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -4504,6 +4512,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.policy = policy;
     });
 
+    const applyTurnPolicy = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
+      const sessionID = Session.ID.make(state.sessionId);
+      if (!state.agentFresh) {
+        const native = yield* client.session.get({ sessionID });
+        if (!state.agentFresh) {
+          state.agent = native.agent ?? "build";
+          state.beforePlan = undefined;
+          state.agentFresh = true;
+        }
+      }
+      // Clients serialize the default agent option, so only Plan mode switches agents.
+      let agent: string | undefined = policy.interactionMode === "plan" ? "plan" : undefined;
+      if (agent === undefined && state.agent === "plan") {
+        agent = state.beforePlan;
+        if (agent === undefined) {
+          const history = yield* client.message.list({
+            sessionID,
+            type: "agent-switched",
+            order: "desc",
+            limit: 1,
+          });
+          const last = history.data[0];
+          agent =
+            last?.type === "agent-switched" && last.agent === "plan" ? last.previous : undefined;
+        }
+        agent = state.agent === "plan" ? (agent ?? "build") : undefined;
+      }
+      // Switch agents before writing rules so the plan agent keeps its own path allows.
+      if (agent !== undefined && agent !== state.agent) {
+        const previous = state.agent;
+        yield* client.session.switchAgent({ sessionID, agent: Agent.ID.make(agent) });
+        if (state.agent === previous) {
+          state.beforePlan = agent === "plan" ? previous : undefined;
+          state.agent = agent;
+        }
+      }
+      yield* writeRules(state, policy);
+    });
+
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
       const next = title.trim();
       // An empty title asks OpenCode to generate one.
@@ -4529,7 +4576,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.providerThread = providerThread;
         existing.model = native.model;
         existing.directory = directory;
-        existing.agent = native.agent ?? existing.agent;
+        existing.agentFresh = true;
+        if (native.agent !== undefined && native.agent !== existing.agent) {
+          existing.agent = native.agent;
+          existing.beforePlan = undefined;
+        }
         existing.title = native.title;
         existing.rules = native.permissions;
         return existing;
@@ -5529,7 +5580,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.pendingScriptDiscovery = new Set();
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
-          yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
+          if (threadInput.runtimePolicy !== undefined) {
+            yield* applyTurnPolicy(state, threadInput.runtimePolicy);
+          } else {
+            yield* writeRules(state, state.policy);
+          }
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
               sessionID: Session.ID.make(sessionId),
@@ -5625,17 +5680,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              // Switch to the plan agent before writing rules to retain its own path allows.
-              const agent = agentFor(turnInput);
-              if (agent !== state.agent) {
-                yield* client.session.switchAgent({
-                  sessionID: Session.ID.make(sessionId),
-                  agent: Agent.ID.make(agent),
-                });
-                state.agent = agent;
-              }
-              // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
-              yield* writeRules(state, turnInput.runtimePolicy);
+              yield* applyTurnPolicy(state, turnInput.runtimePolicy);
               // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
               if (
                 turnInput.appThread.titleRenamed === true ||
