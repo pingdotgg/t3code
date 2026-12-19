@@ -13985,7 +13985,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     prompt: [{ type: "text", text: steerText }, ...images],
                     _meta: { steering: { idleBehavior: "promptRequired" } },
                   })
-                  .pipe(Effect.mapError(steerFailure));
+                  .pipe(
+                    Effect.mapError(steerFailure),
+                    Effect.timeoutOrElse({
+                      duration: STEER_DELIVERY_BOUND,
+                      orElse: () =>
+                        Effect.fail(
+                          steerFailure(
+                            new ProviderAdapter.ProviderAdapterProtocolError({
+                              driver,
+                              detail:
+                                "Agent did not acknowledge the shared ACP steering request in time.",
+                            }),
+                          ),
+                        ),
+                    }),
+                  );
                 if (isSharedSteerPromptRequired(response)) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver,

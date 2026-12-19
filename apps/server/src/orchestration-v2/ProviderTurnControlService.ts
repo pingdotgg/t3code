@@ -1,6 +1,7 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
+  EventId,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -11,7 +12,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { derive as deriveId } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -486,6 +488,58 @@ export const layer: Layer.Layer<
                   const steerDeliveryUncertain =
                     cause._tag === "ProviderAdapterSteerRunError" &&
                     cause.deliveryUncertain === true;
+                  if (steerDeliveryUncertain) {
+                    const now = yield* DateTime.now;
+                    const noticeId = deriveId.runSignalTurnItem({
+                      runId: run.id,
+                      signal: `uncertain-steer:${input.messageId}`,
+                    });
+                    // Commit the notice before the worker terminalizes the effect. A failed notice
+                    // write must not turn an uncertain delivery into an automatic resend.
+                    yield* eventSink
+                      .write({
+                        moveTurnItemToEnd: noticeId,
+                        events: [
+                          {
+                            id: EventId.make(`event:${noticeId}`),
+                            type: "turn-item.updated",
+                            threadId: input.threadId,
+                            runId: run.id,
+                            providerInstanceId: run.providerInstanceId,
+                            occurredAt: now,
+                            payload: {
+                              id: noticeId,
+                              threadId: input.threadId,
+                              runId: run.id,
+                              nodeId: loaded.providerTurn.nodeId,
+                              providerThreadId: input.providerThreadId,
+                              providerTurnId: input.providerTurnId,
+                              nativeItemRef: null,
+                              parentItemId: null,
+                              ordinal: 0,
+                              type: "system_notice",
+                              status: "completed",
+                              level: "warning",
+                              title: "Steer delivery not confirmed",
+                              message:
+                                "The agent did not confirm receiving your steer. It may already have acted on it. Check the conversation and resend the message if needed.",
+                              startedAt: now,
+                              completedAt: now,
+                              updatedAt: now,
+                            },
+                          },
+                        ],
+                      })
+                      .pipe(
+                        Effect.catch((cause) =>
+                          Effect.logWarning("Could not record uncertain steer delivery", {
+                            threadId: input.threadId,
+                            messageId: input.messageId,
+                            cause,
+                          }),
+                        ),
+                      );
+                  }
                   const status = steerDeliveryUncertain
                     ? undefined
                     : (yield* projections.getProviderControlContext(input.threadId, input))

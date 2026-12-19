@@ -4944,6 +4944,7 @@ describe("AcpAdapter", () => {
     "promptRequired",
     "failed",
     "rpcError",
+    "timeout",
     "unadvertised",
     "disabled",
     "native",
@@ -4953,6 +4954,7 @@ describe("AcpAdapter", () => {
       Effect.gen(function* () {
         const firstStarted = yield* Deferred.make<void>();
         const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const requestStarted = yield* Deferred.make<void>();
         let nativeSteerCount = 0;
         const shared = !["unadvertised", "disabled", "native"].includes(outcome);
         const acp = yield* openAcpHarness({
@@ -4979,13 +4981,15 @@ describe("AcpAdapter", () => {
               return yield* Deferred.await(firstGate);
             }),
             onRequest: (method) =>
-              outcome === "rpcError"
-                ? acpRequestError({ code: -32603, message: "Steering rejected", method })
-                : Effect.succeed(
-                    outcome === "promptRequired"
-                      ? { outcome, reason: "noRunningTurn" }
-                      : { outcome },
-                  ),
+              outcome === "timeout"
+                ? Deferred.succeed(requestStarted, undefined).pipe(Effect.andThen(Effect.never))
+                : outcome === "rpcError"
+                  ? acpRequestError({ code: -32603, message: "Steering rejected", method })
+                  : Effect.succeed(
+                      outcome === "promptRequired"
+                        ? { outcome, reason: "noRunningTurn" }
+                        : { outcome },
+                    ),
           },
         });
         const turns = acp.harness.session.providerSession.capabilities.turns;
@@ -5006,7 +5010,12 @@ describe("AcpAdapter", () => {
         }
         const turn = yield* acp.thread.startTurn("Start");
         yield* Deferred.await(firstStarted);
-        const result = yield* Effect.exit(turn.steer("Adjust the plan"));
+        const steer = yield* Effect.forkChild(Effect.exit(turn.steer("Adjust the plan")));
+        if (outcome === "timeout") {
+          yield* Deferred.await(requestStarted);
+          yield* TestClock.adjust("2 seconds");
+        }
+        const result = yield* Fiber.join(steer);
         assert.deepEqual(
           acp
             .controller()
@@ -5043,7 +5052,7 @@ describe("AcpAdapter", () => {
                   : "ProviderAdapterSteerRunError",
             );
         }
-        if (outcome === "failed" || outcome === "rpcError") {
+        if (outcome === "failed" || outcome === "rpcError" || outcome === "timeout") {
           assert.isTrue(Exit.isFailure(result));
           if (Exit.isFailure(result)) {
             const failure = Option.getOrUndefined(Cause.findErrorOption(result.cause));

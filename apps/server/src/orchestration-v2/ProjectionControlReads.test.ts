@@ -499,8 +499,8 @@ it.effect("controls and replies read only their exact durable targets", () =>
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
-it.effect.each(["uncertain", "ordinary", "declined"] as const)(
-  "classifies a steer response when completion wins the race (%s)",
+it.effect.each(["uncertain", "uncertainRunning", "ordinary", "declined"] as const)(
+  "classifies a steer response and records an uncertain delivery notice (%s)",
   (outcome) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -519,18 +519,19 @@ it.effect.each(["uncertain", "ordinary", "declined"] as const)(
               driver,
               providerThreadId,
               providerTurnId,
-              deliveryUncertain: outcome === "uncertain",
+              deliveryUncertain: outcome === "uncertain" || outcome === "uncertainRunning",
               cause: "steer response error",
             });
       const controlSession = {
         ...makeControlSession(now, []),
         steerTurn: () =>
-          store
-            .apply({
-              ...turnEvent,
-              payload: { ...turnEvent.payload, status: "completed", completedAt: now },
-            })
-            .pipe(Effect.orDie, Effect.andThen(Effect.fail(failure))),
+          (outcome === "uncertainRunning"
+            ? Effect.void
+            : store.apply({
+                ...turnEvent,
+                payload: { ...turnEvent.payload, status: "completed", completedAt: now },
+              })
+          ).pipe(Effect.orDie, Effect.andThen(Effect.fail(failure))),
       };
       const error = yield* Effect.gen(function* () {
         const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
@@ -556,9 +557,26 @@ it.effect.each(["uncertain", "ordinary", "declined"] as const)(
         attemptId,
         messageId,
       });
-      assert.equal(context.providerTurn?.status, "completed");
+      const uncertain = outcome === "uncertain" || outcome === "uncertainRunning";
+      assert.equal(
+        context.providerTurn?.status,
+        outcome === "uncertainRunning" ? "running" : "completed",
+      );
       assert.equal(error.turnCompleted === true, outcome === "ordinary");
-      assert.equal(error.steerDeliveryUncertain === true, outcome === "uncertain");
+      assert.equal(error.steerDeliveryUncertain === true, uncertain);
       assert.equal(error.steerDeclined === true, outcome === "declined");
+      const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: [runId],
+      });
+      const notices = turnItems.filter(
+        (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+      );
+      assert.lengthOf(notices, uncertain ? 1 : 0);
+      if (uncertain) {
+        const notice = notices[0];
+        if (notice?.type !== "system_notice") return assert.fail("missing steer notice");
+        assert.equal(notice.providerTurnId, providerTurnId);
+        assert.include(notice.message, "resend the message if needed");
+      }
     }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
