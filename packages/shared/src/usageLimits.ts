@@ -42,17 +42,20 @@ const BLOCKED_USAGE_WINDOW: ServerProviderUsageWindow = {
   usedPercent: 100,
 };
 
+// A blocked account recovers only when the backend lifts the block, never at a window reset.
+const blockedWindow = (window: ServerProviderUsageWindow): ServerProviderUsageWindow => ({
+  ...window,
+  usedPercent: 100,
+  resetsAt: undefined,
+  windowDurationMins: undefined,
+});
+
 export function effectiveUsageWindows(
   limits: ServerProviderUsageLimits,
 ): ReadonlyArray<ServerProviderUsageWindow> {
   if (!limits.usageBlocked) return limits.windows;
   if (limits.windows.length === 0) return [BLOCKED_USAGE_WINDOW];
-  return limits.windows.map((window) => ({
-    ...window,
-    usedPercent: 100,
-    resetsAt: undefined,
-    windowDurationMins: undefined,
-  }));
+  return limits.windows.map(blockedWindow);
 }
 
 const SCOPED_WINDOW_PREFIX = "seven_day_";
@@ -79,9 +82,7 @@ export function exhaustedUsageWindow(
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   if (provider?.usageLimits?.usageBlocked) {
     const first = windows[0];
-    return first
-      ? { ...first, usedPercent: 100, resetsAt: undefined, windowDurationMins: undefined }
-      : BLOCKED_USAGE_WINDOW;
+    return first ? blockedWindow(first) : BLOCKED_USAGE_WINDOW;
   }
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
   const hasClaudePlanWindows =
@@ -808,7 +809,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   if (account.limits.usageBlocked) {
     return {
       account,
-      window: { ...reported, usedPercent: 100, resetsAt: undefined, windowDurationMins: undefined },
+      window: blockedWindow(reported),
       refillPercent: 0,
     };
   }
