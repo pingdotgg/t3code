@@ -294,6 +294,17 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+export const HTML_RENDER_PREVENT_DOWNLOAD_DRAG_PARAM = "t3-prevent-download-drag";
+
+// A DownloadURL drag can stall Windows waiting for a file from a sandbox that
+// cannot download. Check on bubble, after the page has populated the drag.
+export const HTML_RENDER_PREVENT_DOWNLOAD_DRAG_SCRIPT = `<script>
+if (window.parent !== window) {
+  window.addEventListener("dragstart", (event) => {
+    if (event.dataTransfer?.types.includes("downloadurl")) event.preventDefault();
+  });
+}
+</script>`;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
