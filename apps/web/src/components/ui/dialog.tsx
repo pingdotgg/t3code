@@ -8,6 +8,7 @@ import {
   createContext,
   type ReactNode,
   use,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -133,7 +134,47 @@ function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props)
   );
 }
 
-function DialogPopup({
+type DialogPopupProps = DialogPrimitive.Popup.Props & {
+  showCloseButton?: boolean;
+  closeButtonSize?: ButtonSize;
+  bottomStickOnMobile?: boolean;
+  variant?: "default" | "media";
+  mediaControlsPlacement?: "inside" | "outside";
+};
+
+/** Stays true once `open` has been true, so a dialog keeps its exit transition after first use. */
+function useHasOpened(open: boolean): boolean {
+  const [hasOpened, setHasOpened] = useState(open);
+  if (open && !hasOpened) setHasOpened(true);
+  return hasOpened;
+}
+
+/**
+ * For a dialog whose root mounts only once used: `null` until `open` is first true, then the
+ * `open` to pass to the root. Base UI animates entry only for a root that committed closed, so the
+ * first open holds the root closed for one commit; the layout effect opens it before paint.
+ */
+function useDialogRootOpen(open: boolean): boolean | null {
+  const [stage, setStage] = useState<"unmounted" | "mounting" | "mounted">(
+    open ? "mounted" : "unmounted",
+  );
+  if (open && stage === "unmounted") setStage("mounting");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Base UI's entry transition needs the root to commit closed before it opens
+  useLayoutEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Base UI needs one closed commit first to record the popup's entrance style.
+    if (stage === "mounting") setStage("mounted");
+  }, [stage]);
+  if (stage === "unmounted") return null;
+  return stage === "mounted" && open;
+}
+
+function DialogPopup(props: DialogPopupProps) {
+  // Controlled dialogs that have never opened have no exit transition to preserve.
+  if (!useHasOpened(use(ControlledOpenContext) !== false)) return null;
+  return <DialogPopupContent {...props} />;
+}
+
+function DialogPopupContent({
   className,
   children,
   showCloseButton = true,
@@ -142,13 +183,7 @@ function DialogPopup({
   variant = "default",
   mediaControlsPlacement = "outside",
   ...props
-}: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean;
-  closeButtonSize?: ButtonSize;
-  bottomStickOnMobile?: boolean;
-  variant?: "default" | "media";
-  mediaControlsPlacement?: "inside" | "outside";
-}) {
+}: DialogPopupProps) {
   const gt = useGT();
   const opener = use(DialogOpenerContext);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
@@ -309,6 +344,8 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  useDialogRootOpen,
+  useHasOpened,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,
