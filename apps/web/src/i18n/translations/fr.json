@@ -23865,5 +23865,16 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "fdaf16d522232c8b": "Réessayez de citer la sélection une fois la connexion ou la saisie en attente résolue.",
+  "dcb66ca96253d444": "Citer la sélection dans la zone de saisie",
+  "55103a7c2be608a1": "Citer",
+  "2025b1aabd5bc8cd": "Style de citation de sélection",
+  "7f1425c500b77520": "Citation",
+  "8e94d923411f15f5": "Citation Markdown",
+  "ca6587d19bc24c42": "Choisissez si la citation du texte sélectionné insère une puce de citation ou une citation en bloc Markdown. Maintenez Shift en cliquant pour utiliser l’autre format.",
+  "b54d35f290552c32": "Réinitialiser le style de citation de sélection à la valeur par défaut",
+  "5f66ea28a35bf90e": "citer citation markdown bloc de citation sélection réponse",
+  "fe95aca3506949fe": "Shift-clic pour citer",
+  "89854eaf46a8ce9d": "Shift-clic pour citer en Markdown"
 }
