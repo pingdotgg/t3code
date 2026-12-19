@@ -69,6 +69,10 @@ vi.mock("expo-file-system", () => {
       return mocks.readBase64(this.uri);
     }
 
+    async digest(): Promise<string> {
+      return `digest:${this.name}`;
+    }
+
     delete(): void {
       mocks.delete(this.uri);
     }
@@ -220,6 +224,7 @@ describe("composer file attachments", () => {
               sizeBytes: 4,
               fileUri: `${STORED}-photo.jpg`,
               previewUri: `${STORED}-photo.jpg`,
+              contentDigest: "digest:attachment-id-photo.jpg",
             },
           ],
           error: null,
@@ -392,6 +397,7 @@ describe("composer file attachments", () => {
             sizeBytes: 3,
             fileUri: `${STORED}-${name}`,
             previewUri: `${STORED}-${name}`,
+            contentDigest: `digest:attachment-id-${name}`,
           },
         ],
         error: null,

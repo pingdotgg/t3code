@@ -30,6 +30,7 @@ import { workspaceConnections } from "../state/workspace";
 import { downloadAttachmentForPreview } from "./attachmentDownload";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 import {
+  composerImageContentDigest,
   persistComposerAttachmentFile,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
@@ -276,6 +277,8 @@ async function persistImportedAttachment(
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
+  const contentDigest =
+    record.kind === "image" ? await composerImageContentDigest(fileUri) : undefined;
   if (signal.aborted) {
     await removePersistedComposerAttachmentFile(fileUri);
     checkAborted(signal);
@@ -293,6 +296,7 @@ async function persistImportedAttachment(
         ...common,
         type: "image",
         previewUri: fileUri,
+        ...(contentDigest === undefined ? {} : { contentDigest }),
         ...(record.source ? { source: record.source } : {}),
       }
     : { ...common, type: "file" };

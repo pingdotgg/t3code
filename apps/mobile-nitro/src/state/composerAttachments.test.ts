@@ -17,9 +17,12 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  addPastedImages,
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -32,17 +35,32 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  cacheFiles,
+  removeCacheFiles,
+  nativeImports,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  cacheFiles: new Map<string, string>(),
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  nativeImports: vi.fn(),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: class {
+    pickMedia = nativeImports;
+    importAttachmentFiles = nativeImports;
+  },
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
@@ -50,10 +68,16 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
     readCacheFile: async () => undefined,
+    readCacheFileBytes: async (path: string) => {
+      const contents = cacheFiles.get(path);
+      if (contents === undefined) throw new Error("missing file");
+      return new TextEncoder().encode(contents).buffer;
+    },
+    digest: (_algorithm: string, data: ArrayBuffer) => data,
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -282,6 +306,53 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
     runtimeMode: "approval-required",
     attachments,
   });
+});
+
+it("keeps one copy of a photo picked, shared and pasted into the same draft", async () => {
+  const { environmentId } = environment("repeats", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const key = `${environmentId}:repeats`;
+  removeCacheFiles.mockClear();
+  // Every native import copies the photo to a new cache path, and a share or paste renames it.
+  const imported = (name: string, contents: string) => {
+    const path = `composer-attachments/${name}`;
+    cacheFiles.set(path, contents);
+    return {
+      kind: "image",
+      path,
+      name,
+      mimeType: "image/png",
+      sizeBytes: contents.length,
+      width: 1,
+      height: 1,
+      thumbnailPath: `${path}.thumb`,
+    };
+  };
+  const native = (...attachments: ReadonlyArray<ReturnType<typeof imported>>) =>
+    nativeImports.mockResolvedValueOnce({ attachments, failedNames: [] });
+  const paste = (fileURLs: ReadonlyArray<string>) =>
+    addPastedImages({ key, environmentId, fileURLs, providerFailed: false, onFailure: () => {} });
+  const names = () => readDraftAttachments(key).map((attachment) => attachment.name);
+
+  native(imported("IMG_1.png", "red"));
+  await pickDraftAttachments({ key, environmentId, source: "media" });
+  native(imported("0-IMG_1.png", "red"), imported("1-IMG_2.png", "blu"));
+  await addSharedAttachmentFiles({ key, environmentId, fileURLs: ["file:///a", "file:///b"] });
+  native(imported("paste-1.png", "red"), imported("paste-2.png", "grn"));
+  await paste(["file:///c", "file:///d"]);
+  native(imported("paste-3.png", "grn"));
+  await paste(["file:///e"]);
+
+  expect(names()).toEqual(["IMG_1.png", "1-IMG_2.png", "paste-2.png"]);
+  expect(removeCacheFiles.mock.calls.map(([path]) => path)).toEqual([
+    "composer-attachments/0-IMG_1.png",
+    "composer-attachments/0-IMG_1.png.thumb",
+    "composer-attachments/paste-1.png",
+    "composer-attachments/paste-1.png.thumb",
+    "composer-attachments/paste-3.png",
+    "composer-attachments/paste-3.png.thumb",
+  ]);
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

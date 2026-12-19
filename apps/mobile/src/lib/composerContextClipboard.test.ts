@@ -56,6 +56,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: mocks.preview }));
 vi.mock("./composerImages", () => ({
+  composerImageContentDigest: async (uri: string) => `digest:${uri}`,
   persistComposerAttachmentFile: mocks.persist,
   removePersistedComposerAttachmentFile: mocks.remove,
 }));
@@ -156,6 +157,7 @@ describe("mobile context clipboard imports", () => {
     expect(result?.attachments[0]).toMatchObject({
       fileUri: "file:///owned.png",
       sizeBytes: 42,
+      contentDigest: "digest:file:///owned.png",
       source: image.source,
     });
     expect(result?.context.records[0]).toMatchObject({

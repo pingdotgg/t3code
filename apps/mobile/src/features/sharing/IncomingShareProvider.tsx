@@ -25,7 +25,10 @@ import {
 } from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
 import { IncomingShareInbox } from "./incoming-share-inbox";
-import { persistComposerAttachmentFile } from "../../lib/composerImages";
+import {
+  composerImageContentDigest,
+  persistComposerAttachmentFile,
+} from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -184,6 +187,7 @@ const incomingShareInbox = new IncomingShareInbox({
           return persistedUri;
         },
         readSize: readFileSize,
+        readDigest: composerImageContentDigest,
         removeOwnedFile: (uri) => {
           cleanupUris.add(uri);
         },

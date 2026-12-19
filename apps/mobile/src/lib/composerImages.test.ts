@@ -77,6 +77,10 @@ vi.mock("expo-file-system", () => ({
       return entry.base64;
     }
 
+    async digest(algorithm: string): Promise<string> {
+      return `${algorithm}:${await this.base64()}`;
+    }
+
     delete(): void {
       const entry = files.get(this.uri);
       if (entry) {
@@ -112,11 +116,6 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///documents" },
 }));
 
-vi.mock("expo-crypto", () => ({
-  CryptoDigestAlgorithm: { SHA256: "SHA-256" },
-  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
-}));
-
 vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
@@ -146,7 +145,7 @@ describe("native pasted image cleanup", () => {
         mimeType: "image/jpeg",
         fileUri: `${STORED}-pasted-image.jpeg`,
         previewUri: `${STORED}-pasted-image.jpeg`,
-        contentDigest: "sha256:aGVsbG8=",
+        contentDigest: "SHA-256:aGVsbG8=",
       }),
     ]);
     expect(attachments[0]).not.toHaveProperty("dataUrl");

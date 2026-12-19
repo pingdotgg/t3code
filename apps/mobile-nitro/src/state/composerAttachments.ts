@@ -33,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -557,6 +558,62 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   };
 }
 
+async function cacheFileDigest(path: string): Promise<string> {
+  const bytes = await t3Platform().readCacheFileBytes(path);
+  return Hex.encode(new Uint8Array(t3Platform().digest("SHA-256", bytes)));
+}
+
+/**
+ * Every import copies an image to a new cache path, and a share or paste names each copy anew, so
+ * only its bytes tell a repeat apart. Drops and discards the images the draft already holds, and
+ * hashes only those whose type and size match another. Check `isCurrent` after awaiting this.
+ */
+async function withoutRepeatedImages(
+  key: string,
+  imported: ReadonlyArray<PickedAttachment>,
+): Promise<ReadonlyArray<PickedAttachment>> {
+  const digests = new Map<string, Promise<string | null>>();
+  const digest = (path: string) => {
+    let pending = digests.get(path);
+    if (pending === undefined) {
+      // An unreadable file matches nothing, so it stays attached.
+      pending = cacheFileDigest(path).catch(() => null);
+      digests.set(path, pending);
+    }
+    return pending;
+  };
+  const sameImage = async (a: PickedAttachment, b: PickedAttachment) => {
+    if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes) return false;
+    const hash = await digest(a.path);
+    return hash !== null && hash === (await digest(b.path));
+  };
+  const repeated: PickedAttachment[] = [];
+  let unique = imported;
+  // Another import can finish while this one hashes, so compare again until the draft held still.
+  for (;;) {
+    const draft = readDraftAttachments(key);
+    const seen: PickedAttachment[] = draft.filter((attachment) => attachment.kind === "image");
+    const kept: PickedAttachment[] = [];
+    for (const attachment of unique) {
+      let repeat = false;
+      if (attachment.kind === "image") {
+        for (const other of seen) {
+          if (await sameImage(other, attachment)) {
+            repeat = true;
+            break;
+          }
+        }
+        if (!repeat) seen.push(attachment);
+      }
+      (repeat ? repeated : kept).push(attachment);
+    }
+    unique = kept;
+    if (readDraftAttachments(key) === draft) break;
+  }
+  discardAttachmentFiles(repeated);
+  return unique;
+}
+
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 export async function addVoiceRecording(input: {
@@ -648,6 +705,8 @@ async function importPastedImages(
     return;
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
+  const pasted = await withoutRepeatedImages(input.key, result.attachments);
+  if (!isCurrent()) return discardAttachmentFiles(pasted);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
@@ -659,7 +718,7 @@ async function importPastedImages(
   ) {
     problems.push(mNow(unreadable));
   }
-  for (const picked of result.attachments) {
+  for (const picked of pasted) {
     const kind = picked.kind === "image" ? "image" : "file";
     if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       rejected.push(picked);
@@ -817,13 +876,15 @@ async function importPickedAttachments(
     return;
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
+  const picks = await withoutRepeatedImages(key, result.attachments);
+  if (!isCurrent()) return discardAttachmentFiles(picks);
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of picks) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= remaining
@@ -895,12 +956,17 @@ async function importSharedAttachments(
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
+  const shared = await withoutRepeatedImages(input.key, result.attachments);
+  if (!isCurrent()) {
+    discardAttachmentFiles(shared);
+    return { addedCount: 0, warnings: [] };
+  }
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of shared) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= remaining

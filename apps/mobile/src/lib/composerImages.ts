@@ -41,7 +41,7 @@ export interface DraftComposerImageAttachment extends Omit<UploadChatImageAttach
   readonly previewUri: string;
   readonly fileUri?: string;
   readonly dataUrl?: string;
-  /** Every paste is stored under a new file name, so only this tells a repeated paste apart. */
+  /** Every stored image gets a new file name, so only this tells a repeated image apart. */
   readonly contentDigest?: string;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;
@@ -259,11 +259,21 @@ export async function persistComposerAttachmentFile(
   return destination.uri;
 }
 
+/** SHA-256 of the stored bytes. An image that cannot be hashed is attached without one. */
+export async function composerImageContentDigest(fileUri: string): Promise<string | undefined> {
+  try {
+    const { File } = await import("expo-file-system");
+    return await new File(fileUri).digest("SHA-256");
+  } catch (error) {
+    console.warn("[composer-attachments] could not hash image", error);
+    return undefined;
+  }
+}
+
 async function ownedComposerImageAttachment(input: {
   readonly fileUri: string;
   readonly name: string;
   readonly mimeType: string;
-  readonly contentDigest?: string;
 }): Promise<DraftComposerImageAttachment> {
   const m = await getMessages();
   try {
@@ -277,12 +287,14 @@ async function ownedComposerImageAttachment(input: {
         fileAttachmentTooLargeMessage(input.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m),
       );
     }
+    const contentDigest = await composerImageContentDigest(input.fileUri);
     return {
       ...input,
       id: uuidv4(),
       type: "image",
       sizeBytes,
       previewUri: input.fileUri,
+      ...(contentDigest === undefined ? {} : { contentDigest }),
     };
   } catch (error) {
     await removePersistedComposerAttachmentFile(input.fileUri);
@@ -817,16 +829,12 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
       const fileUri = await persistComposerAttachmentFile(
         sourceUri,
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
-      );
+      attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
     } catch (cause) {
       console.warn("Failed to read pasted image", uri, cause);
       error = m(msg("Could not read a pasted image."));

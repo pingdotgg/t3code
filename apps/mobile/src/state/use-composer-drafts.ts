@@ -1503,13 +1503,19 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
-// Pasted images all share one name, so an image's bytes decide whether it is a repeat.
+// Pastes share one name and a share extension names each copy anew, so an image's bytes decide
+// whether it is a repeat. The name only matters for images saved before they were hashed.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
-  if (a.type !== "image" || b.type !== "image") return true;
-  if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
+  if (
+    a.type === "image" &&
+    b.type === "image" &&
+    a.contentDigest !== undefined &&
+    b.contentDigest !== undefined
+  ) {
     return a.contentDigest === b.contentDigest;
   }
+  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
+  if (a.type !== "image" || b.type !== "image") return true;
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }
 
@@ -1923,6 +1929,27 @@ function mergeReferencedComposerContext(
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
 
+// A share gives every image its own id, so its repeats are found by content. Restores and edits
+// keep every attachment: their text and context refer to attachments by id.
+function attachmentsNewToDraft(
+  existing: ReadonlyArray<DraftComposerAttachment>,
+  content: ComposerDraftContent,
+): ReadonlyArray<DraftComposerAttachment> {
+  const seen = [...existing];
+  return content.attachments.filter((attachment) => {
+    const repeated = seen.some(
+      (other) =>
+        other.id === attachment.id ||
+        (content.sourceShareId !== undefined &&
+          other.type === "image" &&
+          attachment.type === "image" &&
+          isSameAttachment(other, attachment)),
+    );
+    if (!repeated) seen.push(attachment);
+    return !repeated;
+  });
+}
+
 export function mergeComposerDraftContentState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
@@ -1932,14 +1959,7 @@ export function mergeComposerDraftContentState(
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
     return current;
   }
-  const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
-  const incomingAttachments = content.attachments.filter((attachment) => {
-    if (attachmentIds.has(attachment.id)) {
-      return false;
-    }
-    attachmentIds.add(attachment.id);
-    return true;
-  });
+  const incomingAttachments = attachmentsNewToDraft(existing.attachments, content);
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1991,16 +2011,14 @@ export async function mergeComposerDraftContent(
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
   const next = mergeComposerDraftContentState(current, draftKey, content);
-  const currentAttachmentIds = new Set(
-    normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
-  );
   const nextAttachmentIds = new Set(
     normalizeDraft(next[draftKey]).attachments.map((attachment) => attachment.id),
   );
-  const skippedAttachmentCount = content.attachments.filter(
-    (attachment) =>
-      !currentAttachmentIds.has(attachment.id) && !nextAttachmentIds.has(attachment.id),
-  ).length;
+  // A repeat was not skipped for lack of room, so it stays out of the limit warning.
+  const skippedAttachmentCount = attachmentsNewToDraft(
+    normalizeDraft(current[draftKey]).attachments,
+    content,
+  ).filter((attachment) => !nextAttachmentIds.has(attachment.id)).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
     appAtomRegistry.set(composerDraftsAtom, next);

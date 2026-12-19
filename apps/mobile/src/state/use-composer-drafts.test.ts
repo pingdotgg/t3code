@@ -946,11 +946,12 @@ describe("mobile composer drafts", () => {
       appAtomRegistry.get(composerDraftsAtom)[pasteKey]?.attachments.map(({ id }) => id),
     ).toEqual(["red", "blue"]);
 
-    // Each paste is stored under a new file name, so only the content digest catches a repeat.
-    const makeStoredPaste = (id: string, contentDigest?: string) => ({
+    // Every image is stored under a new file name, and a share extension names each copy anew, so
+    // only the content digest catches a repeat.
+    const makeStoredPaste = (id: string, contentDigest?: string, name = "pasted-image.png") => ({
       id,
       type: "image" as const,
-      name: "pasted-image.png",
+      name,
       mimeType: "image/png",
       sizeBytes: 3,
       fileUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
@@ -970,6 +971,7 @@ describe("mobile composer drafts", () => {
     appendComposerDraftAttachments(storedKey, [
       makeStoredPaste("green", "digest-green"),
       makeStoredPaste("red-2", "digest-red"),
+      makeStoredPaste("red-renamed", "digest-red", "0B1F.png"),
       makeStoredPaste("legacy"),
     ]);
     expect(
@@ -1671,6 +1673,44 @@ describe("mobile composer drafts", () => {
       [draftKey]: { ...merged[draftKey]!, text: "User edited the imported context" },
     };
     expect(mergeComposerDraftContentState(edited, draftKey, content)).toBe(edited);
+  });
+
+  it("drops a shared photo the draft already holds, whatever the share named it", () => {
+    const draftKey = "new-task:environment-1:project-1";
+    // The iOS share extension stores every photo it gets as bytes under a new UUID name.
+    const photo = (id: string, name: string, contentDigest: string) => ({
+      id,
+      type: "image" as const,
+      name,
+      mimeType: "image/png",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${id}-${name}`,
+      previewUri: `file:///documents/t3-composer-attachments/${id}-${name}`,
+      contentDigest,
+    });
+    const first = photo("share-1-image-0", "5E0C.png", "digest-red");
+    const other = photo("share-1-image-2", "A771.png", "digest-blue");
+    const merged = mergeComposerDraftContentState({}, draftKey, {
+      text: "",
+      attachments: [first, photo("share-1-image-1", "9D42.png", "digest-red"), other],
+      sourceShareId: "share-1",
+    });
+    expect(merged[draftKey]?.attachments).toEqual([first, other]);
+
+    const again = mergeComposerDraftContentState(merged, draftKey, {
+      text: "",
+      attachments: [photo("share-2-image-0", "C3B8.png", "digest-red")],
+      sourceShareId: "share-2",
+    });
+    expect(again[draftKey]?.attachments).toEqual([first, other]);
+
+    // A restore's text and context refer to its attachments by id, so it keeps every one.
+    const restored = photo("restored", "IMG_1.png", "digest-red");
+    expect(
+      mergeComposerDraftContentState(merged, draftKey, { text: "", attachments: [restored] })[
+        draftKey
+      ]?.attachments,
+    ).toEqual([first, other, restored]);
   });
 
   it("lets a shared file through the send check", async () => {

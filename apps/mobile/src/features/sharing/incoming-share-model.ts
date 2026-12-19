@@ -124,6 +124,7 @@ export interface IncomingShareFileReader {
   readonly removeOwnedFile: (uri: string) => Promise<void> | void;
   readonly persistFile?: (uri: string, name: string) => Promise<string>;
   readonly readSize?: (uri: string) => Promise<number | null>;
+  readonly readDigest?: (uri: string) => Promise<string | undefined>;
 }
 
 export function selectIncomingShareAttachments(
@@ -477,6 +478,7 @@ export async function buildIncomingShareDraft(input: {
           warnings.push(fileAttachmentTooLargeMessage(name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, m));
           continue;
         }
+        const contentDigest = await input.fileReader.readDigest?.(persistedImageUri);
         attachments.push({
           id: `${input.id}-image-${index}`,
           type: "image",
@@ -485,6 +487,7 @@ export async function buildIncomingShareDraft(input: {
           sizeBytes,
           fileUri: persistedImageUri,
           previewUri: persistedImageUri,
+          ...(contentDigest === undefined ? {} : { contentDigest }),
         });
         retainedImageUri = persistedImageUri;
         continue;
