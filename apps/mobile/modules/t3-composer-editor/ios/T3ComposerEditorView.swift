@@ -273,8 +273,13 @@ private final class ComposerTextView: UITextView {
       onPasteContext?(context)
       return
     }
-    let attachmentProviders = pasteboard.itemProviders.filter {
+    let providers = pasteboard.itemProviders
+    // A file copied beside separate text items pastes the text, so the text is never dropped.
+    let pastesFiles = providers.allSatisfy {
       $0.canLoadObject(ofClass: UIImage.self) || Self.pastedFileType(of: $0) != nil
+    }
+    let attachmentProviders = providers.filter {
+      $0.canLoadObject(ofClass: UIImage.self) || (pastesFiles && Self.pastedFileType(of: $0) != nil)
     }
     if !attachmentProviders.isEmpty {
       loadAttachments(from: attachmentProviders)
