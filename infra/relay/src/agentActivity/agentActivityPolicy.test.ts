@@ -8,6 +8,7 @@ import {
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
+import { androidAlertForAggregate } from "./FcmDeliveries.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
 const state: RelayAgentActivityState = {
@@ -54,6 +55,94 @@ describe("shared agent activity policy", () => {
       ).toMatchObject([{ threadId: state.threadId }]);
     },
   );
+
+  it.each(["completed", "failed"] as const)(
+    "alerts when a thread becomes %s while five other threads stay active",
+    (phase) => {
+      const finishing = { ...state, threadId: ThreadId.make("finishing") };
+      const others = Array.from({ length: 5 }, (_, i) => ({
+        ...state,
+        threadId: ThreadId.make(`running-${i}`),
+      }));
+      const previousAggregate = aggregate([finishing, ...others]);
+      const nextAggregate = aggregate([{ ...finishing, phase }, ...others]);
+      const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+      expect(
+        AgentActivityAlerts.alertForNewlyTerminal({ ...input, includeUnobserved: true }),
+      ).toMatchObject({ title: "Thread" });
+      expect(androidAlertForAggregate(input)).toMatchObject({ alert_title: "Thread" });
+    },
+  );
+
+  it("alerts on a finished thread the card never showed, once, whatever its peers are doing", () => {
+    const at = (seconds: number) => `1970-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
+    const make = (states: RelayAgentActivityState[], nowMs: number) =>
+      makeAggregateState({ activeStates: states, terminalState: null, nowMs })!;
+    const finishing = { ...state, threadId: ThreadId.make("finishing"), updatedAt: at(5) };
+    const waiting = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`waiting-${i}`),
+      phase: "waiting_for_approval" as const,
+      updatedAt: at(40),
+    }));
+    const previousAggregate = make([...waiting, finishing], 50_000);
+    // The completion is older than its peers' last update: the server holds it before publishing.
+    const finished = { ...finishing, phase: "completed" as const, updatedAt: at(30) };
+    const nextAggregate = make([...waiting, finished], 60_000);
+    expect(nextAggregate.activities.map((row) => row.phase)).not.toContain("completed");
+    const input = { previousAggregate, nextAggregate, preferences, nowMs: 60_000 };
+    expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toMatchObject([
+      { threadId: "finishing", phase: "completed" },
+    ]);
+    expect(androidAlertForAggregate(input)).toMatchObject({ alert_title: "Thread" });
+
+    const repeat = { ...input, previousAggregate: nextAggregate, includeUnobserved: true };
+    expect(terminalTransitionRows(repeat)).toEqual([]);
+    // A slot opens and the finished thread reaches the card: still the same completion.
+    const shown = make([...waiting.slice(1), finished], 70_000);
+    expect(shown.activities.map((row) => row.threadId)).toContain("finishing");
+    expect(terminalTransitionRows({ ...repeat, nextAggregate: shown, nowMs: 70_000 })).toEqual([]);
+    // Past the freshness window the relay stops tracking it and it cannot alert again.
+    const later = make([...waiting, finished], 30_000 + 121_000);
+    expect(later.unlistedFinished).toBeUndefined();
+    expect(
+      terminalTransitionRows({ ...repeat, previousAggregate: later, nowMs: 30_000 + 121_000 }),
+    ).toEqual([]);
+  });
+
+  it("alerts when a thread that finished off the card runs again and fails", () => {
+    const at = (seconds: number) => `1970-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
+    const make = (states: RelayAgentActivityState[], nowMs: number) =>
+      makeAggregateState({ activeStates: states, terminalState: null, nowMs })!;
+    const peers = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`running-${i}`),
+    }));
+    const rerun = { ...state, threadId: ThreadId.make("rerun") };
+    const previousAggregate = make(
+      [...peers, { ...rerun, phase: "completed", updatedAt: at(10) }],
+      10_000,
+    );
+    expect(previousAggregate.unlistedFinished).toMatchObject([{ threadId: "rerun" }]);
+    // The restart and the failure were coalesced into one delivery; a peer finished meanwhile.
+    const nextAggregate = make(
+      [
+        ...peers.slice(1),
+        { ...peers[0]!, phase: "completed", updatedAt: at(20) },
+        { ...rerun, phase: "failed", updatedAt: at(30) },
+      ],
+      30_000,
+    );
+    expect(nextAggregate.activities.at(-1)).toMatchObject({ threadId: "rerun", phase: "failed" });
+    expect(
+      androidAlertForAggregate({
+        previousAggregate,
+        nextAggregate,
+        preferences: { ...preferences, notifyOnCompletion: false },
+        nowMs: 30_000,
+      }),
+    ).toMatchObject({ alert_title: "Thread", alert_body: "Failed: Project" });
+  });
 
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([

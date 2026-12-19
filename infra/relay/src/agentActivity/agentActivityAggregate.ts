@@ -4,6 +4,7 @@ import type {
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { isFreshTerminalNotification } from "./agentActivityAlerts.ts";
 import {
   agentActivityExpiresAt,
   isExpiredAgentActivityState,
@@ -46,13 +47,17 @@ function aggregateRowForState(state: RelayAgentActivityState) {
   };
 }
 
-function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActivityAggregateState {
+function terminalAggregateState(
+  state: RelayAgentActivityState,
+  unlistedFinished: Pick<RelayAgentActivityAggregateState, "unlistedFinished">,
+): RelayAgentActivityAggregateState {
   return sanitizeAgentActivityAggregateState({
     title: "T3 Code",
     subtitle: state.phase === "failed" ? "Agent work failed" : "Agent work completed",
     activeCount: 0,
     updatedAt: state.updatedAt,
     activities: [aggregateRowForState(state)],
+    ...unlistedFinished,
   });
 }
 
@@ -84,6 +89,28 @@ export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState):
   );
 }
 
+// Alerts compare delivered aggregates, so a thread that finishes without fitting on the card
+// has to be recorded here or its completion never reaches the phone.
+function unlistedFinishedRows(
+  recentTerminalStates: ReadonlyArray<RelayAgentActivityState>,
+  displayedStates: ReadonlyArray<RelayAgentActivityState>,
+  nowMs: number,
+): Pick<RelayAgentActivityAggregateState, "unlistedFinished"> {
+  const rows = recentTerminalStates
+    .filter(
+      (state) =>
+        isTerminalPhase(state) &&
+        isFreshTerminalNotification(state.updatedAt, nowMs) &&
+        !displayedStates.some(
+          (displayed) =>
+            displayed.environmentId === state.environmentId &&
+            displayed.threadId === state.threadId,
+        ),
+    )
+    .map(aggregateRowForState);
+  return rows.length > 0 ? { unlistedFinished: rows } : {};
+}
+
 export function makeAggregateState(input: {
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
@@ -94,7 +121,10 @@ export function makeAggregateState(input: {
   );
   if (activeStates.length === 0) {
     if (input.terminalState !== null) {
-      return terminalAggregateState(input.terminalState);
+      return terminalAggregateState(
+        input.terminalState,
+        unlistedFinishedRows(input.activeStates, [input.terminalState], input.nowMs),
+      );
     }
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
     const recentTerminal = input.activeStates
@@ -110,6 +140,11 @@ export function makeAggregateState(input: {
       activeCount: 0,
       updatedAt: newest.updatedAt,
       activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
+      ...unlistedFinishedRows(
+        recentTerminal,
+        recentTerminal.slice(0, MAX_ACTIVITY_ROWS),
+        input.nowMs,
+      ),
     });
   }
   const recentTerminalStates = input.activeStates
@@ -130,6 +165,7 @@ export function makeAggregateState(input: {
     activeCount: activeStates.length,
     updatedAt,
     activities: displayedStates.map(aggregateRowForState),
+    ...unlistedFinishedRows(recentTerminalStates, displayedStates, input.nowMs),
   });
 }
 

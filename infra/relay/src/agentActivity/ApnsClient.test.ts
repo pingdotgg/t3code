@@ -52,6 +52,21 @@ describe("ApnsClient", () => {
     ],
   };
 
+  it.effect("keeps the relay's unlisted finished rows out of the Live Activity content", () =>
+    Effect.gen(function* () {
+      const apns = yield* ApnsClient.ApnsClient;
+      const request = apns.makeLiveActivityRequest({
+        event: "update",
+        token: "token",
+        state: { ...state, unlistedFinished: state.activities },
+        nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+        nowIso: DateTime.formatIso(now),
+      });
+      const payload = request.payload as { aps: { "content-state": { props: string } } };
+      expect(JSON.parse(payload.aps["content-state"].props)).toEqual(state);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("builds a high-priority alerting update payload when an alert is attached", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;

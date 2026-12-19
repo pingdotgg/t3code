@@ -98,13 +98,14 @@ const make = Effect.gen(function* () {
       function* (input) {
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
-        return {
-          aggregate: makeAggregateState({
-            activeStates,
-            terminalState: null,
-            nowMs: now.epochMilliseconds,
-          }),
-        };
+        const aggregate = makeAggregateState({
+          activeStates,
+          terminalState: null,
+          nowMs: now.epochMilliseconds,
+        });
+        if (aggregate === null) return { aggregate };
+        const { unlistedFinished: _, ...snapshot } = aggregate;
+        return { aggregate: snapshot };
       },
     ),
     unregisterDevice: Effect.fn("relay.mobile_registrations.unregister_device")(function* (input) {

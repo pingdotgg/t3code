@@ -80,7 +80,7 @@ const decodeApnsErrorResponseJson = Schema.decodeUnknownOption(
     }),
   ),
 );
-function contentState(state: RelayAgentActivityAggregateState) {
+function contentState({ unlistedFinished: _, ...state }: RelayAgentActivityAggregateState) {
   return {
     name: LIVE_ACTIVITY_NAME,
     props: JSON.stringify(state),

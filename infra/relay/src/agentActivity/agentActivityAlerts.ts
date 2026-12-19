@@ -13,7 +13,7 @@ export interface AgentActivityAlert {
 
 const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
+export function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
@@ -21,7 +21,10 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
 }
 
 type TransitionInput = {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
+  readonly previousAggregate: Pick<
+    RelayAgentActivityAggregateState,
+    "activities" | "unlistedFinished"
+  > | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -87,8 +90,14 @@ function newlyTerminalRows(
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
-  return nextAggregate.activities.filter((row) => {
+  // An off-card row records one finished run. Matching its time as well lets a later run of the
+  // same thread alert, while the same run moving onto the card stays quiet.
+  const finishedRunKey = (row: RelayAgentActivityAggregateRow) =>
+    JSON.stringify([row.environmentId, row.threadId, row.phase, row.updatedAt]);
+  const seenOffCard = new Set((previousAggregate.unlistedFinished ?? []).map(finishedRunKey));
+  return [...nextAggregate.activities, ...(nextAggregate.unlistedFinished ?? [])].filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
+    if (seenOffCard.has(finishedRunKey(row))) return false;
     const previousPhase = previousPhases.get(rowKey(row));
     return (
       (includeUnobserved || previousPhase !== undefined) &&
