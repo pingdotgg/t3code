@@ -1174,6 +1174,22 @@ describe("terminalLinkAtPositionWithRange", () => {
       },
     });
   });
+
+  it("links the whole spaced document path of an xmllint error", () => {
+    const line = "/tmp/my app/x.xml:5: namespace error : Namespace prefix a is not defined";
+    const rows: GhosttyRow[] = [
+      {
+        cells: Array.from(line, (character) => cell(character)),
+        text: line,
+        isWrapContinuation: false,
+        wrapsToNext: false,
+      },
+    ];
+    expect(terminalLinkAtPositionWithRange(rows, 0, 14, "/work")).toEqual({
+      text: "/tmp/my app/x.xml:5",
+      range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
+    });
+  });
 });
 
 describe("isTerminalCopyShortcut", () => {
