@@ -282,12 +282,22 @@ export function mergeOlderHistoryIntoProjection(
     ];
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
-    visible = detached
-      ? placeByOrdinal(projection.visibleTurnItems, page)
-      : overlapsCurrent
-        ? interleavePage(projection.visibleTurnItems, page, pageKeys)
-        : // With no shared row to place it by, interleavePage puts the whole page first.
-          [...page, ...projection.visibleTurnItems];
+    const current = projection.visibleTurnItems;
+    const first = current[0];
+    const last = page.at(-1);
+    const isLocal = (row: ThreadHistoryRow) =>
+      row.visibility === "local" && row.sourceThreadId === projection.thread.id;
+    // A live update can restore a row before the end of a page with no shared items.
+    const crossesCurrent =
+      !overlapsCurrent &&
+      first !== undefined &&
+      last !== undefined &&
+      first.item.ordinal < last.item.ordinal &&
+      current.every(isLocal) &&
+      page.every(isLocal);
+    if (detached || crossesCurrent) visible = placeByOrdinal(current, page);
+    else if (overlapsCurrent) visible = interleavePage(current, page, pageKeys);
+    else visible = [...page, ...current];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
