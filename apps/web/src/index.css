@@ -1604,6 +1604,19 @@ html[data-theme-id] [data-chat-header] {
   color: var(--contrast-toolbar-foreground);
 }
 
+/* The breadcrumb's text utilities resolve against the canvas palette. On the
+   toolbar they follow its text role, so a theme whose toolbar differs from
+   its canvas keeps the project name and separators readable. */
+html[data-theme-id] [data-chat-header] [data-slot="workspace-breadcrumb"] {
+  --contrast-foreground: var(--contrast-toolbar-foreground);
+  --contrast-muted-foreground: color-mix(
+    in oklab,
+    var(--contrast-toolbar-foreground) 60%,
+    var(--toolbar-background)
+  );
+  --contrast-icon-muted: var(--contrast-muted-foreground);
+}
+
 html[data-theme-id] [data-chat-header] [data-slot="button"],
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"],
 html[data-theme-id] [data-chat-header] [data-toolbar-control] {
