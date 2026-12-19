@@ -168,7 +168,7 @@ export const antigravityRateModel = (model: string) => {
     model.startsWith("gemini-") && /-[bh]$/.test(model)
       ? model.slice(0, -2)
       : model.replace(
-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+          /-(?:extra-low|minimal|low|medium|high|xhigh|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
           "",
         );
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
@@ -209,7 +209,7 @@ function modelName(name: string): string {
 
 function isConcreteModel(model: string): boolean {
   return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
+    /^(?:gemini-(?:\d|helium\b)|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
     !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
   );
 }

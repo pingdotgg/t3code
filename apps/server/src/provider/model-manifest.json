@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T10:46:45Z",
+  "updatedAt": "2026-12-18T16:20:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -133,6 +133,7 @@
     ],
     "claudeAgent": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     "antigravity": [
+      "gemini-helium",
       "gemini-4-carbon",
       "gemini-4-argon",
       "gemini-3.8-flash",
@@ -958,6 +959,12 @@
       },
       "profiles": {},
       "models": [
+        {
+          "slug": "gemini-helium",
+          "name": "Gemini Helium",
+          "status": "current",
+          "releasedAt": "2026-12-18"
+        },
         {
           "slug": "gemini-4-carbon",
           "name": "Gemini 4 Carbon",
