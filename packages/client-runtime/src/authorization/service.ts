@@ -14,6 +14,9 @@ import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
+  resolveDirectDpopWebSocketConnection,
+  resolveFirstFrameBearerWebSocketConnection,
+  resolveFirstFrameDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -31,6 +34,7 @@ import {
   ConnectionTransientError,
   type ConnectionAttemptError,
   type DirectDpopConnection,
+  type PreparedConnection,
 } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
@@ -44,6 +48,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -60,13 +65,16 @@ export interface AuthorizedRemoteEnvironment {
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
+  readonly socketInitialFrame?: Redacted.Redacted<string>;
+  readonly wsAuthMode?: "direct-headers" | "first-frame";
+  readonly dpopTokenFromCache?: boolean;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
+   * Send Bearer and DPoP authorization directly on the WebSocket upgrade instead of minting a ticket first.
    * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
    */
   readonly directWebSocketHeaders?: boolean;
@@ -88,6 +96,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly disableCompression?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDpop: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
@@ -134,6 +143,22 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly expiresAtEpochMs: number;
       readonly directConnection?: DirectDpopConnection;
     }) => Effect.Effect<void, ConnectionAttemptError>;
+    /**
+     * Diagnoses or recovers when a header- or first-frame-authenticated socket fails before ready,
+     * returning a replacement connection (renewed credential or ticket fallback) to try once.
+     */
+    readonly recoverWebSocketAuth: (input: {
+      readonly prepared: PreparedConnection;
+      readonly failure: ConnectionAttemptError;
+    }) => Effect.Effect<
+      {
+        readonly connection: AuthorizedRemoteEnvironment;
+        readonly fellBackToTicket: boolean;
+      },
+      ConnectionAttemptError
+    >;
+    /** Remembers an origin where header/first-frame auth fell back to a ticket so reconnects skip the failed path. */
+    readonly rememberTicketFallback: (httpBaseUrl: string) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
@@ -142,6 +167,18 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
+const WS_AUTH_RECOVERY_PROBE_TIMEOUT_MS = 2_500;
+
+function originKey(httpBaseUrl: string): string {
+  return URL.parse(httpBaseUrl)?.origin ?? httpBaseUrl;
+}
+
+function baseWsUrlFromSocketUrl(socketUrl: string): string {
+  const parsed = new URL(socketUrl);
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
 
 /** A token with the descriptor its mint read. A cached token has none. */
 interface IssuedDpopToken {
@@ -219,6 +256,33 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     string,
     { readonly descriptor: ExecutionEnvironmentDescriptor; readonly at: bigint }
   >();
+  // Origins where upgrade-header or first-frame auth failed and a ticket succeeded.
+  const ticketFallbackOrigins = new Set<string>();
+
+  const selectWsAuthMode = (
+    httpBaseUrl: string,
+    descriptor: ExecutionEnvironmentDescriptor | undefined,
+  ): "direct-headers" | "first-frame" | "ticket" => {
+    if (ticketFallbackOrigins.has(originKey(httpBaseUrl))) return "ticket";
+    if (options.directWebSocketHeaders === true) return "direct-headers";
+    if (descriptor?.capabilities.wsFirstFrameAuth === true) return "first-frame";
+    return "ticket";
+  };
+
+  const createSocketProof = (proof: {
+    readonly method: "GET" | "POST";
+    readonly url: string;
+    readonly accessToken: string;
+  }) =>
+    signer.createProof(proof).pipe(
+      Effect.mapError(
+        () =>
+          new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(msg("Could not create the websocket authorization proof.")),
+          }),
+      ),
+    );
 
   /**
    * A saved LAN address can belong to another machine on a different network.
@@ -256,25 +320,33 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
   );
 
-  const authorizeBearer = Effect.fn("clientRuntime.connection.remote.authorizeBearer")(
-    function* (input: {
-      readonly expectedEnvironmentId: Parameters<
-        RemoteEnvironmentAuthorization["Service"]["authorizeBearer"]
-      >[0]["expectedEnvironmentId"];
-      readonly httpBaseUrl: string;
-      readonly wsBaseUrl: string;
-      readonly bearerToken: string;
-      readonly connectionMethod: ClientConnectionMethod;
-    }) {
-      const descriptor = yield* verifyDirectEndpoint(input);
-      const socket =
-        options.directWebSocketHeaders === true
-          ? yield* resolveDirectBearerWebSocketConnection({
+  const authorizeBearer = Effect.fn("clientRuntime.connection.remote.authorizeBearer")(function* (
+    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeBearer"]>[0],
+  ) {
+    const descriptor = yield* verifyDirectEndpoint(input);
+    const mode = selectWsAuthMode(input.httpBaseUrl, descriptor);
+    const socket =
+      mode === "direct-headers"
+        ? {
+            ...(yield* resolveDirectBearerWebSocketConnection({
               wsBaseUrl: input.wsBaseUrl,
               bearerToken: input.bearerToken,
               clientMetadata: presentation.metadata,
               connectionMethod: input.connectionMethod,
-            })
+            })),
+            wsAuthMode: "direct-headers" as const,
+          }
+        : mode === "first-frame"
+          ? {
+              ...(yield* resolveFirstFrameBearerWebSocketConnection({
+                wsBaseUrl: input.wsBaseUrl,
+                bearerToken: input.bearerToken,
+                clientMetadata: presentation.metadata,
+                connectionMethod: input.connectionMethod,
+                ...(input.disableCompression === true ? { disableCompression: true } : {}),
+              })),
+              wsAuthMode: "first-frame" as const,
+            }
           : {
               socketUrl: yield* resolveRemoteWebSocketConnectionUrl({
                 wsBaseUrl: input.wsBaseUrl,
@@ -287,19 +359,53 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                 Effect.provideService(HttpClient.HttpClient, httpClient),
               ),
             };
-      return {
-        environmentId: descriptor.environmentId,
-        label: descriptor.label,
-        httpBaseUrl: input.httpBaseUrl,
-        ...socket,
-        descriptor,
-        httpAuthorization: {
-          _tag: "Bearer" as const,
-          token: input.bearerToken,
-        },
-      };
+    return {
+      environmentId: descriptor.environmentId,
+      label: descriptor.label,
+      httpBaseUrl: input.httpBaseUrl,
+      ...socket,
+      descriptor,
+      httpAuthorization: {
+        _tag: "Bearer" as const,
+        token: input.bearerToken,
+      },
+    };
+  });
+
+  type DirectOrFirstFrameSocket = {
+    readonly socketUrl: string;
+    readonly socketHeaders?: Readonly<Record<string, string>>;
+    readonly socketInitialFrame?: Redacted.Redacted<string>;
+    readonly wsAuthMode: "direct-headers" | "first-frame";
+  };
+
+  const buildDirectOrFirstFrameDpopSocket = Effect.fnUntraced(function* (
+    mode: "direct-headers" | "first-frame",
+    input: {
+      readonly wsBaseUrl: string;
+      readonly accessToken: string;
+      readonly connectionMethod: "relay" | "direct";
     },
-  );
+  ): Effect.fn.Return<DirectOrFirstFrameSocket, ConnectionBlockedError> {
+    if (mode === "direct-headers") {
+      const socket = yield* resolveDirectDpopWebSocketConnection({
+        wsBaseUrl: input.wsBaseUrl,
+        accessToken: input.accessToken,
+        createProof: createSocketProof,
+        clientMetadata: presentation.metadata,
+        connectionMethod: input.connectionMethod,
+      });
+      return { ...socket, wsAuthMode: "direct-headers" as const };
+    }
+    const socket = yield* resolveFirstFrameDpopWebSocketConnection({
+      wsBaseUrl: input.wsBaseUrl,
+      accessToken: input.accessToken,
+      createProof: createSocketProof,
+      clientMetadata: presentation.metadata,
+      connectionMethod: input.connectionMethod,
+    });
+    return { ...socket, wsAuthMode: "first-frame" as const };
+  });
 
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
@@ -649,19 +755,29 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
+      const mode = selectWsAuthMode(input.httpBaseUrl, descriptor);
+      if (mode !== "ticket") {
+        const credential = yield* directDpopToken(connection);
+        const socket = yield* buildDirectOrFirstFrameDpopSocket(mode, {
+          wsBaseUrl: input.wsBaseUrl,
+          accessToken: credential.accessToken,
+          connectionMethod: "direct",
+        });
+        return {
+          environmentId: descriptor.environmentId,
+          label: descriptor.label,
+          httpBaseUrl: input.httpBaseUrl,
+          ...socket,
+          descriptor,
+          httpAuthorization: directHttpAuthorization(connection, credential),
+        };
+      }
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,
-          createProof: (proof) =>
-            signer
-              .createProof(proof)
-              .pipe(
-                Effect.mapError(
-                  proofError(msg("Could not create the websocket authorization proof.")),
-                ),
-              ),
+          createProof: createSocketProof,
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
@@ -724,36 +840,61 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           });
     const authorized = (
       token: TokenStore.RemoteDpopAccessToken,
-      socketUrl: string,
+      socket: {
+        readonly socketUrl: string;
+        readonly socketHeaders?: Readonly<Record<string, string>>;
+        readonly socketInitialFrame?: Redacted.Redacted<string>;
+        readonly wsAuthMode?: "direct-headers" | "first-frame";
+      },
       descriptor: ExecutionEnvironmentDescriptor,
-    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
-    // A cached token comes without a descriptor. That read needs no ticket, so
-    // it runs beside the ticket request, and a failed ticket abandons it.
+      fromCache: boolean,
+    ): AuthorizedRemoteEnvironment => ({
+      ...httpAuthorization(token, endpoint?.httpBaseUrl),
+      ...socket,
+      ...(fromCache && socket.wsAuthMode !== undefined ? { dpopTokenFromCache: true } : {}),
+      descriptor,
+    });
+    // A cached token comes without a descriptor. When a ticket is needed,
+    // the descriptor read runs beside the ticket request and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
-      ReturnType<typeof authorized>,
+      AuthorizedRemoteEnvironment,
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >;
     let staleRelayDescriptor = false;
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
+      fromCache: boolean,
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
-      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
+      const targetEndpoint = endpoint ?? issued.token.endpoint;
       const known = directDescriptor ?? issued.descriptor;
       if (known !== undefined) {
-        return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
+        const mode = selectWsAuthMode(targetEndpoint.httpBaseUrl, known);
+        if (mode !== "ticket") {
+          const direct = yield* buildDirectOrFirstFrameDpopSocket(mode, {
+            wsBaseUrl: targetEndpoint.wsBaseUrl,
+            accessToken: issued.token.accessToken,
+            connectionMethod,
+          }).pipe(Effect.result);
+          return Result.map(direct, (socket) => authorized(issued.token, socket, known, fromCache));
+        }
+        const ticketed = yield* createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(
+          Effect.result,
+        );
+        return Result.map(ticketed, (socketUrl) =>
+          authorized(issued.token, { socketUrl }, known, fromCache),
+        );
       }
-      const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.forkChild,
-      );
-      const opened = yield* socket;
-      if (Result.isFailure(opened)) {
-        yield* Fiber.interrupt(reading);
-        return Result.fail(opened.failure);
+      const descriptorResult = yield* fetchDescriptor(
+        issued.token.endpoint.httpBaseUrl,
+        "relay",
+        timeoutMs,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+      if (Result.isFailure(descriptorResult)) {
+        return Result.fail(descriptorResult.failure);
       }
-      const descriptor = yield* Fiber.join(reading);
+      const descriptor = descriptorResult.success;
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(
@@ -763,11 +904,27 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           }),
         );
       }
-      return Result.succeed(authorized(issued.token, opened.success, descriptor));
+      const mode = selectWsAuthMode(targetEndpoint.httpBaseUrl, descriptor);
+      if (mode !== "ticket") {
+        const direct = yield* buildDirectOrFirstFrameDpopSocket(mode, {
+          wsBaseUrl: targetEndpoint.wsBaseUrl,
+          accessToken: issued.token.accessToken,
+          connectionMethod,
+        }).pipe(Effect.result);
+        return Result.map(direct, (socket) =>
+          authorized(issued.token, socket, descriptor, fromCache),
+        );
+      }
+      const opened = yield* createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(
+        Effect.result,
+      );
+      return Result.map(opened, (socketUrl) =>
+        authorized(issued.token, { socketUrl }, descriptor, fromCache),
+      );
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+      const cachedSocket = yield* openSocket(selected, true, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
         return cachedSocket.success;
@@ -786,7 +943,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         rejectedAccessToken: selected.token.accessToken,
       });
     }
-    const socket = yield* openSocket(selected);
+    const socket = yield* openSocket(selected, false);
     if (Result.isFailure(socket)) {
       if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
         yield* tokenLock.withPermits(1)(
@@ -799,8 +956,244 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return socket.success;
   });
 
+  const recoverWebSocketAuth: RemoteEnvironmentAuthorization["Service"]["recoverWebSocketAuth"] =
+    Effect.fn("clientRuntime.connection.remote.recoverWebSocketAuth")(function* ({
+      prepared,
+      failure,
+    }) {
+      const auth = prepared.httpAuthorization;
+      const wsAuthMode = prepared.wsAuthMode;
+      if (auth === null || wsAuthMode === undefined) {
+        return yield* failure;
+      }
+      const via = prepared.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
+      const connectionMethod: ClientConnectionMethod =
+        prepared.target._tag === "SshConnectionTarget" ? "ssh" : via;
+      const wsBaseUrl = baseWsUrlFromSocketUrl(prepared.socketUrl);
+
+      if (failure._tag === "ConnectionBlockedError") {
+        if (auth._tag !== "Dpop") {
+          return yield* failure;
+        }
+        if (auth.directConnection !== undefined) {
+          const canRenew =
+            failure.reason === "authentication" &&
+            failure.failureCause !== "session_revoked" &&
+            failure.failureCause !== "clock_skew" &&
+            failure.failureCause !== "dpop_proof_rejected";
+          if (!canRenew) {
+            return yield* failure;
+          }
+          const renewed = yield* directDpopToken(auth.directConnection, auth.accessToken);
+          const socket = yield* buildDirectOrFirstFrameDpopSocket(wsAuthMode, {
+            wsBaseUrl,
+            accessToken: renewed.accessToken,
+            connectionMethod: "direct",
+          });
+          return {
+            connection: {
+              environmentId: prepared.environmentId,
+              label: prepared.label,
+              httpBaseUrl: prepared.httpBaseUrl,
+              ...socket,
+              ...(prepared.descriptor === undefined ? {} : { descriptor: prepared.descriptor }),
+              httpAuthorization: directHttpAuthorization(auth.directConnection, renewed),
+            },
+            fellBackToTicket: false,
+          };
+        }
+        if (prepared.dpopTokenFromCache === true) {
+          const fresh = yield* getDpopToken({
+            expectedEnvironmentId: prepared.environmentId,
+            rejectedAccessToken: auth.accessToken,
+          });
+          const targetEndpoint =
+            prepared.target._tag === "RelayConnectionTarget"
+              ? fresh.token.endpoint
+              : { httpBaseUrl: prepared.httpBaseUrl, wsBaseUrl };
+          const socket = yield* buildDirectOrFirstFrameDpopSocket(wsAuthMode, {
+            wsBaseUrl: targetEndpoint.wsBaseUrl,
+            accessToken: fresh.token.accessToken,
+            connectionMethod: via,
+          });
+          return {
+            connection: {
+              ...httpAuthorization(fresh.token, targetEndpoint.httpBaseUrl),
+              ...socket,
+              ...(fresh.descriptor !== undefined
+                ? { descriptor: fresh.descriptor }
+                : prepared.descriptor !== undefined
+                  ? { descriptor: prepared.descriptor }
+                  : {}),
+            },
+            fellBackToTicket: false,
+          };
+        }
+        if (prepared.target._tag === "RelayConnectionTarget") {
+          yield* tokenLock.withPermits(1)(
+            removeRejectedToken(prepared.environmentId, auth.accessToken),
+          );
+        }
+        return yield* failure;
+      }
+
+      if (failure._tag !== "ConnectionTransientError" || failure.reason !== "transport") {
+        return yield* failure;
+      }
+
+      if (auth._tag === "Bearer") {
+        const ticketUrl = yield* resolveRemoteWebSocketConnectionUrl({
+          wsBaseUrl,
+          httpBaseUrl: prepared.httpBaseUrl,
+          bearerToken: auth.token,
+          clientMetadata: presentation.metadata,
+          connectionMethod,
+          timeoutMs: WS_AUTH_RECOVERY_PROBE_TIMEOUT_MS,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+        if (Result.isSuccess(ticketUrl)) {
+          return {
+            connection: {
+              environmentId: prepared.environmentId,
+              label: prepared.label,
+              httpBaseUrl: prepared.httpBaseUrl,
+              socketUrl: ticketUrl.success,
+              ...(prepared.descriptor === undefined ? {} : { descriptor: prepared.descriptor }),
+              httpAuthorization: auth,
+            },
+            fellBackToTicket: true,
+          };
+        }
+        const mapped = mapRemoteEnvironmentError(ticketUrl.failure, connectionMethod);
+        return yield* mapped._tag === "ConnectionBlockedError" &&
+        (mapped.reason === "authentication" || mapped.reason === "permission")
+          ? mapped
+          : failure;
+      }
+
+      const probeDpopTicket = (
+        accessToken: string,
+        target: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
+        timeoutMs?: number,
+      ) =>
+        resolveRemoteDpopWebSocketConnectionUrl({
+          wsBaseUrl: target.wsBaseUrl,
+          httpBaseUrl: target.httpBaseUrl,
+          accessToken,
+          createProof: createSocketProof,
+          clientMetadata: presentation.metadata,
+          connectionMethod: via,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
+
+      const probeResult = yield* probeDpopTicket(
+        auth.accessToken,
+        { httpBaseUrl: prepared.httpBaseUrl, wsBaseUrl },
+        WS_AUTH_RECOVERY_PROBE_TIMEOUT_MS,
+      );
+      if (Result.isSuccess(probeResult)) {
+        return {
+          connection: {
+            environmentId: prepared.environmentId,
+            label: prepared.label,
+            httpBaseUrl: prepared.httpBaseUrl,
+            socketUrl: probeResult.success,
+            ...(prepared.descriptor === undefined ? {} : { descriptor: prepared.descriptor }),
+            httpAuthorization: auth,
+          },
+          fellBackToTicket: true,
+        };
+      }
+
+      const probeFailure = probeResult.failure;
+      if (auth.directConnection !== undefined) {
+        if (
+          probeFailure._tag === "EnvironmentAuthInvalidError" &&
+          probeFailure.reason === "invalid_credential" &&
+          probeFailure.credentialFailureReason !== "session_revoked" &&
+          probeFailure.dpopFailureReason === undefined
+        ) {
+          const renewed = yield* directDpopToken(auth.directConnection, auth.accessToken);
+          const renewedTicket = yield* probeDpopTicket(renewed.accessToken, {
+            httpBaseUrl: prepared.httpBaseUrl,
+            wsBaseUrl,
+          });
+          if (Result.isSuccess(renewedTicket)) {
+            return {
+              connection: {
+                environmentId: prepared.environmentId,
+                label: prepared.label,
+                httpBaseUrl: prepared.httpBaseUrl,
+                socketUrl: renewedTicket.success,
+                ...(prepared.descriptor === undefined ? {} : { descriptor: prepared.descriptor }),
+                httpAuthorization: directHttpAuthorization(auth.directConnection, renewed),
+              },
+              fellBackToTicket: false,
+            };
+          }
+          return yield* mapDpopSocketError(renewedTicket.failure, "direct");
+        }
+        const mapped = mapDpopSocketError(probeFailure, "direct");
+        return yield* mapped._tag === "ConnectionBlockedError" &&
+        (mapped.reason === "authentication" || mapped.reason === "permission")
+          ? mapped
+          : failure;
+      }
+
+      if (
+        prepared.dpopTokenFromCache === true &&
+        (probeFailure._tag === "EnvironmentAuthInvalidError" ||
+          prepared.target._tag === "RelayConnectionTarget")
+      ) {
+        const fresh = yield* getDpopToken({
+          expectedEnvironmentId: prepared.environmentId,
+          rejectedAccessToken: auth.accessToken,
+        });
+        const targetEndpoint =
+          prepared.target._tag === "RelayConnectionTarget"
+            ? fresh.token.endpoint
+            : { httpBaseUrl: prepared.httpBaseUrl, wsBaseUrl };
+        const freshTicket = yield* probeDpopTicket(fresh.token.accessToken, targetEndpoint);
+        if (Result.isSuccess(freshTicket)) {
+          return {
+            connection: {
+              ...httpAuthorization(fresh.token, targetEndpoint.httpBaseUrl),
+              socketUrl: freshTicket.success,
+              ...(fresh.descriptor !== undefined
+                ? { descriptor: fresh.descriptor }
+                : prepared.descriptor !== undefined
+                  ? { descriptor: prepared.descriptor }
+                  : {}),
+            },
+            fellBackToTicket: false,
+          };
+        }
+        return yield* mapDpopSocketError(freshTicket.failure, via);
+      }
+
+      if (probeFailure._tag === "EnvironmentAuthInvalidError") {
+        if (prepared.target._tag === "RelayConnectionTarget") {
+          yield* tokenLock.withPermits(1)(
+            removeRejectedToken(prepared.environmentId, auth.accessToken),
+          );
+        }
+        return yield* mapRemoteDpopEnvironmentError(probeFailure, via);
+      }
+      const mapped = mapDpopSocketError(probeFailure, via);
+      return yield* mapped._tag === "ConnectionBlockedError" &&
+      (mapped.reason === "authentication" || mapped.reason === "permission")
+        ? mapped
+        : failure;
+    });
+
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
+    recoverWebSocketAuth,
+    rememberTicketFallback: Effect.fn("RemoteEnvironmentAuthorization.rememberTicketFallback")(
+      (httpBaseUrl: string) =>
+        Effect.sync(() => {
+          ticketFallbackOrigins.add(originKey(httpBaseUrl));
+        }),
+    ),
     // Untraced: it runs on every route and host check.
     rememberCheckedDescriptor: Effect.fnUntraced(function* (httpBaseUrl, descriptor, keepsItsHost) {
       if (Option.isNone(descriptor) || !keepsItsHost) {

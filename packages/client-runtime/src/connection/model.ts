@@ -1,5 +1,6 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -173,6 +174,9 @@ export interface PreparedConnection {
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
   readonly socketHeaders?: Readonly<Record<string, string>>;
+  readonly socketInitialFrame?: Redacted.Redacted<string>;
+  readonly wsAuthMode?: "direct-headers" | "first-frame";
+  readonly dpopTokenFromCache?: boolean;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */

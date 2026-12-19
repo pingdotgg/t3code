@@ -2,16 +2,20 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError, WS_FIRST_FRAME_AUTH_TAG } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
+  resolveFirstFrameBearerWebSocketConnection,
+  resolveFirstFrameDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -264,6 +268,65 @@ describe("remote environment authorization", () => {
       expect(new URL(url).searchParams.get("wsTicket")).toBe("old-ticket");
       expect(new URL(url).searchParams.get("dpop")).toBe("proof-3");
     }),
+  );
+
+  it.effect(
+    "builds direct-header DPoP and first-frame Bearer/DPoP socket connections without minting a ticket or putting secrets in the URL",
+    () =>
+      Effect.gen(function* () {
+        const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+        const createProof = (input: { method: "GET"; url: string; accessToken: string }) => {
+          proofs.push(input);
+          return Effect.succeed(`proof-${proofs.length}`);
+        };
+        const directDpop = yield* resolveDirectDpopWebSocketConnection({
+          wsBaseUrl: "wss://remote.example.com/",
+          accessToken: "dpop-access-token",
+          createProof,
+          connectionMethod: "direct",
+        }).pipe(provideRemoteHttp(recordedFetch().fetchFn));
+        expect(directDpop.socketUrl).toBe("wss://remote.example.com/ws?connectionMethod=direct");
+        expect(directDpop.socketHeaders).toEqual({
+          authorization: "DPoP dpop-access-token",
+          dpop: "proof-1",
+        });
+
+        const firstFrameDpop = yield* resolveFirstFrameDpopWebSocketConnection({
+          wsBaseUrl: "wss://remote.example.com/",
+          accessToken: "dpop-access-token",
+          createProof,
+          connectionMethod: "relay",
+        }).pipe(provideRemoteHttp(recordedFetch().fetchFn));
+        expect(firstFrameDpop.socketUrl).toBe(
+          "wss://remote.example.com/ws?wsAuth=frame&connectionMethod=relay",
+        );
+        expect(firstFrameDpop.socketUrl).not.toContain("dpop-access-token");
+        expect(firstFrameDpop.socketUrl).not.toContain("proof-");
+        expect(JSON.parse(Redacted.value(firstFrameDpop.socketInitialFrame))).toEqual({
+          _tag: WS_FIRST_FRAME_AUTH_TAG,
+          authorization: "DPoP dpop-access-token",
+          dpop: "proof-2",
+        });
+        expect(proofs).toEqual([
+          { method: "GET", url: "https://remote.example.com/ws", accessToken: "dpop-access-token" },
+          { method: "GET", url: "https://remote.example.com/ws", accessToken: "dpop-access-token" },
+        ]);
+
+        const firstFrameBearer = yield* resolveFirstFrameBearerWebSocketConnection({
+          wsBaseUrl: "ws://127.0.0.1:3773/",
+          bearerToken: "bearer-secret",
+          connectionMethod: "direct",
+          disableCompression: true,
+        }).pipe(provideRemoteHttp(recordedFetch().fetchFn));
+        expect(firstFrameBearer.socketUrl).toBe(
+          "ws://127.0.0.1:3773/ws?wsAuth=frame&wsCompression=none&connectionMethod=direct",
+        );
+        expect(firstFrameBearer.socketUrl).not.toContain("bearer-secret");
+        expect(JSON.parse(Redacted.value(firstFrameBearer.socketInitialFrame))).toEqual({
+          _tag: WS_FIRST_FRAME_AUTH_TAG,
+          authorization: "Bearer bearer-secret",
+        });
+      }),
   );
 
   it.effect("names the signed-in Connect account and this device by hash only", () =>

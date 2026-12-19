@@ -1093,5 +1093,172 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
     );
+
+    it.effect(
+      "authenticates DPoP upgrade headers and first-frame credentials with key, replay, expiry, revocation, and cookie isolation",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const key = makeDpopKey();
+          const otherKey = makeDpopKey();
+          const { access_token: dpopToken } =
+            yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+              "desktop-bootstrap-token",
+              ["orchestration:read"],
+              requestMetadata,
+              { proofKeyThumbprint: key.thumbprint },
+            );
+          const bearer = yield* serverAuth.issueSession();
+          const mcp = yield* serverAuth.issueMcpClientSession({
+            label: "External MCP",
+            access: "read-only",
+            peerLink: false,
+            client: requestMetadata,
+          });
+          const pairing = yield* serverAuth.issuePairingCredential();
+          const browser = yield* serverAuth.createBrowserSession(
+            pairing.credential,
+            requestMetadata,
+          );
+          const host = "192.168.1.50:3773";
+          const socketUrl = `https://${host}/ws`;
+          const nowSec = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+          const makeWsReq = (
+            headers: Record<string, string>,
+            cookies: Record<string, string> = {},
+          ) => {
+            const req = {
+              method: "GET",
+              url: "/ws?orchestrationProtocol=2",
+              protocol: "http",
+              cookies,
+              headers: { host, "x-forwarded-proto": "https", ...headers },
+              modify: (patch: Record<string, unknown>) => ({ ...req, ...patch }),
+            };
+            return req as never;
+          };
+          const baseRequest = makeWsReq({}, { [sessions.cookieName]: browser.sessionToken });
+
+          // Direct DPoP headers on upgrade.
+          const headerProof = key.sign({
+            method: "GET",
+            url: socketUrl,
+            token: dpopToken,
+            iat: nowSec,
+          });
+          const headerRequest = makeWsReq({
+            authorization: `DPoP ${dpopToken}`,
+            dpop: headerProof,
+          });
+          const verifiedHeader = yield* serverAuth.authenticateWebSocketUpgrade(
+            headerRequest,
+            "rpc",
+          );
+          expect(verifiedHeader.proofKeyThumbprint).toBe(key.thumbprint);
+
+          const replayedHeader = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(headerRequest, "rpc"),
+          );
+          expect(replayedHeader._tag).toBe("ServerAuthInvalidCredentialError");
+          if (replayedHeader._tag === "ServerAuthInvalidCredentialError") {
+            expect(replayedHeader.dpopFailureReason).toBe("replay");
+          }
+
+          // First-frame Bearer and DPoP authentication.
+          const firstFrameBearer = yield* serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+            authorization: `Bearer ${bearer.token}`,
+          });
+          expect(firstFrameBearer.sessionId).toBe(bearer.sessionId);
+
+          const frameProof = key.sign({
+            method: "GET",
+            url: socketUrl,
+            token: dpopToken,
+            iat: nowSec,
+          });
+          const firstFrameDpop = yield* serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+            authorization: `DPoP ${dpopToken}`,
+            dpop: frameProof,
+          });
+          expect(firstFrameDpop.sessionId).toBe(verifiedHeader.sessionId);
+
+          // Replay, wrong key, expired proof, Bearer downgrade, MCP audience, and cookie-only fail.
+          const replayedFrame = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `DPoP ${dpopToken}`,
+              dpop: frameProof,
+            }),
+          );
+          expect(replayedFrame._tag).toBe("ServerAuthInvalidCredentialError");
+          if (replayedFrame._tag === "ServerAuthInvalidCredentialError") {
+            expect(replayedFrame.dpopFailureReason).toBe("replay");
+          }
+
+          const wrongKeyFrame = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `DPoP ${dpopToken}`,
+              dpop: otherKey.sign({ method: "GET", url: socketUrl, token: dpopToken, iat: nowSec }),
+            }),
+          );
+          expect(wrongKeyFrame._tag).toBe("ServerAuthInvalidCredentialError");
+          if (wrongKeyFrame._tag === "ServerAuthInvalidCredentialError") {
+            expect(wrongKeyFrame.dpopFailureReason).toBe("key_mismatch");
+          }
+
+          const expiredFrame = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `DPoP ${dpopToken}`,
+              dpop: key.sign({
+                method: "GET",
+                url: socketUrl,
+                token: dpopToken,
+                iat: nowSec - 600,
+              }),
+            }),
+          );
+          expect(expiredFrame._tag).toBe("ServerAuthInvalidCredentialError");
+          if (expiredFrame._tag === "ServerAuthInvalidCredentialError") {
+            expect(expiredFrame.dpopFailureReason).toBe("time_window");
+          }
+
+          const bearerDowngrade = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `Bearer ${dpopToken}`,
+            }),
+          );
+          expect(bearerDowngrade._tag).toBe("ServerAuthInvalidCredentialError");
+
+          const mcpRejected = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `Bearer ${mcp.token}`,
+            }),
+          );
+          expect(mcpRejected._tag).toBe("ServerAuthInvalidCredentialError");
+
+          // Ambient browser cookie on baseRequest is never accepted by first-frame auth.
+          const emptyAuth = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, { authorization: "" }),
+          );
+          expect(emptyAuth._tag).toBe("ServerAuthMissingCredentialError");
+
+          // Revoking the device cuts off future first-frame upgrades.
+          yield* serverAuth.revokeConnectDevice(key.thumbprint);
+          const revokedFrame = yield* Effect.flip(
+            serverAuth.authenticateWebSocketFirstFrame(baseRequest, {
+              authorization: `DPoP ${dpopToken}`,
+              dpop: key.sign({ method: "GET", url: socketUrl, token: dpopToken, iat: nowSec }),
+            }),
+          );
+          expect(revokedFrame._tag).toBe("ServerAuthInvalidCredentialError");
+          if (revokedFrame._tag === "ServerAuthInvalidCredentialError") {
+            expect(revokedFrame.credentialFailureReason).toBe("session_revoked");
+          }
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
+    );
   },
 );

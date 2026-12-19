@@ -166,6 +166,65 @@ export const EnvironmentAuthCredentialFailureReason = Schema.Literals([
 export type EnvironmentAuthCredentialFailureReason =
   typeof EnvironmentAuthCredentialFailureReason.Type;
 
+export const WS_FIRST_FRAME_AUTH_TAG = "T3WsAuth" as const;
+export const WS_AUTH_CLOSE_CODE_UNAUTHORIZED = 4401;
+export const WS_AUTH_CLOSE_CODE_INTERNAL = 4500;
+const WS_CLOSE_REASON_MAX_UTF8_BYTES = 123;
+
+export const WsFirstFrameAuthMessage = Schema.Struct({
+  _tag: Schema.Literal(WS_FIRST_FRAME_AUTH_TAG),
+  authorization: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  dpop: Schema.optionalKey(Schema.RedactedFromValue(TrimmedNonEmptyString)),
+});
+export type WsFirstFrameAuthMessage = typeof WsFirstFrameAuthMessage.Type;
+
+export const WsFirstFrameAuthCloseReason = Schema.Struct({
+  r: EnvironmentAuthInvalidReason,
+  c: ForwardCompatibleOptional(EnvironmentAuthCredentialFailureReason),
+  d: Schema.optionalKey(DpopFailureReason),
+  t: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type WsFirstFrameAuthCloseReason = typeof WsFirstFrameAuthCloseReason.Type;
+
+const decodeWsFirstFrameAuthCloseReasonJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(WsFirstFrameAuthCloseReason),
+);
+
+/** Encodes a non-secret auth rejection inside RFC 6455's 123-byte close reason cap. */
+export function encodeWsFirstFrameAuthCloseReason(input: {
+  readonly reason: EnvironmentAuthInvalidReason;
+  readonly credentialFailureReason?: EnvironmentAuthCredentialFailureReason;
+  readonly dpopFailureReason?: DpopFailureReason;
+  readonly traceId?: string;
+}): string {
+  const base = {
+    r: input.reason,
+    ...(input.credentialFailureReason === undefined ? {} : { c: input.credentialFailureReason }),
+    ...(input.dpopFailureReason === undefined ? {} : { d: input.dpopFailureReason }),
+  };
+  const withTrace =
+    input.traceId && input.traceId.trim().length > 0
+      ? JSON.stringify({ ...base, t: input.traceId.trim() })
+      : undefined;
+  if (
+    withTrace !== undefined &&
+    new TextEncoder().encode(withTrace).byteLength <= WS_CLOSE_REASON_MAX_UTF8_BYTES
+  ) {
+    return withTrace;
+  }
+  const fallback = JSON.stringify(base);
+  return new TextEncoder().encode(fallback).byteLength <= WS_CLOSE_REASON_MAX_UTF8_BYTES
+    ? fallback
+    : "";
+}
+
+export function decodeWsFirstFrameAuthCloseReason(
+  reason: string,
+): WsFirstFrameAuthCloseReason | undefined {
+  const decoded = decodeWsFirstFrameAuthCloseReasonJson(reason);
+  return decoded._tag === "Some" ? decoded.value : undefined;
+}
+
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",
 ]);

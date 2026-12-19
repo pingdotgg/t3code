@@ -17,7 +17,8 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import { isHostCredentialRefusal } from "./errors.ts";
+import { appendOrchestrationProtocol } from "./compatibility.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -29,7 +30,6 @@ import {
   sendsTokenInClear,
   usableRoutes,
 } from "./routes.ts";
-import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
@@ -394,38 +394,6 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const probeDirectBearerHandshakeFailure = (
-    prepared: PreparedConnection,
-    bearerToken: string,
-    transportError: ConnectionAttemptError,
-  ) =>
-    // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
-    // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
-    issueRemoteWebSocketTicket({
-      httpBaseUrl: prepared.httpBaseUrl,
-      bearerToken,
-      use: "rpc",
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
-    }).pipe(
-      Effect.mapError((error) =>
-        mapRemoteEnvironmentError(
-          error,
-          prepared.target._tag === "SshConnectionTarget" ? "ssh" : "direct",
-        ),
-      ),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-      Effect.matchEffect({
-        onSuccess: () => Effect.fail(transportError),
-        onFailure: (mapped) =>
-          Effect.fail(
-            mapped._tag === "ConnectionBlockedError" &&
-              (mapped.reason === "authentication" || mapped.reason === "permission")
-              ? mapped
-              : transportError,
-          ),
-      }),
-    );
-
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -443,25 +411,51 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
-        }).pipe(
+        const routeScope = yield* Scope.Scope;
+        const initialPrepared = yield* resolver.prepare(routeEntry(entry, route));
+        const openAndSync = Effect.fnUntraced(function* (candidate: PreparedConnection) {
+          const socketScope = yield* Scope.fork(routeScope);
+          return yield* Effect.gen(function* () {
+            yield* reportProgress({ stage: "opening", prepared: candidate });
+            const opened = yield* sessions.connect(candidate);
+            yield* reportProgress({
+              stage: "synchronizing",
+              prepared: candidate,
+              session: opened,
+            });
+            yield* opened.ready;
+            return { prepared: candidate, session: opened } satisfies RouteConnection;
+          }).pipe(
+            Scope.provide(socketScope),
+            Effect.onError((cause) => Scope.close(socketScope, Exit.failCause(cause))),
+          );
+        });
+        const { prepared, session } = yield* openAndSync(initialPrepared).pipe(
           Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            () => initialPrepared.wsAuthMode !== undefined,
+            (failure) =>
+              Effect.gen(function* () {
+                const { connection: recovered, fellBackToTicket } =
+                  yield* remote.recoverWebSocketAuth({
+                    prepared: initialPrepared,
+                    failure,
+                  });
+                const retryPrepared: PreparedConnection = {
+                  ...recovered,
+                  target: initialPrepared.target,
+                  ...(recovered.descriptor !== undefined
+                    ? { descriptor: recovered.descriptor }
+                    : initialPrepared.descriptor !== undefined
+                      ? { descriptor: initialPrepared.descriptor }
+                      : {}),
+                  socketUrl: appendOrchestrationProtocol(recovered.socketUrl),
+                };
+                const connected = yield* openAndSync(retryPrepared);
+                if (fellBackToTicket) {
+                  yield* remote.rememberTicketFallback(retryPrepared.httpBaseUrl);
+                }
+                return connected;
+              }),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.

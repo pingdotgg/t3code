@@ -23,7 +23,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
-import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
+import { makeWsRpcProtocolClient, PING_TIMEOUT, withInitialSocketFrame } from "../rpc/protocol.ts";
 import {
   isLegacyUpdateHandoffLoss,
   localizeServerSelfUpdateError,
@@ -133,10 +133,20 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
           ).pipe(
             Layer.provide(
               Layer.mergeAll(
-                Socket.layerWebSocket(prepared.socketUrl, {
-                  openTimeout: SOCKET_OPEN_TIMEOUT,
-                  ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
-                }).pipe(
+                Layer.effect(
+                  Socket.Socket,
+                  Effect.map(Effect.service(Socket.Socket), (socket) =>
+                    prepared.socketInitialFrame === undefined
+                      ? socket
+                      : withInitialSocketFrame(socket, prepared.socketInitialFrame),
+                  ),
+                ).pipe(
+                  Layer.provide(
+                    Socket.layerWebSocket(prepared.socketUrl, {
+                      openTimeout: SOCKET_OPEN_TIMEOUT,
+                      ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
+                    }),
+                  ),
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
                 RpcSerialization.layerJson,
