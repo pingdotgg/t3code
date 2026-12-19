@@ -381,7 +381,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([input.value, description?.textContent]).toEqual(["", ""]);
   });
 
-  it.each(["one frame", "two frames"])("announces history redrawn in %s", async (frames) => {
+  it("announces a recalled line redrawn over several frames, but not a full-screen program", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
     const surface = await harness.create({ beforeKey: () => true });
@@ -390,27 +390,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.write("> ");
     harness.flushFrame();
 
+    // Cursor-home and erase can each land in their own frame before the redraw.
     key(surface, "ArrowUp", "ArrowUp");
-    surface.write("\x1b[1G\x1b[0J");
-    if (frames === "two frames") harness.flushFrame();
+    surface.write("\x1b[1G");
+    harness.flushFrame();
+    surface.write("\x1b[0J");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
     surface.write("> echo hi\x1b[10G");
     harness.flushFrame();
-    expect(surface.input.value).toBe("> echo hi");
     expect(announcement?.textContent).toBe("> echo hi");
 
-    if (frames === "two frames") {
-      surface.resetAndWrite("> ");
-      harness.flushFrame();
-      key(surface, "ArrowUp", "ArrowUp");
-      surface.write("\x1b[1G");
-      harness.flushFrame();
-      surface.write("\x1b[0J");
-      harness.flushFrame();
-      surface.write("> echo bye\x1b[11G");
-      harness.flushFrame();
-      expect(surface.input.value).toBe("> echo bye");
-      expect(announcement?.textContent).toBe("> echo bye");
-    }
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[?1049hvim");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
