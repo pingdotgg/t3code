@@ -98,6 +98,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
+import { saveAssetOnDesktop } from "./desktopAssetSave";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
@@ -272,7 +273,13 @@ function WorkspaceImagePreview(props: {
   return assetUrl._tag === "Success" && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} isLocalFile={isLocalFile} />
+        <PreviewImage
+          key={imageUrl}
+          src={imageUrl}
+          name={props.alt}
+          isLocalFile={isLocalFile}
+          asset={actionsSource.asset}
+        />
       </div>
     </MediaActions>
   ) : (
@@ -440,14 +447,16 @@ function WorkspacePdfSaveAction(props: {
         void (async () => {
           const url = await refreshAssetUrl();
           if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+          const fileName = props.name.split(/[\\/]/).at(-1) || props.name;
+          const { environmentId, resource } = props;
+          if (await saveAssetOnDesktop({ environmentId, resource, url, fileName })) return;
           const response = await fetch(url);
           if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-          // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
           const downloadUrl = URL.createObjectURL(await response.blob());
           setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
           const anchor = document.createElement("a");
           anchor.href = downloadUrl;
-          anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
+          anchor.download = fileName;
           anchor.click();
         })()
           .catch((cause: unknown) =>
@@ -2344,10 +2353,8 @@ function LargeFileActions(props: {
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;
   const [saving, setSaving] = useState(false);
-  const refreshAssetUrl = useAssetUrlRefresh(
-    props.environmentId,
-    largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
-  );
+  const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
+  const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
@@ -2378,13 +2385,16 @@ function LargeFileActions(props: {
           void (async () => {
             const url = await refreshAssetUrl();
             if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+            const fileName = props.name.split(/[\\/]/).at(-1) || props.name;
+            const { environmentId } = props;
+            if (await saveAssetOnDesktop({ environmentId, resource, url, fileName })) return;
             const response = await fetch(url);
             if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
             const downloadUrl = URL.createObjectURL(await response.blob());
             setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
             const anchor = document.createElement("a");
             anchor.href = downloadUrl;
-            anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
+            anchor.download = fileName;
             anchor.click();
           })()
             .catch(showError)

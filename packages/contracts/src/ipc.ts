@@ -1109,6 +1109,17 @@ export const DesktopMediaReadSchema = Schema.Struct({
 });
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
+export const DesktopAssetSaveInputSchema = Schema.Struct({
+  url: Schema.String,
+  fileName: Schema.String,
+  /** Names the file being saved. Asset URLs are signed per request, so they cannot. */
+  key: Schema.String,
+});
+export type DesktopAssetSaveInput = typeof DesktopAssetSaveInputSchema.Type;
+
+export const DesktopAssetSaveResultSchema = Schema.Literals(["saved", "cancelled", "failed"]);
+export type DesktopAssetSaveResult = typeof DesktopAssetSaveResultSchema.Type;
+
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
@@ -1245,6 +1256,11 @@ export interface DesktopBridge {
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
+  /**
+   * Asks where to save an asset URL, then streams it to disk in the main process, so the renderer
+   * never holds the file. A save already running for the same `key` is joined instead of repeated.
+   */
+  saveAsset: (input: DesktopAssetSaveInput) => Promise<DesktopAssetSaveResult>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;

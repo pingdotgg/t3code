@@ -73,6 +73,7 @@ const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
+    pickSavePath: () => Effect.succeedNone,
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
         Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),

@@ -6,6 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
+import type { MediaActionSource } from "../media/MediaActions";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText } from "./previewFailureMessages";
@@ -18,6 +19,8 @@ export default function PreviewImageContent(props: {
   readonly mimeType?: string;
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
+  /** Lets the expanded image's Save reach the file by identity instead of the loaded URL. */
+  readonly asset?: MediaActionSource["asset"];
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -219,6 +222,7 @@ export default function PreviewImageContent(props: {
                   name: props.name,
                   src: props.src,
                   copyImageSrc: natural.src,
+                  ...(props.asset ? { asset: props.asset } : {}),
                 },
               },
             ],

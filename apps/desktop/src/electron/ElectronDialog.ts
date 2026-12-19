@@ -36,6 +36,19 @@ export class ElectronDialogPickFilesError extends Schema.TaggedError<ElectronDia
   }
 }
 
+export class ElectronDialogPickSavePathError extends Schema.TaggedError<ElectronDialogPickSavePathError>()(
+  "ElectronDialogPickSavePathError",
+  {
+    ownerWindowId: Schema.Number,
+    defaultPath: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Failed to open the Electron save dialog for window ${this.ownerWindowId} with ${this.defaultPath}.`;
+  }
+}
+
 export class ElectronDialogShowMessageBoxError extends Schema.TaggedError<ElectronDialogShowMessageBoxError>()(
   "ElectronDialogShowMessageBoxError",
   {
@@ -69,6 +82,7 @@ export class ElectronDialogShowErrorBoxError extends Schema.TaggedError<Electron
 export const ElectronDialogError = Schema.Union([
   ElectronDialogPickFolderError,
   ElectronDialogPickFilesError,
+  ElectronDialogPickSavePathError,
   ElectronDialogShowMessageBoxError,
   ElectronDialogShowErrorBoxError,
 ]);
@@ -95,6 +109,11 @@ export class ElectronDialog extends Context.Service<
     readonly pickFiles: (
       input: ElectronDialogPickFilesInput,
     ) => Effect.Effect<readonly string[], ElectronDialogPickFilesError>;
+    /** `defaultPath` may be a bare file name; the dialog then opens in the folder the OS remembers. */
+    readonly pickSavePath: (input: {
+      readonly owner: Electron.BrowserWindow;
+      readonly defaultPath: string;
+    }) => Effect.Effect<Option.Option<string>, ElectronDialogPickSavePathError>;
     /** Pass `owner` to attach the box to that window so it cannot fall behind it. */
     readonly showMessageBox: (
       options: Electron.MessageBoxOptions,
@@ -180,6 +199,17 @@ export const make = ElectronDialog.of({
         }),
     });
     return result.canceled ? [] : result.filePaths;
+  }),
+  pickSavePath: Effect.fn("desktop.electron.dialog.pickSavePath")(function* ({
+    owner,
+    defaultPath,
+  }) {
+    const result = yield* Effect.tryPromise({
+      try: () => Electron.dialog.showSaveDialog(owner, { defaultPath }),
+      catch: (cause) =>
+        new ElectronDialogPickSavePathError({ ownerWindowId: owner.id, defaultPath, cause }),
+    });
+    return result.canceled || result.filePath === "" ? Option.none() : Option.some(result.filePath);
   }),
   showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
     return Effect.tryPromise({

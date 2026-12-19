@@ -10,6 +10,7 @@ import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 import { downloadMedia } from "../media/mediaContent";
+import { saveAssetOnDesktop } from "./desktopAssetSave";
 import { toastManager } from "../ui/toast";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
@@ -26,14 +27,19 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       const path = await filePath;
       const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
       if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
-      const result = await createUrl({
-        environmentId,
-        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
-      });
+      const resource = {
+        _tag: "draft-workspace-file",
+        cwd,
+        path,
+        disposition: "attachment",
+      } as const;
+      const result = await createUrl({ environmentId, input: { resource } });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
-      await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
+      const fileName = path.split(/[\\/]/).at(-1) || path;
+      if (await saveAssetOnDesktop({ environmentId, resource, url, fileName })) return;
+      await downloadMedia(url, fileName);
     })().catch((cause: unknown) =>
       toastManager.add({
         type: "error",

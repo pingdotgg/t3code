@@ -52,6 +52,7 @@ describe("DesktopCustomFrontend", () => {
             Layer.succeed(ElectronDialog.ElectronDialog, {
               pickFolder: () => unused,
               pickFiles: () => unused,
+              pickSavePath: () => unused,
               showMessageBox: () => unused,
               showMessageBoxSync: () => unused,
               showErrorBox: () => unused,

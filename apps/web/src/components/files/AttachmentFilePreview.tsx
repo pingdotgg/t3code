@@ -50,6 +50,7 @@ import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
+import { saveAssetOnDesktop } from "./desktopAssetSave";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
@@ -362,6 +363,18 @@ export function AttachmentFilePreview(props: {
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
+      if (!props.file && props.asset && downloadResource) {
+        const url = await prepareDownload();
+        if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
+        const { environmentId } = props.asset;
+        const saved = await saveAssetOnDesktop({
+          environmentId,
+          resource: downloadResource,
+          url,
+          fileName: props.name,
+        });
+        if (saved) return;
+      }
       const file = await readFile();
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);
@@ -508,6 +521,11 @@ export function AttachmentFilePreview(props: {
       name={props.name}
       mimeType={props.mimeType}
       isLocalFile={isLocalFile}
+      asset={
+        !props.file && props.asset && downloadResource
+          ? { environmentId: props.asset.environmentId, resource: downloadResource }
+          : undefined
+      }
       onError={setError}
     />
   ) : (
