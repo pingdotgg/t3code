@@ -21,9 +21,8 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
-  isUncPath,
-  isWindowsDrivePath,
   newProjectFolderName,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -282,26 +281,8 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  * so this is the `/`-separated folder the project opens at once cloned ("" when none).
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  if (!repositoryRoot) return "";
-  if ([repositoryRoot, workspaceRoot].some((path) => isWindowsDrivePath(path) || isUncPath(path))) {
-    return windowsProjectSubdirectory(repositoryRoot, workspaceRoot);
-  }
-  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
-}
-
-// Git prints Windows roots with `/` (`C:/repo`) while project folders use `\` (`C:\repo\app`),
-// and Windows paths ignore case, so compare folder by folder.
-function windowsProjectSubdirectory(repositoryRoot: string, workspaceRoot: string) {
-  const rootParts = repositoryRoot.split(/[\\/]+/).filter((part) => part.length > 0);
-  const workspaceParts = workspaceRoot.split(/[\\/]+/).filter((part) => part.length > 0);
-  const inside =
-    workspaceParts.length > rootParts.length &&
-    rootParts.every((part, index) => part.toLowerCase() === workspaceParts[index]!.toLowerCase());
-  return inside ? workspaceParts.slice(rootParts.length).join("/") : "";
+  const subdirectory = workspaceRelativeFilePath(workspaceRoot, repositoryRoot);
+  return subdirectory === null || subdirectory === "." ? "" : subdirectory;
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
