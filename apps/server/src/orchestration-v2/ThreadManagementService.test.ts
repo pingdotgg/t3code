@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -143,6 +144,93 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+});
+
+it.effect("reads delegation receipts only for their parent and command type", () => {
+  const projectId = ProjectId.make("project:thread-management:receipt");
+  const threadId = ThreadId.make("thread:thread-management:receipt");
+  const commandId = CommandId.make("command:thread-management:receipt");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:thread-management:receipt:create"),
+      threadId,
+      projectId,
+      title: "Receipt parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:thread-management:receipt:start"),
+      threadId,
+      messageId: MessageId.make("message:thread-management:receipt"),
+      text: "Delegate work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId,
+      parentThreadId: threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
+      task: "Do child work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const binding = (yield* threads.getDelegationReceipt(commandId, threadId))?.binding;
+    expect(binding).toMatchObject({ childThreadId: expect.any(String) });
+    expect(
+      (yield* threads.getReceiptChildRun(binding!.childThreadId, binding!.childRunId))?.id,
+    ).toBe(binding!.childRunId);
+    expect(
+      yield* threads.getReceiptChildRun(
+        ThreadId.make("thread:thread-management:receipt-missing"),
+        binding!.childRunId,
+      ),
+    ).toBeNull();
+
+    const receipt = Option.getOrThrow(yield* receipts.getByCommandId(commandId));
+    // Unreadable metadata falls back to the command's retained events.
+    yield* receipts.upsert({ ...receipt, resultMetadata: "{broken" });
+    expect((yield* threads.getDelegationReceipt(commandId, threadId))?.binding).toEqual(binding);
+    const pruned = CommandId.make("command:thread-management:receipt-pruned");
+    yield* receipts.upsert({ ...receipt, commandId: pruned, resultMetadata: null });
+    expect(yield* threads.getDelegationReceipt(pruned, threadId)).toMatchObject({
+      status: "accepted",
+      binding: null,
+    });
+    expect(
+      yield* threads.getDelegationReceipt(commandId, ThreadId.make("thread:other")),
+    ).toBeNull();
+    yield* receipts.upsert({ ...receipt, commandType: "message.dispatch" });
+    expect(yield* threads.getDelegationReceipt(commandId, threadId)).toBeNull();
+    yield* receipts.upsert({
+      ...receipt,
+      status: "rejected",
+      error: "private cause",
+      resultMetadata: null,
+    });
+    expect(yield* threads.getDelegationReceipt(commandId, threadId)).toMatchObject({
+      status: "rejected",
+      binding: null,
+    });
+  }).pipe(Effect.provide(makeLayer()));
 });
 
 it.effect(
