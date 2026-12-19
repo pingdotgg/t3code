@@ -106,4 +106,39 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.close).toHaveBeenCalledOnce();
     }),
   );
+
+  it.effect("reports a missing subscription allowance instead of asking for login", () =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCli(
+        'if (process.argv.includes("usage")) { process.stdout.write(\'{"allowance":null,"hint":null,"reason":"no_allowance","schemaVersion":1}\'); } else { process.stdout.write("muse 1.0.3-R2198.1\\n"); }',
+      );
+      const snapshot = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        async () => makeHost({ providerId: "meta", models: [] }),
+      );
+      expect(snapshot.status).toBe("warning");
+      expect(snapshot.message).toContain("no subscription allowance");
+      expect(snapshot.message).not.toContain("muse login");
+      expect(snapshot.models).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps the login guidance when usage does not report no_allowance", () =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCli(
+        'if (process.argv.includes("usage")) { process.stdout.write(\'{"allowance":{},"hint":null,"reason":null,"schemaVersion":1}\'); } else { process.stdout.write("muse 1.0.3-R2198.1\\n"); }',
+      );
+      const snapshot = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+        undefined,
+        undefined,
+        async () => makeHost({ providerId: "meta", models: [] }),
+      );
+      expect(snapshot.status).toBe("warning");
+      expect(snapshot.message).toContain("Run `muse login` on this T3 server host");
+      expect(snapshot.models).toEqual([]);
+    }),
+  );
 });
