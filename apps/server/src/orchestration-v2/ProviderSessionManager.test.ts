@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   type ModelSelection,
@@ -692,6 +693,12 @@ function layerTest(input: {
   readonly pauseResolve?: {
     readonly armed: Ref.Ref<boolean>;
     readonly paused: Deferred.Deferred<void>;
+    readonly resume?: Deferred.Deferred<void>;
+  };
+  readonly pauseMcpSet?: {
+    readonly armed: Ref.Ref<boolean>;
+    readonly paused: Deferred.Deferred<void>;
+    readonly resume?: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
@@ -812,6 +819,10 @@ function layerTest(input: {
     Layer.provideMerge(ProjectStore.layer),
     Layer.provide(layerTestDatabase),
   );
+  const layerConfiguredMcpSessions =
+    input.pauseMcpSet === undefined
+      ? McpProviderSessions.layer
+      : layerPausingMcpSessions(input.pauseMcpSet);
   const layerProviderEventIngestorTest = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -835,7 +846,7 @@ function layerTest(input: {
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
-    McpProviderSessions.layer,
+    layerConfiguredMcpSessions,
     ThreadCommandExecutor.layer,
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
@@ -843,7 +854,7 @@ function layerTest(input: {
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
+          layerRegistry.pipe(Layer.provideMerge(layerConfiguredMcpSessions)),
           layerCommandOutputHub,
           layerConfiguredEventSink,
           IdAllocator.layer,
@@ -889,6 +900,7 @@ const layerTestMcpRegistry = Layer.effect(
 const layerPausingMcpRegistry = (pause: {
   readonly armed: Ref.Ref<boolean>;
   readonly paused: Deferred.Deferred<void>;
+  readonly resume?: Deferred.Deferred<void>;
 }) =>
   Layer.effect(
     McpSessionRegistry.McpSessionRegistry,
@@ -900,13 +912,51 @@ const layerPausingMcpRegistry = (pause: {
           Ref.getAndSet(pause.armed, false).pipe(
             Effect.flatMap((armed) =>
               armed
-                ? Deferred.succeed(pause.paused, undefined).pipe(Effect.andThen(Effect.never))
+                ? Deferred.succeed(pause.paused, undefined).pipe(
+                    Effect.andThen(
+                      pause.resume === undefined
+                        ? Effect.never
+                        : Deferred.await(pause.resume).pipe(
+                            Effect.andThen(delegate.resolve(rawToken)),
+                          ),
+                    ),
+                  )
                 : delegate.resolve(rawToken),
             ),
           ),
       });
     }),
   ).pipe(Layer.provide(layerTestMcpRegistry));
+
+const layerPausingMcpSessions = (pause: {
+  readonly armed: Ref.Ref<boolean>;
+  readonly paused: Deferred.Deferred<void>;
+  readonly resume?: Deferred.Deferred<void>;
+}) =>
+  Layer.effect(
+    McpProviderSessions.McpProviderSessions,
+    Effect.gen(function* () {
+      const delegate = yield* McpProviderSessions.McpProviderSessions;
+      return McpProviderSessions.McpProviderSessions.of({
+        ...delegate,
+        set: (config) =>
+          Ref.getAndSet(pause.armed, false).pipe(
+            Effect.flatMap((armed) =>
+              armed
+                ? delegate
+                    .set(config)
+                    .pipe(
+                      Effect.andThen(Deferred.succeed(pause.paused, undefined)),
+                      Effect.andThen(
+                        pause.resume === undefined ? Effect.never : Deferred.await(pause.resume),
+                      ),
+                    )
+                : delegate.set(config),
+            ),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(McpProviderSessions.layer));
 
 const seedBrowserAccessProject = (projectId: ProjectId) =>
   Effect.gen(function* () {
