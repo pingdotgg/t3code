@@ -380,6 +380,23 @@ export interface AccountRotationInput {
   readonly threads: ReadonlyArray<AccountRotationThreadRef>;
   /** Optional wall-clock reference used for window resets instead of skewed `checkedAt` timestamps. */
   readonly now?: number;
+  /** Instances (and their canonical account aliases) excluded from selection, e.g. in cooldown. */
+  readonly excludedInstanceIds?: ReadonlySet<ProviderInstanceId>;
+}
+
+/**
+ * True when an account is explicitly unmarked inside a driver group that rotates other accounts.
+ * Unmarked accounts in rotating groups must never be rotated onto or away from.
+ */
+export function isExplicitlyOptedOut(
+  instanceId: ProviderInstanceId,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>,
+  markedSet: ReadonlySet<ProviderInstanceId>,
+): boolean {
+  if (markedSet.has(instanceId)) return false;
+  const driver = providers.find((entry) => entry.instanceId === instanceId)?.driver;
+  if (driver === undefined) return false;
+  return providers.some((entry) => entry.driver === driver && markedSet.has(entry.instanceId));
 }
 
 /**
@@ -427,15 +444,28 @@ export function chooseRotatedProviderInstance(input: AccountRotationInput): Prov
     }
   }
 
+  const excludedIdentities = new Set<string>();
+  if (input.excludedInstanceIds) {
+    for (const instanceId of input.excludedInstanceIds) {
+      excludedIdentities.add(identities.get(instanceId) ?? `instance:${instanceId}`);
+    }
+  }
+  const isExcluded = (instanceId: ProviderInstanceId): boolean =>
+    input.excludedInstanceIds?.has(instanceId) === true ||
+    excludedIdentities.has(identities.get(instanceId) ?? `instance:${instanceId}`);
+
   // The selection goes first, so a full tie keeps it and then the provider
-  // list's own order. A selection that cannot start the thread gives way.
+  // list's own order. A selection that cannot start the thread (or is excluded) gives way.
   const startable = [
-    ...(canStartProviderModel(selected, selection.model) ? [selected] : []),
+    ...(!isExcluded(selected.instanceId) && canStartProviderModel(selected, selection.model)
+      ? [selected]
+      : []),
     ...providers.filter(
       (candidate) =>
         candidate !== selected &&
         candidate.driver === selected.driver &&
         input.eligibleInstanceIds.has(candidate.instanceId) &&
+        !isExcluded(candidate.instanceId) &&
         canStartProviderModel(candidate, selection.model),
     ),
   ];
@@ -499,12 +529,9 @@ export function isAccountRotationEligibleForInstance(input: {
 }): boolean {
   if (!input.config.enabled || !input.config.autoSwitchOnUsageLimit) return false;
   const markedSet = new Set(input.config.instanceIds);
+  if (isExplicitlyOptedOut(input.instanceId, input.providers, markedSet)) return false;
   const driver =
     input.driver ?? input.providers.find((entry) => entry.instanceId === input.instanceId)?.driver;
-  const driverHasAnyMarked =
-    driver !== undefined &&
-    input.providers.some((entry) => entry.driver === driver && markedSet.has(entry.instanceId));
-  if (driverHasAnyMarked && !markedSet.has(input.instanceId)) return false;
   if (markedSet.has(input.instanceId)) {
     const hasSameGroupAlternative =
       driver !== undefined &&
@@ -619,14 +646,8 @@ export function chooseUsageLimitFailoverSelection(
   const currentProvider = providers.find(
     (provider) => provider.instanceId === input.currentSelection.instanceId,
   );
-  const driverHasAnyMarked =
-    currentProvider !== undefined &&
-    providers.some(
-      (provider) =>
-        provider.driver === currentProvider.driver && markedSet.has(provider.instanceId),
-    );
   // Explicit opt-out: do not auto-switch an unmarked account inside a group that rotates others.
-  if (driverHasAnyMarked && !markedSet.has(input.currentSelection.instanceId)) {
+  if (isExplicitlyOptedOut(input.currentSelection.instanceId, providers, markedSet)) {
     return null;
   }
 
@@ -666,6 +687,7 @@ export function chooseUsageLimitFailoverSelection(
   for (const entry of chain) {
     const entryProvider = providers.find((provider) => provider.instanceId === entry.instanceId);
     if (!entryProvider) continue;
+    if (isExplicitlyOptedOut(entry.instanceId, providers, markedSet)) continue;
     const candidates = markedSet.has(entry.instanceId)
       ? [
           entryProvider,

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_ACCOUNT_ROTATION_CONFIG,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderQuotaPools,
@@ -388,6 +389,121 @@ it.effect(
               ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
               enabled: true,
               instanceIds: [codexA, codexB],
+            },
+          },
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "excludes project-enabled cooling accounts and aliases during delegation, respects expired resets, anchors null resets to failedAtMs, and checks failed side effects",
+  () => {
+    const codexA = ProviderInstanceId.make("codex-a");
+    const codexAlias = ProviderInstanceId.make("codex-alias");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const projectId = ProjectId.make("proj-cooling");
+    const makeCodexProvider = (
+      instanceId: ProviderInstanceId,
+      usedPercent: number,
+      email: string,
+    ) =>
+      ({
+        instanceId,
+        driver: CODEX_DRIVER,
+        displayName: instanceId,
+        enabled: true,
+        installed: true,
+        availability: "available",
+        status: "ready",
+        checkedAt: NOW,
+        auth: { status: "authenticated", email },
+        models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+        usageLimits: {
+          checkedAt: NOW,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent,
+              resetsAt: "2026-11-28T16:00:00.000Z",
+            },
+          ],
+        },
+      }) as unknown as ServerProvider;
+
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pool = yield* ProviderQuotaPoolService.ProviderQuotaPoolService;
+
+      // Expired resetAt does not set cooldown.
+      yield* pool.recordUsageLimit({
+        instanceId: codexB,
+        resetAtIso: DateTime.formatIso(DateTime.makeUnsafe(BASE_NOW_MS - 5_000)),
+        nowMs: BASE_NOW_MS,
+      });
+      assert.isFalse((yield* pool.getCooldownInstanceIds(BASE_NOW_MS)).has(codexB));
+
+      // Null reset anchored to failedAtMs expires relative to the failure, not the sweep.
+      yield* pool.recordUsageLimit({
+        instanceId: codexA,
+        failedAtMs: BASE_NOW_MS - 60_000,
+        nowMs: BASE_NOW_MS,
+      });
+      assert.equal(
+        yield* pool.getNextCooldownExpiryMs(BASE_NOW_MS),
+        BASE_NOW_MS - 60_000 + 15 * 60_000,
+      );
+
+      // Even with project-level enabled: true, cooling codexA and its alias remain excluded.
+      const selected = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        projectId,
+        providers: [
+          makeCodexProvider(codexA, 5, "same@example.com"),
+          makeCodexProvider(codexAlias, 5, "same@example.com"),
+          makeCodexProvider(codexB, 50, "other@example.com"),
+        ],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.equal(selected, codexB);
+
+      // Failed command_execution counts as attempted side effects when includeFailed is true.
+      yield* insertTurnItem(sql, {
+        turnItemId: "item-failed-only",
+        threadId: "thread-failed-only",
+        runId: "run-failed-only",
+        ordinal: 1,
+        type: "command_execution",
+        status: "failed",
+      });
+      assert.equal(yield* pool.hasExecutedSideEffects("run-failed-only"), false);
+      assert.equal(
+        yield* pool.hasExecutedSideEffects("run-failed-only", { includeFailed: true }),
+        true,
+      );
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(
+          {},
+          {
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [codexA, codexAlias, codexB],
+            },
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: {
+                  [codexA]: { enabled: true },
+                  [codexAlias]: { enabled: true },
+                  [codexB]: { enabled: true },
+                },
+              },
             },
           },
         ),

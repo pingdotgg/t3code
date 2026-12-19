@@ -260,4 +260,66 @@ describe("chooseUsageLimitFailoverSelection", () => {
       exhausted: false,
     });
   });
+
+  it("skips an unmarked fallback account whose driver has another marked sibling", () => {
+    const agyA = makeProvider(AGY_A, "antigravity", "gemini-4-neon", [win(100)]);
+    const claudeOptedOut = makeProvider(CLAUDE_A, "claudeAgent", "claude-opus-5-5", [win(5)]);
+    const claudeMarked = makeProvider(CLAUDE_B, "claudeAgent", "claude-opus-5-5", [win(100)]);
+    const pi = makeProvider(PI, "pi", "opencode-go/deepseek-v4.1-flash", [win(10)]);
+
+    const picked = chooseUsageLimitFailoverSelection({
+      currentSelection: { instanceId: AGY_A, model: "gemini-4-neon" },
+      config: {
+        ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+        enabled: true,
+        instanceIds: [AGY_A, CLAUDE_B],
+        fallbackChain: [
+          { instanceId: CLAUDE_A, model: "claude-opus-5-5" },
+          { instanceId: PI, model: "opencode-go/deepseek-v4.1-flash" },
+        ],
+      },
+      providers: [agyA, claudeOptedOut, claudeMarked, pi],
+      attemptedInstanceIds: new Set([AGY_A]),
+      cooldownInstanceIds: new Set(),
+      now: NOW,
+    });
+    expect(picked?.selection.instanceId).toBe(PI);
+  });
+
+  it("excludes cooling instances and their canonical aliases even when project-enabled", async () => {
+    const { chooseRotatedProviderInstance } = await import("./accountRotation.ts");
+    const codexA = makeProvider(CODEX_A, "codex", "gpt-6.2-sol", [win(10)], {
+      auth: { status: "authenticated", email: "same@example.com" },
+    });
+    const codexAlias = makeProvider(CODEX_ALIAS, "codex", "gpt-6.2-sol", [win(10)], {
+      auth: { status: "authenticated", email: "same@example.com" },
+    });
+    const codexB = makeProvider(CODEX_B, "codex", "gpt-6.2-sol", [win(40)], {
+      auth: { status: "authenticated", email: "other@example.com" },
+    });
+    const projectId = ProjectId.make("proj-enabled");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: {
+            [CODEX_A]: { enabled: true },
+            [CODEX_ALIAS]: { enabled: true },
+            [CODEX_B]: { enabled: true },
+          },
+        },
+      },
+    };
+    const picked = chooseRotatedProviderInstance({
+      selection: { instanceId: CODEX_A, model: "gpt-6.2-sol" },
+      environmentId: "local" as never,
+      providers: [codexA, codexAlias, codexB],
+      project: { settings, projectId },
+      eligibleInstanceIds: new Set([CODEX_A, CODEX_ALIAS, CODEX_B]),
+      excludedInstanceIds: new Set([CODEX_A]),
+      threads: [],
+      now: NOW,
+    });
+    expect(picked).toBe(CODEX_B);
+  });
 });

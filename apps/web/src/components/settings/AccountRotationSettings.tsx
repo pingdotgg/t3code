@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ModelSelection,
@@ -23,6 +24,7 @@ import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentScope } from "../../state/session";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
@@ -39,7 +41,7 @@ export interface RotationAccountRow {
   readonly workspaceId?: string | undefined;
 }
 
-export function multiAccountRotationInstanceIds(
+function multiAccountRotationInstanceIds(
   providers: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
@@ -74,8 +76,10 @@ export function AccountRotationSettings({
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const managedPolicy = useManagedPolicy(environmentId);
   const [now] = useState(() => Date.now());
-  const disabled = readOnly || !canWriteSettings;
+  const disabled =
+    readOnly || !canWriteSettings || isManagedSettingPath(managedPolicy, "accountRotation");
 
   const rotation = settings.accountRotation;
   const marked = rotation.instanceIds;
@@ -162,11 +166,12 @@ export function AccountRotationSettings({
   };
 
   const addFallbackEntry = () => {
+    const entriesWithModels = entries.filter((entry) => entry.models.length > 0);
     const existingIds = new Set(rotation.fallbackChain.map((entry) => entry.instanceId));
     const candidate =
-      entries.find((entry) => entry.enabled && !existingIds.has(entry.instanceId)) ??
-      entries.find((entry) => entry.enabled) ??
-      entries[0];
+      entriesWithModels.find((entry) => entry.enabled && !existingIds.has(entry.instanceId)) ??
+      entriesWithModels.find((entry) => entry.enabled) ??
+      entriesWithModels[0];
     if (!candidate) return;
     const defaultModel = candidate.models[0]?.slug ?? "";
     if (!defaultModel) return;
@@ -239,6 +244,8 @@ export function AccountRotationSettings({
             return driverAccounts.map((account) => (
               <SettingsRow
                 key={account.instanceId}
+                serverScoped
+                settingKeys={["accountRotation"]}
                 title={`${account.displayName} · ${driverLabel}`}
                 description={accountDescription(account)}
                 control={
@@ -283,6 +290,8 @@ export function AccountRotationSettings({
             return (
               <SettingsRow
                 key={key}
+                serverScoped
+                settingKeys={["accountRotation"]}
                 title={entryProvider?.displayName ?? entry.instanceId}
                 description={entry.model}
                 control={
@@ -292,6 +301,7 @@ export function AccountRotationSettings({
                       activeInstanceId={entry.instanceId}
                       model={entry.model}
                       lockedProvider={null}
+                      disabled={disabled}
                       instanceEntries={entries}
                       modelOptionsByInstance={modelOptions}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
@@ -307,6 +317,7 @@ export function AccountRotationSettings({
                         model={entry.model}
                         modelOptions={entry.options ?? []}
                         allowPromptInjectedEffort={false}
+                        disabled={disabled}
                         triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                         onModelOptionsChange={(options) =>
                           updateFallbackEntry(

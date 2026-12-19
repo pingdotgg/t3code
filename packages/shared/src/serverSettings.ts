@@ -13,6 +13,7 @@ import {
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
+  resolveProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
@@ -529,6 +530,37 @@ export function setProjectMcpServer(
   };
 }
 
+function autoSeedAccountRotationInstanceIds(
+  providerInstances: ServerSettings["providerInstances"],
+): ProviderInstanceId[] {
+  const byDriver = new Map<ProviderDriverKind, Set<ProviderInstanceId>>();
+  const seenDrivers = new Set<ProviderDriverKind>();
+  for (const [rawId, instance] of Object.entries(providerInstances)) {
+    seenDrivers.add(instance.driver);
+    if (!resolveProviderInstanceEnabled(instance)) continue;
+    const id = ProviderInstanceId.make(rawId);
+    const list = byDriver.get(instance.driver) ?? new Set<ProviderInstanceId>();
+    list.add(id);
+    byDriver.set(instance.driver, list);
+  }
+  for (const driver of seenDrivers) {
+    const defaultId = defaultInstanceIdForDriver(driver);
+    if (
+      !Object.hasOwn(providerInstances, defaultId) &&
+      resolveProviderInstanceEnabled({ driver, config: {} })
+    ) {
+      const list = byDriver.get(driver) ?? new Set<ProviderInstanceId>();
+      list.add(defaultId);
+      byDriver.set(driver, list);
+    }
+  }
+  const seeded: ProviderInstanceId[] = [];
+  for (const ids of byDriver.values()) {
+    if (ids.size >= 2) seeded.push(...ids);
+  }
+  return seeded;
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -672,6 +704,47 @@ export function applyServerSettingsPatch(
         ...preferences,
         modelOrder: [...setProviderModelOrder.modelOrder],
       },
+    };
+  }
+  const nextProviderInstances = patch.providerInstances ?? current.providerInstances;
+  const removedCustomIds = new Set<ProviderInstanceId>();
+  if (patch.providerInstances !== undefined) {
+    for (const [rawId, instance] of Object.entries(current.providerInstances)) {
+      const id = ProviderInstanceId.make(rawId);
+      if (
+        !Object.hasOwn(patch.providerInstances, rawId) &&
+        id !== defaultInstanceIdForDriver(instance.driver)
+      ) {
+        removedCustomIds.add(id);
+      }
+    }
+  }
+  let nextAccountRotation =
+    accountRotationPatch !== undefined
+      ? {
+          ...current.accountRotation,
+          ...accountRotationPatch,
+        }
+      : current.accountRotation;
+  if (
+    !current.accountRotation.enabled &&
+    accountRotationPatch?.enabled === true &&
+    accountRotationPatch.instanceIds === undefined &&
+    current.accountRotation.instanceIds.length === 0 &&
+    current.accountRotation.fallbackChain.length === 0
+  ) {
+    nextAccountRotation = {
+      ...nextAccountRotation,
+      instanceIds: autoSeedAccountRotationInstanceIds(nextProviderInstances),
+    };
+  }
+  if (removedCustomIds.size > 0) {
+    nextAccountRotation = {
+      ...nextAccountRotation,
+      instanceIds: nextAccountRotation.instanceIds.filter((id) => !removedCustomIds.has(id)),
+      fallbackChain: nextAccountRotation.fallbackChain.filter(
+        (entry) => !removedCustomIds.has(entry.instanceId),
+      ),
     };
   }
   const next = deepMerge(current, patchForMerge);
@@ -857,12 +930,9 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
-    ...(accountRotationPatch !== undefined
+    ...(accountRotationPatch !== undefined || removedCustomIds.size > 0
       ? {
-          accountRotation: {
-            ...current.accountRotation,
-            ...accountRotationPatch,
-          },
+          accountRotation: nextAccountRotation,
         }
       : {}),
     ...(agentProfilesPatch !== undefined

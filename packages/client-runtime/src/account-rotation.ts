@@ -11,6 +11,7 @@ import {
 import {
   buildOrderedFallbackChain,
   chooseRotatedProviderInstance,
+  isExplicitlyOptedOut,
   providerIdentityInput,
   resolveAccountIdentities,
   resolveModelSlug,
@@ -113,22 +114,37 @@ export function resolveRotatedNewThreadSelection(input: {
       ? summarizeModelUsage(rawBase.driver, baseLimits, asOf, canonicalBase.model)
       : undefined;
 
-  if (rawBase && baseUsage?.exhaustedWindow) {
+  const baseOptedOut =
+    rotationEnabled &&
+    rawBase !== undefined &&
+    isExplicitlyOptedOut(rawBase.instanceId, providers, eligibleInstanceIds);
+
+  if (rawBase && !baseOptedOut && baseUsage?.exhaustedWindow) {
     const chain = buildOrderedFallbackChain(rotation, fallbackModelSelection);
     for (const entry of chain) {
+      if (
+        rotationEnabled &&
+        isExplicitlyOptedOut(entry.instanceId, providers, eligibleInstanceIds)
+      ) {
+        continue;
+      }
       const rotatedEntry = rotate(entry, false);
       const canonicalEntry = resolveCanonicalSelection(rotatedEntry);
       if (!rotatedEntry || !canonicalEntry) continue;
       const rawFallback = providers.find(
         (candidate) => candidate.instanceId === canonicalEntry.instanceId,
       );
+      if (!rawFallback) continue;
+      const fallbackEnabled = settings
+        ? resolveProjectProviderInstanceEnabled(settings, projectId, rawFallback.instanceId)
+        : rawFallback.enabled;
       if (
-        !rawFallback?.enabled ||
+        !fallbackEnabled ||
         !rawFallback.installed ||
         rawFallback.auth.status === "unauthenticated" ||
+        rawFallback.status === "error" ||
         !isProviderAvailable(rawFallback) ||
-        (settings &&
-          !resolveProjectProviderInstanceEnabled(settings, projectId, rawFallback.instanceId))
+        resolveModelSlug(rawFallback, canonicalEntry.model) === null
       ) {
         continue;
       }

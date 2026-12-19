@@ -135,7 +135,6 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
-import { multiAccountRotationInstanceIds } from "./AccountRotationSettings";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
@@ -2290,15 +2289,7 @@ export function ThreadsSettingsPanel() {
                 settingKeys={["accountRotation"]}
                 checked={settings.accountRotation.enabled}
                 onCheckedChange={(checked) => {
-                  const enabled = Boolean(checked);
-                  if (enabled && settings.accountRotation.instanceIds.length === 0) {
-                    const seeded = multiAccountRotationInstanceIds(serverProviders);
-                    updateSettings({
-                      accountRotation: { enabled: true, instanceIds: seeded },
-                    });
-                    return;
-                  }
-                  updateSettings({ accountRotation: { enabled } });
+                  updateSettings({ accountRotation: { enabled: Boolean(checked) } });
                 }}
                 aria-label={gt`Rotate accounts & auto-switch on usage limits`}
               />
