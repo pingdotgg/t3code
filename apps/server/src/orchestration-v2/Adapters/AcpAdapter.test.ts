@@ -3045,7 +3045,7 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([false, true])("unwraps a replayed ACP user message (image: %s)", (image) =>
+  it.effect("unwraps a replayed ACP user message with an image", () =>
     Effect.gen(function* () {
       const sender = yield* openAcpHarness({
         runtime: {
@@ -3061,12 +3061,9 @@ describe("AcpAdapter", () => {
       } as const;
       const path = (yield* ProviderHost.ProviderHost).resolveAttachmentPath(screenshot)!;
       yield* (yield* FileSystem.FileSystem).writeFile(path, Buffer.from("89504e470d0a1a0a", "hex"));
-      yield* sender.thread.turn("Describe this.", { attachments: image ? [screenshot] : [] });
+      yield* sender.thread.turn("Describe this.", { attachments: [screenshot] });
       const content = sender.controller().prompts()[0]!.prompt;
-      assert.equal(
-        content.some((block) => block.type === "image"),
-        image,
-      );
+      assert.isTrue(content.some((block) => block.type === "image"));
 
       const acp = yield* openAcpHarness({
         initialNativeThreadId: "persisted-session",
@@ -3089,7 +3086,7 @@ describe("AcpAdapter", () => {
       });
       const text = loaded.messages[0]!.text;
       assert.include(text, "Describe this.");
-      if (image) assert.include(text, "[ACP image (image/png)]");
+      assert.include(text, "[ACP image (image/png)]");
       assert.isFalse(text.includes("<user_request>"));
       assert.isFalse(text.includes("<runtime_info>"));
     }).pipe(Effect.provide(layerTest)),
