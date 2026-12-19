@@ -326,6 +326,11 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   ) {
     return yield* new ServerAlreadyRunningError({ stateDir });
   }
+  // The lock is ours, so a record with an ownerId names a server that is gone, possibly on another
+  // machine sharing this home. Until this server publishes, it must not be taken for the owner.
+  if (Option.isSome(previous) && previous.value.ownerId !== undefined) {
+    yield* clearPersistedServerRuntimeState(statePath).pipe(Effect.ignore({ log: true }));
+  }
   // Recheck under the lock. A launcher can mark an update pending while we wait for its child.
   yield* checkBootService(service);
 

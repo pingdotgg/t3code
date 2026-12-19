@@ -88,6 +88,8 @@ export function runLauncher(
     readonly serviceServing?: boolean;
     // A server on another machine sharing $HOME holds the home and wrote its runtime record.
     readonly otherMachineServer?: string;
+    // A server starting here replaces that record with its own and answers from this clock time.
+    readonly localServerPublishesAt?: number;
     readonly allowFailure?: boolean;
     // The desktop publishes runtime and removes the marker right after the first runtime read.
     readonly publishAfterFirstRuntimeRead?: boolean;
@@ -133,7 +135,7 @@ Date.now = () => Number(fs.readFileSync(process.env.HOME + '/clock', 'utf8'));
 case "\${2:-}" in
   */server-runtime.json)
     # The other machine's PID is not alive here.
-    [ -z "$TEST_OTHER_MACHINE" ] || exit 1
+    [ -z "$TEST_OTHER_MACHINE" ] || [ -e "$HOME/local-published" ] || exit 1
     # A started server publishes its runtime record, which the launch waits for.
     # The fake nohup runs in the background, so wait for it instead of racing it.
     if [ -e "$HOME/picked-port" ]; then
@@ -178,6 +180,10 @@ fi
 if [ -n "$TEST_CLOCK_JUMP" ] && [ ! -e "$HOME/jumped" ]; then
   printf '%s' "$TEST_CLOCK_JUMP" > "$HOME/clock"
   touch "$HOME/jumped"
+fi
+if [ -n "$TEST_LOCAL_PUBLISH_AT" ] && [ ! -e "$HOME/local-published" ] && [ "$(cat "$HOME/clock")" -ge "$TEST_LOCAL_PUBLISH_AT" ]; then
+  printf '{"version":1,"pid":%s,"hostname":"%s","port":4888,"origin":"http://127.0.0.1:4888"}' "$TEST_SERVER_PID" "$(uname -n)" > "$HOME/.t3/userdata/server-runtime.json"
+  touch "$HOME/local-published"
 fi
 if [ -n "$TEST_RELEASE_LOCKS_AT" ] && [ ! -e "$HOME/released-locks" ] && [ "$(cat "$HOME/clock")" -ge "$TEST_RELEASE_LOCKS_AT" ]; then
   rm -f "$HOME/.t3/ssh-launch/.launch.lock" "$HOME/.t3/ssh-launch/.launch.lock.break"
@@ -302,6 +308,10 @@ ${script}`,
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
         TEST_OTHER_MACHINE: options.otherMachineServer ?? "",
+        TEST_LOCAL_PUBLISH_AT:
+          options.localServerPublishesAt === undefined
+            ? ""
+            : String(options.localServerPublishesAt),
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_SERVER_STAT: options.recordedServer?.stat ?? "",

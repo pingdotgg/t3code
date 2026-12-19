@@ -1565,8 +1565,21 @@ describe("SSH launch during desktop update", () => {
       });
       assert.notEqual(result.status, 0);
       assert.include(result.stderr, "runs on host-a");
-      assert.equal(result.now, 0);
+      assert.equal(result.now, 1_000);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
+  // A dead owner's record outlives it until a server starting here replaces it.
+  it.effect("adopts a local server that holds the home under another machine's stale record", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        otherMachineServer: "host-a",
+        localServerPublishesAt: 1_000,
+      });
+      assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
+      assert.equal(result.now, 1_000);
     }),
   );
 

@@ -251,6 +251,26 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
+  // regression: #60344 an SSH launch on this machine must not take a dead owner on another machine for the holder.
+  it.effect("clears a dead owner's record once it holds the lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-stale-" });
+      const statePath = path.join(root, "server-runtime.json");
+      yield* ServerRuntimeState.persistServerRuntimeState({
+        path: statePath,
+        state: { ...(yield* makeState), pid: 4_194_305, hostname: "host-a", ownerId: "gone" },
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* ServerOwnership.acquireServerOwnership(statePath);
+          assert.isFalse(yield* fs.exists(statePath));
+        }),
+      );
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
   describe("beside an installed boot service", () => {
     it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL] as const)(
       "reserves the home between children during a protocol %i update",

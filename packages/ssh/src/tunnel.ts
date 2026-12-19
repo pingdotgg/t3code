@@ -1135,15 +1135,22 @@ fi
 # held and start one only once it is free. The managed server an update just
 # stopped may still be exiting. The sleep count bounds a host clock that stops.
 OWNER_WAITED=0
+OTHER_OWNER_SEEN=0
 OWNER_DEADLINE=$(($(date +%s) + @@T3_READY_TIMEOUT_SECONDS@@))
 while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/dev/null || true)" && home_owned; do
   if adopt_default_server; then break; fi
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
+  # A server starting here clears a dead owner's record right after taking the lock, so
+  # only a record that survives a second look names the machine holding the home.
   OTHER_OWNER_HOST="$(other_owner_host 2>/dev/null || true)"
-  if [ -n "$OTHER_OWNER_HOST" ]; then
-    printf 'The T3 server holding %s runs on %s, which shares this home directory, so no server was started here. Connect to %s instead, or make %s a symlink to a directory that is not shared so each machine has its own T3 home.\n' "$DEFAULT_SERVER_HOME" "$OTHER_OWNER_HOST" "$OTHER_OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
+  if [ -z "$OTHER_OWNER_HOST" ]; then
+    OTHER_OWNER_SEEN=0
+  elif [ "$OTHER_OWNER_SEEN" -eq 0 ]; then
+    OTHER_OWNER_SEEN=1
+  else
+    printf 'The T3 server holding %s runs on %s, which shares this home directory, so no server was started here. Connect to %s instead, or make %s a symlink to a directory that is not shared so each machine has its own T3 home.\\n' "$DEFAULT_SERVER_HOME" "$OTHER_OWNER_HOST" "$OTHER_OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
     exit 1
   fi
   if [ "$OWNER_WAITED" -ge @@T3_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then

@@ -29,7 +29,6 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
@@ -608,9 +607,7 @@ describe("auth session revoke", () => {
           });
         }
         if (lockHeld) {
-          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-            Effect.provide(ProcessRunner.layer),
-          );
+          yield* ServerOwnership.holdServerOwnershipLock(statePath);
         }
 
         const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
