@@ -483,6 +483,45 @@ const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// A side answer later than this would arrive next to the run's own reply.
+const CLAUDE_SIDE_ANSWER_TIMEOUT = "90 seconds";
+// Quotes the message it answers: a queued message opens the next run, so its answer shows under earlier ones.
+export function claudeSideAnswerLabel(text: string, delivery: "steer" | "queued"): string {
+  const words = text
+    .replace(/[`*_~[\]<>#|\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const quote = words.length > 60 ? `${words.slice(0, 59).trimEnd()}…` : words;
+  return delivery === "steer"
+    ? `**Side answer** to "${quote}" while the run continues`
+    : `**Side answer** to "${quote}". Your message is queued as the next turn.`;
+}
+
+// The main run never sees a side answer, so without this it answers the same message again from scratch.
+export function claudeSideAnswerNote(answers: ReadonlyArray<string>): string {
+  return [
+    "[T3: While you were busy, this quick reply to the message above was already shown to the user. It came from the conversation so far, without tools. Do what the message asks, but in your reply give only what is new or corrected since that quick reply, and never restate what it said. If nothing is new, say so in one line.]",
+    ...answers.map((answer) => `<side_answer>\n${answer}\n</side_answer>`),
+  ].join("\n");
+}
+
+const claudeSideAnswerItemId = (messageId: string) => `side-answer:${messageId}`;
+
+// The side model sees the conversation but cannot act; the steer or the queued turn carries any request.
+export function claudeSideQuestionPrompt(text: string, delivery: "steer" | "queued"): string {
+  return [
+    delivery === "steer"
+      ? "The user sent the message below while your current task is still running. The same message has also been delivered to the main run, which will read it after its current step."
+      : "The user sent the message below while your current task is still running. The same message is queued as the main run's next turn, which starts when the current task finishes.",
+    "Reply now, in at most three short sentences, from what you can already see. Do not restate the message or the request back to the user. If the conversation already answers or settles it, say so in one line instead of answering it again.",
+    "Say only what the conversation so far already establishes. You cannot see what the main run will decide, so never predict or promise what it will do, how, or when. If the message asks for something to be done or changed, do not say you will do it, are doing it or have done it, and do none of it here.",
+    'End with: "The full answer follows."',
+    "",
+    "<message>",
+    text,
+    "</message>",
+  ].join("\n");
+}
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
 const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
@@ -1026,6 +1065,26 @@ async function sendClaudeControlRequest(
   }
   const reply: unknown = await Reflect.apply(send, queryRuntime, [request]);
   return Predicate.isObject(reply) ? reply.response : undefined;
+}
+
+// SDK 0.3.321 ships Query.askSideQuestion (the `/btw` control request) without typing it.
+async function askClaudeSideQuestion(
+  queryRuntime: ClaudeQuery,
+  question: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const ask: unknown = Reflect.get(queryRuntime, "askSideQuestion");
+  if (typeof ask !== "function") {
+    throw new Error("This Claude Agent SDK cannot ask a side question.");
+  }
+  const reply: unknown = await Reflect.apply(ask, queryRuntime, [question, { signal }]);
+  // A synthetic reply is Claude Code's placeholder for "no answer", not the model's.
+  return Predicate.isObject(reply) &&
+    typeof reply.response === "string" &&
+    reply.synthetic !== true &&
+    reply.response.trim().length > 0
+    ? reply.response.trim()
+    : null;
 }
 
 const decodeClaudeMcpAuthenticateReply = Schema.decodeUnknownEffect(
@@ -2220,6 +2279,11 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
+        askSideQuestion: (question) =>
+          Effect.tryPromise({
+            try: (signal) => askClaudeSideQuestion(queryRuntime, question, signal),
+            catch: (cause) => queryRunnerError(cause, "askSideQuestion"),
+          }),
         mcpServerStatus: Effect.tryPromise({
           try: () => queryRuntime.mcpServerStatus(),
           catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
@@ -5673,6 +5737,7 @@ function buildAssistantArtifacts(input: {
   // A streamed message keeps its first timestamp across updates.
   readonly createdAt?: DateTime.Utc;
   readonly finalAnswer?: boolean;
+  readonly delivery?: "async";
 }): {
   readonly node: OrchestrationV2ExecutionNode;
   readonly message: OrchestrationV2ConversationMessage;
@@ -5748,6 +5813,7 @@ function buildAssistantArtifacts(input: {
       updatedAt: input.completedAt,
       type: "assistant_message",
       ...(input.finalAnswer === true ? { phase: "final_answer" as const } : {}),
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
       messageId,
       text: input.text,
       streaming,
@@ -10818,6 +10884,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
           readonly finalAnswer?: boolean;
+          readonly delivery?: "async";
         }) {
           const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
           const artifacts = buildAssistantArtifacts({
@@ -10832,6 +10899,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             completedAt: input.completedAt,
             ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
             ...(input.finalAnswer === undefined ? {} : { finalAnswer: input.finalAnswer }),
+            ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
           });
           yield* Effect.all(
             [
@@ -10940,6 +11008,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
           atPromptStart = false,
+          withSideAnswer = false,
         ) =>
           emitProviderEvent({
             type: "steer.updated",
@@ -10949,6 +11018,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             messageId,
             status,
             ...(atPromptStart ? { atPromptStart: true } : {}),
+            ...(withSideAnswer && sideAnswers.has(messageId)
+              ? {
+                  replyItemId: idAllocator.derive.turnItemFromProviderItem({
+                    driver: CLAUDE_PROVIDER,
+                    nativeItemId: claudeSideAnswerItemId(messageId),
+                  }),
+                }
+              : {}),
           });
 
         // A held result's usage joins the steered segments once another result settles the turn.
@@ -11098,6 +11175,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               steer.messageId,
               "completed",
               message.type !== "result",
+              true,
             );
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator
@@ -15961,7 +16039,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               persistAttachmentBudget(nativeThreadId),
             );
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              withSideAnswerNote(turnInput.message.text, [
+                turnInput.message.messageId,
+                ...(turnInput.message.carriedSteerMessageIds ?? []),
+              ]),
               compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
@@ -16513,6 +16594,93 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
         );
 
+        // Messages already given a side answer in this session: a queued message promoted to a
+        // steer is not asked twice, and its answer moves with the steer when Claude reads it.
+        const sideAnswers = new Map<string, string | null>();
+        const withSideAnswerNote = (text: string, messageIds: ReadonlyArray<string>) => {
+          const answers = messageIds.flatMap((id) => {
+            const answer = sideAnswers.get(id);
+            return typeof answer === "string" ? [answer] : [];
+          });
+          return answers.length === 0 ? text : `${text}\n\n${claudeSideAnswerNote(answers)}`;
+        };
+
+        // A person's message to a busy turn gets an answer from the conversation so far at once,
+        // instead of after the tool calls in flight end.
+        const startSideAnswer = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          turn: ActiveClaudeTurnContext,
+          message: ProviderAdapter.ProviderAdapterTurnMessage,
+          delivery: "steer" | "queued",
+        ) {
+          if (
+            message.createdBy !== "user" ||
+            (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+            message.text.trim().length === 0 ||
+            sideAnswers.has(message.messageId)
+          ) {
+            return;
+          }
+          sideAnswers.set(message.messageId, null);
+          const answer = Effect.gen(function* () {
+            const startedAt = yield* DateTime.now;
+            const reply = yield* live.query
+              .askSideQuestion(claudeSideQuestionPrompt(message.text, delivery))
+              .pipe(Effect.timeoutOption(CLAUDE_SIDE_ANSWER_TIMEOUT));
+            // A turn that ended meanwhile has given its own reply.
+            if (
+              Option.isNone(reply) ||
+              reply.value === null ||
+              (yield* Ref.get(activeTurn)) !== turn ||
+              turn.steersClosed
+            ) {
+              sideAnswers.delete(message.messageId);
+              return;
+            }
+            const answeredAt = yield* DateTime.now;
+            yield* publishAssistantArtifacts({
+              context: turn,
+              nativeItemId: claudeSideAnswerItemId(message.messageId),
+              text: `${claudeSideAnswerLabel(message.text, delivery)}\n\n${reply.value}`,
+              status: "completed",
+              startedAt,
+              createdAt: answeredAt,
+              completedAt: answeredAt,
+              delivery: "async",
+            });
+            sideAnswers.set(message.messageId, reply.value);
+          });
+          yield* answer.pipe(
+            Effect.catchCause((cause) =>
+              Effect.sync(() => sideAnswers.delete(message.messageId)).pipe(
+                Effect.andThen(
+                  Effect.logWarning("orchestration-v2.claude-side-answer-failed", {
+                    providerTurnId: turn.providerTurnId,
+                    cause,
+                  }),
+                ),
+              ),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+        });
+
+        const answerAside = Effect.fn("ClaudeAdapter.answerAside")(function* (
+          turnInput: ProviderAdapter.ProviderAdapterSteerInput,
+        ) {
+          const existing = yield* Ref.get(queryContext);
+          const currentTurn = yield* Ref.get(activeTurn);
+          if (
+            existing === null ||
+            currentTurn === null ||
+            currentTurn.providerTurnId !== turnInput.providerTurnId ||
+            currentTurn.steersClosed
+          ) {
+            return;
+          }
+          yield* startSideAnswer(existing, currentTurn, turnInput.message, "queued");
+        });
+
         const steerTurn = Effect.fn("ClaudeAdapter.steerTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterSteerInput) {
             modelCatalog = yield* loadModelCatalog;
@@ -16580,7 +16748,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? steerSelection
                 : undefined;
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              withSideAnswerNote(turnInput.message.text, [turnInput.message.messageId]),
               (
                 liveSteerSelection ??
                 compileClaudeModelSelection(
@@ -16675,6 +16843,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             );
             yield* scheduleSteerBackgroundMoves(currentTurn, existing);
+            yield* startSideAnswer(existing, currentTurn, turnInput.message, "steer");
           },
           (effect, turnInput) =>
             effect.pipe(
@@ -17407,6 +17576,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
           steerTurn,
+          answerAside,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,

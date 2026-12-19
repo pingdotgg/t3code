@@ -817,6 +817,13 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const reply =
+                input.event.replyItemId === undefined || !input.event.atPromptStart
+                  ? null
+                  : yield* projections.getTurnItem({
+                      threadId: input.event.threadId,
+                      itemId: input.event.replyItemId,
+                    });
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -831,6 +838,18 @@ export const layer: Layer.Layer<
                   nodeId: item.nodeId,
                   occurredAt,
                 }),
+                ...(reply === null || reply.runId !== item.runId
+                  ? []
+                  : [
+                      yield* makeDomainEvent(input, {
+                        type: "turn-item.updated",
+                        threadId: reply.threadId,
+                        payload: { ...reply, updatedAt: occurredAt },
+                        runId: reply.runId,
+                        nodeId: reply.nodeId,
+                        occurredAt,
+                      }),
+                    ]),
               ];
             }
             case "background_work.updated":
@@ -977,7 +996,11 @@ export const layer: Layer.Layer<
                   input.event.atPromptStart &&
                   update?.type === "turn-item.updated" &&
                   update.payload.type === "user_message"
-                    ? { moveTurnItemToEnd: update.payload.id }
+                    ? {
+                        moveTurnItemsToEnd: events.flatMap((event) =>
+                          event.type === "turn-item.updated" ? [event.payload.id] : [],
+                        ),
+                      }
                     : {}),
                   events,
                 })

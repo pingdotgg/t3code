@@ -365,6 +365,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
+      readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -376,8 +378,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         nativeTurnId: `turn:${turn.attemptId}`,
       }),
       message: {
-        createdBy: "user",
-        creationSource: "web",
+        createdBy: opts.createdBy ?? "user",
+        creationSource: opts.creationSource ?? "web",
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -4081,6 +4083,164 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.harness.awaitMatchingEvent(
         () => steerStatuses()["message-steer-unread"] === "completed",
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("answers a person's steer at once beside the turn and still steers it", () =>
+    Effect.gen(function* () {
+      const questions: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          onAskSideQuestion: (question) =>
+            Effect.sync(() => {
+              questions.push(question);
+              return "Still building. The full answer follows.";
+            }),
+        },
+      });
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.steerTurn(turn, "Note from another agent.", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* h.steerTurn(turn, "how's it going? also run the linter after");
+      const side = yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.delivery === "async",
+      );
+      assert.deepEqual(
+        h.claude.offers().map((offer) => offer.priority),
+        [undefined, "next", "next"],
+      );
+      assert.lengthOf(questions, 1);
+      assert.include(
+        questions[0],
+        "<message>\nhow's it going? also run the linter after\n</message>",
+      );
+      assert.include(questions[0], "never predict or promise what it will do");
+      assert.include(questions[0], 'End with: "The full answer follows."');
+      assert.include(
+        side.turnItem.type === "assistant_message" ? side.turnItem.text : "",
+        "Still building.",
+      );
+
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"));
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(2), "started"));
+      const read = yield* h.harness.awaitEventOf(
+        "steer.updated",
+        (e) => e.status === "completed" && e.replyItemId !== undefined,
+      );
+      assert.equal(read.replyItemId, side.turnItem.id);
+      assert.isTrue(read.atPromptStart);
+      yield* h.claude.emitAndWait(F.assistantText("Built and linted."));
+      yield* h.claude.emitAndWait(
+        F.result({ result: "Built and linted.", userMessageUuid: h.claude.promptUuid(2) }),
+      );
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "answers a person's queued message beside the turn once, even when it is promoted",
+    () =>
+      Effect.gen(function* () {
+        const questions: Array<string> = [];
+        const h = yield* makeClaudeHarness({
+          query: {
+            onAskSideQuestion: (question) =>
+              Effect.sync(() => {
+                questions.push(question);
+                return "Still building.";
+              }),
+          },
+        });
+        const turn = yield* h.startTurn("Run the slow build.");
+        const queued = (
+          messageId: string,
+          createdBy: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"],
+        ) =>
+          h.runtime.answerAside!({
+            threadId: turn.threadId,
+            runId: turn.runId,
+            providerThread: turn.providerThread,
+            providerTurnId: h.lastProviderTurn().id,
+            message: {
+              messageId: MessageId.make(messageId),
+              text: "how's it going?",
+              attachments: [],
+              createdBy,
+              creationSource: createdBy === "user" ? "mobile" : "mcp",
+            },
+          });
+        yield* h.claude.emitAndWait(F.assistantText("Building."));
+        yield* queued("queued-agent", "agent");
+        yield* queued("queued-person", "user");
+        const side = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.delivery === "async",
+        );
+        assert.lengthOf(questions, 1);
+        assert.include(questions[0], "queued as the main run's next turn");
+        assert.include(
+          side.turnItem.type === "assistant_message" ? side.turnItem.text : "",
+          '**Side answer** to "how\'s it going?". Your message is queued as the next turn.',
+        );
+
+        yield* h.steerTurn(turn, "how's it going?", { messageId: MessageId.make("queued-person") });
+        assert.lengthOf(questions, 1);
+        // The promoted steer tells the run what the user was already told, so it is not said twice.
+        const promoted = JSON.stringify(h.claude.offers()[1]?.message.content);
+        assert.include(promoted, "already shown to the user");
+        assert.include(promoted, "Still building.");
+        assert.notInclude(JSON.stringify(h.claude.offers()[0]?.message.content), "already shown");
+        yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"));
+        const read = yield* h.harness.awaitEventOf(
+          "steer.updated",
+          (e) => e.status === "completed" && e.replyItemId !== undefined,
+        );
+        assert.equal(read.replyItemId, side.turnItem.id);
+        yield* h.claude.emitAndWait(F.assistantText("Built."));
+        yield* h.claude.emitAndWait(
+          F.result({ result: "Built.", userMessageUuid: h.claude.promptUuid(1) }),
+        );
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("starts a queued turn with the side answer it already got, so it is not repeated", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { onAskSideQuestion: () => Effect.succeed("About two minutes left.") },
+      });
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.claude.emitAndWait(F.assistantText("Building."));
+      const next = RunAttemptId.make("attempt-queued");
+      yield* h.runtime.answerAside!({
+        threadId: turn.threadId,
+        runId: turn.runId,
+        providerThread: turn.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+        message: {
+          messageId: MessageId.make(`message-${next}`),
+          text: "how long left?",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+        },
+      });
+      yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.delivery === "async",
+      );
+      yield* h.claude.emitAndWait(
+        F.result({ result: "Built.", userMessageUuid: h.claude.promptUuid(0) }),
+      );
+      yield* h.awaitTerminal(1);
+      yield* h.startTurn("how long left?", { attemptId: next });
+      const prompt = JSON.stringify(h.claude.offers().at(-1)?.message.content);
+      assert.include(prompt, "already shown to the user");
+      assert.include(prompt, "About two minutes left.");
+      assert.notInclude(JSON.stringify(h.claude.offers()[0]?.message.content), "already shown");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

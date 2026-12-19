@@ -213,6 +213,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["pending", "completed", "cancelled"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
+    /** An item already shown in reply to the steer; it moves with the steer when read. */
+    replyItemId: Schema.optional(TurnItemId),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -986,6 +988,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
+  /** Replies at once, beside the running turn, to a person's message queued behind it. */
+  readonly answerAside?: (input: ProviderAdapterSteerInput) => Effect.Effect<void>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

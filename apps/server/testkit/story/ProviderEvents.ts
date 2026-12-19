@@ -997,6 +997,7 @@ export const ProviderEvents = {
     input: {
       readonly status: "pending" | "completed" | "cancelled";
       readonly atPromptStart?: true;
+      readonly replyItemId?: string;
     },
   ) =>
     builder(
@@ -1024,6 +1025,9 @@ export const ProviderEvents = {
               messageId: steer.messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
+              ...(input.replyItemId === undefined
+                ? {}
+                : { replyItemId: TurnItemId.make(input.replyItemId) }),
             },
           ],
           ingested: (event) =>
