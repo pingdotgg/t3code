@@ -320,8 +320,14 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
+  /** `pairingUrl` (from a pairing link) fills in the address and code; `routeFor` adds a route to that saved environment. */
+  AddEnvironment:
+    | {
+        readonly pairingUrl?: string;
+        readonly mode?: "direct";
+        readonly routeFor?: EnvironmentId;
+      }
+    | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;

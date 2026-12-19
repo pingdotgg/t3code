@@ -623,7 +623,14 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          payload: { params },
+          payload: {
+            params:
+              "pairingUrl" in params &&
+              typeof params.pairingUrl === "string" &&
+              params.pairingUrl.length > 0
+                ? params
+                : { ...params, routeFor: undefined },
+          },
           source: top.key,
           target: stack.key,
         });
