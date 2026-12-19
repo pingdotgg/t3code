@@ -302,6 +302,50 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("gives NVIDIA-provider models a rate model LiteLLM prices", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+      );
+      const created = 1780000000000;
+      const models = [
+        "z-ai/glm-5.3-flash",
+        "minimaxai/minimax-m3.1-flash",
+        "moonshotai/kimi-k3.1-pro",
+      ];
+      for (const [seq, id] of models.entries()) {
+        yield* db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+          `assistant-${seq}`,
+          "session-1",
+          "assistant",
+          seq,
+          created + seq,
+          JSON.stringify({
+            time: { created: created + seq },
+            agent: "build",
+            model: { id, providerID: "nvidia", variant: "default" },
+            content: [],
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      }
+
+      const result = yield* readOpenCodeUsage(dir, 0);
+      // LiteLLM's nvidia_nim entries carry no prices, so the raw vendor-namespaced IDs stay unpriced.
+      for (const record of result.files.flatMap((file) => file.records)) {
+        assert.isDefined(record.rateModel, record.model);
+        assert.notStrictEqual(record.rateModel, record.model);
+      }
+      assert.strictEqual(result.files.flatMap((file) => file.records).length, 3);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rereads only new OpenCode 2 messages after a WAL checkpoint", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
