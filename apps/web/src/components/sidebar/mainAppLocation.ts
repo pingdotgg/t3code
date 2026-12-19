@@ -140,6 +140,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   };
 }
 
+/** The page under Settings or Usage, including non-thread pages. */
+export function getAppModalReturnHref() {
+  return appModalReturnLocations.at(-1)?.href;
+}
+
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnLocations.at(-1)?.threadTarget ?? null;

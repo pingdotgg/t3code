@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
+import * as mainAppLocation from "./sidebar/mainAppLocation";
+import { restoreDesktopUpdateView, saveDesktopUpdateView } from "../desktopUpdateView";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
@@ -89,6 +91,37 @@ describe("desktop update button state", () => {
     const result = await install;
     expect(getDesktopUpdateActionError(result)).toBe("OSStatus error -60006.");
     expect(listeners.size).toBe(0);
+  });
+
+  it.each([
+    ["#/draft/old?prompt=ignored", "#/draft/old"],
+    ["#/settings/about", "#/env/thread"],
+    ["#/usage", "#/env/thread"],
+  ] as const)("reopens the underlying page once after updating from %s", (hash, expected) => {
+    using _returnHref = vi
+      .spyOn(mainAppLocation, "getAppModalReturnHref")
+      .mockReturnValue("/env/thread?prompt=ignored#citation");
+    const data = new Map<string, string>();
+    const replaceState = vi.fn();
+    const location: Pick<Location, "hash" | "search"> = { hash, search: "" };
+    vi.stubGlobal("window", {
+      location,
+      history: { state: null, replaceState },
+      localStorage: {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => data.set(key, value),
+        removeItem: (key: string) => data.delete(key),
+      },
+    });
+    try {
+      saveDesktopUpdateView("1.1.0");
+      location.hash = "";
+      restoreDesktopUpdateView("1.1.0");
+      restoreDesktopUpdateView("1.1.0");
+      expect(replaceState).toHaveBeenCalledExactlyOnceWith(null, "", expected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("prefers a newly available release over a stale downloaded version", () => {

@@ -20,7 +20,9 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { isRestoringUpdateThread } from "../desktopUpdateView";
 import { isElectron } from "../env";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -274,6 +276,13 @@ export function ThreadRouteView({
         routeKind="server"
       />
     );
+  } else if (
+    !background &&
+    !bootstrapComplete &&
+    renderState === "loading" &&
+    isRestoringUpdateThread(scopedThreadKey(target.threadRef))
+  ) {
+    view = <UpdateThreadSplash />;
   }
 
   return (
@@ -286,6 +295,20 @@ export function ThreadRouteView({
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+// Keep the boot logo in place instead of flashing an empty workspace. A slow or
+// offline environment must still leave the sidebar accessible.
+function UpdateThreadSplash() {
+  const [deadline] = useState(() => Date.now() + 2_000);
+  if (useDeadlinePassed(deadline)) return null;
+  return (
+    <div className="fixed inset-0 z-40 bg-background" aria-hidden="true">
+      <div id="boot-shell">
+        <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="" />
+      </div>
+    </div>
   );
 }
 

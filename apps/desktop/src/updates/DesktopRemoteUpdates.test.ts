@@ -13,6 +13,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { UPDATE_VIEW_CHANNEL } from "../ipc/channels.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -94,18 +95,39 @@ function terminalReports(reports: DesktopUpdateStatusReport[]): DesktopUpdateSta
 
 describe("DesktopRemoteUpdates", () => {
   it.effect("drives check, download, and install with no local confirmation", () => {
-    const harness = makeHarness();
+    let saved: (() => void) | undefined;
+    const checking = Deferred.makeUnsafe<void>();
+    const downloading = Deferred.makeUnsafe<void>();
+    const capture = Deferred.makeUnsafe<readonly [string, string]>();
+    const installing = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      checkForUpdates: Deferred.succeed(checking, undefined).pipe(Effect.asVoid),
+      downloadUpdate: Deferred.succeed(downloading, undefined).pipe(Effect.asVoid),
+      quitAndInstall: Deferred.succeed(installing, undefined).pipe(Effect.asVoid),
+      mainWindow: {
+        webContents: {
+          ipc: {
+            once: (_channel: string, ack: () => void) => {
+              saved = ack;
+            },
+            removeListener: () => {},
+          },
+          send: (channel: string, version: string) => {
+            Deferred.doneUnsafe(capture, Effect.succeed([channel, version] as const));
+          },
+        },
+      } as unknown as Electron.BrowserWindow,
+    });
 
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+    return runRemoteUpdatesTest(harness, ({ reports, requests, commits, takeTerminalReport }) =>
       Effect.gen(function* () {
         yield* Queue.offer(requests, request("req-1"));
-        yield* settle;
+        yield* Deferred.await(checking);
         assert.equal(harness.checkCount(), 1);
-
         harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
+        yield* Deferred.await(downloading);
         harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
+        yield* takeTerminalReport;
 
         const terminals = terminalReports(reports);
         assert.equal(terminals.length, 1);
@@ -114,7 +136,7 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(harness.quitAndInstalls(), 0);
 
         yield* Queue.offer(requests, request("req-retry"));
-        yield* settle;
+        yield* takeTerminalReport;
         assert.deepEqual(
           terminalReports(reports).map((report) => report.outcome),
           ["ready-to-install", "ready-to-install"],
@@ -129,7 +151,7 @@ describe("DesktopRemoteUpdates", () => {
           channel: "nightly",
           targetVersion: "1.2.4-nightly.20261027.1",
         });
-        yield* settle;
+        yield* takeTerminalReport;
         assert.equal(terminalReports(reports)[2]?.outcome, "failed");
         assert.equal(
           terminalReports(reports)[2]?.reason,
@@ -141,7 +163,11 @@ describe("DesktopRemoteUpdates", () => {
           type: "commitDesktopUpdate",
           requestId: "req-1",
         });
-        yield* settle;
+        assert.deepEqual(yield* Deferred.await(capture), [UPDATE_VIEW_CHANNEL, "1.2.4"]);
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.isDefined(saved);
+        saved();
+        yield* Deferred.await(installing);
         assert.equal(harness.quitAndInstalls(), 1);
 
         const statuses = reports
