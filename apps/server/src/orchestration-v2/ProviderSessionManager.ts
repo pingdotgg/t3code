@@ -3,6 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -573,14 +574,24 @@ export const layerWithOptions = (
               .hasAgentServerForThreads(threadIds)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
-      // Unreadable settings keep it off.
-      const promptSuggestionsEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.promptSuggestionsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
+      const promptSuggestionsEnabled = Effect.fn(
+        "ProviderSessionManagerV2.promptSuggestionsEnabled",
+      )(
+        function* (target: OrchestrationV2AppThread | ThreadId) {
+          if (
+            Option.isNone(serverSettings) ||
+            !(yield* serverSettings.value.getSettings).promptSuggestionsEnabled
+          ) {
+            return false;
+          }
+          const thread =
+            typeof target === "string" ? yield* projectionStore.getThread(target) : target;
+          if (isDelegatedAppThread(thread)) return false;
+          // Agent launches and scheduled tasks can both appear as user prompts.
+          return yield* projectionStore.hasUserAuthoredMessage(thread.id);
+        },
+        Effect.orElseSucceed(() => false),
+      );
       // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)

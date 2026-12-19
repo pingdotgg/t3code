@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
@@ -15,6 +16,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   ThreadId,
+  ScheduledTaskId,
   ServerSettingsError,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
@@ -68,6 +70,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { makeMessage, messageUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -441,10 +444,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
-    readonly beforeOpen?: (input: {
-      readonly providerSessionId: ProviderSessionId;
-      readonly initialProviderItemIdentityVersion?: 2;
-    }) => Effect.Effect<void>;
+    readonly beforeOpen?: (
+      input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+    ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
@@ -680,10 +682,9 @@ function layerTest(input: {
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
-  readonly beforeOpen?: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<void>;
+  readonly beforeOpen?: (
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  ) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
@@ -2112,6 +2113,65 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("prompt suggestions wait for a human message in the same non-delegated thread", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const opened = yield* Deferred.make<ProviderAdapter.ProviderAdapterOpenSessionInput>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("agent-launch");
+      const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+      const thread = { ...created.payload, createdBy: "agent", creationSource: "mcp" } as const;
+      yield* eventSink.write({ events: [{ ...created, payload: thread }] });
+      yield* manager.open({
+        threadId,
+        providerSessionId: yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        }),
+        modelSelection,
+        runtimePolicy,
+      });
+      const { promptSuggestions } = yield* Deferred.await(opened);
+      if (promptSuggestions === undefined) return assert.fail("Missing prompt suggestion policy");
+      const send = (id: string, fields: Parameters<typeof makeMessage>[3]) =>
+        eventSink.write({
+          events: [
+            messageUpdatedEvent(
+              id,
+              makeMessage(threadId, MessageId.make(id), now, { role: "user", ...fields }),
+            ),
+          ],
+        });
+      yield* send("launch", { createdBy: "agent", creationSource: "mcp" });
+      assert.isFalse(yield* promptSuggestions(threadId));
+      yield* send("scheduled", { scheduledTaskId: ScheduledTaskId.make("task") });
+      assert.isFalse(yield* promptSuggestions(thread));
+      yield* send("reply", {});
+      assert.isTrue(yield* promptSuggestions(thread));
+      assert.isTrue(yield* promptSuggestions(threadId));
+      assert.isFalse(yield* promptSuggestions({ ...thread, id: ThreadId.make("sibling") }));
+      assert.isFalse(
+        yield* promptSuggestions({
+          ...thread,
+          lineage: { ...thread.lineage, relationshipToParent: "subagent" },
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          beforeOpen: (input) => Deferred.succeed(opened, input).pipe(Effect.asVoid),
+          serverSettingsLayer: ServerSettings.layerTest({ promptSuggestionsEnabled: true }),
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect(

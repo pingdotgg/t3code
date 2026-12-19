@@ -625,8 +625,10 @@ export interface ProviderAdapterOpenSessionInput {
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
-  /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
-  readonly promptSuggestions?: Effect.Effect<boolean>;
+  /** Check the turn's own thread in shared sessions. ACP only has its id at initialization. */
+  readonly promptSuggestions?: (
+    thread: OrchestrationV2AppThread | ThreadId,
+  ) => Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;

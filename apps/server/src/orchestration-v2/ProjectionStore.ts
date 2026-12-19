@@ -908,6 +908,9 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
+  readonly hasUserAuthoredMessage: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasProviderThread: (
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -11778,11 +11781,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (authored: boolean) => sql`(
-      SELECT message.updated_at
-      FROM orchestration_v2_projection_messages message
-      WHERE message.thread_id = t.thread_id
-        AND message.role = 'user'
+    const userMessageFilter = (authored: boolean) => sql`
+        message.role = 'user'
         ${
           authored
             ? sql`AND json_extract(message.payload_json, '$.createdBy') = 'user'
@@ -11790,6 +11790,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sql``
         }
         AND NOT ${isIdleCompactionMessage("message")}
+    `;
+    const hasUserAuthoredMessage: ProjectionStoreV2Shape["hasUserAuthoredMessage"] = Effect.fn(
+      "ProjectionStore.hasUserAuthoredMessage",
+    )((threadId) =>
+      sql`
+        SELECT 1 FROM orchestration_v2_projection_messages message
+        WHERE message.thread_id = ${threadId} AND ${userMessageFilter(true)}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      ),
+    );
+
+    const latestUserMessage = (authored: boolean) => sql`(
+      SELECT message.updated_at
+      FROM orchestration_v2_projection_messages message
+      WHERE message.thread_id = t.thread_id
+        AND ${userMessageFilter(authored)}
       ORDER BY message.updated_at DESC, message.message_id DESC
       LIMIT 1
     )`;
@@ -13549,6 +13568,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
+      hasUserAuthoredMessage: readOnReader(hasUserAuthoredMessage),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),
