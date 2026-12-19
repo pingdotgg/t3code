@@ -278,9 +278,13 @@ it.effect.each(
   ),
 );
 
-it.effect.each([true, false])(
-  "hands off a stopped prompt only if the next provider won't receive it live (resume: %s)",
-  (resume) =>
+it.effect.each([
+  { mode: "resume" as const, repeatStop: false },
+  { mode: "resume" as const, repeatStop: true },
+  { mode: "follow-up" as const, repeatStop: false },
+])(
+  "hands off a stopped prompt only if the next provider won't receive it live ($mode, repeatStop: $repeatStop)",
+  ({ mode, repeatStop }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("thread:stopped-prompt");
@@ -312,25 +316,43 @@ it.effect.each([true, false])(
         messageId: MessageId.make("first"),
         text: "Original request",
       });
-      const first = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      let targetRunId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
       yield* orchestrator.dispatch({
         type: "run.interrupt",
         commandId: CommandId.make("stop-first"),
         threadId,
-        runId: first.id,
+        runId: targetRunId,
       });
+      if (repeatStop) {
+        yield* orchestrator.dispatch({
+          ...send,
+          commandId: CommandId.make("retry"),
+          messageId: MessageId.make("retry"),
+          manualContinuationOfRunId: targetRunId,
+          text: "",
+        });
+        targetRunId = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id;
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop-retry"),
+          threadId,
+          runId: targetRunId,
+        });
+      }
       yield* orchestrator.dispatch({
         ...send,
         commandId: CommandId.make("second"),
         messageId: MessageId.make("second"),
         modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("codex-other") },
-        ...(resume ? { manualContinuationOfRunId: first.id, text: "" } : { text: "Follow up" }),
+        ...(mode === "resume"
+          ? { manualContinuationOfRunId: targetRunId, text: "" }
+          : { text: "Follow up" }),
       });
       const { contextHandoffs, runs } = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(runs[0]!.startedAt);
-      if (resume) {
+      if (mode === "resume") {
         assert.isEmpty(contextHandoffs);
-        assert.isNull(runs[1]!.contextHandoffId);
+        assert.isNull(runs.at(-1)!.contextHandoffId);
       } else {
         assert.include(contextHandoffs[0]!.summaryText, "Original request");
       }

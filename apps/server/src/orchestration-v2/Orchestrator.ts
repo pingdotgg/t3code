@@ -10489,16 +10489,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerSwitchCoveredRuns.length > 0
         ? latestHandoffRun?.providerInstanceId
         : activeProviderThread?.providerInstanceId;
-    // Resume sends the original request (including attachments) as the live prompt. A run
-    // stopped before startup has no provider work to replay alongside it.
+    // Resume sends the original request (including attachments) as the live prompt. Unstarted
+    // interrupted runs in the resumed chain have no provider work to replay alongside it.
     const resumedSource =
       providerSwitchCoveredRuns.length > 0
         ? unsentManualContinuationSource(command, projection)
         : undefined;
+    const skippedResumeRunIds = new Set<RunId>();
+    if (resumedSource !== undefined) {
+      const runsById = new Map(projection.runs.map((run) => [run.id, run]));
+      const steeringRestartedRunIds = new Set(
+        projection.attempts.flatMap((attempt) =>
+          attempt.reason === "steering_restart" ? [attempt.runId] : [],
+        ),
+      );
+      const visited = new Set<RunId>();
+      let cursor = command.manualContinuationOfRunId;
+      while (cursor !== undefined && !visited.has(cursor)) {
+        visited.add(cursor);
+        const candidate = runsById.get(cursor);
+        if (candidate === undefined) break;
+        if (
+          candidate.startedAt === null &&
+          candidate.status === "interrupted" &&
+          !steeringRestartedRunIds.has(candidate.id)
+        ) {
+          skippedResumeRunIds.add(candidate.id);
+        }
+        if (candidate.id === resumedSource.id) break;
+        cursor = candidate.manualContinuationOfRunId;
+      }
+    }
     const replayRunIds = providerSwitchCoveredRuns.flatMap((run) =>
-      run.id === resumedSource?.id && run.startedAt === null && run.status === "interrupted"
-        ? []
-        : [run.id],
+      skippedResumeRunIds.has(run.id) ? [] : [run.id],
     );
     const providerSwitchItems = !hasProviderSwitchHistory
       ? []
