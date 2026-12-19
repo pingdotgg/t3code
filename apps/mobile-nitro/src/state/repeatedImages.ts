@@ -1,14 +1,14 @@
 type ImageCandidate = {
   readonly kind: string;
   readonly path: string;
-  readonly name: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
 };
 
 /**
- * Every pick or share copies a photo to a new cache path, so only its bytes tell a repeat apart.
- * Hashes only images whose name, type and size already match one in the draft or batch.
+ * Every pick or share copies a photo to a new cache path, and native share staging prefixes its
+ * name with an index, so only its bytes tell a repeat apart. Hashes only images whose type and size
+ * already match one in the draft or batch.
  */
 export async function splitRepeatedImages<Incoming extends ImageCandidate>(
   existing: ReadonlyArray<ImageCandidate>,
@@ -34,10 +34,7 @@ export async function splitRepeatedImages<Incoming extends ImageCandidate>(
       continue;
     }
     const candidates = seen.filter(
-      (other) =>
-        other.name === attachment.name &&
-        other.mimeType === attachment.mimeType &&
-        other.sizeBytes === attachment.sizeBytes,
+      (other) => other.mimeType === attachment.mimeType && other.sizeBytes === attachment.sizeBytes,
     );
     let isRepeat = false;
     for (const other of candidates) {

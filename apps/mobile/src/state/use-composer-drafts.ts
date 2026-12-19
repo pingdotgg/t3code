@@ -1979,17 +1979,19 @@ function mergeReferencedComposerContext(
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
 
-// Each image in a share gets its own ID, so repeated bytes are caught by content.
+// Each image in a share gets its own ID, so repeated bytes are caught by content. Restores and
+// edits keep every attachment, since their text and context reference attachments by ID.
 function newMergedAttachments(
   existing: ReadonlyArray<DraftComposerAttachment>,
-  incoming: ReadonlyArray<DraftComposerAttachment>,
+  content: ComposerDraftContent,
 ): DraftComposerAttachment[] {
   const seen = [...existing];
-  return incoming.filter((attachment) => {
+  return content.attachments.filter((attachment) => {
     const repeated = seen.some(
       (other) =>
         other.id === attachment.id ||
-        (attachment.type === "image" &&
+        (content.sourceShareId !== undefined &&
+          attachment.type === "image" &&
           other.type === "image" &&
           isSameAttachment(other, attachment)),
     );
@@ -2008,7 +2010,7 @@ export function mergeComposerDraftContentState(
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
     return current;
   }
-  const incomingAttachments = newMergedAttachments(existing.attachments, content.attachments);
+  const incomingAttachments = newMergedAttachments(existing.attachments, content);
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -2065,7 +2067,7 @@ export async function mergeComposerDraftContent(
   );
   const skippedAttachmentCount = newMergedAttachments(
     normalizeDraft(current[draftKey]).attachments,
-    content.attachments,
+    content,
   ).filter((attachment) => !nextAttachmentIds.has(attachment.id)).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {

@@ -1741,6 +1741,13 @@ describe("mobile composer drafts", () => {
       importedShareIds: ["share-1"],
     });
     expect(mergeComposerDraftContentState(merged, draftKey, content)).toBe(merged);
+    // A restored message keeps its own copy, since its text references it by ID.
+    const restored = { ...sharedAttachment, id: "restored-image" };
+    expect(
+      mergeComposerDraftContentState(merged, draftKey, { text: "", attachments: [restored] })[
+        draftKey
+      ]?.attachments,
+    ).toEqual([sharedAttachment, restored]);
 
     const edited = {
       ...merged,
