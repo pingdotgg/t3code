@@ -51,7 +51,9 @@ const utf8 = new TextEncoder();
 const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
-function canApproveRepeats({ _meta, annotations }: ProviderAdapter.ProviderAdapterMcpTool) {
+function canApproveRepeats(tool: ProviderAdapter.ProviderAdapterMcpTool) {
+  if (tool.requiresApproval || readOnlyHint(tool)) return false;
+  const { _meta, annotations } = tool;
   if (Predicate.isObject(annotations) && annotations.destructiveHint === true) return false;
   const visibility =
     Predicate.isObject(_meta) && Predicate.isObject(_meta.ui) ? _meta.ui.visibility : undefined;
@@ -139,9 +141,7 @@ const make = Effect.gen(function* () {
     return {
       callable: mcpAppToolCallableByApp(tool._meta),
       readOnly,
-      ...(!readOnly && !requiresApproval && canApproveRepeats(tool)
-        ? { canApproveRepeats: true }
-        : {}),
+      ...(canApproveRepeats(found) ? { canApproveRepeats: true } : {}),
       ...(title === undefined ? {} : { title }),
       tool,
     } satisfies McpAppToolInfo;
@@ -154,12 +154,20 @@ const make = Effect.gen(function* () {
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
       return yield* fail(input.threadId, "tool-not-callable");
     }
+    const reusingApproval = input.repeatApprovalTitle !== undefined;
+    if (
+      reusingApproval &&
+      (!canApproveRepeats(tool) || input.repeatApprovalTitle !== (toolTitle(tool) ?? input.name))
+    ) {
+      return yield* fail(input.threadId, "tool-not-callable");
+    }
     return yield* resolved.mcpApps
       .callTool({
         providerThread: resolved.providerThread,
         server: resolved.app.server,
         tool: input.name,
         arguments: input.arguments,
+        reusingApproval,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
   });

@@ -819,6 +819,7 @@ export interface ProviderAdapterMcpApps {
     readonly server: string;
     readonly tool: string;
     readonly arguments: Record<string, unknown>;
+    readonly reusingApproval?: boolean;
   }) => Effect.Effect<ProviderAdapterMcpCallToolResult, ProviderAdapterError>;
   readonly readResource: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

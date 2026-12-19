@@ -4827,17 +4827,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   );
 
   it.effect.each([
-    { case: "no permission rules", rules: [], called: true, readOnly: true },
+    { case: "no permission rules", rules: [], called: true, repeated: true, readOnly: true },
     {
       case: "a tool glob ask rule",
       rules: [{ behavior: "ask", rule: "mcp__probe_server__refresh_*" }],
       called: true,
+      repeated: false,
       readOnly: false,
     },
     {
       case: "a server wildcard deny rule",
       rules: [{ behavior: "deny", rule: "mcp__probe_server__*" }],
       called: false,
+      repeated: false,
       readOnly: false,
     },
     {
@@ -4847,12 +4849,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         { behavior: "ask", rule: "mcp__probe_server", notInEffect: true },
       ],
       called: true,
+      repeated: true,
       readOnly: true,
     },
     {
       case: "unreadable permission rules (fail closed)",
       rules: "unreadable",
       called: false,
+      repeated: false,
       readOnly: false,
     },
   ] as const)("applies Claude's permission rules to MCP app calls with $case", (row) =>
@@ -4874,13 +4878,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         listed?.annotations,
         row.readOnly ? { readOnlyHint: true, destructiveHint: false } : { destructiveHint: false },
       );
-      const exit = yield* Effect.exit(
-        mcpApps.callTool({ ...target, tool: "refresh_weather", arguments: {} }),
-      );
+      const call = { ...target, tool: "refresh_weather", arguments: {} };
+      const exit = yield* Effect.exit(mcpApps.callTool(call));
       assert.equal(Exit.isSuccess(exit), row.called);
+      const repeat = yield* Effect.exit(mcpApps.callTool({ ...call, reusingApproval: true }));
+      assert.equal(Exit.isSuccess(repeat), row.repeated);
       assert.equal(
-        mcpRequests.some((r) => typeof r === "object" && r !== null && "arguments" in r),
-        row.called,
+        mcpRequests.filter((r) => typeof r === "object" && r !== null && "arguments" in r).length,
+        Number(row.called) + Number(row.repeated),
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );

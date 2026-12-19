@@ -330,22 +330,18 @@ export function ThreadMcpApp(props: {
         const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
-        if (!info.value.callable)
-          throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
-          const approved = await (reviews.request(name, args, info.value) ??
-            confirm(
-              m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
-              JSON.stringify(args, null, 2),
-              m(msg({ context: "verb, confirm button" })`Allow`),
-              m,
-            ));
-          if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        }
+        const call = await reviews.authorize(name, args, info.value, () =>
+          confirm(
+            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
+            JSON.stringify(args, null, 2),
+            m(msg({ context: "verb, confirm button" })`Allow`),
+            m,
+          ),
+        );
         requireCurrentDocument();
         const result = await latest.current.callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: { ...input, ...call },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;

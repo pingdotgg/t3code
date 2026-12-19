@@ -17552,7 +17552,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   detail: "Another tool on this MCP server has the same Claude tool name.",
                 });
               }
-              // mcp_call skips Claude's permission check, so its deny rules are applied here.
+              // mcp_call skips Claude's permission check. Rules can change after the card read toolInfo.
               const rules = yield* liveQuery.query.listPermissionRules.pipe(
                 Effect.mapError(
                   (cause) =>
@@ -17567,6 +17567,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CLAUDE_PROVIDER,
                   detail: `A Claude deny rule may cover ${tool}, so it was not called.`,
+                });
+              }
+              if (call.reusingApproval && claudeRulesMayCoverMcpTools(rules, ["ask"])) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `A Claude ask rule may cover ${tool}, so it needs a fresh approval.`,
                 });
               }
               return claudeMcpCallToolResult(

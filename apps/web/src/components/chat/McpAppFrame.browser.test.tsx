@@ -38,17 +38,24 @@ ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] })
 ${sizeChanged(777)}`;
 
 const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const commands = vi.hoisted(() => ({
+  labels: [] as Array<string>,
+  writes: [] as Array<string | undefined>,
+}));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
+  commands.writes = [];
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly label: string }) =>
-    async ({ input }: { input: { name?: string } }) => {
+    async ({ input }: { input: { name?: string; repeatApprovalTitle?: string } }) => {
       commands.labels.push(command.label);
+      if (command.label === "environment-command:mcp-apps:call-tool") {
+        commands.writes.push(input.repeatApprovalTitle);
+      }
       if (
         command.label === "environment-command:mcp-apps:tool-info" &&
         input.name === "save_view_state"
@@ -129,38 +136,37 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         />
       </>
     );
-    const writes = () => commands.labels.filter((label) => label.endsWith(":call-tool"));
     await using screen = await render(card("initial"));
     const dialog = page.getByRole("alertdialog");
     const review = screen.getByRole("button", { name: "Review Save view state" });
     const frame = screen.getByTitle("Demo app");
     await expect.element(page.getByText(/Save view state/)).toBeVisible();
     expect(dialog.query()).toBeNull();
-    expect(writes()).toHaveLength(0);
+    expect(commands.writes).toHaveLength(0);
     await review.click();
     await expect.element(dialog.getByText(/save_view_state/)).toBeVisible();
     await dialog.getByRole("button", { name: "Allow repeats" }).click();
     await expect.element(frame).toHaveStyle({ height: "345px" });
-    expect(writes()).toHaveLength(1);
+    expect(commands.writes).toEqual([undefined]);
 
     await screen.rerender(card("fork", "another-thread"));
     await expect.element(review).toBeVisible();
-    expect(writes()).toHaveLength(1);
+    expect(commands.writes).toHaveLength(1);
 
     await screen.rerender(card("reopened"));
     await expect.element(frame).toHaveStyle({ height: "345px" });
     expect(dialog.query()).toBeNull();
-    expect(writes()).toHaveLength(2);
+    expect(commands.writes).toEqual([undefined, "Save view state"]);
     (frame.element() as HTMLIFrameElement).contentWindow!.postMessage("change", "*");
     await review.click();
     await expect.element(dialog.getByText(/"second"/)).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect.element(frame).toHaveStyle({ height: "456px" });
-    expect(writes()).toHaveLength(2);
+    expect(commands.writes).toHaveLength(2);
     await screen.getByRole("button", { name: "Revoke approval for Save view state" }).click();
     await screen.rerender(card("revoked"));
     await expect.element(review).toBeVisible();
-    expect(writes()).toHaveLength(2);
+    expect(commands.writes).toHaveLength(2);
   });
 
   it("stops the bridge when the app navigates away", async () => {

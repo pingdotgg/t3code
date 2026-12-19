@@ -393,19 +393,15 @@ export function McpAppFrame(props: {
         const info = await readLive().toolInfo({ environmentId, input: { ...input, name } });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
-        if (!info.value.callable)
-          throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        if (!info.value.readOnly) {
-          const approved = await (reviews.request(name, args, info.value) ??
-            ask(
-              `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
-            ));
-          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        }
+        const call = await reviews.authorize(name, args, info.value, () =>
+          ask(
+            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
+          ),
+        );
         requireCurrentDocument();
         const result = await readLive().callTool({
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: { ...input, ...call },
         });
         if (result._tag !== "Success") throw commandFailure(result);
         return result.value;

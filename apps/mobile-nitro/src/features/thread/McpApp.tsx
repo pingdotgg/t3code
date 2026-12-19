@@ -341,22 +341,17 @@ export function McpAppFrame(props: {
           input: { ...input, name },
         });
         requireCurrentDocument();
-        if (!info.callable) {
-          throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-        }
-        if (!info.readOnly) {
-          const approved = await (reviews.request(name, args, info) ??
-            confirm(
-              mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
-              JSON.stringify(args, null, 2),
-              mNow(msg({ context: "verb, confirm button" })`Allow`),
-            ));
-          if (!approved) throw declined();
-        }
+        const call = await reviews.authorize(name, args, info, () =>
+          confirm(
+            mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
+            JSON.stringify(args, null, 2),
+            mNow(msg({ context: "verb, confirm button" })`Allow`),
+          ),
+        );
         requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,
-          input: { ...input, name, arguments: args },
+          input: { ...input, ...call },
         });
       },
       readResource: ({ uri: resourceUri }) => {
