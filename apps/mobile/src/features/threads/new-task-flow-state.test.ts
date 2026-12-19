@@ -121,6 +121,12 @@ describe("resolveRouteDraft", () => {
     expect(resolveRouteDraft({ ...base, draftsLoaded: false, stamp: undefined })).toEqual({
       kind: "pending",
     });
+    // A draft this flow created is already in memory, so its project is checked before hydration.
+    const created = { ...base, flow: { ...base.flow, draftKey: base.routeDraftId } };
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false }).kind).toBe("none");
+    expect(resolveRouteDraft({ ...created, draftsLoaded: false, projects: [] }).kind).toBe(
+      "pickProject",
+    );
     expect(resolveRouteDraft({ ...base, projects: [], stampedEnvironmentLoading: true })).toEqual({
       kind: "pending",
     });

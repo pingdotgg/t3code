@@ -103,7 +103,8 @@ export function resolveRouteDraft(input: {
   if (routeDraftId === undefined || (bound && input.flow.draftKey !== routeDraftId)) {
     return { kind: "none" };
   }
-  if (!input.draftsLoaded) return { kind: "pending" };
+  // A draft created in this flow already lives in memory, even before disk hydration.
+  if (!bound && !input.draftsLoaded) return { kind: "pending" };
   if (!isNewTaskDraftKey(routeDraftId) || stamp === undefined) {
     return bound ? { kind: "none" } : { kind: "missing" };
   }
