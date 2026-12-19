@@ -2956,6 +2956,7 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
       const deferOnce = yield* Ref.make(true);
+      const releaseRecorded = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2994,6 +2995,7 @@ it.effect(
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "close");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        yield* Deferred.await(releaseRecorded);
         assert.deepEqual(yield* projectionStore.getRecoveryThreadIds("runtime"), []);
       }).pipe(
         Effect.provide(
@@ -3002,6 +3004,7 @@ it.effect(
             idleTimeoutMs: 1000,
             unloads,
             hasPendingBackgroundWork: Ref.getAndSet(deferOnce, false),
+            releaseRecorded,
           }),
         ),
         Effect.scoped,
