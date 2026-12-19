@@ -2,8 +2,11 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import {
+  notebookOutputGroups,
+  notebookPlainText,
+  notebookStreamText,
+} from "@t3tools/shared/notebookOutput";
 import { msg, part, plural } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -21,11 +24,6 @@ const MAX_CELLS = 500;
 const MAX_OUTPUTS = 100;
 const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
 const PAGE = 20;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
-const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
-const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 type NotebookOutput = { readonly kind: "text" | "image" | "html"; readonly text: string };
 
@@ -76,10 +74,7 @@ function notebookOutput(value: unknown): NotebookOutput {
       data["text/markdown"] ??
       tracebackLines(output.traceback),
   );
-  const text =
-    output.output_type === "stream"
-      ? notebookStreamText(raw, notebookPlainText)
-      : notebookPlainText(raw);
+  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
   if (text.trim() || output.output_type !== "error") return { kind: "text", text };
   const summary = [output.ename, output.evalue]
     .filter((value): value is string => typeof value === "string")
@@ -131,7 +126,7 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
       outputs: groups
         .map((group) =>
           group.kind === "stream"
-            ? { kind: "text" as const, text: notebookStreamText(group.text, notebookPlainText) }
+            ? { kind: "text" as const, text: notebookStreamText(group.text) }
             : notebookOutput(group.output),
         )
         .filter((output) => output.text.trim().length > 0),
