@@ -40,6 +40,7 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -279,6 +280,10 @@ function remoteUrlScheme(
  * ports; across schemes the ports differ for the same repository.
  */
 function isSameRepositoryRemote(a: string, b: string): boolean {
+  // Keys of remotes without a host, such as local paths, fold case and `.git` that name other repositories.
+  if (parseGitRemoteRepository(a) === null || parseGitRemoteRepository(b) === null) {
+    return a.trim() === b.trim();
+  }
   if (
     sourceControlDefinitions.repositoryKeyFromRemote(a) !==
     sourceControlDefinitions.repositoryKeyFromRemote(b)

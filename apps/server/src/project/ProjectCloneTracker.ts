@@ -304,13 +304,13 @@ export const make = Effect.gen(function* () {
   ) {
     // An unfinished clone's folder can hold a checkout git could not complete, and its project
     // still waits on that clone.
-    const unfinished = Array.from((yield* Ref.get(clones)).values()).find(
-      (tracked) =>
-        tracked.snapshot.phase !== "done" &&
-        (tracked.snapshot.projectId === input.projectId ||
-          tracked.input.destinationPath === prepared.destinationPath),
-    );
-    if (unfinished) {
+    const refuseUnfinished = Effect.fnUntraced(function* (
+      matches: (tracked: TrackedClone) => boolean,
+    ) {
+      const unfinished = Array.from((yield* Ref.get(clones)).values()).find(
+        (tracked) => tracked.snapshot.phase !== "done" && matches(tracked),
+      );
+      if (!unfinished) return;
       return yield* new SourceControlRepositoryError({
         operation: "cloneRepository",
         provider: input.provider ?? SourceControlProviderKind.make("unknown"),
@@ -319,7 +319,12 @@ export const make = Effect.gen(function* () {
             ? "A clone into this destination is already in progress."
             : "An earlier clone into this destination did not finish. Retry it or choose another folder.",
       });
-    }
+    });
+    yield* refuseUnfinished(
+      (tracked) =>
+        tracked.snapshot.projectId === input.projectId ||
+        tracked.input.destinationPath === prepared.destinationPath,
+    );
     const nested =
       input.subdirectory === undefined
         ? null
@@ -344,7 +349,10 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.as(input.projectId),
         Effect.catchTags({
-          ProjectConflictError: (conflict) => Effect.succeed(conflict.conflictingProjectId),
+          ProjectConflictError: (conflict) =>
+            refuseUnfinished(
+              (tracked) => tracked.snapshot.projectId === conflict.conflictingProjectId,
+            ).pipe(Effect.as(conflict.conflictingProjectId)),
         }),
       );
     const now = yield* nowIso;

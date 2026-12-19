@@ -534,6 +534,15 @@ it.effect("accepts an occupied destination only when it is a checkout of the sam
         "not empty",
       );
 
+      remotes = "remote.origin.url /srv/git/t3code.git\n";
+      const local = { ...input, remoteUrl: "/srv/git/t3code.git" };
+      assert.isTrue((yield* service.prepareClone(local, accept)).existingCheckout);
+      const otherLocal = { ...input, remoteUrl: "/srv/git/T3code" };
+      assert.include(
+        (yield* Effect.flip(service.prepareClone(otherLocal, accept))).detail,
+        "not empty",
+      );
+
       remotes = "remote.origin.url git@github.com:octocat/t3code.git\n";
       topLevel = parent;
       const insideAnotherCheckout = yield* Effect.flip(service.prepareClone(input, accept));

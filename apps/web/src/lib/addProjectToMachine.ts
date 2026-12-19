@@ -224,10 +224,11 @@ export async function addProjectToMachine(
         {
           environmentId: input.target.environmentId,
           input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
+            // The project opens at its subdirectory, and writes must stay inside a project's folder.
+            cwd: input.subdirectory
+              ? `${started.value.cwd}/${input.subdirectory}`
+              : started.value.cwd,
+            relativePath: read.relativePath,
             contents: read.contents,
             // An existing checkout the server opened instead of cloning keeps its own copies.
             overwrite: false,
