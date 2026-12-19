@@ -129,6 +129,13 @@ function odfStyleMarks(
       "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
+    // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
+    const face = properties["style:font-name"];
+    found.font ??= (
+      face === undefined
+        ? properties["fo:font-family"]
+        : (styles.get(`font\n${face}`)?.attrs["svg:font-family"] ?? face)
+    )?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
@@ -152,6 +159,8 @@ function odfStyleMarks(
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
+    symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -184,6 +193,7 @@ async function odfHtml(
   script: "sup" | "sub" | null = null,
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
+  symbol = false,
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
@@ -208,7 +218,7 @@ async function odfHtml(
     return "";
   if (node.name === "#text" || slideField !== undefined)
     return pipe(
-      slideField ?? text(node),
+      slideField ?? (symbol ? symbolText(text(node)) : text(node)),
       escape,
       (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
@@ -338,6 +348,7 @@ async function odfHtml(
   const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
+  const childSymbol = style?.symbol ?? (!drawing && symbol);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -367,6 +378,7 @@ async function odfHtml(
       childHidden,
       childScript,
       childDecorations,
+      childSymbol,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -691,12 +703,14 @@ export async function openDocument(
   const listStyles = new Map<string, XmlNode>();
   // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
+  let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
   const styles = await archive.file("styles.xml")?.async("uint8array");
   try {
     if (styles?.length) {
       const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
       named = find(stylesRoot, "office:styles");
+      fontFaces = find(stylesRoot, "style:font-face");
       if (kind === "odp")
         for (const layer of find(stylesRoot, "draw:layer"))
           if (
@@ -712,6 +726,8 @@ export async function openDocument(
     find(part, "text:list-style", "office:body"),
   ))
     if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
+  for (const face of [...fontFaces, ...find(root, "style:font-face", "office:body")])
+    if (face.attrs["style:name"]) listStyles.set(`font\n${face.attrs["style:name"]}`, face);
   for (const [prefix, part] of [
     ...named.map((part) => ["common", part] as const),
     ["auto", root] as const,
@@ -871,6 +887,36 @@ const RTF_LIST_BULLETS = new Map([
   [0xf0a7, "\u25aa"],
 ]);
 
+// It writes other characters in the Symbol font as U+F020 to U+F0FF too, with the font named but
+// not always marked \fcharset2. The printable Adobe Symbol encoding, 16 to a row, matching the
+// server's Word mapping; blank entries are glyph pieces.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const RTF_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
+// The Symbol font's symbol for U+F020 to U+F0FF, or undefined for glyph pieces and other characters.
+function symbolGlyph(code: number) {
+  if (code < 0xf020 || code > 0xf0ff) return;
+  const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
+  return glyph === " " && code !== 0xf020 ? undefined : glyph;
+}
+const symbolText = (value: string) =>
+  value.replace(/[\uf020-\uf0ff]/g, (char) => symbolGlyph(char.charCodeAt(0)) ?? char);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -908,6 +954,34 @@ const rtfCodePageLabel = (codePage: number) =>
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
 
+type RtfDecoder = { readonly encoding: string; decode(input: Uint8Array): string };
+
+// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
+// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+const dosRtfDecoder = (encoding: string, high: string): RtfDecoder => ({
+  encoding,
+  decode: (input) => {
+    let text = "";
+    for (const byte of input)
+      text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+    return text;
+  },
+});
+const RTF_DOS_DECODERS: Record<number, RtfDecoder> = {
+  437: dosRtfDecoder(
+    "ibm437",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+      "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0",
+  ),
+  850: dosRtfDecoder(
+    "ibm850",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
+      "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0",
+  ),
+};
+const rtfCodePageDecoder = (codePage: number): RtfDecoder =>
+  RTF_DOS_DECODERS[codePage] ?? new TextDecoder(rtfCodePageLabel(codePage), { ignoreBOM: true });
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -932,14 +1006,19 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontTable: false,
     fontFile: false,
     listText: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: new TextDecoder("windows-1252") as RtfDecoder,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fontCharsets = new Map<number, TextDecoder>();
-  const fontCodePages = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
+  const symbolNamedFonts = new Set<number>();
+  // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
+  let fontName: { depth: number; text: string } | undefined;
+  const symbolCharacter = (code: number) =>
+    symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -1018,6 +1097,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
+    if (state.fontTable && fontName?.depth === stack.length) {
+      if (value !== 0x3b) fontName.text += String.fromCharCode(value);
+      else {
+        if (fontName.text.trim().toLowerCase() === "symbol") symbolNamedFonts.add(state.font);
+        fontName = undefined;
+      }
+    }
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
@@ -1134,6 +1220,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
           symbolFonts.delete(arg);
+          symbolNamedFonts.delete(arg);
+          fontName = { depth: stack.length, text: "" };
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1170,10 +1258,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fontCodePages.set(
-            state.font,
-            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
-          );
+          fontCodePages.set(state.font, rtfCodePageDecoder(arg));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1214,9 +1299,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       )
         state.skip = true;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
+      else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
+      else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
+          state.decoder = rtfCodePageDecoder(arg);
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }
@@ -1257,7 +1344,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
-          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
+          emit(
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+              symbolCharacter(code) ||
+              String.fromCharCode(code),
+          );
         else if (!hidden()) {
           flush();
           startParagraph();

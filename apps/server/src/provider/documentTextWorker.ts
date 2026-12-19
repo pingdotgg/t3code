@@ -187,6 +187,8 @@ const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODF_FO_NS = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+const ODF_SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
@@ -256,6 +258,7 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
+  pptxSymbol?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -280,6 +283,7 @@ interface XmlNode {
   mathmlFirstChildSeen?: boolean;
   mathmlTablePart?: "mtable" | "mtr" | "mtd";
   quotedMathmlCell?: boolean;
+  mathmlFenced?: boolean;
   epubBlock?: boolean;
   epubSvg?: boolean;
   epubSvgText?: boolean;
@@ -292,6 +296,7 @@ interface XmlNode {
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
+  odfSymbol?: boolean;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
 }
@@ -391,6 +396,7 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
     /^(?:[\p{L}\p{M}]+|\p{Nd}+(?:\.\p{Nd}+)?)$/u.test(value)
   )
     return [operand];
+  if (hasOuterMathFence(operand)) return [operand];
   return ["(", operand, ")"];
 }
 
@@ -596,11 +602,42 @@ function formatOfficeMathNary(node: XmlNode) {
   }
 }
 
-// A derivative's primes already read correctly inline, even when split across runs.
+// Keep prime marks inline, even when split across runs.
 function isPrimeScript(node: XmlNode) {
   return text(node).every(
     (part) => isMathBoundary(part) || (typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)),
   );
+}
+
+// Only skip extra parentheses when one pair encloses the whole operand: (a)+(b) is not fenced.
+// Round and square brackets nest as one family, so [0,1)∪(2,3] is two intervals, not one group.
+function hasOuterMathFence(base: XmlNode) {
+  let close: string | undefined;
+  let opens = "";
+  let closes = "";
+  let depth = 0;
+  for (const part of text(base)) {
+    if (typeof part !== "string") continue;
+    for (const char of part.trim()) {
+      if (close === undefined) {
+        const index = "([{|‖".indexOf(char);
+        if (index === -1) return false;
+        close = ")]}|‖"[index]!;
+        [opens, closes] = index < 2 ? ["([", ")]"] : [char, close];
+        depth = 1;
+      } else if (!depth) return false;
+      else if (closes.includes(char)) {
+        if (!--depth && char !== close) return false;
+      } else if (opens.includes(char)) depth++;
+    }
+  }
+  return close !== undefined && depth === 0;
+}
+
+function formatPrime(node: XmlNode, script: XmlNode, grouped: (XmlNode | string)[]) {
+  if (grouped.length === 1) return;
+  node.mathExpression = true;
+  node.children = [...grouped, script];
 }
 
 function formatOfficeMathAccent(node: XmlNode) {
@@ -696,7 +733,7 @@ function formatOfficeMathScript(node: XmlNode) {
   if (!showSub && !showSup) return;
   const leading = node.name === "sPre";
   const prime = !leading && showSup && isPrimeScript(sup);
-  if (prime && !showSub) return;
+  if (prime && !showSub) return formatPrime(node, sup, groupOfficeMathOperand(base, "scriptBase"));
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
   node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
@@ -940,16 +977,15 @@ function formatMathmlExpression(
 
   const fraction = node.name === "mfrac";
   const superscript = node.name === "msup" || node.name === "mover";
-  if (superscript && isPrimeScript(right)) return;
-  node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+    node.mathExpression = true;
     node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
       let token: XmlNode | undefined = operand;
       while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
       // In (x+1)^2 the base can be just the closing parenthesis.
-      if (!fraction && token?.name === "mo") return [operand];
+      if ((!fraction && token?.name === "mo") || token?.mathmlFenced) return [operand];
       // Pandoc follows a function name with an invisible U+2061, as in \sin^2 x.
       const [name, apply, other] = children(operand);
       if (operand.name === "mrow" && name?.name === "mi" && apply?.name === "mo" && !other)
@@ -959,6 +995,11 @@ function formatMathmlExpression(
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
+    if (superscript && isPrimeScript(right)) {
+      if (!limitOperator) formatPrime(node, right, group(left));
+      return;
+    }
+    node.mathExpression = true;
     const operator = fraction ? "/" : superscript ? "^" : "_";
     if (limitOperator) node.mathmlScriptBase = left;
     node.children = limitOperator ? [limitOperator] : group(left);
@@ -997,6 +1038,53 @@ function formatMathmlMultiscripts(node: XmlNode) {
   ];
 }
 
+// MathML 3 fences default to parentheses and commas. The last separator repeats for later arguments.
+function formatMathmlFence(node: XmlNode) {
+  if (node.children.some((child) => typeof child === "string" && child.trim())) return;
+  const fence = (value: string) => value.replace(/[\t\n\r ]+/g, " ").trim();
+  const open = fence(node.attrs.open ?? "(");
+  const close = fence(node.attrs.close ?? ")");
+  const separators = [...(node.attrs.separators ?? ",").replace(/[\t\n\r ]/g, "")];
+  const args = children(node);
+  node.children = open ? [open] : [];
+  for (const [index, argument] of args.entries()) {
+    const separator = index ? separators[Math.min(index - 1, separators.length - 1)] : undefined;
+    if (separator) node.children.push(separator);
+    node.children.push(argument);
+  }
+  if (close) node.children.push(close);
+  if (open || close) node.hasText = true;
+  node.mathmlFenced = Boolean(open && close);
+}
+
+// Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
+// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const WORD_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
+function wordSymbolText(font: string | undefined, char: string | undefined) {
+  // Word stores either the font byte itself or its F000-offset private-use form.
+  if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
+  const byte = Number.parseInt(char.slice(2), 16);
+  const glyph = WORD_SYMBOL_ROWS[(byte >> 4) - 2]?.[byte & 15];
+  return glyph === " " && byte !== 0x20 ? undefined : glyph;
+}
+
 function isSpreadsheetElement(node: XmlNode) {
   return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
@@ -1019,7 +1107,8 @@ interface OdfTextStyle {
   parent: string | undefined;
   hidden: boolean | undefined;
   script: OdfScript | undefined;
-  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script">>;
+  symbol: boolean | undefined;
+  resolved: Partial<Pick<OdfTextStyle, "hidden" | "script" | "symbol">>;
 }
 
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
@@ -1027,9 +1116,10 @@ interface OdfStyleFamily {
   common: Map<string, OdfTextStyle>;
   automatic: Map<string, OdfTextStyle>;
 }
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily>;
+// fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
 
-function odfTextProperty<K extends "hidden" | "script">(
+function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
   name: string | undefined,
   property: K,
@@ -1218,6 +1308,19 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".docx" && name === "sym") {
+      const namespace = namespaceOf(tag.name, stack);
+      if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
+        const glyph = wordSymbolText(
+          odfAttribute(tag.attributes, "font", stack, namespace),
+          odfAttribute(tag.attributes, "char", stack, namespace),
+        );
+        if (glyph) {
+          node.children.push(glyph);
+          node.hasText = true;
+        }
+      }
+    }
     // Keep adjacent numbers distinct without inserting whitespace around operators.
     if (extension === ".epub" && name === "mspace" && namespaceOf(tag.name, stack) === MATHML_NS)
       node.mathExpression = hasPositiveMathmlWidth(tag.attributes.width);
@@ -1281,17 +1384,33 @@ function xml(
       // A raised or lowered span covers its links and nested spans, but not paragraphs in notes it holds.
       if (parent.odfScript && node.name !== "p" && node.name !== "h")
         node.odfScript = parent.odfScript;
-      const styles = odfTextStyles[node.name === "span" ? "text" : "paragraph"];
+      if (parent.odfSymbol && node.name !== "p" && node.name !== "h") node.odfSymbol = true;
+      const textFamily = node.name === "span" || node.name === "ruby-text";
+      const styles = odfTextStyles[textFamily ? "text" : "paragraph"];
       if (
-        (node.name === "span" || node.name === "p" || node.name === "h") &&
+        (textFamily || node.name === "p" || node.name === "h") &&
         styles.common.size + styles.automatic.size > 0 &&
         namespaceOf(tag.name, stack) === ODF_TEXT_NS
       ) {
         const style = odfAttribute(tag.attributes, "style-name", stack);
-        const hidden = odfTextProperty(styles, style, "hidden");
-        if (hidden !== undefined) node.odfSpanHidden = hidden;
+        if (node.name !== "ruby-text") {
+          const hidden = odfTextProperty(styles, style, "hidden");
+          if (hidden !== undefined) node.odfSpanHidden = hidden;
+        }
         const script = node.name === "span" ? odfTextProperty(styles, style, "script") : undefined;
         if (script !== undefined) node.odfScript = script;
+        // A ruby reading names its own text style, so it can leave a Symbol span's font.
+        const symbol = odfTextProperty(styles, style, "symbol");
+        if (symbol !== undefined) node.odfSymbol = symbol;
+      }
+      if (
+        node.name === "font-face" &&
+        parent.name === "font-face-decls" &&
+        namespaceOf(tag.name, stack) === ODF_STYLE_NS
+      ) {
+        const name = odfAttribute(tag.attributes, "name", stack, ODF_STYLE_NS)?.trim();
+        const family = odfAttribute(tag.attributes, "font-family", stack, ODF_SVG_NS)?.trim();
+        if (name && family) odfTextStyles.fonts.set(name, family);
       }
       if (
         node.name === "text-properties" &&
@@ -1312,6 +1431,13 @@ function xml(
                 ? "subscript"
                 : false;
         }
+        // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as Word does.
+        const face = odfAttribute(tag.attributes, "font-name", stack, ODF_STYLE_NS)?.trim();
+        const font =
+          face === undefined
+            ? odfAttribute(tag.attributes, "font-family", stack, ODF_FO_NS)?.trim()
+            : (odfTextStyles.fonts.get(face) ?? face);
+        if (font) parent.odfSymbol = /^(['"]?)symbol\1$/i.test(font);
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
@@ -1468,6 +1594,7 @@ function xml(
             parent: odfAttribute(tag.attributes, "parent-style-name", scope, ODF_STYLE_NS),
             hidden: node.odfStyleHidden,
             script: node.odfScript,
+            symbol: node.odfSymbol,
             resolved: {},
           });
         }
@@ -1506,6 +1633,13 @@ function xml(
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
+      // Symbol-font runs store their glyphs as F000-offset private-use characters.
+      if (node.name === "rPr") {
+        const fonts = children(node);
+        const font =
+          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
+        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
+      }
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1520,6 +1654,19 @@ function xml(
               : "subscript"
             : undefined;
       }
+      if (
+        parent.pptxSymbol &&
+        node.name === "t" &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+      )
+        node.children = node.children.map((text) =>
+          typeof text === "string"
+            ? text.replace(
+                /[\uf020-\uf0ff]/gu,
+                (char) => wordSymbolText("Symbol", char.codePointAt(0)!.toString(16)) ?? char,
+              )
+            : text,
+        );
       if (
         parent.pptxScript &&
         node.name === "t" &&
@@ -1789,6 +1936,12 @@ function xml(
     )
       formatMathmlMultiscripts(node);
     if (node.mathmlTablePart === "mtable") formatMathmlTable(node, stack);
+    if (
+      extension === ".epub" &&
+      node.name === "mfenced" &&
+      namespaceOf(tag.name, [...stack, node]) === MATHML_NS
+    )
+      formatMathmlFence(node);
     if (office && OFFICE_MATH_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
@@ -1923,6 +2076,11 @@ function xml(
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
       value = scriptNumber(value, node.epubScript);
+    if (node.odfSymbol)
+      value = value.replace(
+        /[\uf020-\uf0ff]/g,
+        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
+      );
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -2915,7 +3073,41 @@ const RTF_CODE_PAGES = new Map([
   [65001, "utf-8"],
 ]);
 
-type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
+type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
+
+// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
+// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+const DOS_US =
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
+  "áíóúñÑªº¿⌐¬½¼¡«»" +
+  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
+  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+  "αßΓπΣσµτΦΘΩδ∞φε∩" +
+  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+const DOS_MULTILINGUAL =
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜø£Ø×ƒ" +
+  "áíóúñÑªº¿®¬½¼¡«»" +
+  "░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
+  "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤" +
+  "ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
+  "ÓßÔÒõÕµþÞÚÛÙýÝ¯´" +
+  "\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
+
+function dosRtfDecoder(high: string): RtfDecoder {
+  return {
+    decode: (bytes) => {
+      let text = "";
+      for (const byte of bytes)
+        text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+      return text;
+    },
+  };
+}
+const dosUsDecoder = dosRtfDecoder(DOS_US);
+const dosMultilingualDecoder = dosRtfDecoder(DOS_MULTILINGUAL);
 
 function rtfDecoder(label: string): RtfDecoder {
   // Each decode reads a text fragment that can begin with a literal U+FEFF.
@@ -2929,6 +3121,8 @@ function rtfDecoder(label: string): RtfDecoder {
 }
 
 function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
+  if (value === 437) return dosUsDecoder;
+  if (value === 850) return dosMultilingualDecoder;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
   return label ? rtfDecoder(label) : undefined;
@@ -3250,6 +3444,8 @@ function* rtfParts(
           state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
+        else if (control === "pc") state.decoder = dosUsDecoder;
+        else if (control === "pca") state.decoder = dosMultilingualDecoder;
         else if (control === "ansicpg") {
           const documentDecoder = rtfCodePageDecoder(value);
           if (!documentDecoder) throw new Error("Unsupported RTF code page");
@@ -3469,7 +3665,11 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       // Impress and Calc save raised and hidden runs with the same text styles as Writer.
-      const odfTextStyles: OdfTextStyles = { text: odfFamily(), paragraph: odfFamily() };
+      const odfTextStyles: OdfTextStyles = {
+        text: odfFamily(),
+        paragraph: odfFamily(),
+        fonts: new Map(),
+      };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
       const namedStyles = files.get(part("styles.xml"));
@@ -3480,6 +3680,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           // A partial or oversized optional styles part must not hide otherwise readable text.
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
+          odfTextStyles.fonts.clear();
           odfHiddenLayers?.clear();
         }
       }
@@ -3761,7 +3962,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           seen.add(source.fallback);
           source = items.get(source.fallback);
         }
-        const href = source?.href;
+        const href = source?.href?.trim();
         if (!href) {
           skip(`chapter ${index}`);
           continue;
