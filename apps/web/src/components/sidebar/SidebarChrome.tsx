@@ -306,6 +306,42 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          <SidebarUtilityItem
+            icon={
+              <>
+                <SettingsIcon />
+                {hasMcpFailures ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
+            label={gt`Settings`}
+            onClick={handleSettingsClick}
+          />
+          {!hiddenEntries.includes("usage") ? (
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label={gt`Usage`}
+              onClick={handleUsageClick}
+            />
+          ) : null}
+          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+            <SidebarUtilityItem
+              icon={<PullRequestGlyph.pullRequest />}
+              label={gt`Pull requests`}
+              onClick={handlePullRequestsClick}
+            />
+          ) : null}
+          {issuesSupported && !hiddenEntries.includes("issues") ? (
+            <SidebarUtilityItem
+              icon={<IssueGlyph.issue />}
+              label={gt({ context: "sidebar link to the list of issues" })`Issues`}
+              onClick={handleIssuesClick}
+            />
+          ) : null}
           {botsEnabled ? (
             <SidebarUtilityItem
               icon={
@@ -323,42 +359,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 botModeShortcutLabel ? `${botModeLabel} (${botModeShortcutLabel})` : botModeLabel
               }
               onClick={handleToggleBotsMode}
-            />
-          ) : null}
-          <SidebarUtilityItem
-            icon={
-              <>
-                <SettingsIcon />
-                {hasMcpFailures ? (
-                  <span
-                    aria-hidden
-                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </>
-            }
-            label={gt`Settings`}
-            onClick={handleSettingsClick}
-          />
-          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt`Pull requests`}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported && !hiddenEntries.includes("issues") ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt({ context: "sidebar link to the list of issues" })`Issues`}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
-          {!hiddenEntries.includes("usage") ? (
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt`Usage`}
-              onClick={handleUsageClick}
             />
           ) : null}
         </>

@@ -82,6 +82,7 @@ function LabsWarning({ targetHash }: { readonly targetHash: string }) {
     <div className="absolute inset-0 flex items-center-safe justify-center overflow-y-auto scrollbar-gutter-both bg-background/40 px-4 py-10">
       <section
         role="dialog"
+        aria-modal="true"
         aria-labelledby="labs-warning-title"
         aria-describedby="labs-warning-description"
         className="dialog-glass w-full max-w-md rounded-2xl border p-6"

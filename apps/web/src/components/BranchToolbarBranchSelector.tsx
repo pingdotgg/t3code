@@ -1003,7 +1003,10 @@ export function BranchToolbarBranchSelector({
                 <ComposerControl size="xs" />
               )
             }
-            className="min-w-0 max-w-full active:scale-100"
+            className={cn(
+              "min-w-0 max-w-full active:scale-100",
+              displayMode !== "panel" && "min-w-24 justify-start",
+            )}
             disabled={isInitialBranchesLoadPending || isBranchActionPending}
             // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
             aria-label={gt`Branch: ${{ branch: triggerLabel }}`}

@@ -393,6 +393,15 @@
       })();
     </script>
     <style>
+      @font-face {
+        font-family: "Inter Variable Fallback";
+        src: local("Arial");
+        ascent-override: 90.2%;
+        descent-override: 22.48%;
+        line-gap-override: 0%;
+        size-adjust: 107.4%;
+      }
+
       html,
       body,
       #root {
@@ -405,7 +414,8 @@
         background: #ffffff;
         color: #262626;
         font-family:
-          -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+          -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter Variable Fallback",
+          "Segoe UI", system-ui, sans-serif;
         font-size-adjust: from-font;
       }
 

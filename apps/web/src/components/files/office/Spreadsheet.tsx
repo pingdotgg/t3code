@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
-import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
+import { useEffectEvent, useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -63,6 +63,7 @@ export default function Spreadsheet(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails, view } = props;
   const gt = useGT();
+  const sheetTabsId = useId();
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
   const sheetView = useRef<HTMLDivElement>(null);
@@ -186,20 +187,27 @@ export default function Spreadsheet(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
-      <SpreadsheetGrid
-        key={opened.layout.info.activeSheet}
-        scroller={sheetView}
-        engine={opened.engine}
-        layout={opened.layout}
-        initialCell={opened.target}
-        initialSelection={opened.selection}
-        initialFocus={opened.focusGrid}
-        selectedRef={selectedRef}
-        onNavigate={(name, cell) => {
-          const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
-          if (tab) show(tab.index, cell);
-        }}
-      />
+      <div
+        role="tabpanel"
+        id={`${sheetTabsId}-panel-${opened.layout.info.activeSheet}`}
+        aria-labelledby={`${sheetTabsId}-tab-${opened.layout.info.activeSheet}`}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <SpreadsheetGrid
+          key={opened.layout.info.activeSheet}
+          scroller={sheetView}
+          engine={opened.engine}
+          layout={opened.layout}
+          initialCell={opened.target}
+          initialSelection={opened.selection}
+          initialFocus={opened.focusGrid}
+          selectedRef={selectedRef}
+          onNavigate={(name, cell) => {
+            const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
+            if (tab) show(tab.index, cell);
+          }}
+        />
+      </div>
       <div
         role="tablist"
         aria-label={gt`Sheets`}
@@ -216,10 +224,14 @@ export default function Spreadsheet(props: {
           // Focus moves before the worker confirms the selected sheet.
           const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           const current = Array.from(buttons).findIndex((button) => button === event.target);
+          if (current < 0 || opened.tabs.length === 0) return;
+          const isRtl = getComputedStyle(event.currentTarget).direction === "rtl";
+          const forwardKey = isRtl ? "ArrowLeft" : "ArrowRight";
+          const backwardKey = isRtl ? "ArrowRight" : "ArrowLeft";
           const next =
-            event.key === "ArrowRight"
+            event.key === forwardKey
               ? (current + 1) % opened.tabs.length
-              : event.key === "ArrowLeft"
+              : event.key === backwardKey
                 ? (current + opened.tabs.length - 1) % opened.tabs.length
                 : event.key === "Home"
                   ? 0
@@ -236,9 +248,11 @@ export default function Spreadsheet(props: {
         {opened.tabs.map((tab) => (
           <button
             key={tab.index}
+            id={`${sheetTabsId}-tab-${tab.index}`}
             type="button"
             role="tab"
             aria-selected={tab.index === opened.layout.info.activeSheet}
+            aria-controls={`${sheetTabsId}-panel-${tab.index}`}
             tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
             onClick={() => show(tab.index)}
             dir={textDirection(tab.name)}
