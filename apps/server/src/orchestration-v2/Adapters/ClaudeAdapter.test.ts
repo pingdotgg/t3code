@@ -4598,7 +4598,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }
   });
 
-  it("answers a required Yes/No confirmation with Yes, never an optional or persistent one", () => {
+  it("answers a sole required Yes/No confirmation with Yes, never several or persistent ones", () => {
     const form = (
       properties: Record<string, unknown>,
       required: ReadonlyArray<string>,
@@ -4620,7 +4620,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               enum: ["Yes", "No"],
               enumNames: ["Yes, I confirm", "No, I do not confirm"],
             },
-            subscribe: { type: "string", title: "Subscribe to updates?", enum: ["Yes", "No"] },
           },
           ["confirmation"],
         ),
@@ -4632,6 +4631,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       form({ confirmation: { type: "string", enum: ["No", "Cancel"], default: "No" } }, [
         "confirmation",
       ]),
+      form(
+        {
+          confirmation: { type: "string", enum: ["Yes", "No"] },
+          subscribe: { type: "string", title: "Subscribe to updates?", enum: ["Yes", "No"] },
+        },
+        ["confirmation", "subscribe"],
+      ),
+      form(
+        {
+          persistApproval: { type: "string", title: "Persist this approval?", enum: ["Yes", "No"] },
+        },
+        ["persistApproval"],
+      ),
       form(
         {
           remember: { type: "string", title: "Always allow this application", enum: ["Yes", "No"] },

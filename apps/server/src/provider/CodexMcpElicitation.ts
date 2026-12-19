@@ -203,10 +203,10 @@ export function persistableCodexMcpTool(
 const ONE_TIME_APPROVAL_CHOICE =
   /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
 const ONE_TIME_CONFIRMATION_CHOICE = /^(?:yes|confirm|proceed|continue|ok(?:ay)?)$/i;
-const REMEMBER_CHOICE_HINT = /remember|future/i;
+const REMEMBER_CHOICE_HINT = /remember|future|persist/i;
 
 // A bare "Yes" carries no scope of its own, so neither the field nor the label may ask to persist it.
-// Only required fields take it: an optional "Yes" would be consent the card never asked for.
+// The card shows only the message, so it may answer one required question, never several or optional ones.
 function isOneTimeConfirmationChoice(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -246,14 +246,17 @@ export function toMcpElicitationResponse(
   const form = mcpElicitationFormFields(payload);
   const content: Record<string, Schema.Json> = {};
 
-  for (const [key, field] of Object.entries(form?.properties ?? {})) {
+  const fields = Object.entries(form?.properties ?? {});
+  const isSoleRequiredField =
+    fields.length === 1 && form?.required?.includes(fields[0]?.[0] ?? "") === true;
+  for (const [key, field] of fields) {
     const options = mcpElicitationFieldOptions(field);
     const chosenOption = options.find((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
         : (ONE_TIME_APPROVAL_CHOICE.test(option.value.trim()) ||
             (responseOptions?.acceptConfirmationChoices === true &&
-              form?.required?.includes(key) === true &&
+              isSoleRequiredField &&
               isOneTimeConfirmationChoice(key, field, option))) &&
           mcpElicitationPersistenceDecision(option.value) === null,
     );
