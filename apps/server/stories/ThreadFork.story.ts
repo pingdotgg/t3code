@@ -63,7 +63,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         // points omitted items at the fork, which still shows them once the source is deleted.
         Story.turnStarts(
           child,
-          /t3_thread_read\(\{threadId:"thread:portable-child"[\s\S]*PARENT_DISCOVERY_42[\s\S]*build on discovery/,
+          /mn_thread_read\(\{threadId:"thread:portable-child"[\s\S]*PARENT_DISCOVERY_42[\s\S]*build on discovery/,
         ),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
@@ -73,7 +73,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.send(side, "side question")),
         Story.turnStarts(
           side,
-          /t3_thread_read\(\{threadId:"thread:portable-parent"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
+          /mn_thread_read\(\{threadId:"thread:portable-parent"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
         ),
       );
     },
