@@ -1,3 +1,4 @@
+import type { ServerProviderUsageLimits } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
@@ -69,6 +70,65 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).not.toBe(published);
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [{ ...session, usedPercent: 55 }, weekly],
+    });
+  });
+});
+
+describe("streamed usageBlocked", () => {
+  const block = (
+    usageBlocked: boolean,
+    at: string,
+    previous: ServerProviderUsageLimits = published,
+  ) =>
+    applyUsageLimitsUpdate({
+      previous,
+      checkedAt: at,
+      update: { windows: [], usageBlocked },
+    })!;
+
+  it("changes without a window and returns the published object when repeated", () => {
+    const blocked = block(true, "2026-09-03T12:00:05.000Z");
+    expect(blocked).toEqual({
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [session, weekly],
+      usageBlocked: true,
+    });
+    expect(block(true, "2026-09-03T12:00:06.000Z", blocked)).toBe(blocked);
+    expect(block(false, "2026-09-03T12:00:07.000Z", blocked)).toEqual({
+      checkedAt: "2026-09-03T12:00:07.000Z",
+      windows: [session, weekly],
+    });
+  });
+
+  it("outlasts a probe taken before it and yields to one taken after", () => {
+    const blocked = block(true, "2026-09-03T12:00:05.000Z");
+    const probedAt = (at: string) => ({ checkedAt: at, windows: [session, weekly] });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: blocked,
+        probed: probedAt("2026-09-03T12:00:03.000Z"),
+      }),
+    ).toMatchObject({ checkedAt: "2026-09-03T12:00:05.000Z", usageBlocked: true });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: blocked,
+        probed: probedAt("2026-09-03T12:00:09.000Z"),
+      })?.usageBlocked,
+    ).toBeUndefined();
+    // A later window tick does not make the earlier block newer than the probe.
+    const ticked = applyUsageLimitsUpdate({
+      previous: blocked,
+      checkedAt: "2026-09-03T12:00:10.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: ticked,
+        probed: probedAt("2026-09-03T12:00:09.000Z"),
+      }),
+    ).toEqual({
+      checkedAt: "2026-09-03T12:00:10.000Z",
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });

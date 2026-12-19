@@ -21,12 +21,64 @@ export interface CodexRateLimitSnapshot {
   readonly limitId?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
+  /** Only an account read reports this; null and absent both mean unknown. */
+  readonly ordinaryUsageAllowed?: boolean | null | undefined;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
   readonly individualLimit?: {
     readonly remainingPercent: number;
     readonly resetsAt: number;
   } | null;
+}
+
+const WORKSPACE_BLOCKS = new Set([
+  "workspace_owner_credits_depleted",
+  "workspace_member_credits_depleted",
+  "workspace_owner_usage_limit_reached",
+  "workspace_member_usage_limit_reached",
+]);
+
+// Model-specific snapshots describe their own allowance; older CLIs omit limit IDs.
+function isMainCodexSnapshot(snapshot: CodexRateLimitSnapshot): boolean {
+  return !snapshot.limitId || snapshot.limitId === "codex";
+}
+
+function isWorkspaceBlocked(snapshot: CodexRateLimitSnapshot): boolean {
+  return (
+    isMainCodexSnapshot(snapshot) &&
+    typeof snapshot.rateLimitReachedType === "string" &&
+    WORKSPACE_BLOCKS.has(snapshot.rateLimitReachedType)
+  );
+}
+
+function exhaustedPlanWindows(snapshot: CodexRateLimitSnapshot, nowMs: number | undefined) {
+  return planUsageWindows("codex", codexRateLimitsToWindows(snapshot)).filter(
+    (window) =>
+      window.usedPercent >= 100 &&
+      (nowMs === undefined || !window.resetsAt || !(Date.parse(window.resetsAt) <= nowMs)),
+  );
+}
+
+/**
+ * Whether Codex refuses the account for a reason no window reset lifts: a workspace block, or a
+ * denied permission that no exhausted plan window accounts for. A denial next to an exhausted
+ * window and no workspace block is an ordinary timed limit, which that window's reset ends.
+ */
+function codexUsageBlock(snapshot: CodexRateLimitSnapshot, nowMs?: number) {
+  const workspace = isWorkspaceBlocked(snapshot);
+  const denied =
+    snapshot.ordinaryUsageAllowed === false &&
+    (workspace || exhaustedPlanWindows(snapshot, nowMs).length === 0);
+  return { workspace, denied };
+}
+
+export function isCodexUsageBlocked(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
+): boolean {
+  if (!snapshot) return false;
+  const block = codexUsageBlock(snapshot, now && DateTime.toEpochMillis(now));
+  return block.workspace || block.denied;
 }
 
 export interface CodexResetCreditsSummary {
@@ -61,8 +113,7 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
 function codexRateLimitsToWindows(
   snapshot: CodexRateLimitSnapshot,
 ): ReadonlyArray<ServerProviderUsageWindow> {
-  // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
-  if (snapshot.limitId && snapshot.limitId !== "codex") return [];
+  if (!isMainCodexSnapshot(snapshot)) return [];
   const isMonthlyPlan = snapshot.planType === "free" || snapshot.planType === "go";
   const positions = [
     ["primary", snapshot.primary, isMonthlyPlan ? MONTH_MINS : SESSION_MINS],
@@ -121,15 +172,29 @@ export function codexRateLimitsToLimits(input: {
     | null
     | undefined;
   readonly resetCredits?: CodexResetCreditsSummary | null | undefined;
+  readonly ordinaryUsageAllowed?: boolean | null | undefined;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = {
+    ...(input.rateLimitsByLimitId?.codex ?? input.snapshot),
+    ordinaryUsageAllowed: input.ordinaryUsageAllowed,
+  };
+  const block = codexUsageBlock(snapshot, Date.parse(input.checkedAt));
+  // Only a read that allows usage ends a denial. Unknown, or a denial that an exhausted
+  // window accounts for, leaves the field out so the last known answer stands.
+  const ordinaryUsageDenied = block.denied
+    ? true
+    : input.ordinaryUsageAllowed === true
+      ? false
+      : undefined;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
-      windows,
+      windows: codexRateLimitsToWindows(snapshot),
     }),
+    ...(block.workspace ? { usageBlocked: true } : {}),
+    ...(ordinaryUsageDenied !== undefined ? { ordinaryUsageDenied } : {}),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
@@ -150,7 +215,17 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  // Null clears a block here, but a repeated cached null must not undo a newer account probe,
+  // so the flag only travels with a change: its own, or a window's.
+  const blocked =
+    isMainCodexSnapshot(snapshot) && snapshot.rateLimitReachedType !== undefined
+      ? isWorkspaceBlocked(snapshot)
+      : undefined;
+  const blockChanged =
+    blocked !== undefined &&
+    (previous?.rateLimitReachedType === undefined || blocked !== isWorkspaceBlocked(previous));
+  if (windows.length === 0 && !blockChanged) return undefined;
+  return { windows, ...(blocked !== undefined ? { usageBlocked: blocked } : {}) };
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -181,6 +256,9 @@ export function mergeCodexRateLimits(
     ...(update.rateLimitReachedType !== undefined
       ? { rateLimitReachedType: update.rateLimitReachedType }
       : {}),
+    ...(update.ordinaryUsageAllowed != null
+      ? { ordinaryUsageAllowed: update.ordinaryUsageAllowed }
+      : {}),
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
@@ -193,12 +271,11 @@ export function activeCodexUsageLimit(
 ) {
   if (!snapshot) return undefined;
   const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  if (isCodexUsageBlocked(snapshot, now)) return { resetAt: null };
   let resetAt: string | undefined;
-  for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
-    if (window.usedPercent < 100) continue;
+  for (const window of exhaustedPlanWindows(snapshot, nowMs)) {
     // All exhausted windows must reset before a continuation can run.
     if (!window.resetsAt) return { resetAt: null };
-    if (nowMs !== undefined && Date.parse(window.resetsAt) <= nowMs) continue;
     if (resetAt === undefined || Date.parse(window.resetsAt) > Date.parse(resetAt)) {
       resetAt = window.resetsAt;
     }

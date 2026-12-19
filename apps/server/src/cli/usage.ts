@@ -16,6 +16,8 @@ import {
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
+  effectiveUsageWindows,
+  isUsageBlocked,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
@@ -86,7 +88,8 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
       sourceLabel: account.sourceLabel,
       limits: {
         checkedAt: account.limits.checkedAt,
-        windows: account.limits.windows.map(reportWindow),
+        windows: effectiveUsageWindows(account.limits).map(reportWindow),
+        ...(isUsageBlocked(account.limits) ? { usageBlocked: true } : {}),
         ...(account.limits.resetCredits
           ? {
               resetCredits: {

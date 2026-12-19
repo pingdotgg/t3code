@@ -58,6 +58,8 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// When a streamed update last stated `usageBlocked`, so a probe that started earlier cannot undo it.
+const blockTimes = new WeakMap<ServerProviderUsageLimits["windows"], string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -100,7 +102,12 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  const usageBlocked = update.usageBlocked ?? previous?.usageBlocked === true;
+  const blockChanged = usageBlocked !== (previous?.usageBlocked === true);
+  if (
+    (update.windows.length === 0 && !blockChanged) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
@@ -124,7 +131,7 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
-  if (!changed && previous !== undefined) {
+  if (!changed && !blockChanged && previous !== undefined) {
     return previous;
   }
   const unavailable =
@@ -132,8 +139,18 @@ export function applyUsageLimitsUpdate(input: {
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
+  const blockTime =
+    update.usageBlocked === undefined
+      ? previous && blockTimes.get(previous.windows)
+      : input.checkedAt;
+  if (blockTime !== undefined) blockTimes.set(limits.windows, blockTime);
   return {
     ...limits,
+    ...(usageBlocked ? { usageBlocked: true } : {}),
+    // The stream never reports this permission, so only a probe changes it.
+    ...(previous?.ordinaryUsageDenied !== undefined
+      ? { ordinaryUsageDenied: previous.ordinaryUsageDenied }
+      : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -166,7 +183,16 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
 }): ServerProviderUsageLimits | undefined {
-  const { published, probed, retainedWorkspace } = input;
+  const { published, retainedWorkspace } = input;
+  // A probe that cannot tell whether usage is allowed does not end a denial. Callers pass the
+  // same account only, and the copy keeps the window list that the probe maps are keyed by.
+  const probed =
+    input.probed &&
+    !input.probed.unavailable &&
+    input.probed.ordinaryUsageDenied === undefined &&
+    published?.ordinaryUsageDenied === true
+      ? { ...input.probed, ordinaryUsageDenied: true }
+      : input.probed;
   if (probed && retainedWorkspace?.auth.workspaceId) {
     retainedWorkspaceTime.set(
       probed.windows,
@@ -198,11 +224,29 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return withStreamedBlock(probed, published, windows);
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return withStreamedBlock(probed, published, published.windows);
   }
   return probed;
+}
+
+/** A probe overtaken by a tick, with the workspace block the stream stated after it started. */
+function withStreamedBlock(
+  probed: ServerProviderUsageLimits,
+  published: ServerProviderUsageLimits,
+  windows: ServerProviderUsageLimits["windows"],
+): ServerProviderUsageLimits {
+  const { usageBlocked: probedBlock, ...rest } = probed;
+  const streamedAt = blockTimes.get(published.windows);
+  const streamed = streamedAt !== undefined && streamedAt > probed.checkedAt;
+  if (streamed) blockTimes.set(windows, streamedAt);
+  return {
+    ...rest,
+    checkedAt: published.checkedAt,
+    windows,
+    ...((streamed ? published.usageBlocked : probedBlock) ? { usageBlocked: true } : {}),
+  };
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

@@ -35,6 +35,33 @@ export function planUsageWindows(
     : windows;
 }
 
+const BLOCKED_USAGE_WINDOW: ServerProviderUsageWindow = {
+  id: "blocked",
+  kind: "other",
+  label: "Usage",
+  usedPercent: 100,
+};
+
+// A blocked account recovers only when the backend lifts the block, never at a window reset.
+const blockedWindow = (window: ServerProviderUsageWindow): ServerProviderUsageWindow => ({
+  ...window,
+  usedPercent: 100,
+  resetsAt: undefined,
+  windowDurationMins: undefined,
+});
+
+export function isUsageBlocked(limits: ServerProviderUsageLimits | undefined): boolean {
+  return limits?.usageBlocked === true || limits?.ordinaryUsageDenied === true;
+}
+
+export function effectiveUsageWindows(
+  limits: ServerProviderUsageLimits,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  if (!isUsageBlocked(limits)) return limits.windows;
+  if (limits.windows.length === 0) return [BLOCKED_USAGE_WINDOW];
+  return limits.windows.map(blockedWindow);
+}
+
 const SCOPED_WINDOW_PREFIX = "seven_day_";
 const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
@@ -57,6 +84,10 @@ export function exhaustedUsageWindow(
   model?: string | null,
 ) {
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
+  if (isUsageBlocked(provider?.usageLimits)) {
+    const first = windows[0];
+    return first ? blockedWindow(first) : BLOCKED_USAGE_WINDOW;
+  }
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
   const hasClaudePlanWindows =
     provider?.driver === "claudeAgent" &&
@@ -711,7 +742,7 @@ function withOrderedWindows(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
-  const windows = sortUsageWindows(driver, limits.windows);
+  const windows = sortUsageWindows(driver, effectiveUsageWindows(limits));
   return windows === limits.windows ? limits : { ...limits, windows };
 }
 
@@ -727,10 +758,10 @@ export function collectLimitPools(
   }
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
-      .flatMap((account) => account.limits.windows)
+      .flatMap((account) => effectiveUsageWindows(account.limits))
       .sort((left, right) => compareUsageWindows(driver, left, right))[0];
     const orderReset = (account: LimitAccount) => {
-      const window = account.limits.windows.find(
+      const window = effectiveUsageWindows(account.limits).find(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
       );
       return (
@@ -779,6 +810,13 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+  if (isUsageBlocked(account.limits)) {
+    return {
+      account,
+      window: blockedWindow(reported),
+      refillPercent: 0,
+    };
+  }
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
@@ -837,7 +875,7 @@ function compensatedSum(values: readonly number[]): number {
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
   const byKey = new Map<string, LimitPoolMember[]>();
   for (const account of accounts) {
-    for (const reported of account.limits.windows) {
+    for (const reported of effectiveUsageWindows(account.limits)) {
       const member = poolMember(account, reported, now);
       const { window } = member;
       const pooled = poolKey(account.driver, window);
@@ -921,7 +959,7 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
-  return limits.windows.length === 0 ? "No limits reported." : null;
+  return limits.windows.length === 0 && !isUsageBlocked(limits) ? "No limits reported." : null;
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {
@@ -1171,7 +1209,9 @@ export function collectProviderUsageLimits(
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
-      return key && limits.windows.length && !limits.unavailable ? [key] : [];
+      return key && (limits.windows.length > 0 || isUsageBlocked(limits)) && !limits.unavailable
+        ? [key]
+        : [];
     }),
   );
   const accounts: Array<UsageLimitsReport["accounts"][number]> = [];

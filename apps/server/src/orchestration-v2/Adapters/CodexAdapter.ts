@@ -45,6 +45,7 @@ import {
   codexTimeZone,
   codexUsageLimitResetAt,
   activeCodexUsageLimit,
+  isCodexUsageBlocked,
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
 import {
@@ -1505,6 +1506,8 @@ function failureResetAt(
 ) {
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
+  // A blocked account has no reset, whatever time the message names.
+  if (isCodexUsageBlocked(snapshot, text?.failedAt)) return null;
   return (
     activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
     (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
@@ -6027,7 +6030,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const response = yield* client
             .request("account/rateLimits/read", null)
             .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          const read = {
+            ...(response.rateLimitsByLimitId?.codex ?? response.rateLimits),
+            ordinaryUsageAllowed: response.ordinaryUsageAllowed,
+          };
           // A notification that landed during the read is newer than it.
           yield* Ref.update(rateLimitSnapshot, (current) =>
             current === sent ? mergeCodexRateLimits(current, read) : current,
@@ -7785,13 +7791,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }),
             };
           } else if (event.status === "failed" && event.failure.class === "usage_limit") {
+            const snapshot = yield* Ref.get(rateLimitSnapshot);
             current = {
               ...event,
               failure: {
                 ...event.failure,
-                resetAt:
-                  event.failure.resetAt ??
-                  failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot)),
+                // The account read can find a block that outlasts the time the message named.
+                resetAt: isCodexUsageBlocked(snapshot, yield* DateTime.now)
+                  ? null
+                  : (event.failure.resetAt ?? failureResetAt(event.failure, snapshot)),
               },
             };
           }
@@ -7828,8 +7836,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             awaitsReset = limit?.resetAt == null;
           } else if (event.status === "failed" && event.failure.class === "usage_limit") {
             // The account read only reports the ordinary allowance, never a sharing cap's reset.
+            // A time in the message does not skip it: only the read shows a blocked account.
             awaitsReset =
-              event.failure.resetAt == null &&
               !classifyCodexManagedError(event.failure.code)?.usageLimit &&
               codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)) === null;
           }

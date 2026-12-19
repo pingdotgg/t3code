@@ -1,12 +1,19 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
+import { exhaustedUsageWindow, isUsageBlocked } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeCodexUsageLimit,
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
+  codexUsageLimitResetAt,
+  type CodexRateLimitSnapshot,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
@@ -108,6 +115,154 @@ describe("codexRateLimitsToLimits", () => {
   });
 });
 
+// regression: #60456
+describe("blocked Codex accounts", () => {
+  const futureReset = 1_784_714_400; // 2026-07-22T10:00:00Z
+  const weekAt = (usedPercent: number, resetsAt = futureReset) => ({
+    usedPercent,
+    resetsAt,
+    windowDurationMins: 10080,
+  });
+
+  it("leaves a model-specific workspace block out of the main allowance", () => {
+    const spark = {
+      limitId: "codex_bengalfox",
+      rateLimitReachedType: "workspace_owner_credits_depleted",
+      primary: { usedPercent: 0, windowDurationMins: 300 },
+    };
+    expect(codexRateLimitsToLimits({ checkedAt, snapshot: spark }).usageBlocked).toBeUndefined();
+    expect(codexRateLimitsToUpdate(spark)).toBeUndefined();
+  });
+
+  it("clears a probed workspace block when the session next reports a change", () => {
+    let session: CodexRateLimitSnapshot | undefined;
+    let published = codexRateLimitsToLimits({ checkedAt, snapshot: {} });
+    const notify = (usedPercent: number, at: string) => {
+      const rateLimits = {
+        limitId: "codex",
+        rateLimitReachedType: null,
+        primary: { usedPercent, resetsAt: futureReset, windowDurationMins: 300 },
+      };
+      const update = codexRateLimitsToUpdate(rateLimits, session);
+      session = mergeCodexRateLimits(session, rateLimits);
+      if (update)
+        published = applyUsageLimitsUpdate({ previous: published, update, checkedAt: at })!;
+    };
+    notify(10, "2026-07-18T10:01:00.000Z");
+    published = resolveUsageLimitsAfterProbe({
+      published,
+      probed: codexRateLimitsToLimits({
+        checkedAt: "2026-07-18T10:02:00.000Z",
+        ordinaryUsageAllowed: null,
+        snapshot: {
+          limitId: "codex",
+          rateLimitReachedType: "workspace_owner_credits_depleted",
+          primary: { usedPercent: 10, resetsAt: futureReset, windowDurationMins: 300 },
+        },
+      }),
+    })!;
+    expect(isUsageBlocked(published)).toBe(true);
+    // A token tick repeats what the session cached before the probe.
+    notify(10, "2026-07-18T10:03:00.000Z");
+    expect(isUsageBlocked(published)).toBe(true);
+    notify(11, "2026-07-18T10:04:00.000Z");
+    expect(isUsageBlocked(published)).toBe(false);
+    expect(published.windows.map((window) => window.usedPercent)).toEqual([11]);
+  });
+
+  it("keeps a denial reported beside a workspace block until a read allows usage", () => {
+    const read = (
+      at: string,
+      ordinaryUsageAllowed: boolean | null,
+      rateLimitReachedType: string | null,
+      secondary: ReturnType<typeof weekAt>,
+      published?: ReturnType<typeof codexRateLimitsToLimits>,
+    ) =>
+      resolveUsageLimitsAfterProbe({
+        published,
+        probed: codexRateLimitsToLimits({
+          checkedAt: at,
+          ordinaryUsageAllowed,
+          snapshot: { limitId: "codex", planType: "team", rateLimitReachedType, secondary },
+        }),
+      })!;
+    const blocked = read(checkedAt, false, "workspace_member_credits_depleted", weekAt(100));
+    expect(blocked).toMatchObject({ usageBlocked: true, ordinaryUsageDenied: true });
+    const afterReset = read("2026-07-23T10:00:00.000Z", null, null, weekAt(0), blocked);
+    expect(afterReset.usageBlocked).toBeUndefined();
+    expect(isUsageBlocked(afterReset)).toBe(true);
+    // The stream cannot report the permission, so healthy windows do not end the denial.
+    const ticked = applyUsageLimitsUpdate({
+      previous: afterReset,
+      checkedAt: "2026-07-23T10:01:00.000Z",
+      update: { windows: [{ ...afterReset.windows[0]!, usedPercent: 1 }], usageBlocked: false },
+    });
+    expect(isUsageBlocked(ticked)).toBe(true);
+    const allowed = read("2026-07-23T10:02:00.000Z", true, null, weekAt(1), ticked);
+    expect(isUsageBlocked(allowed)).toBe(false);
+  });
+
+  it("lets an ordinary timed limit end at its reset", () => {
+    const limited = resolveUsageLimitsAfterProbe({
+      published: undefined,
+      probed: codexRateLimitsToLimits({
+        checkedAt,
+        ordinaryUsageAllowed: false,
+        snapshot: {
+          limitId: "codex",
+          planType: "plus",
+          rateLimitReachedType: "rate_limit_reached",
+          secondary: weekAt(100),
+        },
+      }),
+    })!;
+    expect(isUsageBlocked(limited)).toBe(false);
+    expect(limited.windows[0]).toMatchObject({
+      usedPercent: 100,
+      resetsAt: "2026-07-22T10:00:00.000Z",
+    });
+    const afterReset = resolveUsageLimitsAfterProbe({
+      published: limited,
+      probed: codexRateLimitsToLimits({
+        checkedAt: "2026-07-23T10:00:00.000Z",
+        ordinaryUsageAllowed: null,
+        snapshot: { limitId: "codex", planType: "plus", secondary: weekAt(0) },
+      }),
+    });
+    expect(isUsageBlocked(afterReset)).toBe(false);
+    // The same denial with no exhausted window left to explain it is a block.
+    expect(
+      isUsageBlocked(
+        codexRateLimitsToLimits({
+          checkedAt,
+          ordinaryUsageAllowed: false,
+          snapshot: { limitId: "codex", secondary: weekAt(100, 1_784_000_000) },
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("gives a blocked account no reset", () => {
+    expect(
+      activeCodexUsageLimit({
+        limitId: "codex",
+        rateLimitReachedType: "workspace_owner_credits_depleted",
+        secondary: weekAt(100),
+      }),
+    ).toEqual({ resetAt: null });
+    expect(
+      activeCodexUsageLimit({ limitId: "codex", ordinaryUsageAllowed: false, primary: weekAt(0) }),
+    ).toEqual({ resetAt: null });
+    expect(
+      activeCodexUsageLimit({
+        limitId: "codex",
+        ordinaryUsageAllowed: false,
+        primary: weekAt(100),
+      }),
+    ).toEqual({ resetAt: "2026-07-22T10:00:00.000Z" });
+  });
+});
+
 describe("codexRateLimitsToUpdate", () => {
   it("carries only the windows the notification names", () => {
     expect(
@@ -204,8 +359,6 @@ describe("mergeCodexRateLimits", () => {
     ).toBe(main);
   });
 });
-
-import { codexUsageLimitResetAt } from "./codexUsageLimits.ts";
 
 describe("codexUsageLimitResetAt", () => {
   it("waits for every exhausted window and never invents an unknown reset", () => {

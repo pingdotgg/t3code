@@ -124,4 +124,35 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+
+  it("normalizes a blocked own-snapshot fallback when deduplicated out of the report", () => {
+    const fresherId = ProviderInstanceId.make("codex-a");
+    const blockedId = ProviderInstanceId.make("codex-b");
+    const fresher: ServerProvider = {
+      ...claudeInstance({ ...limitsAt(10), checkedAt: "2026-10-30T11:59:30.000Z" }),
+      instanceId: fresherId,
+      driver: codex,
+      auth: { status: "authenticated", email: "team@example.com" },
+    };
+    const blockedFallback: ServerProvider = {
+      ...fresher,
+      instanceId: blockedId,
+      usageLimits: { checkedAt, windows: [], usageBlocked: true },
+    };
+    const resolved = resolveThreadDetailsLimits(
+      blockedId,
+      "gpt-5.4",
+      [fresher, blockedFallback],
+      [],
+      now,
+    );
+    expect(resolved).toEqual({
+      kind: "instance",
+      limits: {
+        checkedAt,
+        windows: [{ id: "blocked", kind: "other", label: "Usage", usedPercent: 100 }],
+        usageBlocked: true,
+      },
+    });
+  });
 });

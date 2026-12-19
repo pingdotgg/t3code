@@ -4095,7 +4095,6 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         "details" in testCase
           ? testCase.details
           : "exceeded retry limit, last status: 429 Too Many Requests";
-      const readsAccount = "account" in testCase;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: `retry-stall-${testCase.name}`,
         client: {
@@ -4148,10 +4147,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
       assert.equal(terminal.retry?.attempt, 2);
       assert.isTrue(terminal.rateLimited);
-      assert.equal(
-        controller.requests().some((r) => r.method === "account/rateLimits/read"),
-        readsAccount,
-      );
+      // A time in the message does not skip the read: only the read shows a blocked account.
+      assert.isTrue(controller.requests().some((r) => r.method === "account/rateLimits/read"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4169,6 +4166,17 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
         ),
       ),
+    },
+    {
+      // regression: #60456 the provider check knows the block, this session has no snapshot yet
+      name: "message-reset-blocked-account",
+      account: { limitId: "codex", rateLimitReachedType: "workspace_owner_credits_depleted" },
+      error: {
+        message: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+      expectedClass: "usage_limit" as const,
+      expectedResetAt: null,
     },
     {
       name: "exhausted-500-to-429",
@@ -4274,7 +4282,9 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             }),
           onRequest: (method, _params, _ctrl, fallback) =>
             method === "account/rateLimits/read"
-              ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+              ? "account" in testCase
+                ? Effect.succeed({ rateLimits: testCase.account })
+                : Effect.fail(codexRpcError(method, -32600, "Not signed in."))
               : fallback(),
         },
       });
