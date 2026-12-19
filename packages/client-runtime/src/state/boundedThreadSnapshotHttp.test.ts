@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import { setCompactWireEnabled } from "../rpc/compactWire.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -119,20 +120,23 @@ const boundedBody = (compact: boolean) => ({
   ...(compact ? { turnItemsOmitLocalVisible: true } : {}),
 });
 const BoundedJson = Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot);
-const idTableBody = () => {
+const markedBody = (markers: { readonly idTable: true; readonly columns?: true }) => () => {
   const decodeBoundedJson = Schema.decodeSync(BoundedJson);
 
   const snapshot = decodeBoundedJson(boundedBody(true));
   const encodeBoundedJson = Schema.encodeSync(BoundedJson);
 
-  return encodeBoundedJson({ ...snapshot, idTable: true });
+  return encodeBoundedJson({ ...snapshot, ...markers });
 };
+const idTableBody = markedBody({ idTable: true });
+const columnsBody = markedBody({ idTable: true, columns: true });
 
 describe("boundedThreadSnapshotLoader", () => {
   it.effect.each([
     ["an older server that ignores the opt-in", () => boundedBody(false)],
     ["a server that sends compact turnItems", () => boundedBody(true)],
     ["a server that also sends an ID table", idTableBody],
+    ["a server that also answers in columns", columnsBody],
   ] as const)("requests compact turnItems and loads %s", ([, body]) => {
     const urls: string[] = [];
     const fetchFn = ((input: RequestInfo | URL) => {
@@ -145,6 +149,7 @@ describe("boundedThreadSnapshotLoader", () => {
       const result = yield* loader.load(PREPARED, THREAD_ID);
       expect(new URL(urls[0]!).searchParams.get("compactTurnItems")).toBe("1");
       expect(new URL(urls[0]!).searchParams.get("compactIds")).toBe("1");
+      expect(new URL(urls[0]!).searchParams.has("columns")).toBe(false);
       expect(new URL(urls[0]!).searchParams.get("compactItemBodies")).toBe("1");
       expect(new URL(urls[0]!).searchParams.get("pruneOffWindowMessages")).toBe("1");
       expect(new URL(urls[0]!).searchParams.get("deferWork")).toBe("1");
@@ -163,6 +168,27 @@ describe("boundedThreadSnapshotLoader", () => {
         latestLocalTurnOrdinal: 2,
       });
     }).pipe(
+      Effect.provide(
+        Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),
+      ),
+    );
+  });
+
+  it.effect("asks for columns only while Compact sync is on", () => {
+    const urls: string[] = [];
+    const fetchFn = ((input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return Promise.resolve(Response.json(columnsBody()));
+    }) satisfies typeof fetch;
+
+    return Effect.gen(function* () {
+      const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+      setCompactWireEnabled(true);
+      const result = yield* loader.load(PREPARED, THREAD_ID);
+      expect(new URL(urls[0]!).searchParams.get("columns")).toBe("1");
+      expect(result._tag).toBe("present");
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => setCompactWireEnabled(false))),
       Effect.provide(
         Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),
       ),

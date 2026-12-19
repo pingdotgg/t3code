@@ -18,6 +18,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
+import { acceptColumnsInput } from "./columnWire.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
@@ -266,6 +267,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
         compactIds: true,
+        ...acceptColumnsInput(),
       });
     }),
   });

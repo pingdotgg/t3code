@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import type { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { columnsQuery } from "./columnWire.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
@@ -36,6 +37,7 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       cursor: input.cursor,
       dedupeBodies: "1",
       compactIds: "1",
+      ...columnsQuery(),
       compactItemBodies: "1",
       ...(input.view === undefined
         ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
