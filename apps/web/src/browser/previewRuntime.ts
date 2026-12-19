@@ -11,7 +11,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { isPreviewSupportedInRuntime } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   readEnvironmentSupportsServerBrowser,
   useEnvironmentSupportsServerBrowser,
@@ -35,7 +35,7 @@ export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime 
   // Without its tunnel, another environment's tabs stream from it, as on the web.
   if (
     isPreviewSupportedInRuntime() &&
-    environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom) &&
+    environmentId !== appAtomRegistry.get(localEnvironmentIdAtom) &&
     appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
   ) {
     return undefined;
