@@ -340,6 +340,32 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
+  it.effect("reports tabs the server waits for and how many tabs it hosts", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const wanted: string[] = [];
+      const counts: number[] = [];
+      yield* host.wanted.pipe(
+        Stream.runForEach(({ tabId }) => Effect.sync(() => wanted.push(tabId))),
+        Effect.forkScoped,
+      );
+      yield* host.hostedTabs.pipe(
+        Stream.runForEach((count) => Effect.sync(() => counts.push(count))),
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+
+      yield* host.handleCommandLine(encodeJson({ type: "wanted", ...key }));
+      host.attach(key, makeDebuggee().tab);
+      yield* host.handleCommandLine(encodeJson({ type: "wanted", ...key }));
+      host.detach(key);
+      yield* Effect.yieldNow;
+
+      expect(wanted).toEqual([key.tabId]);
+      expect(counts).toEqual([0, 1, 0]);
+    }),
+  );
+
   it.effect("drops replies from a relay the server released", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
