@@ -38,6 +38,8 @@ import { claudeNestedSubagentModelInput } from "./claude_nested_subagent_model/i
 import { assertClaudeNestedSubagentModelOutput } from "./claude_nested_subagent_model/output.ts";
 import { claudeMcpToolPresentationInput } from "./claude_mcp_tool_presentation/input.ts";
 import { assertClaudeMcpToolPresentationOutput } from "./claude_mcp_tool_presentation/output.ts";
+import { claudeContextUsageInput } from "./claude_context_usage/input.ts";
+import { assertClaudeContextUsageOutput } from "./claude_context_usage/output.ts";
 import { claudeResultIsErrorInput } from "./claude_result_is_error/input.ts";
 import { assertClaudeResultIsErrorOutput } from "./claude_result_is_error/output.ts";
 import { assertClaudeUsageLimitOutput } from "./usage_limit/claude_output.ts";
@@ -529,6 +531,18 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./usage_limit/claude_transcript.ndjson", import.meta.url),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeUsageLimitOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_context_usage",
+    buildInput: claudeContextUsageInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL("./claude_context_usage/claude_transcript.ndjson", import.meta.url),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeContextUsageOutput,
       },
     ],
   },
