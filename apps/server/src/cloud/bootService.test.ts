@@ -13,7 +13,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as TestClock from "effect/testing/TestClock";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -238,7 +237,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
-    onCommand?: (command: string) => void;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -257,7 +255,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
       commands.push(command);
-      control.onCommand?.(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
         command === "systemctl --user stop agentvela.service" ||
@@ -1929,15 +1926,8 @@ process.disconnect();
         },
       ];
       delete control.task;
-      const ended = Promise.withResolvers<void>();
-      control.onCommand = (command) => {
-        if (command === `${SCHTASKS} /End /TN agentvela-PC-theo`) ended.resolve();
-      };
 
-      const install = yield* service.install().pipe(Effect.exit, Effect.forkChild);
-      yield* Effect.promise(() => ended.promise);
-      yield* TestClock.adjust(Duration.seconds(121));
-      const exit = yield* Fiber.join(install);
+      const exit = yield* service.install().pipe(Effect.exit);
       if (launcher.isOpen) launcher.close();
 
       expect(exit).toMatchObject({ _tag: "Success" });
