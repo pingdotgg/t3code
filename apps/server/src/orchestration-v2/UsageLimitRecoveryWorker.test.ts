@@ -1,15 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
+  OrchestrationV2Command,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -18,8 +22,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -28,9 +35,11 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -45,7 +54,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitFallbackCommand, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -83,6 +92,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       baseRuntime,
       observedProjectionStore,
       Scheduler.layer,
+      ProviderRegistry.layerEmpty,
       ServerSettings.layerTest(settings),
     );
 
@@ -171,6 +181,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
   }),
 );
 
+const decodePublicCommand = Schema.decodeSync(OrchestrationV2Command);
 const HOUR_MS = 60 * 60 * 1000;
 const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 
@@ -179,6 +190,8 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
     providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+    projectId: ProjectId.make("project:limited"),
+    runtimeMode: "approval-required",
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
@@ -193,6 +206,320 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   };
   return candidate;
 };
+
+describe("limitFallbackCommand", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const makeProvider = (
+    instanceId: ProviderInstanceId,
+    driver: "claudeAgent" | "codex",
+  ): ServerProvider => ({
+    instanceId,
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  const fallbackModelSelection = { instanceId: codex, model: "codex-test" };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    autoFallbackLimitedClaudeThreads: true,
+    fallbackModelSelection,
+  };
+  const claudeProvider = makeProvider(claude, "claudeAgent");
+  const codexProvider = makeProvider(codex, "codex");
+  const thread = { ...failedThread(1_000, 0), usageLimitResetAt: null };
+
+  it("continues the same failed run on configured Codex without a reset time or prompt replay", () => {
+    const input = [thread, settings, [claudeProvider, codexProvider], nowMs] as const;
+    const command = limitFallbackCommand(...input);
+    assert.isNotNull(command);
+    assert.deepInclude(command!, {
+      type: "message.dispatch",
+      threadId: thread.id,
+      manualContinuationOfRunId: thread.latestRunId!,
+      usageLimitFallback: true,
+      modelSelection: fallbackModelSelection,
+      text: "",
+      attachments: [],
+    });
+    assert.deepEqual(limitFallbackCommand(...input), command);
+    assert.notProperty(decodePublicCommand(command!), "usageLimitFallback");
+  });
+
+  it("does not continue without opt-in, after snooze, or after Codex itself fails", () => {
+    const providers = [claudeProvider, codexProvider];
+    assert.isNull(
+      limitFallbackCommand(
+        thread,
+        { ...settings, autoFallbackLimitedClaudeThreads: false },
+        providers,
+        nowMs,
+      ),
+    );
+    assert.isNull(
+      limitFallbackCommand(
+        { ...thread, snoozedUntil: DateTime.makeUnsafe(nowMs + 60_000) },
+        settings,
+        providers,
+        nowMs,
+      ),
+    );
+    assert.isNull(
+      limitFallbackCommand({ ...thread, providerInstanceId: codex }, settings, providers, nowMs),
+    );
+  });
+
+  it("leaves the thread alone when Codex is exhausted or its runtime mode would change", () => {
+    const exhaustedCodex: ServerProvider = {
+      ...codexProvider,
+      usageLimits: {
+        checkedAt: codexProvider.checkedAt,
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+      },
+    };
+    assert.isNull(limitFallbackCommand(thread, settings, [claudeProvider, exhaustedCodex], nowMs));
+    assert.isNull(
+      limitFallbackCommand(
+        thread,
+        settings,
+        [claudeProvider, { ...codexProvider, supportedRuntimeModes: ["full-access"] }],
+        nowMs,
+      ),
+    );
+  });
+});
+
+it.effect.each([
+  { state: "failed", stopped: false },
+  { state: "stopped after failure", stopped: true },
+])("a partial Claude turn continues once only when $state", ({ stopped }) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const cwd = yield* checkpointWorkspace("claude-to-codex-quota");
+    const threadId = ThreadId.make("thread:claude-to-codex-quota");
+    const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" };
+    const codex = { instanceId: ProviderInstanceId.make("codex"), model: "codex-test" };
+    const claudeDriver = ProviderDriverKind.make("claudeAgent");
+    const codexDriver = ProviderDriverKind.make("codex");
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const claudeAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      ...claude,
+      driver: claudeDriver,
+      cwd,
+      capabilities: ClaudeProviderCapabilities,
+      turns,
+    });
+    const codexAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      ...codex,
+      driver: codexDriver,
+      cwd,
+      capabilities: CodexProviderCapabilities,
+      turns,
+    });
+    const providers: ReadonlyArray<ServerProvider> = [
+      { ...claude, driver: claudeDriver },
+      { ...codex, driver: codexDriver },
+    ].map(({ instanceId, driver }) => ({
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [],
+      slashCommands: [],
+      skills: [],
+    }));
+    const providerRegistry = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (service) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...service,
+          getProviders: Effect.succeed(providers),
+        }),
+      ),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+    const base = McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-claude-to-codex-quota-",
+      name: "claude-to-codex-quota",
+      adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+        claudeAdapter,
+        {
+          ...codexAdapter,
+          openSession: (input) =>
+            codexAdapter.openSession(input).pipe(
+              Effect.map((session) => ({
+                ...session,
+                ensureThread: (ensure) =>
+                  session.ensureThread(ensure).pipe(
+                    Effect.map((thread) => ({
+                      ...thread,
+                      id: ProviderThreadId.make(`codex:${thread.id}`),
+                    })),
+                  ),
+              })),
+            ),
+        },
+      ]),
+      providerRegistry,
+      settings: { autoFallbackLimitedClaudeThreads: true, fallbackModelSelection: codex },
+    });
+    const sweeps = new Map<string, Effect.Effect<void>>();
+    const scheduler = Layer.succeed(Scheduler.Scheduler, {
+      register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+        Effect.gen(function* () {
+          const context = yield* Effect.context<R>();
+          sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+        }),
+    });
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const editedFile = path.join(cwd, "migration.sql");
+      const partial = "Migration edited; the focused test is still pending.";
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-quota-fallback"),
+        threadId,
+        projectId: ProjectId.make("project:claude-to-codex"),
+        title: "Finish the migration",
+        modelSelection: claude,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const claudeStarted = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch-quota-fallback"),
+        messageId: MessageId.make("message:claude"),
+        threadId,
+        text: "Update the migration and run its focused test.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(claudeStarted);
+      const failed = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.status === "failed",
+      );
+      const source = turns[0]!;
+      const sourceTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+      yield* fs.writeFileString(editedFile, "-- partial change\n");
+      yield* Queue.offer(source.events, {
+        type: "turn_item.updated",
+        driver: claudeDriver,
+        turnItem: {
+          id: TurnItemId.make("turn-item:claude-partial"),
+          threadId,
+          runId: source.turn.runId,
+          nodeId: source.turn.rootNodeId,
+          providerThreadId: sourceTurn.providerThreadId,
+          providerTurnId: sourceTurn.id,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "assistant_message",
+          messageId: MessageId.make("message:claude-partial"),
+          text: partial,
+          phase: "partial_answer",
+          streaming: false,
+        },
+      });
+      yield* Queue.offer(source.events, {
+        type: "provider_turn.updated",
+        driver: claudeDriver,
+        providerTurn: { ...sourceTurn, status: "failed", completedAt: now },
+      });
+      yield* Queue.offer(source.events, {
+        type: "turn.terminal",
+        driver: claudeDriver,
+        providerThreadId: sourceTurn.providerThreadId,
+        providerTurnId: sourceTurn.id,
+        runOrdinal: source.turn.runOrdinal,
+        failureItemOrdinal: 2,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          message: "Claude usage limit reached.",
+          code: null,
+          retryable: null,
+          resetAt: null,
+        },
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(failed);
+      yield* worker.drain();
+      if (stopped) {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-quota-fallback"),
+          threadId,
+        });
+      }
+      const sweep = sweeps.get("usage-limit-recovery")!;
+      yield* sweep;
+      yield* worker.drain();
+      yield* sweep;
+      yield* worker.drain();
+
+      assert.equal(yield* fs.readFileString(editedFile), "-- partial change\n");
+      if (stopped) {
+        assert.lengthOf(turns, 1);
+        return;
+      }
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const [first, second] = turns;
+      assert.lengthOf(turns, 2);
+      assert.equal(first!.turn.modelSelection.instanceId, claude.instanceId);
+      assert.equal(second!.turn.modelSelection.instanceId, codex.instanceId);
+      assert.equal(second!.turn.threadId, first!.turn.threadId);
+      assert.equal(second!.turn.appThread.worktreePath, cwd);
+      assert.equal(
+        projection.runs.find((run) => run.id === second!.turn.runId)?.manualContinuationOfRunId,
+        first!.turn.runId,
+      );
+      assert.notEqual(second!.turn.message.messageId, first!.turn.message.messageId);
+      assert.include(second!.turn.message.text, "Continue where you left off.");
+      assert.include(second!.turn.message.text, partial);
+    }).pipe(
+      Effect.provide(
+        UsageLimitRecoveryWorker.layer.pipe(Layer.provide(scheduler), Layer.provideMerge(base)),
+      ),
+    );
+  }),
+);
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
@@ -254,7 +581,7 @@ describe("limitRecoveryCommand arming", () => {
               }),
             ),
           ),
-        ).pipe(Layer.provideMerge(base));
+        ).pipe(Layer.provideMerge(base), Layer.provide(ProviderRegistry.layerEmpty));
 
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;

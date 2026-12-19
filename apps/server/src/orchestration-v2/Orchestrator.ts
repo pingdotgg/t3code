@@ -44,6 +44,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ServerMessageCommand,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -264,7 +265,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { QUOTA_FALLBACK_MAX_AGE_MS, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -8326,7 +8327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: OrchestrationV2ServerMessageCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
@@ -8407,6 +8408,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.modelSelection ?? projection.thread.modelSelection).instanceId
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    }
+    if (command.usageLimitFallback) {
+      const source = latestExecutedRun(projection.runs);
+      const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const target = command.modelSelection;
+      if (
+        command.createdBy !== "agent" ||
+        command.creationSource !== "server" ||
+        command.dispatchMode.type !== "start_immediately" ||
+        !settings.autoFallbackLimitedClaudeThreads ||
+        target === undefined ||
+        settings.fallbackModelSelection === null ||
+        !modelSelectionsEqual(target, settings.fallbackModelSelection) ||
+        source == null ||
+        source.id !== command.manualContinuationOfRunId ||
+        source.status !== "failed" ||
+        source.completedAt === null ||
+        nowMs - DateTime.toEpochMillis(source.completedAt) > QUOTA_FALLBACK_MAX_AGE_MS ||
+        latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+        projection.thread.providerInstanceId !== source.providerInstanceId ||
+        source.providerInstanceId === target.instanceId ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        projection.thread.lineage.relationshipToParent === "subagent" ||
+        projection.runs.some(isLiveRun) ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (projection.thread.snoozedUntil != null &&
+          DateTime.toEpochMillis(projection.thread.snoozedUntil) > nowMs) ||
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          projection.thread.projectId,
+          target.instanceId,
+        ) ||
+        (yield* stopReachedRun(command, command.threadId, source.id))
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: projection.thread,
+        });
+        return;
+      }
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
@@ -9042,7 +9092,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : {
             source: { kind: "system" as const },
             outcome: "updated" as const,
-            summary: "Resumed thread",
+            summary: command.usageLimitFallback
+              ? "Continued on Codex after Claude reached its usage limit"
+              : "Resumed thread",
           };
     const dispatchText =
       command.manualContinuationOfRunId !== undefined

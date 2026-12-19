@@ -4431,7 +4431,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
-export type OrchestrationV2ServerCommand = OrchestrationV2Command | OrchestrationV2InternalCommand;
+export type OrchestrationV2ServerMessageCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" }
+> & { readonly usageLimitFallback?: true };
+
+export type OrchestrationV2ServerCommand =
+  | Exclude<OrchestrationV2Command, { readonly type: "message.dispatch" }>
+  | OrchestrationV2ServerMessageCommand
+  | OrchestrationV2InternalCommand;
 
 export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
