@@ -1130,6 +1130,7 @@ const layerMakeServer = Layer.unwrap(
     // Before fixPath: its login shell probe inherits PATH.
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
+    yield* VcsProcess.disableGitAutoMaintenance();
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {

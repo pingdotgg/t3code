@@ -200,6 +200,32 @@ const SERVER_GIT_CONFIG = [
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
   gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
 
+/** Where `git -c` keeps its settings for child processes; later entries and a later `-c` win. */
+export const GIT_CONFIG_PARAMETERS = "GIT_CONFIG_PARAMETERS";
+
+const AUTO_MAINTENANCE_OFF = "'maintenance.auto=false' 'gc.auto=0'";
+
+export const withGitAutoMaintenanceOff = (parameters: string | undefined): string => {
+  const inherited = parameters?.trim();
+  if (!inherited) return AUTO_MAINTENANCE_OFF;
+  return inherited.endsWith(AUTO_MAINTENANCE_OFF)
+    ? inherited
+    : `${inherited} ${AUTO_MAINTENANCE_OFF}`;
+};
+
+/**
+ * Agents, terminals and scripts inherit the server's environment. In a partial clone a lazy fetch
+ * ends in detached auto-maintenance, whose commit-graph write can lazy-fetch again without end.
+ * One variable, not `GIT_CONFIG_COUNT`: an agent that filters its shell's environment by name
+ * could keep the count and drop a `GIT_CONFIG_KEY_n`, and Git then fails every command.
+ */
+export const disableGitAutoMaintenance = Effect.fn("VcsProcess.disableGitAutoMaintenance")(
+  function* () {
+    const env = yield* HostProcess.Environment;
+    env[GIT_CONFIG_PARAMETERS] = withGitAutoMaintenanceOff(env[GIT_CONFIG_PARAMETERS]);
+  },
+);
+
 /**
  * Stops Git's repository discovery at the T3 home, so No project folders under it never resolve
  * to a repository around it (say, after `git init ~`). Inherited ceilings still apply.

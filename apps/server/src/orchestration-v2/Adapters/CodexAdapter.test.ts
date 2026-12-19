@@ -677,7 +677,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: {},
+    environment: { GIT_CONFIG_PARAMETERS: "'maintenance.auto=false' 'gc.auto=0'" },
     clientFactory: {
       open: () =>
         Effect.succeed(
@@ -3168,6 +3168,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.deepEqual(
         resumeRequests.map((r) => threadEnvOf(r.params)),
         [thread.threadId, undefined, explicitThreadId],
+      );
+      // Codex shells that inherit less than the whole environment still get the Git guard.
+      assert.isTrue(
+        resumeRequests.every(
+          (r) =>
+            (r.params as { readonly config: Record<string, unknown> }).config[
+              "shell_environment_policy.set.GIT_CONFIG_PARAMETERS"
+            ] === "'maintenance.auto=false' 'gc.auto=0'",
+        ),
       );
       assert.isTrue(
         resumeRequests.every((r) => (r.params as { readonly excludeTurns?: boolean }).excludeTurns),

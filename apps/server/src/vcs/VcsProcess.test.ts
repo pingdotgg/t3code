@@ -174,6 +174,21 @@ describe("VcsProcess.run", () => {
     expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
   });
 
+  it.effect("turns off Git auto-maintenance for everything the server starts", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG_PARAMETERS: "'user.name=Ada'" };
+      const disable = VcsProcess.disableGitAutoMaintenance().pipe(
+        Effect.provideService(HostProcess.Environment, env),
+      );
+      yield* disable;
+      yield* disable;
+      assert.equal(
+        env.GIT_CONFIG_PARAMETERS,
+        "'user.name=Ada' 'maintenance.auto=false' 'gc.auto=0'",
+      );
+    }),
+  );
+
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
