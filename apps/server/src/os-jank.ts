@@ -251,13 +251,13 @@ const readLoginShellOutput = Effect.fn("readLoginShellOutput")(
 
 // Runs even when the desktop prepared the environment: that capture was taken
 // once at launch. Only the user's own shell counts; a fallback shell's PATH is
-// not their environment. Failure leaves PATH alone.
+// not their environment. Failure leaves PATH alone. Returns whether PATH was applied.
 export const refreshPathFromLoginShell = Effect.fn("refreshPathFromLoginShell")(function* () {
   const platform = yield* HostProcess.Platform;
-  if (platform !== "darwin" && platform !== "linux") return;
+  if (platform !== "darwin" && platform !== "linux") return false;
   const env = yield* HostProcess.Environment;
   const [shell] = listLoginShellCandidates(platform, env.SHELL);
-  if (!shell) return;
+  if (!shell) return false;
 
   const output = yield* readLoginShellOutput(shell, LOGIN_SHELL_ENV_NAMES).pipe(
     Effect.catchCause((cause) =>
@@ -270,13 +270,15 @@ export const refreshPathFromLoginShell = Effect.fn("refreshPathFromLoginShell")(
     yield* Effect.logWarning(
       `Timed out reading PATH from login shell ${shell} after ${Duration.format(LOGIN_SHELL_TIMEOUT)}; PATH is unchanged.`,
     );
-    return;
+    return false;
   }
   const shellEnvironment = extractEnvironmentValues(output.value, LOGIN_SHELL_ENV_NAMES);
   if (shellEnvironment.PATH) {
     applyLoginShellEnvironment(env, platform, shellEnvironment);
+    return true;
   } else {
     yield* Effect.logWarning(`Login shell ${shell} printed no PATH; PATH is unchanged.`);
+    return false;
   }
 });
 
