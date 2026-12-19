@@ -3962,7 +3962,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           seen.add(source.fallback);
           source = items.get(source.fallback);
         }
-        const href = source?.href;
+        const href = source?.href?.trim();
         if (!href) {
           skip(`chapter ${index}`);
           continue;
