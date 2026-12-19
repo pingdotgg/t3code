@@ -35,7 +35,6 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -465,7 +464,27 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const catchUpIdle = yield* Latch.make(true);
-  const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
+  const MAX_PUBLISHED_TOMBSTONES = 512;
+  const publishedStateByThread = new Map<ThreadId, string>();
+  const publishedTombstones = new Set<ThreadId>();
+  const recordPublishedState = (threadId: ThreadId, identity: string) => {
+    publishedStateByThread.set(threadId, identity);
+    if (identity === CLEARED_PUBLISH_IDENTITY) {
+      publishedTombstones.delete(threadId);
+      publishedTombstones.add(threadId);
+      if (publishedTombstones.size > MAX_PUBLISHED_TOMBSTONES) {
+        const oldest = publishedTombstones.values().next().value;
+        if (oldest !== undefined) {
+          publishedTombstones.delete(oldest);
+          if (publishedStateByThread.get(oldest) === CLEARED_PUBLISH_IDENTITY) {
+            publishedStateByThread.delete(oldest);
+          }
+        }
+      }
+    } else {
+      publishedTombstones.delete(threadId);
+    }
+  };
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
@@ -596,14 +615,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       Effect.forkIn(scope),
     );
   });
-  const resetPublishedConnection = Effect.gen(function* () {
+  const resetPublishedConnection = Effect.sync(() => {
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
-    yield* Ref.set(publishedStateByThreadRef, new Map());
+    publishedStateByThread.clear();
+    publishedTombstones.clear();
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
@@ -692,7 +712,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
-    const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
       hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
     if (threadShell !== null && !isListedThreadLineage(threadShell.lineage) && !relayMayHoldRow) {
@@ -804,11 +823,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         heldCompletions.delete(threadId);
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(
-            threadId,
-            agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
-          ),
+        recordPublishedState(
+          threadId,
+          agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
         );
         yield* schedulePublishConfirm(threadId);
         return;
@@ -872,9 +889,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     } else {
       publishedWaitByThread.delete(threadId);
     }
-    yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-      new Map(publishedStates).set(threadId, publishIdentity),
-    );
+    recordPublishedState(threadId, publishIdentity);
     yield* setPendingRemoval(threadId, false);
   });
 
