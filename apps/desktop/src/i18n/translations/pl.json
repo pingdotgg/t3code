@@ -24,18 +24,8 @@
   "0d4569fb5cff90e0": "Sprawdzanie, czy jest nowsza wersja…",
   "be924a534cb8ecc5": ["Wersja ", ["version"], " jest dostępna. Może zawierać poprawkę."],
   "72dea87608e4858d": ["Zaktualizuj do wersji ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Pobieranie wersji ",
-    ["version"],
-    ". T3 Code uruchomi się ponownie po zakończeniu pobierania."
-  ],
-  "0bd4046617777107": [
-    "Pobieranie wersji ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). T3 Code uruchomi się ponownie po zakończeniu pobierania."
-  ],
+  "6c20f0e321c37953": ["Pobieranie wersji ", ["version"], "."],
+  "c94fd55a1205c79a": ["Pobieranie wersji ", ["version"], " (", ["percent"], "%)."],
   "542df728e6d87def": "Sprawdź dostępne aktualizacje na stronie wydań.",
   "c53bda742e62e95f": "Otwórz stronę wydań",
   "d9798df2bfdb7606": "Zarządzana zasada Twojej organizacji zablokowała uruchomienie T3 Code. Przekaż poniższe szczegóły administratorowi IT.",
@@ -56,21 +46,30 @@
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "c3833e8fb4e7d79b": "Przechodzimy na backend Windows, aby T3 Code mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
   "f2fcf18e12c0e62e": "Inny serwer T3 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym T3 usługi. Następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
-  "f8a451b31416092a": [
+  "f0c0472d40ded9c8": [
+    "Inny serwer T3 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
+    ["flag"],
+    "`. Następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "da633553704329ef": [
     "Usługa w tle T3 Code korzysta z tego katalogu domowego T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Zatrzymaj ją poleceniem `t3 service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "d330689bf4d09b3c": [
+  "8d2a42527fff502b": [
     "Usługa w tle T3 Code korzysta z tego katalogu domowego T3 (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Zatrzymaj ją poleceniem `t3 service uninstall`, przekazując `--base-dir` z tym katalogiem domowym T3, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "57a607f86f2e172e": [
     "Inny serwer T3 Code (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
@@ -134,6 +133,7 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
+  "1cf3eda3c00343a1": "Jeśli plik AppImage został rozpakowany, zmień cel skrótu na oryginalny plik AppImage lub zainstaluj pakiet .deb w Ubuntu lub Debianie. Jeśli do instalacji użyto menedżera pakietów, użyj go też do aktualizacji.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
@@ -229,5 +229,8 @@
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
   "a99041bf11de0677": "Konfiguracja pulpitu",
-  "4188ef53a7b02ef1": "Obrazy"
+  "4188ef53a7b02ef1": "Obrazy",
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
+  "9836bb67559ddebc": "Otwórz stronę pobierania"
 }

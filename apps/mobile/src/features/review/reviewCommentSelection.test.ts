@@ -125,7 +125,7 @@ describe("review comment serialization", () => {
     const review =
       '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
     const longPath = `<review_comment sectionId="s" filePath="${"x".repeat(2049)}" startIndex="1" endIndex="1">`;
-    for (const mention of ["<review_comment>", longPath]) {
+    for (const mention of ["<review_comment>", "<review_comment", longPath]) {
       const text = `Handle ${mention} tags:\n\n${review}`;
       expect(parseReviewCommentMessageSegments(text)).toMatchObject([
         { kind: "text", text: `Handle ${mention} tags:\n\n` },
@@ -133,6 +133,16 @@ describe("review comment serialization", () => {
       ]);
       expect(parseReviewInlineComments(text)).toMatchObject([{ filePath: "f.ts", text: "note" }]);
     }
+  });
+
+  it("keeps inline triple backticks in a legacy review comment note", () => {
+    const text =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nUse ```ts``` here\n```diff\n+x\n```\n</review_comment>';
+    const comment = { text: "Use ```ts``` here", diff: "+x", fenceLanguage: "diff" };
+    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+      { kind: "review-comment", comment },
+    ]);
+    expect(parseReviewInlineComments(text)).toMatchObject([comment]);
   });
 
   it("parses source-language review comments created by the web file viewer", () => {

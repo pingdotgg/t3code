@@ -12,6 +12,7 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
@@ -24,7 +25,11 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatUsageContractMismatch,
+  formatCacheSavings,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import {
   msg,
   T,
@@ -731,6 +736,7 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
@@ -738,6 +744,7 @@ function TotalsSection(props: {
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
+  const { thinking } = splitOutputTokens(merged);
 
   return (
     <SettingsSection title={gt`Totals`}>
@@ -755,9 +762,9 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt`Cache savings`}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+          value={formatCacheSavings(merged.costQuality, m, locale)}
           detail={
-            merged.costUsd > 0
+            merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
               ? gt`${{
                   ratio: new Intl.NumberFormat(locale, {
                     minimumFractionDigits: 1,
@@ -791,7 +798,9 @@ function TotalsSection(props: {
           columns={props.columns}
           label={gt({ context: "output tokens" })`Output`}
           value={formatTokens(merged.outputTokens, locale)}
-          detail={gt`incl. ${{ tokens: formatTokens(merged.reasoningTokens, locale) }} reasoning`}
+          detail={
+            thinking > 0 ? gt`incl. ${{ tokens: formatTokens(thinking, locale) }} reasoning` : null
+          }
         />
         <MetricCell
           columns={props.columns}
@@ -813,6 +822,7 @@ function BreakdownSection(props: {
 }) {
   const tokens = props.metric === "tokens";
   const { categoryCost, speedCost } = props.merged;
+  const { thinking, otherOutput } = splitOutputTokens(props.merged);
   const colors = useUsageMixColors();
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -833,8 +843,13 @@ function BreakdownSection(props: {
       color: colors.cacheWrite,
     },
     {
-      label: gt({ context: "output tokens" })`Output`,
-      value: tokens ? props.merged.outputTokens : categoryCost.output,
+      label: gt`Thinking`,
+      value: tokens ? thinking : 0,
+      color: colors.other,
+    },
+    {
+      label: tokens && thinking > 0 ? gt`Other output` : gt({ context: "output tokens" })`Output`,
+      value: tokens ? otherOutput : categoryCost.output,
       color: colors.output,
     },
     // Reported cost with no rates to split it, or from older servers. Below a
@@ -946,14 +961,16 @@ function ShareBar(props: {
 function MetricCell(props: {
   readonly label: string;
   readonly value: string;
-  readonly detail: string;
+  readonly detail: string | null;
   readonly columns: number;
 }) {
   return (
     <View accessible className="gap-0.5 px-2" style={{ width: `${100 / props.columns}%` }}>
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
       <Text className="text-xl font-t3-medium tabular-nums text-foreground">{props.value}</Text>
-      <Text className="text-xs text-foreground-tertiary">{props.detail}</Text>
+      {props.detail ? (
+        <Text className="text-xs text-foreground-tertiary">{props.detail}</Text>
+      ) : null}
     </View>
   );
 }
