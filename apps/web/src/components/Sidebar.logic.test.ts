@@ -51,6 +51,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
+import { computeSidebarWindowPlan, type SidebarWindowEntry } from "./sidebar/sidebarListWindow";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -1154,5 +1155,48 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("computeSidebarWindowPlan", () => {
+  it("conserves total height with spacers and retains mid-group headings and force-mounted rows", () => {
+    const entries: SidebarWindowEntry[] = [
+      {
+        key: "heading-g1",
+        rowId: "group:g1",
+        sortableId: "group:g1",
+        estimatedHeightPx: 40,
+        gapAfterPx: 1,
+        groupId: "g1",
+      },
+      ...Array.from({ length: 24 }, (_, index) => ({
+        key: `member-${index}`,
+        rowId: `thread:m-${index}`,
+        sortableId: `m-${index}`,
+        estimatedHeightPx: 80,
+        gapAfterPx: index === 23 ? 0 : 1,
+        groupId: "g1",
+      })),
+    ];
+    const plan = computeSidebarWindowPlan({
+      entries,
+      measuredHeights: new Map([["member-0", 84]]),
+      scrollTop: 500,
+      viewportHeight: 200,
+      overscanPx: 80,
+      forceMountedRowIds: new Set(["thread:m-23"]),
+    });
+
+    expect(plan.mountedSortableIds.length).toBeLessThan(12);
+    expect(plan.mountedKeys.has("heading-g1")).toBe(true);
+    expect(plan.mountedKeys.has("member-23")).toBe(true);
+    const reconstructedHeight = plan.segments.reduce((sum, segment, idx) => {
+      const segHeight =
+        segment.kind === "spacer"
+          ? segment.heightPx
+          : plan.offsets[entries.findIndex((e) => e.key === segment.key)]!.height;
+      return sum + segHeight + (idx > 0 ? 1 : 0);
+    }, 0);
+    expect(reconstructedHeight).toBe(plan.totalHeightPx);
   });
 });

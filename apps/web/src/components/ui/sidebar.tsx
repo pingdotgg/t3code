@@ -93,6 +93,7 @@ const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 // Unchanged by open and close, so the thread list does not re-render every row on each toggle.
 const SidebarMobileContext = React.createContext<SidebarMobileContextProps | null>(null);
 const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps | null>(null);
+const SidebarContentVisibleContext = React.createContext(true);
 
 function useSidebar() {
   const context = React.use(SidebarContext);
@@ -121,6 +122,10 @@ function useSidebarVisibility() {
 function useMobileSidebarSheetMounted() {
   const context = React.use(SidebarContext);
   return context !== null && context.isMobile && context.mobileSheetMounted;
+}
+
+function useSidebarContentVisible() {
+  return React.use(SidebarContentVisibleContext);
 }
 
 // The `max-md` breakpoint, also read when a shortcut fires.
@@ -311,7 +316,15 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
 }) {
-  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
+  const {
+    isMobile,
+    open,
+    state,
+    openMobile,
+    mobileSheetMounted,
+    setOpenMobile,
+    setMobileSheetMounted,
+  } = useSidebar();
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -320,6 +333,15 @@ function Sidebar({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  const [desktopContentMounted, setDesktopContentMounted] = React.useState(
+    () => collapsible !== "offcanvas" || open,
+  );
+  if (collapsible === "offcanvas" && !isMobile) {
+    if (open && !desktopContentMounted) setDesktopContentMounted(true);
+    else if (!open && !panelAnimationsActive && desktopContentMounted) {
+      setDesktopContentMounted(false);
+    }
+  }
 
   const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
@@ -383,7 +405,9 @@ function Sidebar({
               )}
               {...props}
             >
-              {children}
+              <SidebarContentVisibleContext value={mobileSheetMounted}>
+                {children}
+              </SidebarContentVisibleContext>
             </div>
           </SheetPopup>
         </Sheet>
@@ -428,6 +452,17 @@ function Sidebar({
             className,
           )}
           data-slot="sidebar-container"
+          onTransitionEnd={(event) => {
+            props.onTransitionEnd?.(event);
+            if (
+              event.target === event.currentTarget &&
+              (event.propertyName === "left" || event.propertyName === "right") &&
+              collapsible === "offcanvas" &&
+              !open
+            ) {
+              setDesktopContentMounted(false);
+            }
+          }}
           {...props}
         >
           <div
@@ -435,7 +470,11 @@ function Sidebar({
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
-            {children}
+            <SidebarContentVisibleContext
+              value={collapsible !== "offcanvas" || open || desktopContentMounted}
+            >
+              {children}
+            </SidebarContentVisibleContext>
           </div>
         </div>
       </div>
@@ -1038,6 +1077,7 @@ export {
   SidebarTrigger,
   useMobileSidebarSheetMounted,
   useSidebar,
+  useSidebarContentVisible,
   useSidebarMobile,
   useSidebarVisibility,
 };
