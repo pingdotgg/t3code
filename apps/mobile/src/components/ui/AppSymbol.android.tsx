@@ -1,4 +1,6 @@
-import type { Icon } from "@tabler/icons-react-native/types";
+import type { ComponentType } from "react";
+import type { Icon, IconProps } from "@tabler/icons-react-native/types";
+import { WorkflowIcon } from "./WorkflowIcon";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
@@ -331,6 +333,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   trash: IconTrash,
   wifi: IconWifi,
   "wifi.slash": IconWifiOff,
+  workflow: WorkflowIcon,
   "wrench.and.screwdriver": IconTool,
   xmark: IconX,
   "xmark.circle": IconCircleX,
@@ -344,8 +347,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.issue"
     | "file.diff"
     | "robot"
-    | "user.exclamation",
-    Icon
+    | "user.exclamation"
+    | "workflow",
+    ComponentType<IconProps>
   >
 >;
 const SF_ICON_LOOKUP: Partial<
@@ -357,8 +361,9 @@ const SF_ICON_LOOKUP: Partial<
     | "git.issue"
     | "file.diff"
     | "robot"
-    | "user.exclamation",
-    Icon
+    | "user.exclamation"
+    | "workflow",
+    ComponentType<IconProps>
   >
 > = ANDROID_ICON_BY_SF_SYMBOL;
 

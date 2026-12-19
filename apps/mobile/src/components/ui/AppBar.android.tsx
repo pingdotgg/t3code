@@ -288,9 +288,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+  const inlineActions = inline ? (actions ?? []).filter((action) => !action.overflowOnly) : [];
   const hasLeadingSearchControl = Boolean(!inline || props.onClose || props.onBack);
   const hasTrailingSearchControl = Boolean(
-    (inBottomSheet && props.refresh) || menuView?.length || (inline && confirmButton),
+    (inBottomSheet && props.refresh) ||
+    menuView?.length ||
+    inlineActions.length ||
+    (inline && confirmButton),
   );
   return (
     <>
@@ -339,6 +343,17 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               />
             ) : null}
             {menuView}
+            {inlineActions.map((action) => (
+              <ScreenHeaderButton
+                key={action.accessibilityLabel}
+                accessibilityLabel={action.accessibilityLabel}
+                disabled={action.disabled || action.loading}
+                icon={action.icon}
+                iconScale={action.iconScale}
+                selected={action.selected}
+                onPress={action.onPress}
+              />
+            ))}
             {inline ? confirmButton : null}
           </View>
         </View>

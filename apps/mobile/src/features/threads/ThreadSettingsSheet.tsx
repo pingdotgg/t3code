@@ -1,7 +1,9 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -44,7 +46,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, {
@@ -59,7 +61,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
-import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
@@ -107,8 +108,10 @@ import {
   providerCatalogRefreshError,
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
-import type { AppBarSearch } from "../../components/ui/AppBar";
+import type { AppBarAction, AppBarMenu, AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
+import { fitModelPickerDetent, modelPickerDetent } from "./modelPickerDetent";
+import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import {
   compatibleRuntimeModeForChoices,
   runtimeModeChoicesForSupportedModes,
@@ -226,7 +229,6 @@ function OptionMenu(props: {
     selected: boolean;
     onPress: () => void;
   }>;
-  readonly isLast?: boolean;
 }) {
   return (
     <Menu
@@ -248,19 +250,15 @@ function OptionMenu(props: {
         }
       }}
     >
-      <View
-        className={cn(
-          "min-h-[48px] flex-row items-center gap-2 ml-[16px] pr-[14px] py-[10px]",
-          !props.isLast && "border-b border-border-subtle",
-        )}
-      >
-        <Text className="shrink text-base text-foreground" numberOfLines={1}>
-          {props.label}
-        </Text>
-        <View className="grow" />
-        <Text className="shrink text-[15px] text-foreground-muted" numberOfLines={1}>
-          {props.value}
-        </Text>
+      <View className="min-h-[56px] flex-row items-center gap-2 px-3 py-2">
+        <View className="min-w-0 flex-1">
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text className="text-[15px] font-t3-medium text-foreground" numberOfLines={1}>
+            {props.value}
+          </Text>
+        </View>
         <SymbolView
           name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
           size={12}
@@ -272,22 +270,36 @@ function OptionMenu(props: {
   );
 }
 
-function SwitchRow(props: {
-  readonly label: string;
-  readonly value: boolean;
-  readonly onValueChange: (value: boolean) => void;
+function OptionToggle(props: {
+  readonly descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }>;
+  readonly onChange: (value: boolean) => void;
 }) {
+  const value = props.descriptor.currentValue ?? false;
   return (
-    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
-      <Text className="shrink text-base text-foreground" numberOfLines={1}>
-        {props.label}
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={props.descriptor.label}
+      accessibilityState={{ checked: value }}
+      hitSlop={6}
+      className={cn(
+        "flex-row items-center gap-[7px] rounded-full px-[15px] py-[7px] active:opacity-60",
+        value ? "bg-primary/15" : "bg-grouped-card",
+      )}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onChange(!value);
+      }}
+    >
+      <Text
+        className={cn(
+          "text-[16px] leading-[21px] font-t3-medium",
+          value ? "text-primary-text" : "text-foreground-muted",
+        )}
+        numberOfLines={1}
+      >
+        {props.descriptor.label}
       </Text>
-      <ThemedSwitch
-        accessibilityLabel={props.label}
-        onValueChange={props.onValueChange}
-        value={props.value}
-      />
-    </View>
+    </Pressable>
   );
 }
 
@@ -817,12 +829,90 @@ function buildThreadSettingsCatalogItems(
   return items;
 }
 
+function isSpeedOption(descriptor: ProviderOptionDescriptor) {
+  return (
+    (descriptor.type === "select" && descriptor.id === "serviceTier") ||
+    (descriptor.type === "boolean" && descriptor.id === "fastMode")
+  );
+}
+
+function isUltracodeOption(
+  descriptor: ProviderOptionDescriptor,
+): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> {
+  return descriptor.type === "boolean" && descriptor.id === "ultracode";
+}
+
+function useUltracodeAction(): AppBarAction | null {
+  const session = useThreadSettingsSession();
+  const ultracode = session.displayedDescriptors.find(isUltracodeOption);
+  if (!ultracode) return null;
+  const on = ultracode.currentValue === true;
+  return {
+    accessibilityLabel: ultracode.label,
+    icon: "workflow",
+    selected: on,
+    onPress: () => {
+      void Haptics.selectionAsync();
+      session.applyOptionChange(ultracode.id, !on);
+    },
+  };
+}
+
+function useModelSettingsMenus(): AppBarMenu[] {
+  const gt = useGT();
+  const m = useMessages();
+  const session = useThreadSettingsSession();
+  const runtime: AppBarMenu = {
+    title: gt({ context: "agent permission mode setting" })`Runtime`,
+    icon: { ios: "shield", android: "lock" },
+    items: session.runtimeModeChoices.map((choice) => ({
+      id: choice.mode,
+      title: m(choice.label),
+      subtitle: choice.disabledReason ?? m(choice.description),
+      disabled: choice.disabledReason !== undefined,
+      selected: choice.mode === session.runtimeMode,
+      onPress: () => session.onUpdateRuntimeMode(choice.mode),
+    })),
+  };
+  const speed = session.displayedDescriptors.find(isSpeedOption);
+  if (!speed) return [runtime];
+  const current = getProviderOptionCurrentValue(
+    speed,
+    session.displayedModelSelection,
+    session.reportedModelSelection,
+  );
+  return [
+    runtime,
+    {
+      title: gt`Speed`,
+      icon: { ios: "bolt", android: "bolt" },
+      items:
+        speed.type === "boolean"
+          ? [
+              {
+                id: speed.id,
+                title: speed.label,
+                selected: speed.currentValue ?? false,
+                onPress: () => session.applyOptionChange(speed.id, !speed.currentValue),
+              },
+            ]
+          : selectableChoices(speed).map((choice) => ({
+              id: choice.id,
+              title: choice.label,
+              ...(choice.description ? { subtitle: choice.description } : {}),
+              selected: current === choice.id,
+              onPress: () => session.applyOptionChange(speed.id, choice.id),
+            })),
+    },
+  ];
+}
+
 function ThreadSettingsOptionsItem(props: {
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly animationsReady: boolean;
   readonly showModel: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
@@ -831,24 +921,70 @@ function ThreadSettingsOptionsItem(props: {
         ?.providers.find((provider) => provider.instanceId === session.providerInstanceId) ?? null)
     : null;
 
-  return (
-    <View className="px-[10px] pt-[10px] pb-[12px]">
-      <ChatGptSharingStatus provider={selectedProvider} />
-      <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
-        <Text className="text-xs font-t3-semibold text-foreground-muted">
-          <T>Options</T>
-        </Text>
-        {props.showModel && session.currentModelLabel ? (
-          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {`· ${session.currentModelLabel}`}
-          </Text>
-        ) : null}
+  const { descriptors } = props;
+  if (descriptors.length === 0 && !(props.showModel && session.currentModelLabel)) {
+    return <ChatGptSharingStatus provider={selectedProvider} />;
+  }
+  const reasoning = descriptors.find(isReasoningSelect);
+  const choices = reasoning ? selectableChoices(reasoning) : [];
+  const effort = getProviderOptionCurrentValue(
+    reasoning,
+    session.displayedModelSelection,
+    session.reportedModelSelection,
+  );
+  const showSegments =
+    reasoning &&
+    !(
+      reasoning.id === session.promptTraits.primarySelectDescriptor?.id &&
+      session.promptTraits.ultrathinkPromptControlled
+    ) &&
+    choices.length >= 2 &&
+    choices.length <= 5 &&
+    typeof effort === "string" &&
+    choices.some((choice) => choice.id === effort);
+  const toggles = descriptors.filter(
+    (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> =>
+      descriptor.type === "boolean",
+  );
+  const toggleControls =
+    toggles.length > 0 ? (
+      <View className="shrink flex-row flex-wrap justify-end gap-1.5">
+        {toggles.map((descriptor) => (
+          <OptionToggle
+            key={descriptor.id}
+            descriptor={descriptor}
+            onChange={(value) => session.applyOptionChange(descriptor.id, value)}
+          />
+        ))}
       </View>
+    ) : null;
+
+  return (
+    <View className="px-[10px] pt-[4px] pb-[10px]">
+      <ChatGptSharingStatus provider={selectedProvider} />
+      {!showSegments || descriptors.length - toggles.length > 1 || props.showModel ? (
+        <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
+          <Text className="text-xs font-t3-semibold text-foreground-muted">
+            <T>Options</T>
+          </Text>
+          {props.showModel && session.currentModelLabel ? (
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {`· ${session.currentModelLabel}`}
+            </Text>
+          ) : null}
+          {toggleControls && !showSegments ? (
+            <View className="ml-auto">{toggleControls}</View>
+          ) : null}
+        </View>
+      ) : null}
       <Animated.View
-        className="overflow-hidden rounded-2xl bg-grouped-card"
+        className="flex-row flex-wrap gap-2"
         layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
       >
-        {session.displayedDescriptors.map((descriptor) => {
+        {descriptors.map((descriptor) => {
+          if (descriptor.type === "boolean" || (showSegments && descriptor === reasoning)) {
+            return null;
+          }
           if (descriptor.type === "select") {
             const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
             const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
@@ -861,6 +997,7 @@ function ThreadSettingsOptionsItem(props: {
                 );
             return (
               <Animated.View
+                className="grow basis-[156px] overflow-hidden rounded-2xl bg-grouped-card"
                 key={descriptor.id}
                 entering={
                   props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
@@ -899,47 +1036,43 @@ function ThreadSettingsOptionsItem(props: {
               </Animated.View>
             );
           }
-          return (
-            <Animated.View
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
+          return null;
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {showSegments ? (
+          <View className="basis-full gap-1.5">
+            {toggleControls ? (
+              <View className="min-h-[35px] flex-row items-center justify-between gap-2">
+                <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
+                  {reasoning.label}
+                </Text>
+                {toggleControls}
+              </View>
+            ) : null}
+            <SegmentedControl
+              size="large"
+              variant="card"
+              selected={effort}
+              options={choices.map((choice) => ({
+                value: choice.id,
+                label: choice.label,
+                accessibilityLabel: [reasoning.label, choice.label, choice.description]
+                  .filter(Boolean)
+                  .join(", "),
+              }))}
+              onSelect={(value) => {
+                if (value === effort) return;
+                void Haptics.selectionAsync();
+                session.applyOptionChange(reasoning.id, value);
+              }}
+            />
+          </View>
+        ) : null}
       </Animated.View>
     </View>
   );
 }
 
-function ModelRail() {
+function ModelRail(props: { readonly onContentHeight: (height: number) => void }) {
   const gt = useGT();
   const session = useThreadSettingsSession();
   const choices = [
@@ -958,58 +1091,63 @@ function ModelRail() {
     <View className="w-[58px] items-center">
       <ScrollView
         className="w-full flex-1"
-        contentContainerClassName="items-center gap-[4px] pt-[7px] pb-[12px]"
+        contentContainerClassName="pt-[6px] pb-[8px]"
         contentInsetAdjustmentBehavior="never"
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {choices.map(({ key, label, model }) => {
-          const selected = session.rail === key;
-          return (
-            <Pressable
-              key={key}
-              accessibilityRole="tab"
-              accessibilityLabel={label}
-              accessibilityState={{ selected }}
-              className={cn(
-                "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
-                selected && "bg-grouped-card",
-              )}
-              onPress={() => session.selectRail(key)}
-            >
-              {model ? (
-                <View style={{ opacity: selected ? 1 : 0.72 }}>
-                  {model.providerBadge?.showBadge ? (
-                    <ProviderInstanceIcon
-                      provider={model.providerDriver}
-                      iconUrl={model.providerIconUrl}
-                      displayName={model.providerLabel}
-                      accentColor={model.providerBadge?.accentColor}
-                      badgeText={model.providerBadge.initials}
-                      showBadge
-                      surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
-                      size={24}
-                    />
-                  ) : (
-                    <ProviderIcon
-                      provider={model.providerDriver}
-                      iconUrl={model.providerIconUrl}
-                      size={24}
-                    />
-                  )}
-                </View>
-              ) : (
-                <SymbolView
-                  name="star.fill"
-                  size={20}
-                  tintColorClassName={selected ? "accent-foreground" : "accent-foreground-muted"}
-                  type="monochrome"
-                />
-              )}
-            </Pressable>
-          );
-        })}
+        <View
+          className="items-center gap-[4px]"
+          onLayout={(event) => props.onContentHeight(event.nativeEvent.layout.height + 14)}
+        >
+          {choices.map(({ key, label, model }) => {
+            const selected = session.rail === key;
+            return (
+              <Pressable
+                key={key}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected }}
+                className={cn(
+                  "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
+                  selected && "bg-grouped-card",
+                )}
+                onPress={() => session.selectRail(key)}
+              >
+                {model ? (
+                  <View style={{ opacity: selected ? 1 : 0.72 }}>
+                    {model.providerBadge?.showBadge ? (
+                      <ProviderInstanceIcon
+                        provider={model.providerDriver}
+                        iconUrl={model.providerIconUrl}
+                        displayName={model.providerLabel}
+                        accentColor={model.providerBadge?.accentColor}
+                        badgeText={model.providerBadge.initials}
+                        showBadge
+                        surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
+                        size={24}
+                      />
+                    ) : (
+                      <ProviderIcon
+                        provider={model.providerDriver}
+                        iconUrl={model.providerIconUrl}
+                        size={24}
+                      />
+                    )}
+                  </View>
+                ) : (
+                  <SymbolView
+                    name="star.fill"
+                    size={20}
+                    tintColorClassName={selected ? "accent-foreground" : "accent-foreground-muted"}
+                    type="monochrome"
+                  />
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
       </ScrollView>
     </View>
   );
@@ -1037,6 +1175,10 @@ const PickerFade = withUniwind(
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly topInset: number;
+  /** The sheet height that shows everything, measured in a sheet `sheetHeight` tall. */
+  readonly onFitHeight: (contentHeight: number, sheetHeight: number) => void;
+  /** The sheet is sized to the content, so the options always fit under the list. */
+  readonly fitsContent: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1090,9 +1232,16 @@ function ThreadSettingsMainContent(props: {
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const [rowHeight, setRowHeight] = useState(0);
+  const [railHeight, setRailHeight] = useState(0);
+  const [itemSizes, setItemSizes] = useState<ReadonlyMap<string, number>>(new Map());
   const searching = session.searchQuery.trim().length > 0;
+  const descriptors = session.displayedDescriptors.filter(
+    (descriptor) => !isSpeedOption(descriptor) && !isUltracodeOption(descriptor),
+  );
   const pinsOptions =
-    !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
+    !searching && (props.fitsContent || height >= Math.max(400, 200 + descriptors.length * 64));
   const showModel = !catalogItems.some(
     (item) => item.kind === "model" && session.isApplied(item.option),
   );
@@ -1100,8 +1249,29 @@ function ThreadSettingsMainContent(props: {
     searching || pinsOptions
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
+  const listPaddingBottom = pinsOptions ? 8 : 12;
+  let listHeight = 6 + listPaddingBottom;
+  for (const item of listItems) listHeight += itemSizes.get(item.key) ?? 50;
+  const fitHeight =
+    sheetHeight > 0 && rowHeight > 0 && itemSizes.size > 0
+      ? Math.ceil(sheetHeight - rowHeight + Math.max(listHeight, railHeight))
+      : 0;
+  // Search results change with every keystroke and share the sheet with the keyboard, so search
+  // takes the full height.
+  const fitTarget = searching ? Number.POSITIVE_INFINITY : fitHeight;
+  const fitSheet = useEffectEvent((contentHeight: number) => {
+    if (contentHeight > 0) props.onFitHeight(contentHeight, sheetHeight);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sizes the native sheet to the measured content
+  useEffect(() => {
+    fitSheet(fitTarget);
+  }, [fitTarget]);
   const options = (
-    <ThreadSettingsOptionsItem animationsReady={animationsReady} showModel={showModel} />
+    <ThreadSettingsOptionsItem
+      descriptors={descriptors}
+      animationsReady={animationsReady}
+      showModel={showModel}
+    />
   );
   // Rows recycle without an entering fade: keyed fades remounted every row scrolled into view and
   // showed it half transparent. The list's item layout animation still moves rows on filter changes.
@@ -1176,56 +1346,71 @@ function ThreadSettingsMainContent(props: {
 
   return (
     <View
-      className="flex-1 flex-row bg-screen"
+      className="flex-1 bg-screen"
       style={[
         READABLE_WIDTH_STYLE,
         { paddingTop: props.topInset, paddingBottom: props.bottomInset },
       ]}
+      onLayout={(event) => setSheetHeight(event.nativeEvent.layout.height)}
     >
-      <ModelRail />
-      <View className="my-2 w-px bg-foreground/[0.08]" />
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-        <View className="flex-1">
-          {
-            // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
-            <AnimatedLegendList
-              alwaysBounceVertical
-              automaticallyAdjustsScrollIndicatorInsets
-              key={searching ? "search" : session.rail}
-              className="flex-1"
-              contentContainerStyle={{ paddingTop: 6, paddingBottom: pinsOptions ? 20 : 16 }}
-              contentInsetAdjustmentBehavior="never"
-              data={listItems}
-              estimatedItemSize={50}
-              extraData={animationsReady}
-              getItemType={(item) =>
-                item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
-              }
-              itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
-              keyExtractor={(item) => item.key}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              maintainVisibleContentPosition={THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION}
-              recycleItems
-              refreshControl={
-                session.environmentId ? (
-                  <RefreshControl refreshing={isRefreshingProviders} onRefresh={refreshProviders} />
-                ) : undefined
-              }
-              onLoad={() => setListLoaded(true)}
-              renderItem={renderCatalogItem}
-              showImmediately
-              showsVerticalScrollIndicator={false}
-            />
-          }
-          {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
-          {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
+        <View
+          className="flex-1 flex-row"
+          onLayout={(event) => setRowHeight(event.nativeEvent.layout.height)}
+        >
+          <ModelRail onContentHeight={setRailHeight} />
+          <View className="my-2 w-px bg-foreground/[0.08]" />
+          <View className="flex-1">
+            {
+              // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
+              <AnimatedLegendList
+                alwaysBounceVertical
+                automaticallyAdjustsScrollIndicatorInsets
+                key={searching ? "search" : session.rail}
+                className="flex-1"
+                contentContainerStyle={{ paddingTop: 6, paddingBottom: listPaddingBottom }}
+                contentInsetAdjustmentBehavior="never"
+                data={listItems}
+                estimatedItemSize={50}
+                extraData={animationsReady}
+                getItemType={(item) =>
+                  item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
+                }
+                itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
+                keyExtractor={(item) => item.key}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
+                maintainVisibleContentPosition={THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION}
+                recycleItems
+                refreshControl={
+                  session.environmentId ? (
+                    <RefreshControl
+                      refreshing={isRefreshingProviders}
+                      onRefresh={refreshProviders}
+                    />
+                  ) : undefined
+                }
+                onLoad={() => setListLoaded(true)}
+                onItemSizeChanged={({ itemKey, size }) =>
+                  setItemSizes((sizes) => new Map(sizes).set(itemKey, size))
+                }
+                renderItem={renderCatalogItem}
+                showImmediately
+                showsVerticalScrollIndicator={false}
+              />
+            }
+            {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
+            {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
+          </View>
         </View>
         {pinsOptions ? options : null}
       </View>
     </View>
   );
 }
+
+// Android pushes the picker as a card, and iPad shows it as a centered form sheet.
+const FITS_PICKER_SHEET = Platform.OS === "ios" && !Platform.isPad;
 
 const ThreadSettingsPickerStack = createNativeStackNavigator<{ ThreadSettingsModels: undefined }>();
 
@@ -1235,6 +1420,8 @@ function ThreadSettingsModelsScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
+  const settingsMenus = useModelSettingsMenus();
+  const ultracodeAction = useUltracodeAction();
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1244,12 +1431,38 @@ function ThreadSettingsModelsScreen() {
     compactToolbar: true,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
+  const { height: windowHeight } = useWindowDimensions();
+  const metrics = useNativeLayoutMetrics();
+  const [detent, setDetent] = useState(modelPickerDetent);
+  const pendingFit = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels a sheet resize still waiting when the picker closes
+  useEffect(() => () => clearTimeout(pendingFit.current), []);
+  // Insets and heights pass through in-between values while the sheet moves, so fit once they settle.
+  const fitSheet = (contentHeight: number, sheetHeight: number) => {
+    clearTimeout(pendingFit.current);
+    pendingFit.current = setTimeout(() => {
+      const parent = navigation.getParent();
+      if (!FITS_PICKER_SHEET || !parent) return;
+      const next = fitModelPickerDetent({
+        contentHeight,
+        sheetHeight,
+        currentDetent: detent,
+        windowHeight,
+        metrics,
+      });
+      if (Math.abs(next - detent) * (sheetHeight / detent) < 1) return;
+      setDetent(next);
+      parent.setOptions({ sheetAllowedDetents: [next] });
+    }, 150);
+  };
   return (
     <>
       <AppBar
         title=""
         onBack={() => navigation.goBack()}
         search={search}
+        actions={ultracodeAction ? [ultracodeAction] : undefined}
+        menus={settingsMenus}
         hideBarWithBottomSearch
         hideBottomBorder
       />
@@ -1257,6 +1470,8 @@ function ThreadSettingsModelsScreen() {
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
+          fitsContent={FITS_PICKER_SHEET && detent < 1}
+          onFitHeight={fitSheet}
         />
       </ScreenContent>
     </>

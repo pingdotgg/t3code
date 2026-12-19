@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
 
 vi.mock("react-native", () => ({
+  Pressable: (props: { readonly children?: ReactNode }) => props.children,
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
 vi.mock("gt-react-native", () => ({
@@ -29,6 +30,7 @@ vi.mock("./Toolbar", () => {
   return { Toolbar: Object.assign(Toolbar, { Button: () => null, Custom: () => null }) };
 });
 vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
 vi.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
 vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));

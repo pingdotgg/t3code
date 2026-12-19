@@ -10,7 +10,9 @@ import type {
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { cn } from "../../lib/cn";
+import { SymbolView } from "./AppSymbol";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
@@ -54,10 +56,16 @@ type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
 function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] {
   return items.map((item) =>
     "items" in item
-      ? { type: "submenu", title: item.title ?? "", items: mailMenuItems(item.items) }
+      ? {
+          type: "submenu",
+          title: item.title ?? "",
+          displayInline: item.inline,
+          items: mailMenuItems(item.items),
+        }
       : {
           type: "action",
           title: item.title,
+          subtitle: item.subtitle,
           state: item.selected ? "on" : "off",
           disabled: item.disabled,
           onPress: item.onPress,
@@ -112,7 +120,6 @@ export function AppBar(props: AppBarProps) {
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
   const { search, menus } = props;
-  const menu = menus?.[0];
   const searchBarRef = useRef<SearchBarCommands>(null);
   const nativeSearchText = useRef(search?.value ?? "");
   const searchValue = search?.value;
@@ -130,22 +137,29 @@ export function AppBar(props: AppBarProps) {
     search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
-  const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const groupSearchMenus = compactSearch && props.hideBarWithBottomSearch;
+  const searchEndActions = groupSearchMenus ? (props.actions ?? []) : [];
+  const barActions = groupSearchMenus ? [] : (props.actions ?? []);
+  const menu = groupSearchMenus && !menus?.[1] ? undefined : menus?.[0];
+  const searchEndMenu = groupSearchMenus ? (menus?.[1] ?? menus?.[0]) : undefined;
+  const trailingMenus = compactSearch
+    ? (menus?.slice(groupSearchMenus ? 2 : 1) ?? [])
+    : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
+    barActions.length + trailingMenus.length > 1;
+  const actions = groupTrailing ? [] : barActions;
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
           title: gt`More actions`,
           icon: "ellipsis",
           items: [
-            ...(props.actions ?? []).map((action) => ({
+            ...barActions.map((action) => ({
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
               icon: iosIcon(action.icon),
@@ -185,7 +199,15 @@ export function AppBar(props: AppBarProps) {
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[
+          props.optionsVersion,
+          compactSearch ? menu : undefined,
+          searchEndMenu,
+          searchEndActions.map(
+            (action) => `${action.accessibilityLabel}:${action.selected ? 1 : 0}`,
+          ),
+          locale,
+        ]}
         options={{
           // The Duo needs its bar to dismiss the keyboard, and iPad may place search there.
           headerShown: !(props.hideBarWithBottomSearch && compactSearch && deviceType === "phone"),
@@ -218,6 +240,16 @@ export function AppBar(props: AppBarProps) {
                           placeholder: search.compactPlaceholder ?? search.placeholder,
                           onSearchTextChange: search.onChangeText,
                           searchTextChangeId: `${headerId}-search-text`,
+                          ...(searchEndMenu
+                            ? {
+                                composeButtonId: `${headerId}-search-end`,
+                                composeSystemImageName: iosIcon(searchEndMenu.icon),
+                                composeMenu: {
+                                  title: searchEndMenu.title,
+                                  items: mailMenuItems(searchEndMenu.items),
+                                },
+                              }
+                            : undefined),
                           ...(menu
                             ? {
                                 filterButtonId: `${headerId}-filter`,
@@ -228,6 +260,35 @@ export function AppBar(props: AppBarProps) {
                         },
                         m,
                       ),
+                      ...searchEndActions.map((action) => ({
+                        type: "custom" as const,
+                        element: (
+                          <Pressable
+                            key={action.accessibilityLabel}
+                            accessibilityLabel={action.accessibilityLabel}
+                            accessibilityRole="switch"
+                            accessibilityState={{
+                              checked: action.selected === true,
+                              disabled: action.disabled === true,
+                            }}
+                            disabled={action.disabled}
+                            className={cn(
+                              "size-9 items-center justify-center rounded-full active:opacity-60",
+                              action.selected && "bg-primary/15",
+                            )}
+                            onPress={action.onPress}
+                          >
+                            <SymbolView
+                              name={action.icon}
+                              size={20}
+                              tintColorClassName={
+                                action.selected ? "accent-primary-text" : "accent-foreground"
+                              }
+                              type="monochrome"
+                            />
+                          </Pressable>
+                        ),
+                      })),
                     ]
                   : () => [],
                 headerSearchBarOptions: compactSearch
@@ -299,6 +360,32 @@ export function AppBar(props: AppBarProps) {
                 >
                   <AppActivityIndicator color={action.tintColor} />
                 </View>
+              </Toolbar.Custom>
+            ) : action.icon === "workflow" ? (
+              <Toolbar.Custom key={action.accessibilityLabel}>
+                <Pressable
+                  accessibilityLabel={action.accessibilityLabel}
+                  accessibilityRole="switch"
+                  accessibilityState={{
+                    checked: action.selected === true,
+                    disabled: action.disabled === true,
+                  }}
+                  disabled={action.disabled}
+                  className={cn(
+                    "size-9 items-center justify-center rounded-full active:opacity-60",
+                    action.selected && "bg-primary/15",
+                  )}
+                  onPress={action.onPress}
+                >
+                  <SymbolView
+                    name={action.icon}
+                    size={20}
+                    tintColorClassName={
+                      action.selected ? "accent-primary-text" : "accent-foreground"
+                    }
+                    type="monochrome"
+                  />
+                </Pressable>
               </Toolbar.Custom>
             ) : (
               <ScreenHeaderButton

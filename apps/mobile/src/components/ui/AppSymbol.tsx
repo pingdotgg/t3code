@@ -12,6 +12,7 @@ import IconUserExclamation from "@tabler/icons-react-native/IconUserExclamation"
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
 import type { AppSymbolViewProps } from "./AppSymbol.android";
+import { WorkflowIcon } from "./WorkflowIcon";
 
 export type { SFSymbol } from "expo-symbols";
 export type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
@@ -28,6 +29,7 @@ const CUSTOM_ICONS = {
   "git.issue": IconCircleDot,
   robot: IconRobot,
   "user.exclamation": IconUserExclamation,
+  workflow: WorkflowIcon,
 };
 
 function AppSymbolView(props: AppSymbolViewProps) {

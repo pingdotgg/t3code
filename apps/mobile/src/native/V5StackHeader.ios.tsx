@@ -176,13 +176,17 @@ export function V5StackHeader(props: {
     "trailing",
   );
   const toolbar = options.unstable_headerToolbarItems?.() ?? [];
-  const mailSearch = toolbar.find(
+  const mailSearchIndex = toolbar.findIndex(
     (item): item is HeaderBarButtonMailSearchToolbarItem => item.type === "mailSearchToolbar",
   );
+  const mailSearch =
+    mailSearchIndex >= 0
+      ? (toolbar[mailSearchIndex] as HeaderBarButtonMailSearchToolbarItem)
+      : undefined;
   const bottomSearch = Boolean(mailSearch) && deviceType !== "pad";
   // A vertical bar keeps fixed spaces at full length and separates items itself.
   const spacesSearch = bottomSearch && (nativeMetrics?.verticalBarEdge ?? "none") === "none";
-  const bottom = toolbar.flatMap<HeaderItem>((item, index) => {
+  const convertToolbarEntry = (item: ToolbarItem, index: number): HeaderItem[] => {
     if (item.type === "mailSearchToolbar") return [];
     if (item.type === "searchBarPlacement")
       return [
@@ -194,18 +198,30 @@ export function V5StackHeader(props: {
         },
       ];
     return convertItems([item], `toolbar:${index}`);
-  });
+  };
+  const beforeMail = mailSearchIndex >= 0 ? toolbar.slice(0, mailSearchIndex) : toolbar;
+  const afterMail = mailSearchIndex >= 0 ? toolbar.slice(mailSearchIndex + 1) : [];
+  const bottom = beforeMail.flatMap(convertToolbarEntry);
+  const afterMailItems = afterMail.flatMap((item, index) =>
+    convertToolbarEntry(item, mailSearchIndex + 1 + index),
+  );
   if (mailSearch) {
-    if (mailSearch.filterMenu)
-      bottom.push({
-        type: "item",
-        id: mailSearch.filterButtonId ?? "filter",
-        icon: {
-          type: "sfSymbol",
-          name: mailSearch.filterSystemImageName ?? "line.3.horizontal.decrease",
-        },
-        menu: convertMenu(mailSearch.filterMenu, "filter-menu"),
-      });
+    const filter: HeaderItem | undefined = mailSearch.filterMenu
+      ? {
+          type: "item",
+          id: mailSearch.filterButtonId ?? "filter",
+          title: mailSearch.filterMenu.title,
+          icon: {
+            type: "sfSymbol",
+            name: mailSearch.filterSystemImageName ?? "line.3.horizontal.decrease",
+          },
+          menu: convertMenu(mailSearch.filterMenu, "filter-menu"),
+        }
+      : undefined;
+    if (filter && !mailSearch.composeMenu) bottom.push(filter);
+    const hasTrailing = Boolean(
+      mailSearch.onComposePress || mailSearch.composeMenu || afterMailItems.length,
+    );
     if (bottomSearch) {
       if (spacesSearch && bottom.length)
         bottom.push({ type: "spacer", id: "before-search", sizing: "fixed", width: 8 });
@@ -215,17 +231,23 @@ export function V5StackHeader(props: {
         searchBarPlacement: true,
         ...(props.searchIdentifier ? { identifier: props.searchIdentifier } : {}),
       });
-      if (spacesSearch && mailSearch.onComposePress)
+      if (spacesSearch && hasTrailing)
         bottom.push({ type: "spacer", id: "after-search", sizing: "fixed", width: 8 });
     }
-    if (mailSearch.onComposePress)
+    if (filter && mailSearch.composeMenu) bottom.push(filter);
+    if (mailSearch.onComposePress || mailSearch.composeMenu)
       bottom.push({
         type: "item",
         id: mailSearch.composeButtonId ?? "compose",
         identifier: "workspace-trailing-action",
         icon: { type: "sfSymbol", name: mailSearch.composeSystemImageName ?? "square.and.pencil" },
+        title: mailSearch.composeMenu?.title,
+        menu: mailSearch.composeMenu
+          ? convertMenu(mailSearch.composeMenu, "compose-menu")
+          : undefined,
         onPress: mailSearch.onComposePress,
       });
+    bottom.push(...afterMailItems);
   }
   // UIKit doesn't stack a column's toolbar against the workspace tab bar, which owns the
   // bottom of the vertical bar and draws over it. Those columns keep the group in their
