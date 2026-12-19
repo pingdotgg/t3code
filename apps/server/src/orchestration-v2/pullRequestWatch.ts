@@ -38,6 +38,12 @@ export interface PullRequestWatchReport {
 const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
+const isGraphiteStackStatus = (check: PullRequestCheck) =>
+  check.required === false &&
+  check.name === "Graphite / mergeability_check" &&
+  check.url?.startsWith("https://app.graphite.com/github/pr/") === true &&
+  (check.status === "pending" || check.status === "success");
+
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
@@ -86,7 +92,9 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const checks = detail.checks.filter(
+    (check) => check.placeholder !== true && !isGraphiteStackStatus(check),
+  );
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -229,6 +237,11 @@ export function evaluatePullRequestWatch(
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
     checksPending = true;
+  } else if (!unread && checks.length === 0 && detail.checks.length > 0) {
+    checksPending = false;
+    failedChecks = failedChecks.filter(
+      (name) => !detail.checks.some((check) => check.name === name),
+    );
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();

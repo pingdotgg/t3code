@@ -507,6 +507,62 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
+  it("reports CI completion once while Graphite waits for the PR below to merge", () => {
+    const graphite = {
+      ...check("Graphite / mergeability_check", "pending"),
+      url: "https://app.graphite.com/github/pr/o/r/2",
+      required: false,
+    };
+    const read = (guard: PullRequestCheck, current = watch()) =>
+      evaluatePullRequestWatch(
+        current,
+        detail({ checks: [check("test", "success"), guard] }),
+        noRemarks,
+      );
+
+    const passed = read(graphite);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.isFalse(passed.next.checksPending);
+    assert.deepEqual(read({ ...graphite, status: "success" }, passed.next).changes, []);
+
+    const required = read({ ...graphite, required: true });
+    assert.isTrue(required.next.checksPending);
+    assert.deepEqual(required.changes, []);
+
+    const graphiteOnly = detail({ checks: [graphite] });
+    const stale = watch({ checksPending: true, checksAwaitedSince: null });
+    const alone = evaluatePullRequestWatch(stale, graphiteOnly, noRemarks);
+    assert.deepEqual(alone.changes, []);
+    assert.isFalse(alone.next.checksPending);
+
+    const gated = { ...check("deploy", "action-required"), placeholder: true };
+    for (const checks of [[], [graphite, gated]]) {
+      const kept = evaluatePullRequestWatch(stale, detail({ checks }), noRemarks);
+      assert.isTrue(kept.next.checksPending);
+    }
+    const fresh = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      graphiteOnly,
+      noRemarks,
+    );
+    assert.deepEqual(fresh.changes, []);
+    assert.isTrue(fresh.next.checksPending);
+    assert.isNotNull(fresh.next.checksAwaitedSince);
+
+    const failure = { ...graphite, status: "failure" } as const;
+    const failing = detail({ checks: [failure] });
+    const failed = evaluatePullRequestWatch(watch(), failing, noRemarks);
+    for (const recovery of [
+      graphiteOnly,
+      detail({ checks: [{ ...graphite, status: "success" }] }),
+    ]) {
+      const cleared = evaluatePullRequestWatch(failed.next, recovery, noRemarks);
+      assert.deepEqual(evaluatePullRequestWatch(cleared.next, failing, noRemarks).changes, [
+        { kind: "checks-failed", failed: [failure] },
+      ]);
+    }
+  });
+
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
