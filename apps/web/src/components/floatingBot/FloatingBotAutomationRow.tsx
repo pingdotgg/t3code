@@ -35,9 +35,12 @@ function formatRunTimeRange(
 export function FloatingBotAutomationRow({
   bubble,
   environmentId,
+  pane,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "automation" }>;
   readonly environmentId: EnvironmentId;
+  /** The feed fills a pane of the main window, at the chat's type size. */
+  readonly pane: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -46,6 +49,9 @@ export function FloatingBotAutomationRow({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   ).data?.tasks;
   const [expanded, setExpanded] = useState(false);
+  const size = pane
+    ? { text: "text-xs", pad: "px-3 py-1.5", inset: "px-3", icon: "size-3.5" }
+    : { text: "text-3xs", pad: "px-2.5 py-1", inset: "px-2.5", icon: "size-3" };
 
   const first = bubble.runs[0];
   const last = bubble.runs.at(-1);
@@ -64,9 +70,13 @@ export function FloatingBotAutomationRow({
         data-floating-bubble-id={bubble.id}
         data-floating-glass-rect="bubble"
         data-floating-glass-radius="999"
-        className="floating-bot-glass-island inline-flex max-w-[92%] items-center gap-1.5 self-center rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
+        className={cn(
+          "floating-bot-glass-island inline-flex max-w-full items-center gap-1.5 self-center rounded-full text-muted-foreground",
+          size.text,
+          size.pad,
+        )}
       >
-        <CalendarClockIcon aria-hidden className="size-3 shrink-0" />
+        <CalendarClockIcon aria-hidden className={cn("shrink-0", size.icon)} />
         <span className="truncate">{gt`Triggered automation "${{ title }}"`}</span>
         <time dateTime={first.createdAt} className="shrink-0 font-mono tabular-nums opacity-70">
           {timeOf(first)}
@@ -80,17 +90,25 @@ export function FloatingBotAutomationRow({
       data-slot="floating-bot-automation-row"
       data-floating-bubble-id={bubble.id}
       data-floating-glass-rect="bubble"
-      data-floating-glass-radius="12"
-      className="floating-bot-glass-island max-w-[92%] self-center rounded-xl text-3xs text-muted-foreground"
+      data-floating-glass-radius={pane ? "16" : "12"}
+      className={cn(
+        "floating-bot-glass-island max-w-full self-center text-muted-foreground",
+        // Folded, the row is as round as the single run's line.
+        pane ? "rounded-2xl" : "rounded-xl",
+        size.text,
+      )}
     >
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-[inherit] px-2.5 py-1 whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-1.5 rounded-[inherit] whitespace-nowrap transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+          size.pad,
+        )}
       >
-        <CalendarClockIcon aria-hidden className="size-3 shrink-0" />
-        <span>{gt`Automation triggered`}</span>
+        <CalendarClockIcon aria-hidden className={cn("shrink-0", size.icon)} />
+        <span className="truncate">{gt`Automation triggered`}</span>
         <span className="font-medium tabular-nums">×{bubble.runs.length}</span>
         <span className="font-mono tabular-nums opacity-70">
           {formatRunTimeRange(first.createdAt, last.createdAt, timestampFormat, m)}
@@ -98,7 +116,8 @@ export function FloatingBotAutomationRow({
         <ChevronRightIcon
           aria-hidden
           className={cn(
-            "size-3 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            size.icon,
             expanded && "rotate-90",
           )}
         />
@@ -111,7 +130,7 @@ export function FloatingBotAutomationRow({
       >
         <div inert={!expanded} className="min-h-0 overflow-hidden">
           {/* No width of its own, so a long title cannot widen the folded row. */}
-          <ul className="flex w-0 min-w-full flex-col gap-0.5 px-2.5 pt-0.5">
+          <ul className={cn("flex w-0 min-w-full flex-col gap-0.5 pt-0.5", size.inset)}>
             {bubble.runs.map((run) => (
               <li key={run.id} className="flex items-baseline gap-2">
                 <time
@@ -131,7 +150,7 @@ export function FloatingBotAutomationRow({
               className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               {gt`Collapse`}
-              <ChevronUpIcon aria-hidden className="size-3" />
+              <ChevronUpIcon aria-hidden className={size.icon} />
             </button>
           </div>
         </div>

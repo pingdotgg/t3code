@@ -751,7 +751,13 @@ function FloatingBotBubbleRow({
         </div>
       );
     case "automation":
-      return <FloatingBotAutomationRow bubble={bubble} environmentId={threadRef.environmentId} />;
+      return (
+        <FloatingBotAutomationRow
+          bubble={bubble}
+          environmentId={threadRef.environmentId}
+          pane={pane}
+        />
+      );
   }
 }
 
