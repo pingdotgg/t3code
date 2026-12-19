@@ -72,4 +72,12 @@ describe("DesktopEnvironment", () => {
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
     }),
   );
+  it.effect("uses ThronNIL as the desktop product identity", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment();
+      assert.equal(environment.branding.baseName, "ThronNIL");
+      assert.equal(environment.branding.displayName, "ThronNIL (Beta)");
+    }),
+  );
+
 });
