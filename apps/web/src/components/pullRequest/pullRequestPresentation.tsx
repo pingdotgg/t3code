@@ -303,12 +303,13 @@ export function pullRequestCheckStatusLabel(
 export function PullRequestCheckStatusIcon({
   status,
   waiting,
-}: Pick<PullRequestCheck, "status" | "waiting">) {
+  className,
+}: Pick<PullRequestCheck, "status" | "waiting"> & { className?: string }) {
   const presentation = checkStatusPresentation({ status, waiting });
   return (
     <presentation.Icon
       aria-hidden
-      className={cn("size-3.5 shrink-0", presentation.toneClassName)}
+      className={cn("size-3.5 shrink-0", presentation.toneClassName, className)}
     />
   );
 }
