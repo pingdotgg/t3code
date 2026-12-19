@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -66,6 +67,27 @@ it.layer(layer)("HomeWidgetService", (it) => {
     }),
   );
 
+  it.effect("returns the saved widget without decoding unrelated widgets", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const content = { title: "Notes", elements: [{ type: "text", text: "hello" }] } as const;
+      const other = yield* widgets.set({ content });
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"not-supported-in-this-version"}]' WHERE widget_id = ${other.id}`;
+      const saved = yield* widgets.set({ content, threadId: ThreadId.make("thread-abc") });
+      const edited = yield* widgets.set({
+        id: saved.id,
+        content: { ...content, title: "Updated" },
+      });
+      assert.deepStrictEqual(edited.elements, content.elements);
+      assert.strictEqual(edited.title, "Updated");
+      assert.strictEqual(edited.threadId, saved.threadId);
+      assert.strictEqual(edited.createdAt, saved.createdAt);
+      assert.isTrue(edited.updatedAt > saved.updatedAt);
+      yield* widgets.delete(other.id);
+      yield* widgets.delete(saved.id);
+    }),
+  );
   it.effect("bakes in phone edits only on the elements they were made on", () =>
     Effect.gen(function* () {
       const widgets = yield* HomeWidgets.HomeWidgetService;

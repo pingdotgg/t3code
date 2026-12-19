@@ -162,6 +162,8 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("Widget content is invalid.", { cause })),
     );
     const needsThread = hasPromptButton(content.elements);
+    const columns = sql`widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
+      created_at AS "createdAt", updated_at AS "updatedAt"`;
     const write = Effect.gen(function* () {
       if (needsThread && threadId === undefined) {
         const existing =
@@ -181,19 +183,19 @@ const make = Effect.gen(function* () {
           SELECT updated_at AS "updatedAt" FROM home_widgets WHERE widget_id = ${id}
         `;
         const updatedAt = nextUpdatedAt(previous[0]?.updatedAt, now);
-        const updated = yield* sql<{ id: string }>`
+        const updated = yield* sql`
             UPDATE home_widgets
             SET title = ${content.title}, elements_json = ${elementsJson},
               thread_id = COALESCE(${threadId ?? null}, thread_id), updated_at = ${updatedAt}
             WHERE widget_id = ${id}
-            RETURNING widget_id AS "id"
+            RETURNING ${columns}
           `;
         if (updated.length === 0) {
           return yield* fail(`No Home Screen widget has id ${id}. Call t3_widget_list.`, {
             widgetId: id,
           });
         }
-        return id;
+        return updated;
       }
       const counted = yield* sql<{
         count: number;
@@ -205,27 +207,28 @@ const make = Effect.gen(function* () {
         );
       }
       const created = HomeWidgetId.make(`home-widget:${yield* random.uuidV4()}`);
-      yield* sql`
+      return yield* sql`
           INSERT INTO home_widgets (widget_id, title, elements_json, thread_id, created_at, updated_at)
           VALUES (${created}, ${content.title}, ${elementsJson}, ${threadId ?? null}, ${now}, ${now})
+          RETURNING ${columns}
         `;
-      return created;
     });
     // Uninterruptible so a cancelled request cannot commit without telling subscribers.
-    const widgetId = yield* sql.withTransaction(write).pipe(
-      Effect.catchIf(
-        (error) => error._tag !== "HomeWidgetError",
-        (cause) => Effect.fail(fail("Could not save the Home Screen widget.", { cause })),
-      ),
-      Effect.tap(() => notifyChanged),
-      Effect.uninterruptible,
-    );
-    const { widgets } = yield* list();
-    const widget = widgets.find((candidate) => candidate.id === widgetId);
-    if (widget === undefined) {
-      return yield* fail("The saved Home Screen widget disappeared.", { widgetId });
-    }
-    return widget;
+    return yield* sql
+      .withTransaction(
+        write.pipe(
+          Effect.flatMap(decodeRows),
+          Effect.map(([saved]) => toWidget(saved!)),
+        ),
+      )
+      .pipe(
+        Effect.catchIf(
+          (error) => error._tag !== "HomeWidgetError",
+          (cause) => Effect.fail(fail("Could not save the Home Screen widget.", { cause })),
+        ),
+        Effect.tap(() => notifyChanged),
+        Effect.uninterruptible,
+      );
   });
 
   const remove: HomeWidgetService["Service"]["delete"] = Effect.fn("HomeWidgetService.delete")(
