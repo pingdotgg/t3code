@@ -2,9 +2,11 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   antigravitySubagentLaunches,
@@ -902,6 +904,135 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* fs.remove(transcriptPath);
         yield* fs.symlink(external, transcriptPath);
         expect(yield* pending()).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "accepts a running planner written across a second boundary during read while rejecting actual future steps",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-clock-" });
+        const transcriptPath = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          ROOT,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        yield* fs.makeDirectory(path.dirname(transcriptPath), { recursive: true });
+        const writeStep = (step: Record<string, unknown>) =>
+          fs.writeFileString(transcriptPath, `${JSON.stringify(step)}\n`);
+
+        const second = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:00:04Z"));
+        const preReadNow = second - 5;
+        const postReadNow = second + 5;
+        const turnStartedAt =
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:00:00Z")) + 750;
+        const inactivityCutoff = preReadNow - 15 * 60_000;
+        yield* TestClock.setTime(postReadNow);
+
+        yield* writeStep({
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "RUNNING",
+          created_at: "2026-12-14T12:00:04Z",
+        });
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: { replyOpen: true, turnStartedAt, inactivityCutoff, now: preReadNow },
+          }),
+        ).toBe(true);
+
+        yield* writeStep({
+          step_index: 2,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "RUNNING",
+          created_at: "2026-12-14T12:00:05Z",
+        });
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: { replyOpen: true, turnStartedAt, inactivityCutoff, now: preReadNow },
+          }),
+        ).toBe(false);
+
+        yield* writeStep({
+          step_index: 3,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "RUNNING",
+          created_at: "2026-12-14T12:01:00Z",
+        });
+        const cutoff = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:01:00Z"));
+        const cutoffNow = cutoff + 15 * 60_000;
+        yield* TestClock.setTime(cutoffNow);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: {
+              replyOpen: true,
+              turnStartedAt,
+              inactivityCutoff: cutoff,
+              now: cutoffNow,
+            },
+          }),
+        ).toBe(true);
+        yield* TestClock.setTime(cutoffNow + 1);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: {
+              replyOpen: true,
+              turnStartedAt,
+              inactivityCutoff: cutoff + 1,
+              now: cutoffNow + 1,
+            },
+          }),
+        ).toBe(false);
+
+        yield* writeStep({
+          step_index: 4,
+          source: "SYSTEM",
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-14T12:00:00Z",
+        });
+        yield* TestClock.setTime(postReadNow);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: {
+              replyOpen: false,
+              turnStartedAt,
+              inactivityCutoff,
+              now: preReadNow,
+            },
+          }),
+        ).toBe(true);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            deferred: {
+              replyOpen: false,
+              turnStartedAt: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:00:01Z")),
+              inactivityCutoff,
+              now: preReadNow,
+            },
+          }),
+        ).toBe(false);
       }),
   );
 

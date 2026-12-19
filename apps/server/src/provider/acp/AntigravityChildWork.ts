@@ -10,10 +10,12 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts";
 import type {
+  AcpDeferredReplyCheck,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1890,27 +1892,65 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 /**
  * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
- * Fails closed when records are missing, linked, or unreadable.
+ * On a deferred finalize, a fresh `CHECKPOINT` (auto-compaction) earns one wait and a running
+ * `PLANNER_RESPONSE` extends it. Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly deferred?: AcpDeferredReplyCheck | undefined;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
-    const read = async (): Promise<boolean> => {
+    const { deferred } = input;
+    const read = async (): Promise<
+      | { readonly kind: "inbox" }
+      | { readonly kind: "step"; readonly lastStep: TranscriptStep }
+      | undefined
+    > => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      if (profileRoot === undefined) return undefined;
+      if (!deferred?.replyOpen && (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)))
+        return { kind: "inbox" };
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
-      return (
-        lastStep.content === undefined ||
-        lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
-        !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
-      );
+      return lastStep === undefined ? undefined : { kind: "step", lastStep };
     };
-    return yield* Effect.tryPromise({
+    const evidence = yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => false));
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (evidence === undefined) return false;
+    if (evidence.kind === "inbox") return true;
+    const { lastStep } = evidence;
+    if (deferred !== undefined) {
+      const created = parseTranscriptTimestamp(lastStep.created_at);
+      const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
+      // A whole-second timestamp can predate the turn by up to 999 ms.
+      const turnStart = Math.floor(deferred.turnStartedAt / 1000) * 1000;
+      // Sample after reading so a step written across a second boundary during I/O is not future.
+      const readAt = Math.max(deferred.now, yield* Clock.currentTimeMillis);
+      if (at !== undefined && at >= turnStart && at <= readAt) {
+        const fresh = at >= deferred.inactivityCutoff;
+        if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL") {
+          if (!isRunningStep(lastStep)) return false;
+          // A streaming planner keeps its creation time. Observe growth even while it is fresh.
+          const growing = deferred.observeProgress?.(
+            `${lastStep.step_index}:${at}`,
+            (lastStep.thinking?.length ?? 0) + (lastStep.content?.length ?? 0),
+          );
+          return fresh || growing === true;
+        }
+        if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
+          return fresh && !deferred.replyOpen && lastStep.status === "DONE";
+      }
+      if (deferred.replyOpen) return false;
+    }
+    if (lastStep.type !== "SYSTEM_MESSAGE") return false;
+    return (
+      lastStep.content === undefined ||
+      lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
+      !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
+    );
   },
 );
 

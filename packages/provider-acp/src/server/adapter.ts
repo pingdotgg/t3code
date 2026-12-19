@@ -451,6 +451,23 @@ export function acpPerTurnPromptUsage(
   };
 }
 
+interface DeferredReplyProgress {
+  readonly key: string;
+  readonly size: number;
+  readonly advancedAt: number | undefined;
+}
+
+/** The provider can match the turn start to its timestamp precision. The inactivity cutoff is exact. */
+export interface AcpDeferredReplyCheck {
+  /** Report the same reply's output size across quiet checks. The first sample is a baseline. */
+  readonly observeProgress?: (key: string, size: number) => boolean;
+  /** The previous wait already resumed the reply; extend it only on evidence in the window. */
+  readonly replyOpen: boolean;
+  readonly turnStartedAt: number;
+  readonly inactivityCutoff: number;
+  readonly now: number;
+}
+
 /** Work the agent runs outside the turn's own tools and subagents. */
 export interface AcpPromptBackgroundActivity {
   /** Work is running now, so the deadline waits even when no progress token is new. */
@@ -841,7 +858,10 @@ export interface AcpAdapterFlavor {
    * Checked before finalizing a settled prompt or its deferred debounce, so the turn waits
    * through `ACP_OPEN_REPLY_QUIET_LIMIT` instead of closing early.
    */
-  readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
+  readonly hasPendingReply?: (
+    sessionId: string,
+    deferred?: AcpDeferredReplyCheck,
+  ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -2173,6 +2193,8 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   backgroundFinalizeGeneration: number;
+  /** A streaming delta can rearm the timer between samples of the same native reply. */
+  deferredReplyProgress: DeferredReplyProgress | undefined;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
@@ -11766,14 +11788,36 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
+            const now = yield* Clock.currentTimeMillis;
+            const inactivityCutoff = now - (promptInactivityTimeoutMillis ?? 0);
+            const previous = context.deferredReplyProgress;
+            let progress: DeferredReplyProgress | undefined;
             const pendingReply =
-              !replyOpen && flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+              flavor.hasPendingReply !== undefined
+                ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                    observeProgress: (key, size) => {
+                      const prior = previous?.key === key ? previous : undefined;
+                      progress =
+                        prior && size <= prior.size
+                          ? prior
+                          : { key, size, advancedAt: prior ? now : undefined };
+                      return (
+                        progress.advancedAt !== undefined && progress.advancedAt >= inactivityCutoff
+                      );
+                    },
+                    replyOpen,
+                    turnStartedAt: DateTime.toEpochMillis(context.startedAt),
+                    inactivityCutoff,
+                    now,
+                  })
                 : false;
             if (!stillCurrent()) return;
+            context.deferredReplyProgress = progress;
             if (pendingReply) {
-              context.replyOpen = true;
-              context.steerBoundary?.onReplyResumed?.();
+              if (!replyOpen) {
+                context.replyOpen = true;
+                context.steerBoundary?.onReplyResumed?.();
+              }
               yield* scheduleDeferredFinalize(context);
               return;
             }
@@ -13088,6 +13132,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
+              deferredReplyProgress: undefined,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
