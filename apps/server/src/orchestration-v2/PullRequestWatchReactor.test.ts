@@ -1513,6 +1513,103 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  it.effect("delivers approval news queued behind a run after a push moves the head", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId } = yield* createWatchedThread("approval-push");
+      const workId = MessageId.make(`${threadId}-work`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-work`),
+        threadId,
+        messageId: workId,
+        text: "work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const runs = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => runs);
+
+      let headSha = "aaaaaaaaaa";
+      let reviewDecision: PullRequestDetail["reviewDecision"] = "review-required";
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.sync(() => ({
+                  ...watchedPullRequestDetail({
+                    projectId: ProjectId.make(`${threadId}-project`),
+                    number: 7,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  headSha,
+                  reviewDecision,
+                  checks: [],
+                })),
+            }),
+          ),
+        ),
+      );
+      const sweep = Effect.gen(function* () {
+        yield* TestClock.adjust("10 minutes");
+        yield* reactor.sweep;
+        yield* worker.drain();
+      });
+
+      yield* sweep;
+      reviewDecision = "approved";
+      yield* sweep;
+      const wake = (yield* runs).find((run) => run.userMessageId !== workId);
+      assert.equal(wake?.status, "queued");
+
+      // The agent pushes while the approval wake waits behind its run.
+      headSha = "bbbbbbbbbb";
+      yield* sweep;
+      const work = (yield* runs).find((run) => run.userMessageId === workId)!;
+      const beforeEnd = yield* eventSink.latestSequence({ threadId });
+      const now = yield* DateTime.now;
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make(`${threadId}-work-end`),
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make(`${threadId}-work-end`),
+            type: "run.updated",
+            threadId,
+            runId: work.id,
+            occurredAt: now,
+            payload: { ...work, status: "completed", completedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      const settled = yield* eventSink.stream({ threadId, afterSequence: beforeEnd }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === wake!.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      const [first] = settled;
+      assert.notEqual(
+        first?.event.type === "run.updated" && first.event.payload.status,
+        "cancelled",
+      );
+    }),
+  );
+
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
     "revalidates a pull-request wake before idle dispatch: %s",
     (mode) =>

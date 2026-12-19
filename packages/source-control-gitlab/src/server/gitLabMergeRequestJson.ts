@@ -2214,6 +2214,8 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
     mergeRequest(iid: $iid) {
       state mergeStatusEnum detailedMergeStatus conflicts diffHeadSha
       userPermissions { updateMergeRequest }
+      approved approvedBy(first: 1) { nodes { username } }
+      reviewers(first: 20) { nodes { mergeRequestInteraction { reviewState } } }
       headPipeline {
         id status
         succeeded: jobs(retried: false, statuses: [SUCCESS]) { count }
@@ -2250,6 +2252,9 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
               conflicts: Schema.Boolean,
               diffHeadSha: Schema.NullOr(Schema.String),
               userPermissions: Schema.Struct({ updateMergeRequest: Schema.Boolean }),
+              approved: RawListStateFields.approved,
+              approvedBy: RawListStateFields.approvedBy,
+              reviewers: RawListStateFields.reviewers,
               headPipeline: Schema.NullOr(
                 Schema.Struct({
                   ...PipelineIdentitySchema.fields,
@@ -2339,6 +2344,13 @@ export function decodeMergeRequestWatchFingerprintJson(
       pipeline?.status ?? "",
       jobCounts.map((count) => count ?? "").join("/"),
       bridges,
+      // Approving a merge request without approval rules moves nothing else here.
+      mr.approved ?? "",
+      mr.approvedBy?.nodes?.length ?? "",
+      (mr.reviewers?.nodes ?? [])
+        .map((reviewer) => reviewer?.mergeRequestInteraction?.reviewState ?? "")
+        .toSorted()
+        .join(","),
     ].join(" "),
     remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
     // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
