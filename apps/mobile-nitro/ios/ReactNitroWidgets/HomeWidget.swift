@@ -5,10 +5,17 @@ import WidgetKit
 // MARK: - Payload
 
 /// Decodes an array and drops items that fail, so newer element types never blank the widget.
+/// `indices` keeps each value's position in the source array: taps are synced by that position.
 struct LossyArray<Element: Decodable & Sendable & Hashable>: Decodable, Sendable, Hashable {
   var values: [Element]
+  var indices: [Int]
 
-  init(_ values: [Element]) { self.values = values }
+  init(_ values: [Element]) {
+    self.values = values
+    self.indices = Array(values.indices)
+  }
+
+  var indexed: [(index: Int, value: Element)] { Array(zip(indices, values)) }
 
   // Decodes any value without reading it, which still advances the container.
   private struct Skip: Decodable {
@@ -18,14 +25,18 @@ struct LossyArray<Element: Decodable & Sendable & Hashable>: Decodable, Sendable
   init(from decoder: Decoder) throws {
     var container = try decoder.unkeyedContainer()
     var values: [Element] = []
+    var indices: [Int] = []
     while !container.isAtEnd {
+      let index = container.currentIndex
       if let value = try? container.decode(Element.self) {
         values.append(value)
+        indices.append(index)
       } else {
         _ = try container.decode(Skip.self)
       }
     }
     self.values = values
+    self.indices = indices
   }
 }
 
@@ -72,7 +83,7 @@ enum HomeWidgetRowItem: Decodable, Sendable, Hashable {
 enum HomeWidgetElement: Decodable, Sendable, Hashable {
   case text(HomeWidgetTextElement)
   case gauge(HomeWidgetGaugeElement)
-  case list([HomeWidgetListItem], toggleable: Bool)
+  case list(LossyArray<HomeWidgetListItem>, toggleable: Bool)
   case row([HomeWidgetRowItem])
   case button(HomeWidgetButtonElement)
   case counter(HomeWidgetCounterElement)
@@ -87,7 +98,7 @@ enum HomeWidgetElement: Decodable, Sendable, Hashable {
     case "gauge": self = .gauge(try HomeWidgetGaugeElement(from: decoder))
     case "list":
       self = .list(
-        try container.decode(LossyArray<HomeWidgetListItem>.self, forKey: .items).values,
+        try container.decode(LossyArray<HomeWidgetListItem>.self, forKey: .items),
         toggleable: (try? container.decode(Bool.self, forKey: .toggleable)) ?? false
       )
     case "button": self = .button(try HomeWidgetButtonElement(from: decoder))
@@ -395,7 +406,7 @@ private struct HomeWidgetBody: View {
             .lineLimit(1)
         }
       }
-      ForEach(Array(item.elements.values.enumerated()), id: \.offset) { index, element in
+      ForEach(item.elements.indexed, id: \.index) { index, element in
         elementView(element, index: index)
       }
     }
@@ -419,7 +430,7 @@ private struct HomeWidgetBody: View {
       gaugeView(gauge)
     case .list(let items, let toggleable):
       VStack(alignment: .leading, spacing: small ? 2 : 4) {
-        ForEach(Array(items.prefix(listLimit).enumerated()), id: \.offset) { position, listItem in
+        ForEach(items.indexed.prefix(listLimit), id: \.index) { position, listItem in
           let done =
             edits?.done(element: index, item: position, text: listItem.text) ?? listItem.done
           if toggleable {
