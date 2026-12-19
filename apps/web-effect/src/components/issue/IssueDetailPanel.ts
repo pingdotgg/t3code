@@ -33,6 +33,7 @@ import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, issueCopyTarget } from "../../lib/copyReference.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { GetIssue, IssueDetailTag } from "./issueQueries.ts";
 import type { View } from "effect/ui";
 import {
   ArrowUp,
@@ -134,6 +135,8 @@ export const IssueDetailPanelProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   /** The list row, which the panel shows while its detail loads. */
   seed: Schema.optional(Schema.NullOr(IssueListEntry)),
+  /** The link this issue was opened from, which a failed load offers on the tracker. */
+  url: Schema.optional(Schema.String),
   /** Counts the right panel's Cmd+Shift+C presses for this tab, which copy the issue's link. */
   copyRequest: Schema.optional(Schema.Number),
 });
@@ -293,25 +296,6 @@ export const IssueDetailPanelEvents = UiSchema.TaggedEnum({
   },
 });
 export type IssueDetailPanelEvents = typeof IssueDetailPanelEvents.Type;
-
-/** Rows and panels that show an issue's detail, as one invalidation target. */
-const IssueDetailTag = Query.Tag("issues/detail");
-
-/** apps/web's issue detail read: a reopened issue paints from it within 30 seconds. */
-class GetIssue extends Query.Service<GetIssue>()("issues/GetIssue", {
-  args: { reference: IssueRefArgs },
-  success: IssueDetail,
-  error: SourceControlApi.SourceControlError,
-  staleTime: "30 seconds",
-  tags: [IssueDetailTag],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference }) => api.issueDetail(toIssueRef(reference));
-    }),
-  );
-}
 
 /** The T3 threads that link the issue, read each time the panel opens. */
 class GetIssueLinkedThreads extends Query.Service<GetIssueLinkedThreads>()(
@@ -961,7 +945,7 @@ export const IssueDetailPanel = Html.component({
       const detail = issueOf(result);
       const error = failureOf(result);
       if (detail === null) {
-        const hostUrl = h.props.seed?.url;
+        const hostUrl = h.props.url ?? h.props.seed?.url;
         return !AsyncResult.isFailure(result) || result.waiting
           ? IssueDetailGhost(h, h.props.seed ?? null, m)
           : Empty(h, {

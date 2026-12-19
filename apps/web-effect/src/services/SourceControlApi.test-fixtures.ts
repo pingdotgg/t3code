@@ -433,6 +433,9 @@ const initialMemoryIssues = (): ReadonlyArray<MemoryIssue> => {
   ];
 };
 
+/** The memory host's one issue, #98, for a test that loads its detail directly. */
+export const memoryIssue = (): IssueDetail => initialMemoryIssues()[0]!.detail;
+
 const memoryLabelCandidates = [
   { name: "bug", color: "d73a4a", description: "Something is broken" },
   { name: "enhancement", color: "a2eeef", description: "New feature or request" },

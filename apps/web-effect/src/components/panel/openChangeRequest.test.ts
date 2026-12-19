@@ -129,6 +129,7 @@ describe("tracker issue links", () => {
         host: "linear.app",
         scope: "WEB",
         key: "WEB-17",
+        url,
       }),
     );
     assert.isNull(ask(false));
@@ -210,6 +211,7 @@ describe("ThreadDetailsCard issue rows", () => {
               host: "github.com",
               scope: "acme/api",
               key: "7",
+              url: issue.url,
             }),
             external: false,
           }),

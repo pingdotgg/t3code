@@ -178,6 +178,8 @@ export const UnsentDraft = Schema.Struct({
   projectKey: Schema.optional(Schema.String),
   /** The branch a draft session picked. */
   branch: Schema.optional(Schema.String),
+  /** It holds pasted keys waiting to be secured, which keep it listed with no text. */
+  pendingKeys: Schema.optional(Schema.Boolean),
 });
 export type UnsentDraft = typeof UnsentDraft.Type;
 

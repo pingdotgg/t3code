@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
@@ -538,6 +538,48 @@ it("each pull request opens in a tab of its own beside the list, as apps/web's o
   );
   assert.strictEqual(s.current.model.activeId, "linked-items");
   assert.lengthOf(s.current.model.surfaces, 3);
+});
+
+it("an issue tab keeps the link it was opened from, as apps/web's openIssue (#58687)", () => {
+  const issue = (url?: string) => ({
+    projectId: ProjectId.make("project-1"),
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "acme/app",
+    key: "7",
+    ...(url === undefined ? {} : { url }),
+  });
+  const first = "https://github.com/acme/app/issues/7";
+  const comment = `${first}#issuecomment-1`;
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.RequestedOpenIssue({ issue: issue(first) }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  const issueTab = () => s.current.model.surfaces.filter((surface) => surface.kind === "issue");
+  assert.deepStrictEqual(
+    issueTab().map(({ id, path }) => ({ id, path })),
+    [
+      {
+        id: "issue:project-1\ngithub\ngithub.com\nacme/app\n7",
+        path: `project-1\ngithub\ngithub.com\nacme/app\n7\n${first}`,
+      },
+    ],
+  );
+  // A reopen without a link keeps the tab's own; one with a link keeps the newer link.
+  s.send(DiffViewMessage.RequestedOpenIssue({ issue: issue() })).resolve(
+    PersistStoredValue,
+    Component.noop,
+  );
+  assert.isTrue(issueTab()[0]!.path.endsWith(first));
+  s.send(DiffViewMessage.RequestedOpenIssue({ issue: issue(comment) })).resolve(
+    PersistStoredValue,
+    Component.noop,
+  );
+  assert.lengthOf(issueTab(), 1);
+  assert.isTrue(issueTab()[0]!.path.endsWith(comment));
 });
 
 it("a device opened from the device tab gets its own tab, as apps/web's openDevice", () => {

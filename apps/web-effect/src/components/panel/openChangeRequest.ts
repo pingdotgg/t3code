@@ -95,6 +95,7 @@ export function changeRequestLinkAsk(input: {
         host: issue.ref.host ?? "",
         scope: issue.ref.scope,
         key: issue.ref.key,
+        url: input.url,
       });
 }
 

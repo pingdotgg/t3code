@@ -194,6 +194,7 @@ import {
 import { deviceTabId } from "./device/deviceTarget.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 import { APP_NAME } from "../lib/appName.ts";
+import { MaskBroadcastText } from "../lib/broadcastMode.ts";
 
 export { AppMessage, AppModel, AppProps };
 
@@ -2366,7 +2367,16 @@ export const AppNoDeps = Html.component({
                         // classes that animate also check reduced motion.
                         .attr("data-panel-animations", panelAnimations > 0 ? "true" : "false")
                         .style({ "--panel-animation-duration": `${panelAnimations}ms` })
-                        .children(AppView(h, model), Toast.ForwardedRelay(h, {})),
+                        .children(
+                          AppView(h, model),
+                          Toast.ForwardedRelay(h, {}),
+                          // apps/web masks every route, the guest and pairing pages included.
+                          model.broadcastMode &&
+                            h.div
+                              .key("broadcast-mode")
+                              .attr("hidden", "")
+                              .onMount(MaskBroadcastText({})),
+                        ),
                   }),
                   ToasterRelay(h, {}),
                 ],

@@ -106,6 +106,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
     host: Schema.String,
     scope: Schema.String,
     key: Schema.String,
+    /** The link it was opened from, which a failed load offers on the tracker. */
+    url: Schema.optional(Schema.String),
   },
 });
 export type PanelAsk = typeof PanelAsk.Type;

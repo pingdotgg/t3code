@@ -25,6 +25,7 @@ import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -306,6 +307,30 @@ it.effect("access: create a pairing link and revoke other clients", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Use in another app (MCP)" }));
     yield* play.expect(Locator.text("Use T3 Code in another app (MCP)")).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("access: a broadcast hides client names and cannot revoke them, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("access");
+    yield* play.click(Locator.text("Authorized clients"));
+    const revoke = HtmlLocator.role("button", { name: "Revoke Living room iPad" });
+    yield* play.expect(revoke).toBeDisabled();
+    yield* play
+      .expect(
+        Locator.inside(Locator.attr("data-broadcast-private"), Locator.text("Living room iPad")),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.merge(
+          SettingsAgentsApiFixtures.makeMemory(),
+          SettingsCoreApiFixtures.makeMemory({ client: { broadcastMode: true } }),
+        ),
+      ),
+    ),
+  ),
 );
 
 it.effect("tools: sign in to a server, and add one an agent uses", () =>

@@ -7,6 +7,7 @@ import { Story } from "effect/ui/testing";
 import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET } from "@t3tools/client-runtime/state/thread-history-merge";
 
 import * as Timeline from "../../domain/thread/timeline.test-fixtures.ts";
+import { APP_NAME } from "../../lib/appName.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import {
   GuestMessage,
@@ -96,6 +97,10 @@ it("the guest's waiting messages are kept for a reload of the tab", () => {
   assert.deepStrictEqual(Story.head(GuestView, s.model, { entry: { shareId, credential: null } }), [
     Head.title("Shared"),
   ]);
+  assert.deepStrictEqual(
+    Story.head(GuestView, s.model, { entry: { shareId, credential: null }, broadcasting: true }),
+    [Head.title(APP_NAME)],
+  );
 });
 
 it("Load earlier reads on past notifications until it reaches the earlier user message", () => {

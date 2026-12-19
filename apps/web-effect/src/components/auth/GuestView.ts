@@ -32,6 +32,7 @@ import { storedSessionJson } from "../../lib/storage.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { Alert, Button, Input, Spinner, Textarea } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
+import { APP_NAME } from "../../lib/appName.ts";
 import { ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { projectThreadSnapshot, type ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -280,6 +281,8 @@ export const GuestView = Html.component({
   props: Schema.Struct({
     theme: Schema.optional(Schema.Literals(["dark", "light"])),
     entry: Schema.optional(GuestEntry),
+    /** Labs Broadcast mode, which keeps the shared thread's title out of the tab. */
+    broadcasting: Schema.optional(Schema.Boolean),
   }),
   model: GuestModel,
   message: GuestMessage,
@@ -446,8 +449,11 @@ export const GuestView = Html.component({
           ),
         ),
     ],
-    // apps/web titles the guest's tab with the shared thread.
-    head: ({ model }) => (model.stream.view === null ? [] : [Head.title(model.stream.view.title)]),
+    // apps/web titles the guest's tab with the shared thread, or the app alone in a broadcast.
+    head: ({ model, props }) =>
+      model.stream.view === null
+        ? []
+        : [Head.title(props.broadcasting === true ? APP_NAME : model.stream.view.title)],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const theme = h.props.theme ?? "dark";

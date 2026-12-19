@@ -132,6 +132,7 @@ export const makeMemory = (options?: {
             : Stream.fail(new Environments.RpcUnavailableError()),
         runGitAction: () => Effect.void,
         refreshVcsStatus: () => Effect.void,
+        checkedOutBranch: () => Effect.succeed(options?.vcs?.status.refName ?? null),
         stopWatchingPullRequest: () => Effect.void,
         threadRelations: (threadId) => {
           const relations = options?.relations?.[threadId];

@@ -948,7 +948,8 @@ export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["gu
               : [
                   Input(h, { value: share.url, size: "sm" })
                     .attr("readonly", "")
-                    .attr("aria-label", m(msg("Guest link"))),
+                    .attr("aria-label", m(msg("Guest link")))
+                    .attr("data-broadcast-field", ""),
                   share.expiresAt !== null &&
                     h.p
                       .class("text-xs text-muted-foreground")
@@ -1195,12 +1196,15 @@ export function DraftBlock(
       draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : "");
     const project = projectByKey.get(ofProject);
     const active = draft.key === options.activeKey;
-    // apps/web: the count stands in for the text only when the draft has none.
+    // apps/web: the count stands in for the text only when the draft has none; a draft with
+    // only pasted keys says so.
     const preview =
       draft.preview ||
-      m(
-        msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
-      );
+      (draft.attachments === 0 && draft.pendingKeys === true
+        ? m(msg("API key"))
+        : m(
+            msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
+          ));
     const label = [preview, m(msg("Unsent draft")), project?.title ?? null]
       .filter((entry) => entry !== null && entry !== "")
       .join(", ");

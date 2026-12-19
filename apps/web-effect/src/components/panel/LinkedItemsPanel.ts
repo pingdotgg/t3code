@@ -122,6 +122,7 @@ export const LinkedItemsPanelEvents = UiSchema.TaggedEnum({
       host: Schema.String,
       scope: Schema.String,
       key: Schema.String,
+      url: Schema.optional(Schema.String),
     }),
   },
   RequestedLinkPullRequest: {},
@@ -288,6 +289,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
                 host: issue.host,
                 scope: issue.scope,
                 key: issue.key,
+                url: issue.url,
               },
             }),
           );

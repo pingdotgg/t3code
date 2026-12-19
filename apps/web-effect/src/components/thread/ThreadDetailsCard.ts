@@ -18,6 +18,7 @@ import {
   ResolvedKeybindingsConfig,
   RunId,
   ServerSettings,
+  type IssueDetail,
   type ScopedThreadRef,
   ThreadIssueLink,
   VcsRef,
@@ -49,6 +50,7 @@ import {
   GitMerge,
   GripVertical,
   CircleDot,
+  MessageSquare,
   MessagesSquare,
   MoreHorizontal,
   SlidersHorizontal,
@@ -87,6 +89,7 @@ import {
   threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { GetIssue } from "../issue/issueQueries.ts";
 import { diffCountsLabel, diffTotal } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -299,6 +302,8 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
     title: Schema.String,
   },
   PressedSideChatRow: { threadId: ThreadId },
+  /** The checkout as re-read after a stopped push, and the branch that push made. */
+  ReadCheckoutAfterCancel: { branch: Schema.String, refName: Schema.NullOr(Schema.String) },
   PressedOpenSubagentsPanel: {},
   CompletedAction: {},
   FailedAction: { message: Schema.String },
@@ -412,7 +417,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
 }
 
 // apps/web writes the branch without waiting on or surfacing the result; a failure is logged.
-class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBranch", {
+export class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBranch", {
   args: { threadId: ThreadId, branch: Schema.String },
   success: Component.Noop,
 }) {
@@ -424,6 +429,36 @@ class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBran
           Effect.catch((error) => Effect.logWarning("Following the new branch failed", error)),
           Effect.as(Component.noop),
         );
+    }),
+  );
+}
+
+/** apps/web's branchFollower.canFollow: a thread the user may change, not already on `branch`. */
+const canFollowBranch = (
+  props: { readonly threadId: ThreadId | null; readonly branch: string | null },
+  operate: boolean,
+  branch: string,
+) => props.threadId !== null && props.branch !== branch && operate;
+
+// apps/web: a stopped push re-reads the checkout before the thread follows the branch it made.
+export class ReadCheckoutAfterCancel extends Command.Service<ReadCheckoutAfterCancel>()(
+  "t3/thread/ReadCheckoutAfterCancel",
+  {
+    args: { cwd: Schema.String, branch: Schema.String },
+    success: ThreadDetailsCardMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd, branch }) =>
+        api
+          .checkedOutBranch(cwd)
+          .pipe(
+            Effect.map((refName) =>
+              ThreadDetailsCardMessage.ReadCheckoutAfterCancel({ branch, refName }),
+            ),
+          );
     }),
   );
 }
@@ -851,6 +886,17 @@ export const ThreadDetailsCard = Html.component({
         ].map((environmentId) => ({ viaEnvironmentId: props.environmentId, environmentId })),
       restore: false,
     },
+    // apps/web's thread-details issue rows read each issue for its comment count.
+    issueDetails: {
+      queryMany: GetIssue,
+      args: ({ props, queries }) =>
+        valueOf(queries.config)?.environment.capabilities.issues === true
+          ? (valueOf(queries.relations)?.issues ?? []).map((link) => ({
+              reference: { ...issueRefOf(link), environmentId: props.environmentId },
+            }))
+          : [],
+      restore: false,
+    },
     relations: {
       query: LiveThreadRelations,
       args: ({ props }) =>
@@ -1170,21 +1216,23 @@ export const ThreadDetailsCard = Html.component({
       PressedCancelGitAction: ($) => {
         const progress = $.model.gitProgress;
         if (progress === null || !progress.cancellable) return $;
-        const threadId = $.props.threadId;
         const branch = progress.createdBranch;
-        const follow =
-          branch !== null &&
-          threadId !== null &&
-          branch !== $.props.branch &&
-          accessOf($.queries.access).orchestrationOperate
-            ? [FollowBranch.make({ threadId, branch })]
-            : [];
         return $.evolve({ gitProgress: null, commitInFlight: null }).run(
           Command.interrupt(RunGitAction),
           RefreshVcsStatus.make({ cwd: $.props.cwd }),
-          ...follow,
+          ...(branch !== null &&
+          canFollowBranch($.props, accessOf($.queries.access).orchestrationOperate, branch)
+            ? [ReadCheckoutAfterCancel.make({ cwd: $.props.cwd, branch })]
+            : []),
         );
       },
+      // Only while that branch is still checked out and the thread could still follow it.
+      ReadCheckoutAfterCancel: ($, { branch, refName }) =>
+        refName === branch &&
+        canFollowBranch($.props, accessOf($.queries.access).orchestrationOperate, branch) &&
+        $.props.threadId !== null
+          ? $.run(FollowBranch.make({ threadId: $.props.threadId, branch }))
+          : $,
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),
       ToggledPullRequests: ($) =>
         $.run(
@@ -1344,6 +1392,7 @@ export const ThreadDetailsCard = Html.component({
               host: link.host,
               scope: link.scope,
               key: link.key,
+              url: link.url,
             }),
             external,
           }),
@@ -1472,7 +1521,16 @@ export const ThreadDetailsCard = Html.component({
             pullRequestRows(h, m, model, props.threadId, props.environmentId, !isRepo),
           visible.branch &&
             relations !== null &&
-            issueRows(h, m, relations.issues, model.issuesExpanded),
+            issueRows(h, m, relations.issues, model.issuesExpanded, (link) =>
+              Option.getOrNull(
+                Option.flatMap(
+                  h.queries.issueDetails.get({
+                    reference: { ...issueRefOf(link), environmentId: props.environmentId },
+                  }),
+                  (entry) => AsyncResult.value(entry.result),
+                ),
+              ),
+            ),
         ],
         git: [
           visible.gitActions &&
@@ -1727,6 +1785,7 @@ export const ThreadDetailsCard = Html.component({
       SwitchThreadRef.layer,
       RefreshVcsStatus.layer,
       FollowBranch.layer,
+      ReadCheckoutAfterCancel.layer,
       UpdateItemSettings.layer,
       RunLineageAction.layer,
       LiveVcsStatus.layer,
@@ -1735,6 +1794,7 @@ export const ThreadDetailsCard = Html.component({
       GetRemoteCapableEditors.layer,
       LiveClientSettings.layer,
       LiveThreadRelations.layer,
+      GetIssue.layer,
       LiveLinkedThreadOpen.layer,
       LiveThreadFacts.layer,
       LiveThreadTaskList.layer,
@@ -1956,8 +2016,41 @@ function itemsMenu(
   });
 }
 
+const issueRefOf = (link: ThreadIssueLink) => ({
+  projectId: link.projectId,
+  tracker: link.tracker,
+  host: link.host ?? "",
+  scope: link.scope,
+  key: link.key,
+});
+
+/** apps/web's issue row comment count, once the issue has any. */
+function issueComments(h: H, m: M, count: number) {
+  if (count === 0) return null;
+  const formatted = count.toLocaleString(localeOf(m));
+  return h.span
+    .attr("role", "img")
+    .attr(
+      "aria-label",
+      m(
+        msg`${plural({ count }, { one: gtPart`${{ formatted }} comment`, other: gtPart`${{ formatted }} comments` })}`,
+      ),
+    )
+    .class("inline-flex shrink-0 items-center gap-0.5 tabular-nums")
+    .children(
+      LucideIcon(h, MessageSquare, { size: 12 }).attr("class", "size-3"),
+      h.span.attr("aria-hidden", "true").children(formatted),
+    );
+}
+
 /** apps/web ThreadDetailsIssueRows (compact): the first linked issue, the rest behind "Show N more". */
-function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded: boolean) {
+function issueRows(
+  h: H,
+  m: M,
+  issues: ReadonlyArray<ThreadIssueLink>,
+  expanded: boolean,
+  detailOf: (link: ThreadIssueLink) => IssueDetail | null,
+) {
   const [first, ...rest] = issues;
   if (first === undefined) return null;
   const row = (link: ThreadIssueLink) =>
@@ -1987,6 +2080,7 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
               .class("shrink-0 tabular-nums")
               .children(link.displayKey),
             h.span.class("truncate").children(link.scope),
+            issueComments(h, m, detailOf(link)?.commentCount ?? 0),
           ),
       );
   if (rest.length === 0) return row(first);

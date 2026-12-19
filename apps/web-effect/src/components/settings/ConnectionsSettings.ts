@@ -857,7 +857,8 @@ const AddEnvironmentDialog = (
             onUpdate: (value) => ConnectionsSettingsMessage.ChangedAddCode({ value }),
           })
             .attr("placeholder", m(msg("PAIRCODE")))
-            .attr("spellcheck", "false"),
+            .attr("spellcheck", "false")
+            .attr("data-broadcast-field", ""),
         ),
       ),
       h.div.children(
@@ -1305,7 +1306,8 @@ const LinkDialog = (
                         : m(msg("Paste the code")),
                     )
                     .attr("autocomplete", "one-time-code")
-                    .attr("spellcheck", "false"),
+                    .attr("spellcheck", "false")
+                    .attr("data-broadcast-field", ""),
                   machine === null
                     ? null
                     : h.span
