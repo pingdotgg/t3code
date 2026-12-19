@@ -12,7 +12,6 @@ import {
   type ProjectId,
   type SpeechCustomWords,
   type SpeechPostProcessingOptions,
-  type SpeechStreamText,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 
@@ -21,7 +20,6 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
-import { readVoicePreview, subscribeVoicePreview } from "./voiceInputSession";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -64,8 +62,6 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
-  onText: undefined as ((text: SpeechStreamText) => void) | undefined,
-  partialTexts: [] as boolean[],
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -197,7 +193,6 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
-  mocks.onText = (input as { onText?: (text: SpeechStreamText) => void }).onText;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -210,8 +205,6 @@ function mockPlatform(
     transcriber: {
       prepare: async () => {
         mocks.recordingOptions.push(input.getTranscriptionOptions());
-        const getPartialText = (input as { getPartialText?: () => boolean }).getPartialText;
-        if (getPartialText) mocks.partialTexts.push(getPartialText());
         return {
           locale: "en",
           transcribe: async () => {
@@ -268,8 +261,6 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
-  mocks.partialTexts = [];
-  mocks.onText = undefined;
 }
 
 function setDestination(environmentId: string | null) {
@@ -286,8 +277,6 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
-  readonly readsActivity?: boolean;
-  readonly partialText?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -296,8 +285,6 @@ function Probe(props: {
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
-    readsActivity: props.readsActivity,
-    partialText: props.partialText,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
       ? {
@@ -808,60 +795,5 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     expect(mocks.transcribeCalls).toEqual([]);
   } finally {
     localStorage.removeItem(key);
-  }
-});
-
-it("streams partial text to preview subscribers without waking on levels or re-rendering readsActivity:false editors", async () => {
-  setup({ destination: "env-a" });
-  const ownerKey = "live-preview-draft";
-  let previewNotifications = 0;
-  const unsubscribe = subscribeVoicePreview(ownerKey, () => {
-    previewNotifications += 1;
-  });
-
-  try {
-    await using screen = await render(
-      <Probe ownerKey={ownerKey} readsActivity={false} partialText />,
-    );
-    await act(() => mocks.voice.start());
-    expect(mocks.voice.state.phase).toBe("recording");
-    expect(mocks.partialTexts).toEqual([true]);
-    expect(readVoicePreview(ownerKey).capturedDraft).toEqual({
-      text: "",
-      selection: { start: 0, end: 0 },
-    });
-
-    const rendersBeforeActivity = mocks.renders;
-    mocks.onLevel?.(0.2);
-    mocks.onLevel?.(0.6);
-    mocks.onLevel?.(0.4);
-    expect(previewNotifications).toBe(0);
-    expect(mocks.renders).toBe(rendersBeforeActivity);
-
-    mocks.onText?.({ committed: "", tentative: "hello" });
-    expect(previewNotifications).toBe(1);
-    expect(readVoicePreview(ownerKey).preview).toEqual({ committed: "", tentative: "hello" });
-    // Duplicate preview payloads do not notify subscribers again.
-    mocks.onText?.({ committed: "", tentative: "hello" });
-    expect(previewNotifications).toBe(1);
-
-    mocks.onText?.({ committed: "hello ", tentative: "world" });
-    expect(previewNotifications).toBe(2);
-    expect(readVoicePreview(ownerKey).preview).toEqual({
-      committed: "hello ",
-      tentative: "world",
-    });
-    expect(mocks.renders).toBe(rendersBeforeActivity);
-
-    await act(() => mocks.voice.cancel());
-    expect(readVoicePreview(ownerKey).preview).toBeNull();
-    expect(readVoicePreview(ownerKey).capturedDraft).toBeNull();
-
-    await screen.rerender(<Probe ownerKey={ownerKey} readsActivity={false} partialText={false} />);
-    await act(() => mocks.voice.start());
-    expect(mocks.partialTexts).toEqual([true, false]);
-    await act(() => mocks.voice.cancel());
-  } finally {
-    unsubscribe();
   }
 });

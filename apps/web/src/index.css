@@ -395,8 +395,34 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
   @keyframes voice-live-word-in {
+    0% {
+      opacity: 0;
+      color: color-mix(in srgb, var(--foreground) 32%, transparent);
+      filter: blur(1.5px);
+    }
+    45% {
+      opacity: 0.94;
+      color: color-mix(in srgb, var(--foreground) 54%, transparent);
+      filter: blur(0);
+    }
+    100% {
+      opacity: 1;
+      color: var(--foreground);
+      filter: none;
+    }
+  }
+  @keyframes voice-live-tentative-in {
     from {
       opacity: 0;
+    }
+  }
+  @keyframes voice-live-caret-pulse {
+    0%,
+    100% {
+      opacity: 0.92;
+    }
+    50% {
+      opacity: 0.22;
     }
   }
   @keyframes status-ping {
@@ -2925,6 +2951,10 @@ code {
   pointer-events: none;
 }
 
+[data-voice-live-caret="true"] .composer-tiptap {
+  caret-color: transparent;
+}
+
 .composer-voice-live-preview {
   pointer-events: none;
   user-select: none;
@@ -2932,24 +2962,44 @@ code {
 }
 
 .composer-voice-live-word {
-  transition: color 140ms ease-out;
+  transition: color 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .composer-voice-live-word[data-voice-word="committed"] {
-  color: color-mix(in srgb, var(--foreground) 56%, transparent);
+  color: var(--foreground);
 }
 
 .composer-voice-live-word[data-voice-word="tentative"] {
-  color: color-mix(in srgb, var(--foreground) 38%, transparent);
+  color: color-mix(in srgb, var(--foreground) 50%, transparent);
 }
 
-.composer-voice-live-word[data-voice-animate="true"] {
-  animation: voice-live-word-in 130ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+.composer-voice-live-word[data-voice-word="committed"][data-voice-animate="true"] {
+  animation: voice-live-word-in 300ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.composer-voice-live-word[data-voice-word="tentative"][data-voice-animate="true"] {
+  animation: voice-live-tentative-in 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.composer-voice-live-caret {
+  display: none;
+  width: 1.5px;
+  height: 1.12em;
+  margin-inline-start: 1px;
+  vertical-align: -0.18em;
+  border-radius: 1px;
+  background: var(--foreground);
+  animation: voice-live-caret-pulse 1.05s ease-in-out infinite;
+}
+
+[data-voice-live-caret="true"] .composer-voice-live-caret {
+  display: inline-block;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .composer-voice-live-word,
-  .composer-voice-live-word[data-voice-animate="true"] {
+  .composer-voice-live-word[data-voice-animate="true"],
+  .composer-voice-live-caret {
     transition: none;
     animation: none;
   }
