@@ -2225,6 +2225,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("assistant_message"),
       phase: Schema.optional(AssistantMessagePhase),
+      /** The provider replaced this unfinished answer after receiving new user input. */
+      supersededBySteer: Schema.optional(Schema.Literal(true)),
       /** The provider sent this mid-turn, apart from the turn's answer. */
       delivery: Schema.optional(Schema.Literal("async")),
       messageId: MessageId,

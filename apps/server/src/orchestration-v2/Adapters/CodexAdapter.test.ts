@@ -4467,6 +4467,123 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(
+    (["final_answer", "partial_answer"] as const).flatMap((draftPhase) =>
+      (["none", "streamed", "completion-only"] as const).map((replacementKind) => ({
+        draftPhase,
+        replacementKind,
+      })),
+    ),
+  )(
+    "settles a visible unfinished $draftPhase after a steer (replacement: $replacementKind)",
+    ({ draftPhase, replacementKind }) =>
+      Effect.gen(function* () {
+        const steerDelivered = yield* Deferred.make<void>();
+        const continueTurn = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `steered-${draftPhase}-${replacementKind}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "draft",
+                    text: "",
+                    phase: draftPhase,
+                    memoryCitation: null,
+                  },
+                });
+                yield* controller.emitNotification("item/agentMessage/delta", {
+                  threadId,
+                  turnId,
+                  itemId: "draft",
+                  delta: "First answer",
+                });
+                // The steer reaches Codex while the draft is open; the draft never completes.
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "userMessage",
+                    id: "steer",
+                    clientId: null,
+                    content: [{ type: "text", text: "Change direction", text_elements: [] }],
+                  },
+                });
+                yield* Deferred.succeed(steerDelivered, undefined);
+                yield* Deferred.await(continueTurn);
+                if (replacementKind === "streamed") {
+                  yield* controller.emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "agentMessage",
+                      id: "replacement",
+                      text: "",
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
+                  });
+                  yield* controller.emitNotification("item/agentMessage/delta", {
+                    threadId,
+                    turnId,
+                    itemId: "replacement",
+                    delta: "Updated answer",
+                  });
+                }
+                if (replacementKind !== "none") {
+                  yield* controller.emitItem({
+                    phase: "completed",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "agentMessage",
+                      id: "replacement",
+                      text: "Updated answer",
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
+                  });
+                }
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Reply with the requested recovery marker.");
+        yield* Deferred.await(steerDelivered);
+        yield* TestClock.adjust("50 millis");
+        const draftUpdates = () =>
+          harness
+            .eventsOf("turn_item.updated")
+            .map((event) => event.turnItem)
+            .filter(
+              (item) =>
+                item.type === "assistant_message" && item.nativeItemRef?.nativeId === "draft",
+            );
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.nativeItemRef?.nativeId === "draft" &&
+            e.turnItem.streaming,
+        );
+        yield* Deferred.succeed(continueTurn, undefined);
+        yield* turn.awaitTerminal();
+        const replacement = replacementKind !== "none";
+        assert.equal(draftUpdates().at(-1)?.status, replacement ? "cancelled" : "completed");
+        assert.deepEqual(
+          assistantMessages(harness).map((e) => e.message.text),
+          [replacement ? "Updated answer" : "First answer"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["final", "draft-1"])(
     "persists only the completed reply after stream retries (completed item: %s)",
     (completedItemId) =>
