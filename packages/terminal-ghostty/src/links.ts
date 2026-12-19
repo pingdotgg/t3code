@@ -213,6 +213,7 @@ const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+const LINE_AND_COLUMN_END_PATTERN = /(?::\d+){2}$/u;
 // The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name,
@@ -348,18 +349,61 @@ function trimClosingDelimiters(rawValue: string, emphasis: string): string {
 // only after a space or opening bracket, as in Markdown, so `src/*.ts` and `2*3` do not; a run
 // after text closes the open run of the same length. Code spans hold no emphasis.
 function openingEmphasisBefore(line: string, start: number): string {
-  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  const { backticks, runs } = emphasisRunsOf(line);
   // A backtick left open before the link and closed after it puts the link in a code span.
-  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
-  const open: string[] = [];
+  const backticksBefore = countBelow(backticks, start, (index) => index);
+  if (backticksBefore % 2 === 1 && backticksBefore < backticks.length) return "";
+  const complete = countBelow(runs, start, (run) => run.end);
+  const open = complete > 0 ? runs[complete - 1]!.open : undefined;
+  // A run cut off by the link has nothing after it, so it can only close.
+  const cut = runs[complete];
+  if (cut === undefined || cut.index >= start || cut.opensAfterSpace) return open?.value ?? "";
+  return open?.value === "*".repeat(start - cut.index)
+    ? (open.parent?.value ?? "")
+    : (open?.value ?? "");
+}
+
+type OpenEmphasis = { value: string; parent: OpenEmphasis | undefined };
+type EmphasisRun = {
+  index: number;
+  end: number;
+  opensAfterSpace: boolean;
+  open: OpenEmphasis | undefined;
+};
+
+// Links on one line all ask about the same runs, so the line is scanned once rather than once per
+// link: a line of glob paths would otherwise cost the square of its length. Code-span pairs end
+// where they do in the whole line, so each prefix sees the same runs plus at most one cut run.
+let emphasisRunsCache: { line: string; backticks: number[]; runs: EmphasisRun[] } | undefined;
+
+function emphasisRunsOf(line: string) {
+  if (emphasisRunsCache?.line === line) return emphasisRunsCache;
+  const text = line.replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  const backticks = Array.from(line.matchAll(/`/gu), (match) => match.index);
+  const runs: EmphasisRun[] = [];
+  let open: OpenEmphasis | undefined;
   for (const run of text.matchAll(/\*+/gu)) {
-    const before = text.charAt(run.index - 1);
-    const after = text.charAt(run.index + run[0].length);
-    if (/^[\s([{]?$/u.test(before)) {
-      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
-    } else if (open.at(-1) === run[0]) open.pop();
+    const end = run.index + run[0].length;
+    const opensAfterSpace = /^[\s([{]?$/u.test(text.charAt(run.index - 1));
+    if (opensAfterSpace) {
+      const after = text.charAt(end);
+      if (after !== "" && !/\s/u.test(after)) open = { value: run[0], parent: open };
+    } else if (open?.value === run[0]) open = open.parent;
+    runs.push({ index: run.index, end, opensAfterSpace, open });
   }
-  return open.at(-1) ?? "";
+  emphasisRunsCache = { line, backticks, runs };
+  return emphasisRunsCache;
+}
+
+function countBelow<T>(items: T[], limit: number, offset: (item: T) => number): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (offset(items[middle]!) < limit) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }
 
 function toPosition(_: string, row: string, column?: string): string {
@@ -492,12 +536,14 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_TEXT_PATTERN.exec(trimmed)?.[0]
         : undefined;
-    // What follows `main.c:10` in `main.c:10:5` is its column, not text.
+    // What follows `main.c:10` in `main.c:10:5` is its column; after `:line:col`, digits are text.
     const fallback =
       (kind === "path" && quotedPath === undefined
         ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
         : undefined) ??
-      (cut !== undefined && !POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length))
+      (cut !== undefined &&
+      (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) ||
+        LINE_AND_COLUMN_END_PATTERN.test(cut))
         ? cut
         : undefined);
     const text =
