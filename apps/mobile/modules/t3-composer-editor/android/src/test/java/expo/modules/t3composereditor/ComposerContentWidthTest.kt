@@ -3,8 +3,19 @@ package expo.modules.t3composereditor
 import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
+import com.facebook.react.bridge.BridgeReactContext
+import com.facebook.react.bridge.CatalystInstance
+import expo.modules.core.ModuleRegistry
+import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.ModulesProvider
+import expo.modules.kotlin.modules.Module
+import java.lang.ref.WeakReference
+import java.lang.reflect.Proxy
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,6 +44,56 @@ class ComposerContentWidthTest {
     )
     editor.layout(0, 0, width, editor.measuredHeight)
     return editor.layout
+  }
+
+  @Test
+  fun mixedHebrewParagraphUsesTheDraftDirectionWithoutReplacingTheText() {
+    val context = RuntimeEnvironment.getApplication()
+    val catalyst = Proxy.newProxyInstance(
+      CatalystInstance::class.java.classLoader,
+      arrayOf(CatalystInstance::class.java),
+    ) { _, _, _ -> null } as CatalystInstance
+    val reactContext = object : BridgeReactContext(context) {
+      override fun getCatalystInstance() = catalyst
+    }
+    val appContext = AppContext(
+      object : ModulesProvider {
+        override fun getModulesMap() = emptyMap<Class<out Module>, String?>()
+      },
+      ModuleRegistry(emptyList(), emptyList()),
+      WeakReference(reactContext),
+    )
+    val composer = T3ComposerEditorView(reactContext, appContext)
+    val input = composer.getChildAt(0) as SelectionAwareEditText
+    val english = "This is an English paragraph.\n"
+    val value = english + "Review בבקשה את כל השינויים לפני שנמשיך."
+    input.setText(value)
+    input.setSelection(value.length)
+    val editable = input.text
+    composer.measure(
+      View.MeasureSpec.makeMeasureSpec(700, View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+    )
+    composer.layout(0, 0, 700, 300)
+
+    val directions = JSONArray()
+      .put(JSONObject().put("start", 0).put("end", english.length).put("direction", "ltr"))
+      .put(
+        JSONObject()
+          .put("start", english.length)
+          .put("end", value.length)
+          .put("direction", "rtl"),
+      )
+    val document = JSONObject()
+      .put("value", value)
+      .put("mostRecentEventCount", Int.MAX_VALUE)
+      .put("paragraphDirections", directions)
+    composer.setControlledDocumentJson(document.toString())
+
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, input.layout.getParagraphDirection(0))
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(1))
+    assertEquals(value.length, input.selectionStart)
+    assertSame(editable, input.text)
   }
 
   // JS keeps the compact row when the reported width is at most the compact slot's.
