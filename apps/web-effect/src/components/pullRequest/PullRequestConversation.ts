@@ -934,6 +934,7 @@ export function SummaryTab(
   reference: PullRequestRefArgs,
 ) {
   const { detail, activity, activityError, linkedThreads } = loaded;
+  const activityPending = activity === null && activityError === null;
   const term = changeRequestTerm(detail.provider);
   const threads = activity ? pullRequestConversationThreads(activity) : [];
   const canEditPr =
@@ -1038,7 +1039,7 @@ export function SummaryTab(
             reviewers.length === 0 && !detail.reviewDecision
               ? h.span
                   .class("text-muted-foreground")
-                  .children(m(msg({ context: "no reviewers" })`None`))
+                  .children(activityPending ? "…" : m(msg({ context: "no reviewers" })`None`))
               : reviewers.length > 0 &&
                   h.span.class("flex items-center -space-x-1").children(
                     reviewers.map((entry) => {
@@ -1226,7 +1227,7 @@ export function SummaryTab(
     ),
     section(
       "comments",
-      m(msg`Comments (${{ count: activity?.commentCount ?? 0 }})`),
+      m(msg`Comments (${{ count: activityPending ? "…" : (activity?.commentCount ?? 0) }})`),
       [
         h.div.class("flex shrink-0 items-center gap-1").children(
           Menu.Root(h, {
