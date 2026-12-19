@@ -1706,9 +1706,14 @@ export class GhosttyTerminalSurface {
       ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
       : { text: "", caret: 0 };
     if (!this.focused) this.clearLineAnnouncement();
-    if (this.lineBeforeHistoryKey !== null && text !== this.lineBeforeHistoryKey) {
-      this.lineBeforeHistoryKey = null;
-      this.lineAnnouncement.textContent = text;
+    // Shells can erase and redraw a recalled line across frames; ignore intermediate blank frames.
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else if (text.trim().length > 0 && text !== this.lineBeforeHistoryKey) {
+        this.lineBeforeHistoryKey = null;
+        this.lineAnnouncement.textContent = text;
+      }
     }
     // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
     const description = this.hardwareKeys ? "" : text;
