@@ -2,6 +2,15 @@ import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
 
+// Git hands `<helper>::<address>` to `git-remote-<helper>` before it considers SCP syntax, and
+// accepts a leading digit in the helper name (`is_urlschemechar` in url.c).
+const HELPER_URL = /^([a-z0-9][a-z0-9+.-]*::)([\s\S]*)$/i;
+
+/** The address Git passes to a remote helper, or null when the URL names no helper. */
+export function gitRemoteHelperAddress(url: string): string | null {
+  return HELPER_URL.exec(url.trim())?.[2] ?? null;
+}
+
 const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/;
 // Userinfo may contain `@`; the last one before the first slash separates the host.
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
@@ -15,7 +24,7 @@ function parseCloneUrl(url: string): {
   scp: boolean;
 } | null {
   const trimmed = url.trim();
-  if (isWindowsDrivePath(trimmed)) return null;
+  if (isWindowsDrivePath(trimmed) || HELPER_URL.test(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
     return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
@@ -41,7 +50,7 @@ function parseCloneUrl(url: string): {
  */
 export function withoutRemoteUrlCredentials(url: string): string {
   const trimmed = url.trimStart();
-  const helper = /^([a-z][a-z0-9+.-]*::)([\s\S]*)$/i.exec(trimmed);
+  const helper = HELPER_URL.exec(trimmed);
   if (helper) return helper[1]! + withoutRemoteUrlCredentials(helper[2]!);
   const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)([\s\S]*)$/i.exec(trimmed);
   if (!parts) return trimmed;
@@ -59,7 +68,7 @@ export function withoutRemoteUrlCredentials(url: string): string {
 
 export function isScpLikeCloneUrl(url: string): boolean {
   const trimmed = url.trim();
-  return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
+  return !isWindowsDrivePath(trimmed) && !HELPER_URL.test(trimmed) && SCP_LIKE_URL.test(trimmed);
 }
 
 export function cloneUrlProtocol(url: string): CloneProtocol | null {

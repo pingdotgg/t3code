@@ -18,7 +18,6 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
   getCloneDestinationPath,
-  getCloneDirectoryPath,
   getCloneDirectoryName,
   getDefaultCloneUrl,
   getNewProjectPathPreview,
@@ -53,6 +52,7 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
+import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
   AuthOrchestrationOperateScope,
@@ -1667,9 +1667,7 @@ export function AddProjectDestinationScreen(props: {
   const prompt = stringParam(props.prompt);
   const repositoryName = stringParam(props.repositoryName)?.trim() ?? "";
   const ghqDirectoryPath =
-    remoteUrl && environment?.ghqCloneLayout
-      ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
-      : null;
+    remoteUrl && environment?.ghqCloneLayout ? cloneUrlRepositoryPath(remoteUrl) : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(environment, cloneDirectoryName, ghqDirectoryPath ?? repositoryName);
