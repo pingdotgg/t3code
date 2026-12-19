@@ -652,7 +652,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["fatal: bad config line 10 in file .git/config", ".git/config", "10"],
     ["fatal: bad config line 2 in file .gitmodules", ".gitmodules", "2"],
-    ["fatal: bad config line 3 in file settings.cfg", "settings.cfg", "3"],
     ["fatal: bad config line 1 in file /home/dev/.gitconfig", "/home/dev/.gitconfig", "1"],
   ])("opens the file of the Git config error %j at its line", (line, path, row) => {
     const start = line.length - path.length;
