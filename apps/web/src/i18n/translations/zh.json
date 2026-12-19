@@ -22167,6 +22167,8 @@
     ["count", "plural", { "other": [["current"], " / ", ["total"], " 个资源"] }]
   ],
   "271a4366249d48ff": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个层"] }]],
-  "ebedf2e8c2ca85ca": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]],
+  "ebedf2e8c2ca85ca": [
+    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]
+  ],
   "8077d6efcae6cf94": "正在加载 issues"
 }
