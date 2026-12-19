@@ -116,13 +116,17 @@ export const McpGatewayServer = Schema.Struct({
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 
 /** With `projectId`, that project's own servers rather than the environment's. */
-export const McpGatewayServersInput = Schema.Struct({ projectId: Schema.optionalKey(ProjectId) });
+export const McpGatewayServersInput = Schema.Struct({
+  projectId: Schema.optionalKey(ProjectId),
+  switchedFor: Schema.optionalKey(ProjectId),
+});
 export type McpGatewayServersInput = typeof McpGatewayServersInput.Type;
 
 export const McpGatewayServers = Schema.Struct({
   /** The MCP gateway Labs setting. */
   enabled: Schema.Boolean,
   servers: Schema.Array(McpGatewayServer),
+  supportsSwitches: Schema.optionalKey(Schema.Boolean),
   /**
    * The project whose own servers these are. An older server ignores the request's `projectId`
    * and lists the environment's, so a client shows a project's rows only when this names it.
@@ -141,6 +145,7 @@ export type McpServerIcons = typeof McpServerIcons.Type;
 export const McpGatewayServerInput = Schema.Struct({
   server: McpServerName,
   projectId: Schema.optionalKey(ProjectId),
+  switchedFor: Schema.optionalKey(ProjectId),
 });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 

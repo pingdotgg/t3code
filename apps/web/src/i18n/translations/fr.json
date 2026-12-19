@@ -10166,6 +10166,7 @@
   "f43fa890850a3e27": "Désactivé",
   "2354a8fa6832f30f": ["Réactiver ", ["server"], " pour les agents dans T3 Code"],
   "6e033e6754f40bdd": "Activer",
+  "3fc6c7a8a55c8d13": "Utiliser le réglage de l’environnement",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
@@ -20851,6 +20852,7 @@
   "1ed037385c0ab77b": "Serveurs de ce projet",
   "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
   "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "d714e8ebdad61ee2": "Sélectionnez « Tous les projets » pour modifier la configuration des serveurs de l’environnement.",
   "87fb3f6be3f8e816": ["Révoquer l’autorisation de ", ["tool"]],
   "f0636125267e255b": ["Impossible de se déconnecter de ", ["server"]],
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
@@ -20858,6 +20860,7 @@
   "e63d54d19bfab6c5": [["server"], " retiré"],
   "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
+  "81e4ff4a4d2a92a9": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "88159ef0732ea254": [
     [
@@ -20909,6 +20912,7 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
+  "5b3d312b11c5df18": "Désactiver",
   "1982fcdabf3508e7": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
   "871c4d2ef9412bb1": "Serveurs issus des propres configurations de vos agents. En ajouter un le copie dans T3 Code sans modifier leurs fichiers.",

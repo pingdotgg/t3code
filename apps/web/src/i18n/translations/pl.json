@@ -11099,6 +11099,7 @@
   "f43fa890850a3e27": "Wyłączony",
   "2354a8fa6832f30f": ["Włącz ponownie ", ["server"], " dla agentów w T3 Code"],
   "6e033e6754f40bdd": "Włącz",
+  "3fc6c7a8a55c8d13": "Użyj ustawienia środowiska",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
@@ -22277,6 +22278,7 @@
   "1ed037385c0ab77b": "Serwery tego projektu",
   "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
   "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "d714e8ebdad61ee2": "Wybierz „Wszystkie projekty”, aby edytować konfigurację serwerów środowiska.",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
@@ -22284,6 +22286,7 @@
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
+  "81e4ff4a4d2a92a9": ["Wyłącz ", ["server"], " dla agentów w T3 Code"],
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -22337,6 +22340,7 @@
   "09699211838572a5": "Wymagają logowania",
   "4cfc9c05b5b568d7": "Inne serwery",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
+  "5b3d312b11c5df18": "Wyłącz",
   "1982fcdabf3508e7": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",
   "871c4d2ef9412bb1": "Serwery z własnych konfiguracji Twoich agentów. Dodanie kopiuje serwer do T3 Code bez zmieniania ich plików.",

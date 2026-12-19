@@ -10056,6 +10056,7 @@
   "f43fa890850a3e27": "Avstängd",
   "2354a8fa6832f30f": ["Slå på ", ["server"], " igen för agenter i T3 Code"],
   "6e033e6754f40bdd": "Slå på",
+  "3fc6c7a8a55c8d13": "Använd miljöinställningen",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -20632,6 +20633,7 @@
   "1ed037385c0ab77b": "Det här projektets servrar",
   "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
   "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "d714e8ebdad61ee2": "Välj ”Alla projekt” för att redigera miljöns serverkonfigurationer.",
   "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
@@ -20639,6 +20641,7 @@
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "3945df5ce3096fc9": ["Logga ut från ", ["server"]],
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
+  "81e4ff4a4d2a92a9": ["Stäng av ", ["server"], " för agenter i T3 Code"],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
   "88159ef0732ea254": [
     [
@@ -20690,6 +20693,7 @@
   "09699211838572a5": "Kräver inloggning",
   "4cfc9c05b5b568d7": "Andra servrar",
   "ce3e67b64d87bb9c": "Loggar ut …",
+  "5b3d312b11c5df18": "Stäng av",
   "1982fcdabf3508e7": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "e1c877654d08f0ac": "Agenterna slutar få den från T3 Code.",
   "871c4d2ef9412bb1": "Servrar från dina agenters egna konfigurationer. När du lägger till en kopieras den till T3 Code utan att ändra deras filer.",

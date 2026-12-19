@@ -10196,6 +10196,7 @@
   "f43fa890850a3e27": "Deaktiviert",
   "2354a8fa6832f30f": [["server"], " für Agenten in T3 Code wieder aktivieren"],
   "6e033e6754f40bdd": "Aktivieren",
+  "3fc6c7a8a55c8d13": "Umgebungseinstellung verwenden",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
@@ -20815,6 +20816,7 @@
   "1ed037385c0ab77b": "Server dieses Projekts",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
   "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "d714e8ebdad61ee2": "Wähle „Alle Projekte“, um die Serverkonfiguration der Umgebung zu bearbeiten.",
   "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
@@ -20822,6 +20824,7 @@
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
+  "81e4ff4a4d2a92a9": ["", ["server"], " für Agenten in T3 Code deaktivieren"],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
   "88159ef0732ea254": [
     [
@@ -20873,6 +20876,7 @@
   "09699211838572a5": "Anmeldung erforderlich",
   "4cfc9c05b5b568d7": "Weitere Server",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
+  "5b3d312b11c5df18": "Deaktivieren",
   "1982fcdabf3508e7": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "e1c877654d08f0ac": "Agenten erhalten ihn nicht mehr über T3 Code.",
   "871c4d2ef9412bb1": "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach T3 Code kopiert, ohne ihre Dateien zu ändern.",

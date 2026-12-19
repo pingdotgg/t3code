@@ -2484,6 +2484,27 @@ export const ServerSettingsPatch = Schema.Struct({
    * sent back with `valueRedacted` and no value keeps its stored secret.
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
+  setMcpServerEnabled: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({
+        scope: Schema.Literal("environment"),
+        name: McpServerName,
+        enabled: Schema.Boolean,
+      }),
+      Schema.Struct({
+        scope: Schema.Literal("project"),
+        projectId: ProjectId,
+        name: McpServerName,
+        enabled: Schema.Boolean,
+      }),
+      Schema.Struct({
+        scope: Schema.Literal("inherited"),
+        projectId: ProjectId,
+        name: McpServerName,
+        enabled: Schema.NullOr(Schema.Boolean),
+      }),
+    ]),
+  ),
   /** Remove just this server under the settings write lock, preserving concurrent project edits. */
   removeProjectMcpServer: Schema.optionalKey(
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
@@ -2520,7 +2541,7 @@ export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
   let changesProviders = patch.removeProjectMcpServer !== undefined;
-  let changesSettings = false;
+  let changesSettings = patch.setMcpServerEnabled !== undefined;
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
@@ -2534,7 +2555,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "setMcpServerEnabled"
     ) {
       changesProviders = true;
     } else {

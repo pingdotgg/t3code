@@ -1546,6 +1546,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       };
       yield* serverSettings.updateSettings({
+        mcpServers: { docs: linear },
         projectSettingsOverrides: {
           [project]: { defaultAutoPull: false, mcpServers: { linear } },
         },
@@ -1569,6 +1570,54 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           docs: { enabled: false },
         },
       });
+
+      const switched = yield* serverSettings.updateSettings({
+        setMcpServerEnabled: { scope: "environment", name: "docs", enabled: false },
+      });
+      assert.deepStrictEqual(switched.mcpServers.docs, {
+        ...linear,
+        enabled: false,
+        transport: {
+          ...linear.transport,
+          headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
+        },
+      });
+      const projectSwitched = yield* serverSettings.updateSettings({
+        setMcpServerEnabled: {
+          scope: "project",
+          projectId: project,
+          name: "linear",
+          enabled: false,
+        },
+      });
+      assert.deepStrictEqual(
+        projectSwitched.projectSettingsOverrides[project]?.mcpServers?.linear,
+        {
+          ...saved.projectSettingsOverrides[project]?.mcpServers?.linear,
+          enabled: false,
+        },
+      );
+      const inherited = yield* serverSettings.updateSettings({
+        setMcpServerEnabled: {
+          scope: "inherited",
+          projectId: project,
+          name: "docs",
+          enabled: true,
+        },
+      });
+      assert.deepStrictEqual(inherited.projectSettingsOverrides[project]?.mcpServers?.docs, {
+        enabled: true,
+      });
+      const reset = yield* serverSettings.updateSettings({
+        setMcpServerEnabled: {
+          scope: "inherited",
+          projectId: project,
+          name: "docs",
+          enabled: null,
+        },
+      });
+      assert.isUndefined(reset.projectSettingsOverrides[project]?.mcpServers?.docs);
+      assert.isFalse(reset.mcpServers.docs?.enabled);
 
       const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
       yield* serverSettings.updateProjectMcpServer(project, "docs", null);

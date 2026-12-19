@@ -411,6 +411,32 @@ export function setProjectMcpServer(
   };
 }
 
+function setMcpServerEnabled(
+  settings: ServerSettings,
+  change: NonNullable<ServerSettingsPatch["setMcpServerEnabled"]>,
+): ServerSettings {
+  const { name, enabled } = change;
+  const environment = Object.hasOwn(settings.mcpServers, name)
+    ? settings.mcpServers[name]
+    : undefined;
+  if (change.scope === "environment") {
+    if (environment === undefined) return settings;
+    return {
+      ...settings,
+      mcpServers: { ...settings.mcpServers, [name]: { ...environment, enabled: change.enabled } },
+    };
+  }
+  const { projectId } = change;
+  const servers = settings.projectSettingsOverrides[projectId]?.mcpServers ?? {};
+  const project = Object.hasOwn(servers, name) ? servers[name] : undefined;
+  if (change.scope === "project") {
+    if (project?.transport === undefined) return settings;
+    return setProjectMcpServer(settings, projectId, name, { ...project, enabled: change.enabled });
+  }
+  if (environment === undefined || project?.transport !== undefined) return settings;
+  return setProjectMcpServer(settings, projectId, name, enabled === null ? null : { enabled });
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -436,6 +462,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    setMcpServerEnabled: mcpServerSwitch,
     removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
@@ -743,7 +770,7 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-  const nextWithReplacements = removeProjectMcpServer
+  const withRemovedServer = removeProjectMcpServer
     ? setProjectMcpServer(
         updated,
         removeProjectMcpServer.projectId,
@@ -751,6 +778,10 @@ export function applyServerSettingsPatch(
         null,
       )
     : updated;
+  const nextWithReplacements =
+    mcpServerSwitch === undefined
+      ? withRemovedServer
+      : setMcpServerEnabled(withRemovedServer, mcpServerSwitch);
   if (!selectionPatch) {
     return nextWithReplacements;
   }

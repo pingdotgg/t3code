@@ -9,6 +9,7 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -161,6 +162,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const projects = projectScoped
     ? scope.members.filter((member) => member.environmentId === environmentId)
     : [];
+  const switchedFor = projects.length === 1 ? projects[0]?.id : undefined;
+  const projectSwitches =
+    switchedFor === undefined
+      ? undefined
+      : settings?.projectSettingsOverrides[switchedFor]?.mcpServers;
   const canChange = canManage && canWriteSettings && settings !== null;
   // The environment's servers are environment-wide, like the other settings a project can't change.
   const canEdit = canChange && !projectScoped;
@@ -171,7 +177,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const editDisabledReason =
     writeDisabledReason ??
     (canManage && projectScoped
-      ? gt`These servers apply to the whole environment. Select All projects to change them.`
+      ? switchedFor === undefined
+        ? gt`These servers apply to the whole environment. Select All projects to change them.`
+        : gt`Select All projects to edit environment server configurations.`
       : undefined);
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
@@ -292,7 +300,14 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             canManage={canManage}
             canEdit={canChange}
             editDisabledReason={writeDisabledReason}
-            lockedReason={lockedReason}
+            lockedReason={(name) =>
+              isManagedSettingPath(
+                policy,
+                `projectSettingsOverrides.${project.id}.mcpServers.${name}`,
+              )
+                ? managed
+                : undefined
+            }
             sectionId={`project-mcp-servers-${project.id}`}
             title={gt`This project's servers`}
             description={
@@ -307,12 +322,21 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         );
       })}
       <McpServerRows
+        key={switchedFor ?? "environment"}
         environmentId={environmentId}
+        switchedFor={switchedFor}
+        projectSwitches={projectSwitches}
+        canSwitch={canChange && (!projectScoped || switchedFor !== undefined)}
         configs={configs}
         canManage={canManage}
         canEdit={canEdit}
         editDisabledReason={editDisabledReason}
-        lockedReason={lockedReason}
+        lockedReason={(name) =>
+          switchedFor !== undefined &&
+          isManagedSettingPath(policy, `projectSettingsOverrides.${switchedFor}.mcpServers.${name}`)
+            ? managed
+            : lockedReason(name)
+        }
         onEdit={servers.edit}
         signInNext={signInNext}
         onSignInNextHandled={() => setSignInNext(null)}
@@ -403,6 +427,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 function McpServerRows({
   environmentId,
   project,
+  switchedFor,
+  projectSwitches,
+  canSwitch,
   configs,
   canManage,
   canEdit,
@@ -419,6 +446,9 @@ function McpServerRows({
   readonly environmentId: EnvironmentId;
   /** Set for one project's own servers; the environment's otherwise. */
   readonly project?: { id: ProjectId; workspaceRoot: string };
+  readonly switchedFor?: ProjectId | undefined;
+  readonly projectSwitches?: Readonly<Record<string, McpServerProjectOverride>> | undefined;
+  readonly canSwitch?: boolean;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
@@ -438,7 +468,8 @@ function McpServerRows({
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({
       environmentId,
-      input: projectId === undefined ? {} : { projectId },
+      input:
+        projectId !== undefined ? { projectId } : switchedFor !== undefined ? { switchedFor } : {},
     }),
     useMessages(),
   );
@@ -559,10 +590,13 @@ function McpServerRows({
                 key={`server:${server.name}`}
                 environmentId={environmentId}
                 project={project}
+                switchedFor={switchedFor}
+                projectSwitch={configOf(projectSwitches ?? {}, server.name)}
                 server={server}
                 config={configOf(configs, server.name)}
                 canManage={canManage}
                 canEdit={canEdit}
+                canSwitch={(canSwitch ?? canEdit) && query.data?.supportsSwitches === true}
                 isRefreshing={query.isPending}
                 divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
                 topRoundedOnNarrow={
@@ -745,10 +779,13 @@ function RemoveMcpServer({
 function McpGatewayServerRow({
   environmentId,
   project,
+  switchedFor,
+  projectSwitch,
   server,
   config,
   canManage,
   canEdit,
+  canSwitch,
   isRefreshing,
   divided,
   topRoundedOnNarrow,
@@ -762,10 +799,13 @@ function McpGatewayServerRow({
   readonly environmentId: EnvironmentId;
   /** The project whose own server this is; one of the environment's otherwise. */
   readonly project: { id: ProjectId; workspaceRoot: string } | undefined;
+  readonly switchedFor: ProjectId | undefined;
+  readonly projectSwitch: McpServerProjectOverride | undefined;
   readonly server: McpGatewayServer;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   readonly canEdit: boolean;
+  readonly canSwitch: boolean;
   readonly isRefreshing: boolean;
   readonly divided: boolean;
   readonly topRoundedOnNarrow: boolean;
@@ -787,18 +827,36 @@ function McpGatewayServerRow({
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const projectId = project?.id;
   const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
+  const signInInput = switchedFor === undefined ? input : { ...input, switchedFor };
+  const enabled =
+    projectSwitch?.transport === undefined
+      ? (projectSwitch?.enabled ?? config?.enabled)
+      : config?.enabled;
+  const switchServer = async (next: boolean | null) => {
+    const name = server.name;
+    const change =
+      switchedFor !== undefined
+        ? { scope: "inherited" as const, projectId: switchedFor, name, enabled: next }
+        : projectId !== undefined
+          ? { scope: "project" as const, projectId, name, enabled: next === true }
+          : { scope: "environment" as const, name, enabled: next === true };
+    setSwitching(true);
+    await save({ environmentId, input: { patch: { setMcpServerEnabled: change } } });
+    setSwitching(false);
+  };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
     start: async () => {
-      const result = await start({ environmentId, input });
+      const result = await start({ environmentId, input: signInInput });
       return result._tag === "Failure"
         ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value.authorizationUrl };
     },
     complete: async (callbackUrl) => {
-      const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+      const result = await complete({ environmentId, input: { ...signInInput, callbackUrl } });
       return result._tag === "Failure"
         ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
         : { ok: true, value: result.value };
@@ -870,11 +928,43 @@ function McpGatewayServerRow({
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
+      {canSwitch && enabled !== undefined && projectSwitch?.transport === undefined ? (
+        <EditControl lockedReason={lockedReason} disabledReason={undefined}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={switching || lockedReason !== undefined}
+            aria-busy={switching}
+            aria-label={
+              enabled
+                ? gt`Turn ${{ server: server.name }} off for agents in T3 Code`
+                : gt`Turn ${{ server: server.name }} back on for agents in T3 Code`
+            }
+            onClick={() => void switchServer(!enabled)}
+          >
+            {enabled ? (
+              <T context="stops agents from loading an MCP server">Turn off</T>
+            ) : (
+              <T context="lets agents load an MCP server again">Turn on</T>
+            )}
+          </Button>
+          {switchedFor !== undefined && projectSwitch !== undefined ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={switching || lockedReason !== undefined}
+              onClick={() => void switchServer(null)}
+            >
+              <T>Use environment setting</T>
+            </Button>
+          ) : null}
+        </EditControl>
+      ) : null}
       {config === undefined ? (
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (
         <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
-          {onEdit && config.enabled === false && (
+          {onEdit && config.enabled === false && !canSwitch && (
             <Button
               size="sm"
               variant="outline"

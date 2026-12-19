@@ -668,6 +668,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
       const listed = yield* service.gatewayServers({});
       assert.deepStrictEqual(listed, {
         enabled: true,
+        supportsSwitches: true,
         servers: [
           { name: "docs", summary: "https://docs.example/mcp", signIn: "no-sign-in" },
           {
@@ -832,6 +833,8 @@ it.effect("lists a project's own servers and signs one in and out from Settings"
                 transport: { type: "http", url: "https://project.example/mcp", headers: [] },
               },
               docs: { enabled: false },
+              files: { enabled: false },
+              old: { enabled: true },
             },
           },
         },
@@ -840,11 +843,27 @@ it.effect("lists a project's own servers and signs one in and out from Settings"
         Effect.gen(function* () {
           assert.deepStrictEqual(yield* service.gatewayServers({ projectId }), {
             enabled: true,
+            supportsSwitches: true,
             servers: [
               { name: "logs", summary: "https://project.example/mcp", signIn: "signed-out" },
             ],
             projectId,
           });
+
+          const scoped = (yield* service.gatewayServers({ switchedFor: projectId })).servers;
+          assert.strictEqual(
+            scoped.find((server) => server.name === "docs")?.unavailable,
+            "turned-off",
+          );
+          assert.strictEqual(
+            scoped.find((server) => server.name === "files")?.unavailable,
+            "turned-off",
+          );
+          assert.isUndefined(scoped.find((server) => server.name === "old")?.unavailable);
+          assert.strictEqual(
+            scoped.find((server) => server.name === "logs")?.summary,
+            "https://logs.example/mcp",
+          );
 
           const own = { server: McpServerName.make("logs"), projectId };
           const signIn = (scope: { readonly projectId?: ProjectId }) =>

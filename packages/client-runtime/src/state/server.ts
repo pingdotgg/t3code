@@ -1533,10 +1533,12 @@ export function createServerEnvironmentAtoms<R, E>(
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
-      refreshTrigger: ({ environmentId, input }) =>
-        input.projectId === undefined
+      refreshTrigger: ({ environmentId, input }) => {
+        const projectId = input.projectId ?? input.switchedFor;
+        return projectId === undefined
           ? mcpGatewayInputs(environmentId)
-          : projectMcpGatewayInputs(JSON.stringify([environmentId, input.projectId])),
+          : projectMcpGatewayInputs(JSON.stringify([environmentId, projectId]));
+      },
     }),
     /**
      * Each server's icon by name, fetched once per environment and shared by every transcript row

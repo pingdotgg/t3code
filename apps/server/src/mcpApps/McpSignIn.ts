@@ -450,6 +450,7 @@ const make = Effect.gen(function* () {
    */
   const configuredServers = Effect.fn("McpSignIn.configuredServers")(function* (
     projectId: ProjectId | undefined,
+    switchedFor?: ProjectId,
   ) {
     const none = {
       enabled: false,
@@ -468,6 +469,14 @@ const make = Effect.gen(function* () {
       projectId === undefined
         ? current.mcpServers
         : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+    if (projectId === undefined && switchedFor !== undefined) {
+      const switches = current.projectSettingsOverrides[switchedFor]?.mcpServers ?? {};
+      for (const [name, entry] of Object.entries(switches)) {
+        if (entry.transport !== undefined || !Object.hasOwn(own, name)) continue;
+        if (entry.enabled) switchedOn.add(name);
+        else switchedOn.delete(name);
+      }
+    }
     const saved = Object.entries(own)
       .flatMap(([name, { transport }]) => (transport === undefined ? [] : [{ name, transport }]))
       .toSorted((left, right) => left.name.localeCompare(right.name));
@@ -478,8 +487,8 @@ const make = Effect.gen(function* () {
     );
     return { enabled: current.mcpGatewayEnabled, servers, switchedOn, summaries };
   });
-  const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
-    configuredServers(projectId).pipe(
+  const serversFor = ({ server, projectId, switchedFor }: McpGatewayServerInput) =>
+    configuredServers(projectId, switchedFor).pipe(
       Effect.mapError(() => fail(server, "Couldn't read this environment's settings.")),
     );
   const notConfigured = ({ server, projectId }: McpGatewayServerInput) =>
@@ -495,10 +504,10 @@ const make = Effect.gen(function* () {
     switchedOn: ReadonlySet<string>,
     server: ResolvedMcpServer,
   ) =>
-    server.transport.type !== "http"
-      ? ("runs-locally" as const)
-      : !switchedOn.has(server.name)
-        ? ("turned-off" as const)
+    !switchedOn.has(server.name)
+      ? ("turned-off" as const)
+      : server.transport.type !== "http"
+        ? ("runs-locally" as const)
         : parseCredentialDestination(server.transport.url) === undefined
           ? ("insecure-address" as const)
           : enabled
@@ -550,8 +559,12 @@ const make = Effect.gen(function* () {
 
   const gatewayServers = Effect.fn("McpSignIn.gatewayServers")(function* ({
     projectId,
+    switchedFor,
   }: McpGatewayServersInput) {
-    const { enabled, servers, switchedOn, summaries } = yield* configuredServers(projectId);
+    const { enabled, servers, switchedOn, summaries } = yield* configuredServers(
+      projectId,
+      switchedFor,
+    );
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
@@ -567,6 +580,7 @@ const make = Effect.gen(function* () {
           const signIn = holds
             ? ("signedIn" as const)
             : Option.isNone(oauth) ||
+                unavailable === "turned-off" ||
                 unavailable === "runs-locally" ||
                 unavailable === "insecure-address"
               ? undefined
@@ -575,7 +589,7 @@ const make = Effect.gen(function* () {
                   // Too slow to answer reads the same as no answer.
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
                 );
-          const icon = yield* iconOf(server, holds);
+          const icon = unavailable === "turned-off" ? undefined : yield* iconOf(server, holds);
           // The icon's token refresh can find the grant revoked and drop it.
           const stillHolds =
             holds && Option.isSome(oauth) ? yield* oauth.value.holdsToken(server) : holds;
@@ -598,7 +612,12 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    return { enabled, servers: listed, ...(projectId === undefined ? {} : { projectId }) };
+    return {
+      enabled,
+      servers: listed,
+      supportsSwitches: true,
+      ...(projectId === undefined ? {} : { projectId }),
+    };
   });
 
   /** A server T3 may sign in to for the gateway right now. */
