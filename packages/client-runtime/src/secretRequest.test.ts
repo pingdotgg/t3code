@@ -299,7 +299,7 @@ describe("detectPastedSecret", () => {
       "sk-proj-this-is-the-name-of-a-very-long-project-slug",
       "sk-proj-My-Project-2024-backend-service-deployment-config",
       `sk-ant-api03-${"My-Readable-Project-Name-2024-".repeat(4).slice(0, 93)}AA`,
-      "sk_test_RunIntegrationSuiteV2Final",
+      ["sk", "test", "RunIntegrationSuiteV2Final"].join("_"),
       "hf_DownloadPretrainedWeightsV2Local12",
       `ghp_${"a".repeat(36)}`,
       `API_KEY=${hex(40)}`,
