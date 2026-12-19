@@ -295,6 +295,17 @@ function navLabelText(node: XmlNode): string {
   const only = node.children.length === 1 ? node.children[0] : undefined;
   if ((tag === "sup" || tag === "sub") && only?.name === "#text")
     return scriptNumber(tag, only.text) ?? only.text;
+  // A MathML script such as Pandoc's $x^2$ reads the same way.
+  if (tag === "msup" || tag === "msub") {
+    const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
+    // Only a plain number or sign, not a fraction or another script, whose digits would run together.
+    const plain = (child: XmlNode): boolean =>
+      child.name === "#text" ||
+      (/^(?:mn|mo|mi|mrow)$/.test(tagName(child)) && child.children.every(plain));
+    const value = script && !extra && plain(script) ? navLabelText(script).trim() : "";
+    const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
+    if (base && number) return navLabelText(base) + number;
+  }
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
 }
 
