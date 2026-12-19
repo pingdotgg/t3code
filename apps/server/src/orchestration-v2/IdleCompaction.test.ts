@@ -448,7 +448,10 @@ describe("IdleCompactionService", () => {
     },
   );
 
-  it.effect("keeps the latest run's compaction when an earlier run reports completed again", () =>
+  it.effect.each([
+    { label: "an earlier run reports completed again", queued: false },
+    { label: "a message still queued at completion is removed", queued: true },
+  ] as const)("keeps the latest run's compaction when $label", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
@@ -471,7 +474,13 @@ describe("IdleCompactionService", () => {
       };
       const data: IdleCompactionRecords = {
         ...base,
-        runs: [earlierRun, laterRun, cancelledRun],
+        runs: [
+          earlierRun,
+          laterRun,
+          test.queued
+            ? { ...cancelledRun, status: "queued" as const, completedAt: null }
+            : cancelledRun,
+        ],
         messages: [
           ...base.messages,
           { ...base.messages[0]!, id: laterMessageId, runId: laterRunId, text: "Keep going" },
@@ -493,17 +502,19 @@ describe("IdleCompactionService", () => {
         const service = yield* IdleCompactionService.make;
         yield* service.start();
         yield* Effect.yieldNow;
-        // Run 2 is already completed in storage; emit only run 1's late completion so dispatch
-        // proves IdleCompactionService retargeted from run 1 to run 2.
+        // Run 2 is already completed in storage; emit only run 1's late completion, or the removal
+        // of the message queued behind run 2, so dispatch proves IdleCompactionService retargeted
+        // to run 2.
+        const changedRun = test.queued ? cancelledRun : earlierRun;
         yield* sink.write({
           events: [
             {
-              id: EventId.make(`completed-${earlierRun.id}`),
+              id: EventId.make(`updated-${changedRun.id}`),
               type: "run.updated",
               threadId,
-              runId: earlierRun.id,
+              runId: changedRun.id,
               occurredAt: at(),
-              payload: earlierRun,
+              payload: changedRun,
             },
           ],
         });
