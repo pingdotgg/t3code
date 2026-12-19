@@ -6948,6 +6948,102 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 });
 
+describe("ClaudeAdapter command execution exit codes", () => {
+  it.effect.each([
+    {
+      name: "a failed command",
+      content: "Exit code 2\nboom",
+      toolUseResult: "Error: Exit code 2\nboom",
+      isError: true,
+      exitCode: 2,
+    },
+    {
+      name: "a failed command without a structured result",
+      content: "Exit code 143\nTerminated",
+      toolUseResult: undefined,
+      isError: true,
+      exitCode: 143,
+    },
+    {
+      name: "a failure that reports no exit code",
+      content: "Permission to use Bash has been denied.",
+      toolUseResult: "Error: Permission to use Bash has been denied.",
+      isError: true,
+      exitCode: undefined,
+    },
+    {
+      name: "a successful command that prints an exit code",
+      content: "Exit code 3",
+      toolUseResult: { stdout: "Exit code 3", stderr: "", interrupted: false },
+      isError: false,
+      exitCode: undefined,
+    },
+    {
+      name: "a failed command with no output",
+      content: "Exit code 1",
+      toolUseResult: "Error: Exit code 1",
+      isError: true,
+      exitCode: 1,
+    },
+    {
+      name: "a failed command with CRLF output",
+      content: "Exit code 1\r\nboom",
+      toolUseResult: "Error: Exit code 1\r\nboom",
+      isError: true,
+      exitCode: 1,
+    },
+    {
+      name: "a failure whose text claims code zero",
+      content: "Exit code 0",
+      toolUseResult: "Error: Exit code 0",
+      isError: true,
+      exitCode: undefined,
+    },
+    {
+      name: "a failure whose first line goes on in prose",
+      content: "Exit code 2 was unexpected",
+      toolUseResult: "Error: Exit code 2 was unexpected",
+      isError: true,
+      exitCode: undefined,
+    },
+    {
+      name: "a failure that only mentions an exit code later",
+      content: "The step failed: Exit code 4",
+      toolUseResult: "Error: The step failed: Exit code 4",
+      isError: true,
+      exitCode: undefined,
+    },
+    {
+      name: "a failure with a number too large to hold",
+      content: "Exit code 999999999999999999999999999999999999",
+      toolUseResult: "Error: Exit code 999999999999999999999999999999999999",
+      isError: true,
+      exitCode: undefined,
+    },
+  ])("records the exit code of $name", ({ content, toolUseResult, isError, exitCode }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the command");
+      const id = "exit-code-call";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "make test" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: id, content, isError }, { toolUseResult }),
+      );
+      yield* h.finishTurn("Done");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert(item?.type === "command_execution");
+      assert.equal(item.status, isError ? "failed" : "completed");
+      assert.equal(item.exitCode, exitCode);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+});
+
 describe("ClaudeAdapter rollback", () => {
   it.effect.each([
     { kind: "fork with inherited head", fork: true, headMessageId: "remapped-inherited-head" },
