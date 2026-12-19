@@ -226,6 +226,50 @@ function unescapeAttribute(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** The note and fenced excerpt of a legacy `<review_comment>` body. */
+export function parseLegacyReviewCommentBody(rawBody: string): {
+  text: string;
+  diff: string;
+  fenceLanguage: string;
+} {
+  // The excerpt fence is written last and longer than any backtick run inside it, so a closer
+  // pairs with the longest pending opener it can close, and a shorter block quoted inside leaves
+  // the outer opener pending. Inline runs like ```ts``` never open.
+  const openers = new Map<number, { start: number; bodyStart: number; language: string }>();
+  let fence: { start: number; diff: string; language: string } | null = null;
+  for (const match of rawBody.matchAll(REVIEW_FENCE)) {
+    const length = match[1]!.length;
+    const info = match[2]!;
+    const isCloser = /^[ \t]*$/.test(info);
+    const openLength = isCloser
+      ? Math.max(0, ...Array.from(openers.keys()).filter((key) => key <= length))
+      : 0;
+    const open = openers.get(openLength);
+    if (open) {
+      const stop = match.index - (rawBody[match.index - 2] === "\r" ? 2 : 1);
+      if (stop >= open.bodyStart) {
+        fence = {
+          start: open.start,
+          diff: rawBody.slice(open.bodyStart, stop),
+          language: open.language,
+        };
+      }
+      openers.delete(openLength);
+    } else if (isCloser || (!/^\s/.test(info) && !info.includes("`"))) {
+      openers.set(length, {
+        start: match.index,
+        bodyStart: match.index + match[0].length,
+        language: info.split(/\s/, 1)[0]!,
+      });
+    }
+  }
+  return {
+    text: rawBody.slice(0, fence?.start ?? rawBody.length).trim(),
+    diff: fence?.diff ?? "",
+    fenceLanguage: fence?.language || "diff",
+  };
+}
+
 function reviewRecord(
   rawAttributes: string,
   rawBody: string,
@@ -242,35 +286,6 @@ function reviewRecord(
   if (!filePath || !sectionId || !/^\d+$/.test(startIndex ?? "") || !/^\d+$/.test(endIndex ?? "")) {
     return null;
   }
-  // The excerpt fence is written last and longer than any backtick run inside it, so a closer
-  // pairs with the longest pending opener it can close. Inline runs like ```ts``` never open.
-  const openers = new Map<number, { start: number; bodyStart: number; language: string }>();
-  let fence: { start: number; diff: string; language: string } | null = null;
-  for (const match of rawBody.matchAll(REVIEW_FENCE)) {
-    const length = match[1]!.length;
-    const info = match[2]!;
-    const isCloser = /^[ \t]*$/.test(info);
-    const open = isCloser
-      ? openers.get(Math.max(0, ...Array.from(openers.keys()).filter((key) => key <= length)))
-      : undefined;
-    if (open) {
-      const stop = match.index - (rawBody[match.index - 2] === "\r" ? 2 : 1);
-      if (stop >= open.bodyStart) {
-        fence = {
-          start: open.start,
-          diff: rawBody.slice(open.bodyStart, stop),
-          language: open.language,
-        };
-      }
-      openers.clear();
-    } else if (isCloser || (!/^\s/.test(info) && !info.includes("`"))) {
-      openers.set(length, {
-        start: match.index,
-        bodyStart: match.index + match[0].length,
-        language: info.split(/\s/, 1)[0]!,
-      });
-    }
-  }
   const rangeLabel = attributes.rangeLabel?.trim() || "line";
   const basename = filePath.split(/[\\/]/).at(-1) ?? filePath;
   return {
@@ -284,9 +299,7 @@ function reviewRecord(
     startIndex: Math.min(Number(startIndex), Number(endIndex)),
     endIndex: Math.max(Number(startIndex), Number(endIndex)),
     rangeLabel,
-    text: rawBody.slice(0, fence?.start ?? rawBody.length).trim(),
-    diff: fence?.diff ?? "",
-    fenceLanguage: fence?.language || "diff",
+    ...parseLegacyReviewCommentBody(rawBody),
   };
 }
 
