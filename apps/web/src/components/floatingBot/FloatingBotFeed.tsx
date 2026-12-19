@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -62,17 +63,25 @@ interface ScrollAnchorSnapshot {
   readonly scrollTop: number;
 }
 
+// Where the reader left each bot conversation when its feed closed above the newest message. A
+// closed panel unmounts its feed, so the place outlives it here, for as long as the page lives.
+const readingPlaces = new Map<string, ScrollAnchorSnapshot>();
+
+// Layout pixels, not a rect: a place is restored while the open spring still scales the stack.
+function bubbleOffsetInView(scroller: HTMLDivElement, node: HTMLElement): number {
+  return node.offsetTop - scroller.offsetTop - scroller.scrollTop;
+}
+
 function captureTopVisibleBubbleAnchor(scroller: HTMLDivElement): ScrollAnchorSnapshot | null {
-  const scrollerRect = scroller.getBoundingClientRect();
   const nodes = scroller.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
   for (const node of nodes) {
-    const rect = node.getBoundingClientRect();
-    if (rect.bottom > scrollerRect.top + 1) {
+    const offsetTop = bubbleOffsetInView(scroller, node);
+    if (offsetTop + node.offsetHeight > 1) {
       const bubbleId = node.getAttribute("data-floating-bubble-id");
       if (bubbleId) {
         return {
           bubbleId,
-          offsetTop: rect.top - scrollerRect.top,
+          offsetTop,
           scrollHeight: scroller.scrollHeight,
           scrollTop: scroller.scrollTop,
         };
@@ -88,6 +97,15 @@ function findBubbleElement(scroller: HTMLDivElement, bubbleId: string): HTMLElem
     if (node.getAttribute("data-floating-bubble-id") === bubbleId) return node;
   }
   return null;
+}
+
+/** Scrolls the anchor's bubble back to where it was in the view. False when the bubble is gone. */
+function scrollToAnchor(scroller: HTMLDivElement, anchor: ScrollAnchorSnapshot): boolean {
+  const node = findBubbleElement(scroller, anchor.bubbleId);
+  if (node === null) return false;
+  const delta = bubbleOffsetInView(scroller, node) - anchor.offsetTop;
+  if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+  return true;
 }
 
 export function FloatingBotFeed({
@@ -123,10 +141,12 @@ export function FloatingBotFeed({
     reportFailure: false,
   });
 
+  const threadKey = scopedThreadKey(threadRef);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
+  const pendingPlaceRef = useRef<ScrollAnchorSnapshot | null>(null);
   const jumpingToLatestRef = useRef(false);
   const prependActiveRef = useRef(false);
   const prependAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
@@ -301,24 +321,22 @@ export function FloatingBotFeed({
     const scroller = scrollRef.current;
     if (scroller === null) return;
 
+    // A kept place waits for the conversation to load. Once it has, a bubble that is no longer
+    // loaded means the feed opens on the newest message.
+    const place = pendingPlaceRef.current;
+    if (place !== null && scroller.querySelector("[data-floating-bubble-id]") !== null) {
+      pendingPlaceRef.current = null;
+      stickToBottomRef.current = !scrollToAnchor(scroller, place);
+    }
+
     if (prependActiveRef.current) {
       const anchor = prependAnchorRef.current;
-      if (anchor !== null) {
-        const anchorElement = findBubbleElement(scroller, anchor.bubbleId);
-        if (anchorElement !== null) {
-          const nextOffset =
-            anchorElement.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-          const delta = nextOffset - anchor.offsetTop;
-          if (Math.abs(delta) > 0.5) {
-            scroller.scrollTop += delta;
-          }
-        } else {
-          scroller.scrollTop = computePreservedUpwardScrollTop(
-            anchor.scrollHeight,
-            anchor.scrollTop,
-            scroller.scrollHeight,
-          );
-        }
+      if (anchor !== null && !scrollToAnchor(scroller, anchor)) {
+        scroller.scrollTop = computePreservedUpwardScrollTop(
+          anchor.scrollHeight,
+          anchor.scrollTop,
+          scroller.scrollHeight,
+        );
       }
       if (isLoadingHistory || loadingInFlightRef.current) {
         prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
@@ -338,19 +356,38 @@ export function FloatingBotFeed({
     onGeometryChange();
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- snaps to recent bubbles on open so the latest exchange is immediately visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens on the place the reader left above the newest message, or on the newest message, and records that place when the feed closes
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (!open || scroller === null) return;
+    pendingPlaceRef.current = readingPlaces.get(threadKey) ?? null;
     stickToBottomRef.current = true;
     jumpingToLatestRef.current = false;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
     fillLoadsRef.current = 0;
-    scroller.scrollTop = scroller.scrollHeight;
-    updateScrollFlags(scroller);
-    onGeometryChange();
-  }, [open, scrollRef, updateScrollFlags, onGeometryChange]);
+    reconcileFeedScroll(false);
+    return () => {
+      // The conversation never loaded, so the place it was opened with still stands.
+      if (pendingPlaceRef.current !== null) return;
+      const place = stickToBottomRef.current ? null : captureTopVisibleBubbleAnchor(scroller);
+      if (place === null) readingPlaces.delete(threadKey);
+      else readingPlaces.set(threadKey, place);
+    };
+  }, [open, threadKey, scrollRef, reconcileFeedScroll]);
+
+  const newestSentAt = optimisticMessages.at(-1)?.createdAt ?? "";
+  const shownSentAtRef = useRef(newestSentAt);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a message the reader just sent brings the feed down to it from a place further up
+  useLayoutEffect(() => {
+    if (newestSentAt <= shownSentAtRef.current) return;
+    shownSentAtRef.current = newestSentAt;
+    pendingPlaceRef.current = null;
+    stickToBottomRef.current = true;
+    jumpingToLatestRef.current = false;
+    prependActiveRef.current = false;
+    prependAnchorRef.current = null;
+  }, [newestSentAt]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
