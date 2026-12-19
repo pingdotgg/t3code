@@ -2899,6 +2899,51 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      // A provider switch hands history over as text only, so files from a request the old
+      // provider never answered (e.g. a voice note that hit a usage limit) ride on this prompt.
+      const unansweredRunIds = new Set(
+        effectiveHandoffs.flatMap((handoff) => {
+          if (
+            handoff.threadId !== projection.thread.id ||
+            handoff.toProviderThreadId !== providerThread.id ||
+            handoff.fromProviderThreadIds.includes(providerThread.id)
+          )
+            return [];
+          const covered = projection.runs.filter(
+            (source) =>
+              source.ordinal >= handoff.coveredRunOrdinals.from &&
+              source.ordinal <= handoff.coveredRunOrdinals.to &&
+              source.ordinal < run.ordinal,
+          );
+          const lastAnswered = Math.max(
+            0,
+            ...covered.filter((source) => source.status === "completed").map((s) => s.ordinal),
+          );
+          return covered
+            .filter(
+              (source) =>
+                (source.status === "failed" || source.status === "interrupted") &&
+                source.ordinal > lastAnswered,
+            )
+            .map((source) => source.id);
+        }),
+      );
+      const handedOffAttachments =
+        unansweredRunIds.size === 0
+          ? []
+          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+              .filter(
+                (item) =>
+                  item.type === "user_message" &&
+                  item.runId !== null &&
+                  unansweredRunIds.has(item.runId),
+              )
+              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+      const pendingAttachments = (retry: typeof retryHandoff) =>
+        [...retry.attachments, ...handedOffAttachments].filter(
+          (attachment, index, all) =>
+            all.findIndex((other) => other.id === attachment.id) === index,
+        );
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
@@ -2919,7 +2964,7 @@ export const layer: Layer.Layer<
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
-        retryHandoff.attachments.length > 0 ||
+        pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
         noteContinuation;
@@ -3229,7 +3274,7 @@ export const layer: Layer.Layer<
           const missedAttachments =
             compact || slashCommand
               ? []
-              : retryHandoff.attachments.filter(
+              : pendingAttachments(retryHandoff).filter(
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
