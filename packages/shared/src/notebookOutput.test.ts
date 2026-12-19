@@ -66,3 +66,8 @@ it("bounds padding from a large forward tab count in a saved notebook", () => {
   expect(output.trimStart()).toBe("end");
   expect(output.length).toBeLessThan(300);
 });
+
+it("bounds insertion after repeated forward tabs in a saved notebook", () => {
+  const output = notebookStreamText("X" + "\u001b[999999I".repeat(100) + "\r\u001b[100000@");
+  expect(output.length).toBeLessThan(1000);
+});

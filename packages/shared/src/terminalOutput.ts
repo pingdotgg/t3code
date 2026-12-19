@@ -1535,6 +1535,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
   const expansionLimit = Math.max(256, 4 * line.length);
   let repeatBudget = expansionLimit;
+  let tabCredited = 0;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1700,7 +1701,9 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
             nextTabStop(col, distance),
             Math.max(length, col, columnLimit, expansionLimit),
           );
-          eraseBudget += Math.max(0, next - Math.max(length, columnLimit));
+          // Credit each padded column once so repeated tabs cannot grow the budget past linear.
+          eraseBudget += Math.max(0, next - Math.max(length, columnLimit, tabCredited));
+          tabCredited = Math.max(tabCredited, next);
           moveTo(next);
         } else if (command === "Z") {
           // Backtab from an exact stop moves to the preceding stop.
