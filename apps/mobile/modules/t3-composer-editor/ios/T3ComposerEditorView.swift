@@ -503,9 +503,11 @@ private final class ComposerTextView: UITextView {
   /// The type to load when a provider carries a document rather than rich text or a link.
   private static func pastedFileType(of provider: NSItemProvider) -> UTType? {
     let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+    // A copied file can list its file URL as `public.url` too.
+    let hasFileURL = types.contains { $0.conforms(to: .fileURL) }
     let isTextOrLink = types.contains { type in
       [.text, .rtfd, .flatRTFD, .webArchive].contains { type.conforms(to: $0) } ||
-        (type.conforms(to: .url) && !type.conforms(to: .fileURL))
+        (type.conforms(to: .url) && !hasFileURL)
     }
     guard !isTextOrLink else { return nil }
     return types.first { $0.conforms(to: .data) && !$0.conforms(to: .url) }
@@ -516,7 +518,7 @@ private final class ComposerTextView: UITextView {
     let fileExtension = source.pathExtension.isEmpty
       ? type.preferredFilenameExtension ?? ""
       : source.pathExtension
-    var name = (suggestedName ?? "file").replacingOccurrences(of: "/", with: "-")
+    var name = (suggestedName ?? source.lastPathComponent).replacingOccurrences(of: "/", with: "-")
     if !fileExtension.isEmpty,
        (name as NSString).pathExtension.lowercased() != fileExtension.lowercased() {
       name += ".\(fileExtension)"
