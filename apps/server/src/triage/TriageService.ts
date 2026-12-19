@@ -142,6 +142,46 @@ const make = Effect.gen(function* () {
   // Commits with a clone running, so sessions started meanwhile share it.
   const cloning = new Set<string>();
 
+  // The playbook's prune rule (agents reuse our clone, so never reach it): keep
+  // anything uncommitted, or committed under any ref, reflog or worktree but not
+  // pushed; our clones have no remote refs, hence excluding the folder's commit.
+  // Linked worktrees share this .git. The flag beats status.showUntrackedFiles=no.
+  const isCleanClone = (directory: string, commit: string) =>
+    Effect.all([
+      runGit(
+        "checkStaleSourceStatus",
+        directory,
+        ["status", "--porcelain", "--untracked-files=normal"],
+        10_000,
+      ),
+      runGit(
+        "checkStaleSourceCommits",
+        directory,
+        ["rev-list", "--all", "--reflog", "--not", "--remotes", commit, "--"],
+        10_000,
+      ),
+      runGit("checkStaleSourceWorktrees", directory, ["worktree", "list", "--porcelain"], 10_000),
+    ]).pipe(
+      Effect.map(
+        ([status, commits, worktrees]) =>
+          status.stdout.trim() === "" &&
+          commits.stdout.trim() === "" &&
+          worktrees.stdout.split("\n").filter((line) => line.startsWith("worktree ")).length <= 1,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* (keep: string) {
+    for (const entry of yield* fs.readDirectory(sourceDir)) {
+      if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
+      const directory = path.join(sourceDir, entry);
+      if (!(yield* fs.exists(path.join(directory, ".git")))) continue;
+      if (yield* isCleanClone(directory, entry)) {
+        yield* fs.remove(directory, { recursive: true });
+      }
+    }
+  });
+
   // The playbook's own layout: one folder per commit under the source cache, so
   // the agent finds and reuses this clone instead of making another. The folder
   // appears only once the clone is complete.
@@ -155,6 +195,7 @@ const make = Effect.gen(function* () {
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
     }
+    yield* pruneSourceCache(source.commit).pipe(Effect.ignoreCause({ log: true }));
     const directory = path.join(sourceDir, source.commit);
     if (yield* fs.exists(directory)) {
       // Our clones appear only when complete, but an agent may have cloned

@@ -94,8 +94,10 @@ function codeSpanLines(markdown: string) {
   const listIndents: number[] = [];
   let paragraphDepth: number | undefined;
   let start = 0;
-  for (const rawLine of markdown.split(/(?<=\n)|(?<=\r)(?!\n)/u)) {
-    const line = rawLine.replace(/[\r\n]+$/u, "");
+  const endings = /\r\n?|\n/g;
+  while (start < markdown.length) {
+    const ending = endings.exec(markdown);
+    const line = markdown.slice(start, ending?.index);
     let offset = 0;
     let depth = 0;
     let hasList = false;
@@ -144,7 +146,7 @@ function codeSpanLines(markdown: string) {
     const effectiveDepth = endsParagraph || hasList ? depth : Math.max(depth, paragraphDepth ?? 0);
     lines.push({ start, depth: effectiveDepth, breaksSpan });
     paragraphDepth = endsParagraph ? undefined : effectiveDepth;
-    start += rawLine.length;
+    start = ending ? endings.lastIndex : markdown.length;
   }
   return lines;
 }
@@ -344,13 +346,16 @@ const plainText = (node: Nodes): string =>
           ? (node.alt ?? "")
           : "";
 
-const labelParser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPaths);
+function createLabelParser() {
+  return unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPaths);
+}
+let labelParser: ReturnType<typeof createLabelParser> | undefined;
 
 /** A written label as the text a Markdown renderer shows: escapes, entities and emphasis resolved. */
 export function threadLinkLabelText(label: string): string {
   if (!LABEL_SYNTAX.test(label)) return label;
   // Parsed as link text, as the renderer reads it, so a label starting `#` or `-` stays inline.
-  const link = labelParser.parse(`[${label}](x)`).children[0];
+  const link = (labelParser ??= createLabelParser()).parse(`[${label}](x)`).children[0];
   const text = link?.type === "paragraph" ? link.children[0] : undefined;
   return text?.type === "link" ? plainText(text) : label;
 }
@@ -421,8 +426,14 @@ function recordLinkPositions(this: Processor) {
 }
 
 // GFM like the chat renderer, so footnotes and other GFM containers hold prose, not code.
-const markdownParser = unified().use(remarkParse).use(remarkGfm).use(recordLinkPositions);
-const commonMarkParser = unified().use(remarkParse).use(recordLinkPositions);
+function createMarkdownParser() {
+  return unified().use(remarkParse).use(remarkGfm).use(recordLinkPositions);
+}
+function createCommonMarkParser() {
+  return unified().use(remarkParse).use(recordLinkPositions);
+}
+let markdownParser: ReturnType<typeof createMarkdownParser> | undefined;
+let commonMarkParser: ReturnType<typeof createCommonMarkParser> | undefined;
 const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
@@ -453,7 +464,10 @@ function mayHaveComplexLabel(markdown: string) {
 
 function parseMarkdown(markdown: string) {
   // GFM walks the tree recursively. Plain CommonMark can still parse deeply nested input.
-  for (const parser of [markdownParser, commonMarkParser]) {
+  for (const parser of [
+    (markdownParser ??= createMarkdownParser()),
+    (commonMarkParser ??= createCommonMarkParser()),
+  ]) {
     try {
       return parser.parse(markdown);
     } catch (error) {

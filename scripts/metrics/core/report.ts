@@ -32,10 +32,10 @@ export function slope(points: ReadonlyArray<readonly [number, number]>) {
 }
 
 /** `median` without the null, for resamples, which are never empty. */
-const middleOf = (values: ReadonlyArray<number>) => {
-  const sorted = values.toSorted((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+const middleOf = (sample: number[]) => {
+  sample.sort((a, b) => a - b);
+  const middle = Math.floor(sample.length / 2);
+  return sample.length % 2 ? sample[middle]! : (sample[middle - 1]! + sample[middle]!) / 2;
 };
 
 /** 95% bootstrap interval of median(b) - median(a), with a fixed seed so reruns agree. */
@@ -47,8 +47,14 @@ export function bootstrapMedianDifference(a: ReadonlyArray<number>, b: ReadonlyA
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
-  const resample = (values: ReadonlyArray<number>) =>
-    middleOf(Array.from(values, () => values[Math.floor(random() * values.length)]!));
+  const sample: number[] = [];
+  const resample = (values: ReadonlyArray<number>) => {
+    sample.length = values.length;
+    for (let index = 0; index < values.length; index++) {
+      sample[index] = values[Math.floor(random() * values.length)]!;
+    }
+    return middleOf(sample);
+  };
   const differences = Array.from({ length: 2_000 }, () => resample(b) - resample(a)).toSorted(
     (x, y) => x - y,
   );

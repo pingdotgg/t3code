@@ -18,6 +18,7 @@ export type SheetLayout = {
   /** The used range; undefined for an empty sheet. */
   readonly used: CellRange | undefined;
   readonly merges: readonly CellRange[];
+  readonly hyperlinks: readonly HyperlinkRegion[];
   readonly hidden: { readonly rows: readonly Span[]; readonly columns: readonly Span[] };
   /** How far the charts reach, in the engine's scroll coordinates. */
   readonly chartWidth: number;

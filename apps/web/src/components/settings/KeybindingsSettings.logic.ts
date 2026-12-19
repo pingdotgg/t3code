@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
+  createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
   parseKeybindingShortcut,
@@ -26,7 +27,7 @@ import {
   shortcutForContext,
   shortcutKeyFromEvent,
 } from "../../keybindings";
-import { getKeyboardLayoutMap } from "../../keyboardLayout";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -544,9 +545,15 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  const labels = new Map<KeybindingCommand, string>();
+  const label = (command: KeybindingCommand) => {
+    const cached = labels.get(command);
+    if (cached !== undefined) return cached;
+    const text = commandLabel(command, resolve);
+    labels.set(command, text);
+    return text;
+  };
+  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
@@ -614,6 +621,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.stop": msg("Thread: Stop"),
   "thread.previous": msg("Thread: Previous"),
   "thread.next": msg("Thread: Next"),
+  "thread.previousTurn": msg("Thread: Previous Turn"),
+  "thread.nextTurn": msg("Thread: Next Turn"),
   "thread.toggleRead": msg("Thread: Toggle Read/Unread"),
   "thread.settle": msg("Thread: Settle"),
   "thread.pin": msg("Thread: Pin"),
@@ -723,6 +732,7 @@ function normalizeShortcutKeyToken(key: string): string | null {
   if (normalized === "delete" || normalized === "home" || normalized === "end") {
     return normalized;
   }
+  if (normalized === "insert") return normalized;
   if (normalized === "pageup" || normalized === "pagedown") return normalized;
   return null;
 }
@@ -735,14 +745,14 @@ export function keybindingFromKeyboardEvent(
     readonly layoutCharacter?: boolean;
   },
 ): string | null {
+  // AltGr text can look like a plain letter or Ctrl+Alt chord that will never match this press.
+  if (createKeybindingShortcutMatcher(event, platform).keys.size === 0) return null;
   const key = options?.layoutCharacter
     ? recordedLayoutShortcutKey(event, platform)
     : shortcutKeyFromEvent(event, platform);
-  // Matching resolves a dead letter key (US Mac Option+E) to its letter, except under AltGr off macOS.
+  // Matching resolves a dead letter key (US Mac Option+E) to its letter.
   const deadLetter =
-    key === "dead" &&
-    (event.altKey || event.metaKey || event.ctrlKey) &&
-    (isMacPlatform(platform) || !event.getModifierState?.("AltGraph"))
+    key === "dead" && (event.altKey || event.metaKey || event.ctrlKey)
       ? event.code.match(/^Key([A-Z])$/)?.[1]
       : undefined;
   const keyToken = normalizeShortcutKeyToken(deadLetter ?? key);

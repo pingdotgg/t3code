@@ -30,21 +30,30 @@
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "6d213dec810a3789": "Usando o backend do Windows para que o mncode possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "79527743bf9d359a": "Outro servidor do mncode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o mncode home do serviço em cada comando. Depois, reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "f4021f0493a73637": [
+  "82118468cea9cd50": [
+    "Outro servidor do mncode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
+    ["flag"],
+    "` em cada comando. Depois, reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "13763ea16ebe1e99": [
     "O serviço em segundo plano do mncode está usando este mncode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este mncode home, e reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "81d2540340ec1373": [
+  "ed49373f412ebc78": [
     "O serviço em segundo plano do mncode está usando este mncode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este mncode home, e reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o mncode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
   "d23a4429ed01dd93": [
     "Outro servidor do mncode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este mncode home (PID ",

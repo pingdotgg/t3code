@@ -1,5 +1,5 @@
 import type { ComposerFileAttachment } from "../composerDraftStore";
-import { formatInlineContextReference } from "../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference } from "../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
@@ -10,9 +10,10 @@ import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
   getOrCreateComposerDraftPayloads,
-} from "./chat/composerDraftHistoryCache";
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 
-import { type ServerProviderSkill } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, type ServerProviderSkill, ThreadId } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { AllSelection, TextSelection } from "@tiptap/pm/state";
@@ -25,7 +26,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
-import { serializeEditorDoc } from "~/composer-rich-text-doc";
+import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import {
@@ -1112,3 +1113,69 @@ it("moves the caret to the line start and end with Home and End in a thread pop-
   await press("End");
   expect(editorRef.current!.readSelectionRange()).toEqual({ start: 10, end: 10 });
 });
+
+it("applies a cursor-only update to a focused composer in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  const popoutComposer = (cursor: number) =>
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <ComposerPromptEditor
+          editorRef={editorRef}
+          value="alpha beta"
+          cursor={cursor}
+          richTextEnabled={false}
+          contextRecords={new Map()}
+          skills={[]}
+          disabled={false}
+          placeholder=""
+          onChange={() => {}}
+          onPaste={() => {}}
+          onCommandKeyDown={() => false}
+        />
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    );
+  await using screen = await render(popoutComposer(10));
+  await act(async () => {
+    editorRef.current!.focusAt(10);
+  });
+  await vi.waitFor(() =>
+    expect(popoutWindow.document.activeElement?.getAttribute("contenteditable")).toBe("true"),
+  );
+
+  await screen.rerender(popoutComposer(3));
+
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 3, end: 3 });
+});
+
+it.each([
+  ["", "{Meta>}{ArrowRight}{/Meta}", true],
+  [" xyz", "{Meta>}{ArrowRight}{/Meta}", true],
+  [" xyz", "{Shift>}{Meta>}{ArrowRight}{/Meta}{/Shift}", false],
+])(
+  "reaches the line end from before a leading citation chip (after: %j, keys: %s)",
+  async (after, keys, collapsed) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("source"),
+      text: "hello",
+      start: 0,
+      end: 5,
+      prefix: "",
+      suffix: "",
+    });
+    await using screen = await mountEditor(`${citation}${after}`);
+    const { editor } = screen;
+    await focusAt(editor, 1);
+    await userEvent.keyboard(keys);
+    const end = TextSelection.atEnd(editor.state.doc).to;
+    expect(editor.state.selection.head).toBe(end);
+    expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
+  },
+);

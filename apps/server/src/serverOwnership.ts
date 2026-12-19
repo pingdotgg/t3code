@@ -300,6 +300,16 @@ export const readLiveServerRuntimeState = Effect.fn("readLiveServerRuntimeState"
     : Option.none<PersistedServerRuntimeState>();
 });
 
+/** Whether a server other than the one on `stateDir` runs on `baseDir`; mirrors the state directories `deriveServerPaths` picks. */
+export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boolean =>
+  ["userdata", "dev"].some((name) => {
+    const candidate = NodePath.resolve(baseDir, name);
+    return (
+      candidate !== NodePath.resolve(stateDir) &&
+      isServerOwnershipHeld(NodePath.join(candidate, "server-runtime.json"))
+    );
+  });
+
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,

@@ -34,21 +34,30 @@
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
   "6d213dec810a3789": "Es wird auf das Windows-Backend ausgewichen, damit mncode sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
   "79527743bf9d359a": "Ein anderer mncode-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem mncode-Home des Dienstes. Öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "f4021f0493a73637": [
+  "82118468cea9cd50": [
+    "Ein anderer mncode-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `",
+    ["flag"],
+    "`. Öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ],
+  "13763ea16ebe1e99": [
     "Der mncode-Hintergrunddienst verwendet dieses mncode-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
     ", Version ",
     ["version"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem mncode-Home, und öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Stoppe ihn mit `",
+    ["command"],
+    "` und öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
-  "81d2540340ec1373": [
+  "ed49373f412ebc78": [
     "Der mncode-Hintergrunddienst verwendet dieses mncode-Home (PID ",
     ["pid"],
     ", Port ",
     ["port"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem mncode-Home, und öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    "). Stoppe ihn mit `",
+    ["command"],
+    "` und öffne mncode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "d23a4429ed01dd93": [
     "Ein anderer mncode-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses mncode-Home (PID ",

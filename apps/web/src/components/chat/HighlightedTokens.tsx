@@ -1,5 +1,6 @@
 import { use, type CSSProperties } from "react";
 
+import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/syntax-tokens";
 import type {
   EmbeddedScript,
   SyntaxToken,
@@ -85,48 +86,4 @@ export function HighlightedTokens({
       ))}
     </>
   );
-}
-
-/** Restore CRLF from source; Shiki strips both line-ending forms. */
-export function keyedLines<Token extends SyntaxToken>(
-  code: string,
-  lines: ReadonlyArray<ReadonlyArray<Token>>,
-) {
-  const endings = code.match(/\r?\n/gu) ?? [];
-  let lineStart = 0;
-  return lines.map((tokens, index) => {
-    const text = tokens.map((token) => token.content).join("");
-    const key = `${lineStart}:${text}`;
-    const ending = endings[index] ?? "";
-    lineStart += text.length + ending.length;
-    return { key, tokens, ending };
-  });
-}
-
-interface Word {
-  readonly key: string;
-  readonly pieces: Array<{ key: string; text: string; token: SyntaxToken }>;
-}
-
-function wordsOf(tokens: ReadonlyArray<SyntaxToken>): Array<string | Word> {
-  const parts: Array<string | Word> = [];
-  let word: Word | null = null;
-  for (const token of tokens) {
-    let offset = token.offset;
-    for (const text of token.content.split(/(\s+)/u)) {
-      if (text === "") continue;
-      if (/^\s/u.test(text)) {
-        parts.push(text);
-        word = null;
-      } else {
-        if (!word) {
-          word = { key: String(offset), pieces: [] };
-          parts.push(word);
-        }
-        word.pieces.push({ key: String(offset), text, token });
-      }
-      offset += text.length;
-    }
-  }
-  return parts;
 }

@@ -6,9 +6,41 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
+  markdownWithNativeAutolinks,
+  markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
+
+it("keeps artifact tasks read-only without changing links or code examples", () => {
+  const example = "\n\n~~~md\n- [ ] example\n~~~";
+  expect(
+    markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
+  ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
+
+describe("markdownWithNativeAutolinks", () => {
+  it("wraps bare URLs whose host md4c rejects, like a preview-branch `--` host", () => {
+    expect(
+      markdownWithNativeAutolinks("The demo at (https://demo--app.labs.example.xyz/a_(b)) runs."),
+    ).toBe("The demo at (<https://demo--app.labs.example.xyz/a_(b)>) runs.");
+    expect(markdownWithNativeAutolinks("**https://demo--app.example.xyz**; then")).toBe(
+      "**<https://demo--app.example.xyz>**; then",
+    );
+    expect(markdownWithNativeAutolinks("Siehe https://de.example.org/wiki/Straße.")).toBe(
+      "Siehe <https://de.example.org/wiki/Straße>.",
+    );
+  });
+
+  it.each([
+    "See `curl https://demo--app.example.xyz` here",
+    "```\nhttps://demo--app.example.xyz\n```",
+    "[docs](https://demo--app.example.xyz) and [https://demo--app.example.xyz now](u)",
+    "<https://demo--app.example.xyz> as written",
+  ])("leaves code and links alone: %s", (markdown) => {
+    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+  });
+});
 
 describe("markdownParts", () => {
   it("splits out images alone on a line, but not ones in code or lists", () => {
@@ -253,6 +285,16 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  it("pills root file names with a line suffix, not URL schemes", () => {
+    const entries = JSON.parse(
+      markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
+    );
+    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+      "Makefile · L3",
+      "index.ts · L3",
+    ]);
+  });
+
   it("uses the default file icon for filenames matching Object.prototype keys", () => {
     const entries = JSON.parse(
       markdownLinksJson(
@@ -270,6 +312,7 @@ describe("markdownLinksJson", () => {
     const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
     expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
     expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
+    expect(markdownLinksJson("Open `C:/src/app.ts` and `C:\\src\\app.ts`", "#0096af")).toBe("");
   });
 
   it("links file paths split across lines inside inline code spans and blockquotes", () => {

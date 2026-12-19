@@ -2,6 +2,11 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.68] - 2026-12-19
+
+- Synced with T3 Code 0.1.17 through upstream commit `29c2c3181f`.
+- Added environment filters to the sidebar project picker and launch recovery by request ID for external agents.
+
 ## [0.1.16-pr.16076.67] - 2026-12-19
 
 - Fixed Select all from the sidebar header and footer. Bulk actions now follow permission changes, prevent duplicate archive or delete confirmations, and preserve newer selections when a previous archive finishes.

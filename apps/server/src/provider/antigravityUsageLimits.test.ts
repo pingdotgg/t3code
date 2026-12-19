@@ -64,9 +64,6 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
-  readonly platform?: NodeJS.Platform;
-  readonly signedOut?: boolean;
-  readonly home?: string;
   readonly unified?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -91,13 +88,12 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin", HOME: input.home ?? root },
-    signedOut: Effect.succeed(input.signedOut === true),
+    environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
-  }).pipe(Effect.provideService(HostProcess.Platform, input.platform ?? "linux"));
+  });
   return { ...usage, profileDirectory };
 });
 
@@ -110,6 +106,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* probeWith({
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
             `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
@@ -173,26 +170,79 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("reads the CLI's own sign-in from the user's home without a profile token", () =>
+    it.effect("requires sign-in without probing the user's home when no profile token exists", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
           signedIn: false,
-          platform: "darwin",
-          home: USER_HOME,
-          script: [
-            `[ "$HOME" = ${USER_HOME} ] || { echo 'Error: Please sign in to view account usage.' >&2; exit 1; }`,
+          script: "exit 9",
+        });
+        const limits = yield* usage.probe;
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable).toMatchObject({
+          reason: "unsupported",
+          message: expect.stringContaining("Sign in"),
+        });
+        expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
+    // mise 2026.12 resolves a shim's tool from its data dir under $HOME and exits 1 when it is missing.
+    it.effect("reads usage when agy is a mise shim that needs the user's home", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-home-" });
+        const installed = path.join(userHome, ".local/share/mise/installs/agy/1.5.30/bin/agy");
+        yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
+        yield* fs.writeFileString(
+          installed,
+          [
+            "#!/bin/sh",
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
-            writeLoginLog,
+            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
+        );
+        yield* fs.chmod(installed, 0o755);
+        const mise = path.join(userHome, ".local/bin/mise");
+        yield* fs.makeDirectory(path.dirname(mise), { recursive: true });
+        yield* fs.writeFileString(
+          mise,
+          [
+            "#!/bin/sh",
+            `tool="\${MISE_DATA_DIR:-$HOME/.local/share/mise}/installs/agy/1.5.30/bin/agy"`,
+            `if [ "$(basename "$0")" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
+            `[ -x "$tool" ] || { echo "mise ERROR agy is not a valid shim." >&2; exit 1; }`,
+            `exec "$tool" "$@"`,
+          ].join("\n"),
+        );
+        yield* fs.chmod(mise, 0o755);
+        const shim = path.join(userHome, ".local/share/mise/shims/agy");
+        yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+        yield* fs.symlink(mise, shim);
+
+        const profileDirectory = path.join(userHome, "profile");
+        yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "instance-token",
+        );
+        const usage = yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: "oauth-personal",
+          environment: {
+            PATH: `${path.dirname(shim)}:${path.dirname(mise)}:/usr/bin:/bin`,
+            HOME: userHome,
+          },
+          executable: Effect.succeed({ executablePath: shim, version: "1.5.30" }),
         });
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
-        expect(yield* usage.accountEmail).toBe("person@x.com");
-        yield* usage.clear;
-        expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
     );
 
@@ -258,33 +308,6 @@ describe("Antigravity usage limits", () => {
           ["3p-5h", "Claude and GPT session"],
           ["3p-weekly", "Claude and GPT weekly"],
         ]);
-      }).pipe(Effect.scoped),
-    );
-
-    // macOS agy keeps the sign-in in the login keychain, which it finds through the real home.
-    it.effect("reads a macOS keychain sign-in from the user's own home", () =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const script = [
-          `[ -e "$HOME/agy" ] || exit 8`,
-          `[ ! -e "$HOME/.gemini" ] || exit 7`,
-          `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
-        ].join("\n");
-        const mac = yield* (yield* probeWith({ script, signedIn: false, platform: "darwin" }))
-          .probe;
-        expect(mac.unavailable).toBeUndefined();
-        expect(mac.windows).toHaveLength(3);
-        // A signed-out instance must not show the account another instance left in the keychain.
-        for (const other of [
-          { platform: "linux" },
-          { platform: "darwin", signedOut: true },
-        ] as const) {
-          const limits = yield* (yield* probeWith({ script, signedIn: false, ...other })).probe;
-          expect(limits.unavailable).toMatchObject({
-            reason: "unsupported",
-            message: expect.stringContaining("Sign in"),
-          });
-        }
       }).pipe(Effect.scoped),
     );
 
@@ -362,7 +385,6 @@ describe("Antigravity usage limits", () => {
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
           executable: Effect.die("not spawned"),
-          signedOut: Effect.succeed(false),
         });
         expect(yield* usage.accountEmail).toBe(expected);
       }).pipe(Effect.scoped),

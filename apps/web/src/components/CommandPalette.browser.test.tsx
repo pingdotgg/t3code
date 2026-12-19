@@ -54,7 +54,8 @@ vi.mock("../state/entities", async (original) => {
   return {
     ...actual,
     useProjects: () => entities.projects,
-    useVisibleThreadShells: () => entities.threads,
+    usePaletteThreadShells: () => entities.threads,
+    readVisibleThreadShells: () => entities.threads,
     readThreadShell: (ref: ScopedThreadRef) =>
       entities.activeThread?.environmentId === ref.environmentId &&
       entities.activeThread.id === ref.threadId

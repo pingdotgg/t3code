@@ -32,16 +32,22 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it.each(["t3code", "mncode"])(
-    "unwraps %s:// mobile deep links that carry an encoded pairing url",
-    (scheme) => {
-      expect(
-        extractPairingUrlFromQrPayload(
-          `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
-        ),
-      ).toBe("https://remote.example.com/pair#token=pairing-token");
-    },
-  );
+  it.each([
+    "mncode",
+    "mncode-dev",
+    "mncode-preview",
+    "t3code",
+    "t3code-dev",
+    "t3code-preview",
+    "t3nitro",
+    "t3nitro-dev",
+  ])("unwraps %s:// deep links that carry an encoded pairing url", (scheme) => {
+    expect(
+      extractPairingUrlFromQrPayload(
+        `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
+      ),
+    ).toBe("https://remote.example.com/pair#token=pairing-token");
+  });
 });
 
 describe("parsePairingUrl", () => {

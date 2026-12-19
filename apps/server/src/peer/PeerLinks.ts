@@ -614,7 +614,7 @@ const make = Effect.gen(function* () {
     };
     // The token goes under a name of its own before the row points at it,
     // serialized per environment so concurrent link/unlink never orphans a secret.
-    yield* withEnvironmentLock(
+    const replaced = yield* withEnvironmentLock(
       peer.environmentId,
       Effect.gen(function* () {
         const secretName = yield* newSecretName;
@@ -648,10 +648,20 @@ const make = Effect.gen(function* () {
           return previous;
         }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
         if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+          const token = yield* secrets
+            .get(previous.value.secret_name)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
           yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+          if (Option.isSome(token))
+            return {
+              urlsJson: previous.value.urls_json,
+              token: new TextDecoder().decode(token.value),
+            };
         }
+        return undefined;
       }),
     );
+    if (replaced) yield* revokeAtPeer(peer.environmentId, replaced.urlsJson, replaced.token);
     return { link: linked, alreadyLinked: false };
   });
 

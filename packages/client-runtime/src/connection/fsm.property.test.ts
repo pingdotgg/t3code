@@ -17,6 +17,7 @@ import {
 } from "./model.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  ThreadSyncError,
   assertValidEnvironmentThreadState,
   createEnvironmentThreadState,
   isValidEnvironmentThreadState,
@@ -229,7 +230,7 @@ describe("EnvironmentThreadState explicit FSM invariants", () => {
       {
         data: Option.none(),
         status: "deleted",
-        error: Option.some("stale stream error"),
+        error: Option.some(new ThreadSyncError({ detail: "stale stream error" })),
         history: EMPTY_THREAD_HISTORY_META,
         sequence: 1,
       },

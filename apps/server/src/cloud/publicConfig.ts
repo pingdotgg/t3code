@@ -4,14 +4,15 @@ import {
   DEFAULT_HOSTED_APP_URL,
 } from "@t3tools/shared/connectAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import { DEFAULT_OPENCONNECT_RELAY_URL, resolveConfiguredRelayUrl } from "@t3tools/shared/relayUrl";
+import { resolveConfiguredRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
+import { buildTimeRelayUrl } from "./hasCloudPublicConfig.ts";
+export { hasCloudPublicConfig, resolveHasCloudPublicConfig } from "./hasCloudPublicConfig.ts";
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
@@ -33,10 +34,6 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-const buildTimeRelayUrl =
-  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? DEFAULT_OPENCONNECT_RELAY_URL
-    : (resolveConfiguredRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -217,17 +214,3 @@ export const makeCloudCliOAuthStrategyConfig = Effect.fnUntraced(function* ({
 });
 
 export const cloudCliOAuthStrategyConfig = makeCloudCliOAuthStrategyConfig();
-
-export function resolveHasCloudPublicConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  fallbackRelayUrl = buildTimeRelayUrl,
-): boolean {
-  const configured =
-    env.MNCODE_RELAY_URL?.trim() ||
-    env.OPENCONNECT_RELAY_URL?.trim() ||
-    env.T3CODE_RELAY_URL?.trim() ||
-    undefined;
-  return resolveConfiguredRelayUrl(configured, fallbackRelayUrl || null) !== null;
-}
-
-export const hasCloudPublicConfig = resolveHasCloudPublicConfig();

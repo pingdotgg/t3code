@@ -22,7 +22,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `${PRODUCT_DESKTOP_DEV_APP_ID}.${devBundleIdSuffix || "local"}`
   : PRODUCT_DESKTOP_APP_ID;
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -272,8 +272,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "T3 Code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "T3 Code reads project files you open in the desktop app.",
+      "mncode captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "mncode reads project files you open in the desktop app.",
   };
 }
 

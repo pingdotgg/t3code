@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as CodexAdapter from "./CodexAdapter.ts";
+import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
@@ -173,7 +173,7 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
 ): Effect.fn.Return<
   {
     readonly client: CodexClient.CodexAppServerClient["Service"];
-    readonly factoryLayer: Layer.Layer<CodexAdapter.CodexAppServerClientFactory>;
+    readonly factoryLayer: Layer.Layer<CodexAdapterSupport.CodexAppServerClientFactory>;
     readonly controller: FakeCodexClientController;
   },
   never,
@@ -645,8 +645,8 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
   });
 
   const factoryLayer = Layer.succeed(
-    CodexAdapter.CodexAppServerClientFactory,
-    CodexAdapter.CodexAppServerClientFactory.of({
+    CodexAdapterSupport.CodexAppServerClientFactory,
+    CodexAdapterSupport.CodexAppServerClientFactory.of({
       open: openClient,
     }),
   );
