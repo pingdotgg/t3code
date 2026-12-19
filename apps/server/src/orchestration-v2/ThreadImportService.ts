@@ -69,6 +69,8 @@ export interface ImportedWorkspace {
   readonly worktreePath: string;
   readonly branch: string | null;
   readonly undo: Effect.Effect<void>;
+  /** Spends resources (such as a pending upload) only after the thread is durably written. */
+  readonly commit?: Effect.Effect<void>;
 }
 
 /**
@@ -136,9 +138,9 @@ const make = Effect.gen(function* () {
           .getThreadShell(threadId)
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
+        let workspace: ImportedWorkspace | undefined;
         if (existing === null) {
-          const workspace =
-            input.workspace === undefined ? undefined : yield* input.workspace(threadId);
+          workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -210,7 +212,9 @@ const make = Effect.gen(function* () {
               Effect.onInterrupt(() =>
                 threads.getThreadShell(threadId).pipe(
                   Effect.flatMap((written) =>
-                    written === null ? (workspace?.undo ?? Effect.void) : Effect.void,
+                    written === null
+                      ? (workspace?.undo ?? Effect.void)
+                      : (workspace?.commit ?? Effect.void),
                   ),
                   // A lookup that fails says nothing about the write: keep the checkout.
                   Effect.ignore,
@@ -230,6 +234,9 @@ const make = Effect.gen(function* () {
           if (landed.linkOrigin?.sessionId !== input.linkOrigin?.sessionId) {
             return yield* new ThreadImportOtherLinkError({ threadId });
           }
+        }
+        if (workspace?.commit !== undefined) {
+          yield* workspace.commit;
         }
         return landed === null;
       }),

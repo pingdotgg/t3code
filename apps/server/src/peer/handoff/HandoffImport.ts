@@ -143,8 +143,13 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.onError(() => undo),
         );
-        return { worktreePath: folder.value, branch: null, undo };
-      }).pipe(Effect.ensuring(cleanupPendingUpload));
+        return {
+          worktreePath: folder.value,
+          branch: null,
+          undo,
+          commit: cleanupPendingUpload,
+        } satisfies ThreadImportService.ImportedWorkspace;
+      }).pipe(Effect.tapError(() => cleanupPendingUpload));
     });
     return { projectId, workspace };
   });
@@ -222,8 +227,9 @@ const make = Effect.gen(function* () {
         worktreePath,
         branch: applied.branch,
         undo: applied.undo,
+        commit: cleanupPendingUpload,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
   return HandoffImport.of({ applyBundle, destination });
