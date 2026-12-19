@@ -58,7 +58,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 Choose **Settings → Voice → Cleanup style** to control how dictation reads. **Clean** removes hesitations and uses standard punctuation and capitalization. **Casual** also removes hesitations, but keeps short prompts conversational. For example, “Um, can you check the API.” becomes “can you check the API”. **Off** keeps the original transcript and skips model cleanup. On-device dictation applies the style locally, including narration in Screen and HTML Markup.
 
-**Clean up transcripts** is an optional second pass, off by default. Even with on-device dictation, enabling it sends dictated text to the [text generation model](./text-generation.md) on the draft’s environment. This step sends no audio or screenshots. Web and desktop also include nearby draft text. There you can choose a separate **Cleanup model**, set a **Correction cue** like “scratch that”, or provide custom instructions that take priority over the built-in prompt. Press **Skip** during model cleanup to keep the first pass.
+**Clean up transcripts** is an optional second pass, off by default. Even with on-device dictation, enabling it sends dictated text to the [text generation model](./text-generation.md) on the draft’s environment. This step sends no audio or screenshots. Web and desktop also include nearby draft text. There you can choose a separate **Cleanup model**, set a **Correction cue** like “scratch that”, or provide custom instructions that take priority over the built-in prompt. On web and desktop, press **Skip** during model cleanup to keep the first pass.
 
 ## Microphones and testing
 

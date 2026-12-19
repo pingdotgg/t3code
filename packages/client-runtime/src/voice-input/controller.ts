@@ -788,7 +788,7 @@ export class VoiceInputController {
       this.setState(IDLE_STATE);
     } catch (error) {
       if (this.isCurrent(operationToken)) {
-        if (this.recordingHandler && isVoiceTranscriptionError(error)) {
+        if (isVoiceTranscriptionError(error)) {
           this.setFailure(transcriptionFailure(error), "retry");
           return;
         }

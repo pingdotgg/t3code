@@ -43,7 +43,14 @@ final class T3TactileInkHapticsEngine: NSObject {
     if engine == nil {
       _ = createEngine()
     }
-    engine?.start(completionHandler: { _ in })
+    let generation = engineGeneration
+    engine?.start(completionHandler: { @Sendable [weak self] error in
+      guard error != nil else { return }
+      Task { @MainActor [weak self] in
+        guard let self, self.engineGeneration == generation else { return }
+        self.stop()
+      }
+    })
     #endif
   }
 

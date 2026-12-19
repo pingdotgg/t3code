@@ -370,7 +370,10 @@ class GlobalVoiceSession {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
         }
       },
-      onStateChange: (state) => this.handleStateChange(state),
+      onStateChange: (state) => {
+        if (state.phase === "idle" || state.phase === "error") cleanup = undefined;
+        this.handleStateChange(state);
+      },
     });
     return this.controller;
   }

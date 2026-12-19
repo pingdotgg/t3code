@@ -6,7 +6,6 @@ import {
   type DraftComposerImageAttachment,
 } from "../../../lib/composerImages";
 import { uuidv4 } from "../../../lib/uuid";
-import { appendComposerDraftAttachments } from "../../../state/use-composer-drafts";
 import type { VoiceTranscriptFinalizer } from "../../voice-input/voiceInputSession";
 import { releaseScrawlCapture } from "./ScrawlCanvas";
 import {
@@ -26,27 +25,29 @@ export async function composeDictationMarkup(
   },
 ): Promise<{ text: string; attachment: DraftComposerImageAttachment | null }> {
   const { store, ownerKey, signal } = input;
-  await store.waitForPendingCaptures(ownerKey);
-  if (signal.aborted) {
-    store.clearSession(ownerKey);
-    throw new Error("Markup mosaic capture aborted");
-  }
-  const session = store.snapshotForOwner(ownerKey);
-  const tiles = session ? groupMarkupStrokesIntoTiles(session.strokes, session.screens) : [];
-  const text = formatDictationMarkupText({ ...input, tiles });
+  const { origin } = store.getSnapshot();
+  const assertCurrent = () => {
+    if (signal.aborted || store.getSnapshot().origin !== origin)
+      throw new Error("Markup mosaic capture aborted");
+  };
   let capturedUri: string | null = null;
   let persistedUri: string | null = null;
   try {
+    await store.waitForPendingCaptures(ownerKey);
+    assertCurrent();
+    const session = store.snapshotForOwner(ownerKey);
+    const tiles = session ? groupMarkupStrokesIntoTiles(session.strokes, session.screens) : [];
+    const text = formatDictationMarkupText({ ...input, tiles });
     if (!tiles.length) return { text, attachment: null };
     const captured = await store.renderMosaic(tiles, signal);
     capturedUri = captured.uri;
-    if (signal.aborted) throw new Error("Markup mosaic capture aborted");
+    assertCurrent();
     persistedUri = await persistComposerAttachmentFile(
       captured.uri,
       MARKUP_MOSAIC_FILENAME,
       PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
     );
-    if (signal.aborted) throw new Error("Markup mosaic capture aborted");
+    assertCurrent();
     return {
       text,
       attachment: {
@@ -64,32 +65,24 @@ export async function composeDictationMarkup(
     throw error;
   } finally {
     if (capturedUri) releaseScrawlCapture(capturedUri);
-    store.clearSession(ownerKey);
+    if (store.getSnapshot().origin === origin) store.clearSession(ownerKey);
   }
 }
 
 export async function finalizeDictationMarkup(
   input: Transcript & { readonly draftKey: string },
-): Promise<string | null> {
-  try {
-    const { text, attachment } = await composeDictationMarkup({
-      ...input,
-      store: dictationMarkupStore,
-      ownerKey: input.draftKey,
-    });
-    if (!attachment) return null;
-    let accepted = false;
-    try {
-      if (input.signal.aborted) throw new Error("Markup mosaic capture aborted");
-      accepted = appendComposerDraftAttachments(input.draftKey, [attachment]) === 0;
-      return accepted ? text : null;
-    } finally {
-      if (!accepted && attachment.fileUri)
-        await removePersistedComposerAttachmentFile(attachment.fileUri);
-    }
-  } catch (error) {
-    if (input.signal.aborted) throw error;
-    console.warn("[dictation-markup] failed to capture mosaic", error);
-    return null;
-  }
+): ReturnType<VoiceTranscriptFinalizer> {
+  const { text, attachment } = await composeDictationMarkup({
+    ...input,
+    store: dictationMarkupStore,
+    ownerKey: input.draftKey,
+  });
+  if (!attachment) return null;
+  return {
+    text,
+    attachment,
+    discard: () => {
+      if (attachment.fileUri) void removePersistedComposerAttachmentFile(attachment.fileUri);
+    },
+  };
 }

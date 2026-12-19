@@ -56,7 +56,11 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import type {
+  DraftComposerAttachment,
+  DraftComposerImageAttachment,
+  FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -1465,16 +1469,28 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
   schedulePersistComposerState();
 }
 
-export function setComposerDraftText(draftKey: string, value: string): void {
+export function setComposerDraftText(
+  draftKey: string,
+  value: string,
+  image?: DraftComposerImageAttachment,
+): boolean {
+  let accepted = false;
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
+    if (image && draft.attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return current;
+    accepted = true;
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    return withComposerDraft(current, draftKey, draft);
+    return withComposerDraft(
+      current,
+      draftKey,
+      image ? { ...draft, attachments: [...draft.attachments, image] } : draft,
+    );
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
+  return accepted;
 }
 
 export function insertComposerDraftText(

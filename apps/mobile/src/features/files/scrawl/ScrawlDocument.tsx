@@ -167,7 +167,7 @@ export function ScrawlDocument(props: {
       return;
     }
     store.setCanCapture(true);
-    store.beginSession(voice.ownerKey);
+    store.beginSession(voice.ownerKey, props.thread);
   }
 
   usePreventRemove(active, ({ data }) => {

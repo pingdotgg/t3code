@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -550,9 +551,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     label: props.selectedThread.title || gt`Untitled thread`,
     ...(supportsDictationMarkup && !(acceptsAudio && rawAudioEnabled)
       ? {
+          beginMarkup: () =>
+            dictationMarkupStore.beginSession(composerDraftKey, {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+            }),
           hasMarkup: () => dictationMarkupStore.hasMarksForOwner(composerDraftKey),
           finalizeTranscript: (result) =>
-            finalizeDictationMarkup({ draftKey: composerDraftKey, ...result }),
+            finalizeDictationMarkup({ draftKey: composerDraftKey, ...result }).catch(
+              (cause: unknown) => {
+                throw new VoiceTranscriptionError({
+                  code: "transcription-failed",
+                  message: gt`Could not send your markup. Try again.`,
+                  cause,
+                });
+              },
+            ),
         }
       : {}),
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
@@ -561,18 +575,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     selection: composerMenu.selection,
     readSelection: () => captureComposerDraftInsertion(composerDraftKey),
     hidden: props.hidden,
-    onChangeDraftMessage: (text, selection) => {
-      setComposerDraftText(composerDraftKey, text);
+    onChangeDraftMessage: (text, selection, attachment) => {
+      if (!setComposerDraftText(composerDraftKey, text, attachment)) {
+        throw new VoiceTranscriptionError({
+          code: "transcription-failed",
+          message: gt`Could not send your markup. Try again.`,
+        });
+      }
       rememberComposerDraftSelection(composerDraftKey, text, selection);
     },
     onChangeSelection: composerMenu.onSelectionChange,
   });
-  const beginDictation = () => {
-    if (supportsDictationMarkup && !(acceptsAudio && rawAudioEnabled)) {
-      dictationMarkupStore.beginSession(composerDraftKey);
-    }
-    voiceInput.start();
-  };
+  const beginDictation = voiceInput.start;
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
     if (!acceptsAudio || rawAudioEnabled !== undefined) return beginDictation();
@@ -628,9 +642,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const dictationPillRef = useRef<ViewInstance>(null);
   const toggleDictationMarkupTool = (tool: MarkupInkTool) => {
     const apply = (canvasBottom: number) => {
-      if (dictationMarkup.ownerKey !== composerDraftKey) {
-        dictationMarkupStore.beginSession(composerDraftKey);
-      }
       dictationMarkupStore.toggleTool(composerDraftKey, tool, canvasBottom);
     };
     const node = dictationPillRef.current;

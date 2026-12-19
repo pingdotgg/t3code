@@ -622,6 +622,14 @@ it.effect.each([
     text: "Uh, Can we check the API.",
     expected: "Uh, Can we check the API.",
   },
+  { cue: undefined, remove: false, text: "Ask Robert.", expected: "Ask Robert." },
+  {
+    cue: undefined,
+    remove: false,
+    style: "clean" as const,
+    text: "Ask Robert.",
+    expected: "Ask Bob.",
+  },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
   {
     cue: undefined,
@@ -646,7 +654,10 @@ it.effect.each([
         speechLanguage: language,
         speechRemoveFillerWords: remove,
         ...(style ? { speechCleanupStyle: style } : {}),
-        speechCustomWords: [{ term: "um", aliases: [] }],
+        speechCustomWords: [
+          { term: "um", aliases: [] },
+          { term: "Bob", aliases: ["Robert"] },
+        ],
         ...(cue === undefined ? {} : { speechCorrectionWord: cue }),
       };
       native.transcribe.mockResolvedValueOnce({ text });

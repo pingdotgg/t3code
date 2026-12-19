@@ -860,13 +860,9 @@ export const layer = Layer.effect(
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
-        const corrected =
-          options.speechCleanupStyle === "off"
-            ? text
-            : applySpeechAliases(text, options.speechCustomWords);
-        if (speechCleanupStyle(options) === "off") return corrected.trim();
+        if (speechCleanupStyle(options) === "off") return text.trim();
         return cleanSpeechTranscript(
-          corrected,
+          applySpeechAliases(text, options.speechCustomWords),
           options.speechCleanupStyle,
           language,
           options.speechCorrectionWord,

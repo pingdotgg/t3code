@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   act,
   createRef,
@@ -262,4 +263,18 @@ it("scales screen captures and releases a stale native result", async () => {
   pending.resolve("/tmp/late.jpg");
   await expect(shot).rejects.toThrow();
   expect(native.release).toHaveBeenCalledWith("/tmp/late.jpg");
+});
+
+it("distinguishes failed captures from unmarked recordings, including when the same draft restarts", async () => {
+  const store = createDictationMarkupStore();
+  const origin = { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("thread") };
+  store.beginSession("draft", origin);
+  expect(store.snapshotForOwner("draft")).toBeNull();
+  const first = store.getSnapshot().origin;
+  store.trackPendingCapture("draft", Promise.reject(new Error("Capture failed")));
+  await store.waitForPendingCaptures("draft");
+  expect(() => store.snapshotForOwner("draft")).toThrow();
+  store.beginSession("draft", origin);
+  store.failCapture(first);
+  expect(store.snapshotForOwner("draft")).toBeNull();
 });

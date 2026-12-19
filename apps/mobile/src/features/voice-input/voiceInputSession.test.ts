@@ -667,6 +667,59 @@ describe("global voice input", () => {
     }
   });
 
+  it.each(["success", "reset", "cancel", "capture failed", "attachment rejected"])(
+    "commits the mosaic with its transcript only after the last draft check (%s)",
+    async (outcome) => {
+      const { session } = createSession();
+      const discard = vi.fn();
+      const sent = vi.fn();
+      const commit = vi.fn(() => {
+        if (outcome === "attachment rejected") throw new Error("Draft full");
+      });
+      const attachment = {
+        type: "image",
+        id: "mosaic",
+        name: "markup-mosaic.jpg",
+        mimeType: "image/jpeg",
+        sizeBytes: 123,
+        previewUri: "file:///mosaic.jpg",
+      } as const;
+      let generation = 0;
+      await session.start({
+        ...createVoiceInputTarget("thread", () => "", commit, { start: 0, end: 0 }),
+        readResetGeneration: () => generation,
+        finalizeTranscript: async () => {
+          if (outcome === "capture failed") throw new Error("Missing capture");
+          return { text: "Screen Markup", attachment, discard };
+        },
+        waitForDraft: async () => {
+          expect(commit).not.toHaveBeenCalled();
+          if (outcome === "reset") generation++;
+          if (outcome === "cancel") session.cancel("thread");
+        },
+      });
+      const stopped = session.controller.stop();
+      expect(session.queueSend("thread", sent)).toBe(true);
+      await stopped;
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+      if (outcome === "success") {
+        expect(commit).toHaveBeenCalledWith(
+          "Screen Markup",
+          expect.anything(),
+          expect.any(Function),
+          attachment,
+        );
+        expect(sent).toHaveBeenCalledOnce();
+        expect(discard).not.toHaveBeenCalled();
+      } else {
+        expect(sent).not.toHaveBeenCalled();
+        if (outcome !== "attachment rejected") expect(commit).not.toHaveBeenCalled();
+        if (outcome !== "capture failed") expect(discard).toHaveBeenCalledOnce();
+        if (outcome !== "cancel") expect(session.getSnapshot().state.phase).toBe("error");
+      }
+    },
+  );
+
   it("commits markup text via finalizeTranscript even when 0 words were spoken or native reports no-speech", async () => {
     const { session, prepare } = createSession();
     prepare.mockImplementationOnce(async () => ({

@@ -1,7 +1,9 @@
 import type { NavigationState } from "@react-navigation/native";
+import { useGT } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { View, type ViewInstance } from "react-native";
 
+import * as Dialog from "../../../components/ui/Dialog";
 import { isAppActive, useAppForeground } from "../../../lib/appState";
 import { useStableCallback } from "../../../lib/useStableCallback";
 import { workspaceRoutesOf } from "../../layout/workspace-overlay-routes";
@@ -11,12 +13,14 @@ import { DictationMarkupOverlay } from "./DictationMarkupOverlay";
 import { captureScrawlScreen, type ScrawlCapture } from "./ScrawlCanvas";
 import { ScrawlMaskContext } from "./ScrawlPrivacy";
 import { dictationMarkupStore, useDictationMarkupState } from "./dictationMarkupStore";
+import { matchesScrawlOrigin } from "./scrawlWorkspaceRoute";
 import { useScrawlLocation } from "./useScrawlLocation";
 
 export function ScrawlWorkspace(props: {
   readonly children: ReactNode;
   readonly state: NavigationState;
 }) {
+  const gt = useGT();
   const { state } = props;
   const { overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
   const current = useScrawlLocation(overlays.length ? undefined : state.routes[state.index]);
@@ -31,7 +35,10 @@ export function ScrawlWorkspace(props: {
     currentRef.current = current;
   }, [current]);
 
-  const canCapture = foreground && current !== null;
+  const canCapture =
+    foreground &&
+    current !== null &&
+    (!markup.origin || matchesScrawlOrigin(current, markup.origin));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish workspace screen-capture availability to the composer and edge pill
   useEffect(() => {
@@ -66,11 +73,22 @@ export function ScrawlWorkspace(props: {
     const location = currentRef.current;
     const node = view.current;
     const measured = size.current;
-    if (!foreground || !location || !node || !isAppActive()) {
+    const { origin, ownerKey } = dictationMarkupStore.getSnapshot();
+    if (
+      !foreground ||
+      !location ||
+      !node ||
+      !isAppActive() ||
+      !origin ||
+      ownerKey !== voice.ownerKey ||
+      !matchesScrawlOrigin(location, origin)
+    ) {
       throw new Error("Screen unavailable");
     }
     const stale = () =>
       dictationMarkupStore.getSnapshot().activeTool === null ||
+      dictationMarkupStore.getSnapshot().origin !== origin ||
+      !matchesScrawlOrigin(currentRef.current, origin) ||
       node !== view.current ||
       measured !== size.current ||
       currentRef.current?.key !== location.key ||
@@ -106,6 +124,12 @@ export function ScrawlWorkspace(props: {
           tool={activeTool}
           canvasBottom={markup.canvasBottom}
           capture={capture}
+          onCaptureError={() =>
+            Dialog.alert(
+              gt({ context: "drawing annotations, settings page title" })`Markup`,
+              gt`Couldn’t capture the page. Tap the pen to try again.`,
+            )
+          }
           onClose={() => dictationMarkupStore.closeOverlay()}
         />
       ) : null}

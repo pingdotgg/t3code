@@ -65,9 +65,9 @@ export function cleanSpeechTranscript(
 ): string {
   if (style === "off" || !text) return text;
   const language = locale?.split(/[-_]/, 1)[0]?.toLowerCase();
-  const english = !language || language === "auto" || language === "en";
+  const english = language === "en";
   const cue = correctionCue.trim();
-  const pattern = fillerPattern(english ? "en" : language, cue);
+  const pattern = fillerPattern(language ?? "", cue);
   function cleanPhrase(phrase: string) {
     const filtered = phrase.replace(pattern, (match, preserved: string | undefined) =>
       preserved || /^[A-Z]{2,}[,.]?$/.test(match) ? match : "",

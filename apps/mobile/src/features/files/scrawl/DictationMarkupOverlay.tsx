@@ -129,7 +129,7 @@ export function DictationMarkupOverlay(props: {
   readonly canvasBottom: number;
   readonly capture: () => Promise<ScrawlCapture>;
   readonly onClose: () => void;
-  readonly onCaptureError?: () => void;
+  readonly onCaptureError: () => void;
 }) {
   const voice = useGlobalVoiceInput();
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -156,17 +156,20 @@ export function DictationMarkupOverlay(props: {
   const sessionOwnerRef = useRef<string | null>(null);
   const captureScreen = useStableCallback(props.capture);
   const closeOverlay = useStableCallback(props.onClose);
-  const captureFailed = useStableCallback(() => props.onCaptureError?.());
+  const captureFailed = useStableCallback(() => props.onCaptureError());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures one clean live screen snapshot in the background while keeping the UI transparent and interactive
   useLayoutEffect(() => {
     let unmounted = false;
-    const ownerKey = store.getSnapshot().ownerKey;
+    const { ownerKey, origin } = store.getSnapshot();
     sessionOwnerRef.current = ownerKey;
     pendingStrokeCountRef.current = 0;
     const pending = captureScreen().then(
       (shot): DictationMarkupScreen | null => {
-        if (unmounted && pendingStrokeCountRef.current === 0) {
+        if (
+          store.getSnapshot().origin !== origin ||
+          (unmounted && pendingStrokeCountRef.current === 0)
+        ) {
           releaseScrawlCapture(shot.uri);
           return null;
         }
@@ -186,7 +189,13 @@ export function DictationMarkupOverlay(props: {
         return screen;
       },
       () => {
-        if (!unmounted) captureFailed();
+        if (
+          store.getSnapshot().origin === origin &&
+          (!unmounted || pendingStrokeCountRef.current > 0)
+        ) {
+          store.failCapture(origin);
+          if (!unmounted) captureFailed();
+        }
         return null;
       },
     );
@@ -346,7 +355,7 @@ export function DictationMarkupOverlay(props: {
     pendingStrokeCountRef.current += 1;
     const attachStroke = pendingScreen
       .then((captured) => {
-        if (captured) recordOnScreen(captured);
+        if (captured && store.getSnapshot().screens.includes(captured)) recordOnScreen(captured);
       })
       .finally(() => {
         pendingStrokeCountRef.current = Math.max(0, pendingStrokeCountRef.current - 1);

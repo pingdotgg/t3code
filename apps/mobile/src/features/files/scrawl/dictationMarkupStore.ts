@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { uuidv4 } from "../../../lib/uuid";
@@ -24,6 +25,8 @@ export interface DictationMarkupMosaicJob {
 
 export interface DictationMarkupState {
   readonly ownerKey: string | null;
+  readonly origin: ScopedThreadRef | null;
+  readonly captureFailed: boolean;
   readonly activeTool: MarkupInkTool | null;
   readonly canvasBottom: number;
   readonly canCapture: boolean;
@@ -34,6 +37,8 @@ export interface DictationMarkupState {
 
 const INITIAL_STATE: DictationMarkupState = {
   ownerKey: null,
+  origin: null,
+  captureFailed: false,
   activeTool: null,
   canvasBottom: 0,
   canCapture: false,
@@ -61,19 +66,26 @@ export class DictationMarkupStore {
     this.publish({ ...this.state, canCapture });
   }
 
-  beginSession(ownerKey: string): void {
+  beginSession(ownerKey: string, origin: ScopedThreadRef): void {
     this.releaseAllScreens();
     this.pendingCaptures.clear();
     this.rejectMosaicJob(new Error("Markup session restarted"));
     this.publish({
       ...this.state,
       ownerKey,
+      origin: { ...origin },
+      captureFailed: false,
       activeTool: null,
       canvasBottom: 0,
       screens: [],
       strokes: [],
       mosaicJob: null,
     });
+  }
+
+  failCapture(origin: ScopedThreadRef | null): void {
+    if (!origin || this.state.origin !== origin) return;
+    this.publish({ ...this.state, captureFailed: true, activeTool: null, canvasBottom: 0 });
   }
 
   trackPendingCapture(ownerKey: string, promise: Promise<unknown>): void {
@@ -83,10 +95,8 @@ export class DictationMarkupStore {
       set = new Set();
       this.pendingCaptures.set(ownerKey, set);
     }
-    const tracked = promise.then(
-      () => undefined,
-      () => undefined,
-    );
+    const { origin } = this.state;
+    const tracked = promise.catch(() => this.failCapture(origin));
     set.add(tracked);
     void tracked.finally(() => {
       const current = this.pendingCaptures.get(ownerKey);
@@ -157,6 +167,7 @@ export class DictationMarkupStore {
     const next: DictationMarkupStroke = { ...stroke, id: ++this.nextStrokeId };
     this.publish({
       ...this.state,
+      captureFailed: false,
       strokes: [...this.state.strokes, next],
     });
     return next;
@@ -170,7 +181,16 @@ export class DictationMarkupStore {
     readonly screens: ReadonlyArray<DictationMarkupScreen>;
     readonly strokes: ReadonlyArray<DictationMarkupStroke>;
   } | null {
-    if (this.state.ownerKey !== ownerKey || this.state.strokes.length === 0) return null;
+    if (this.state.ownerKey !== ownerKey || this.state.captureFailed)
+      throw new Error("Markup capture unavailable");
+    if (this.state.strokes.length === 0) return null;
+    if (
+      this.state.strokes.some(
+        (stroke) => !this.state.screens.some((screen) => screen.id === stroke.screenId),
+      )
+    ) {
+      throw new Error("Missing markup screen");
+    }
     return {
       screens: this.state.screens,
       strokes: this.state.strokes,
@@ -225,6 +245,8 @@ export class DictationMarkupStore {
     this.publish({
       ...this.state,
       ownerKey: null,
+      origin: null,
+      captureFailed: false,
       activeTool: null,
       canvasBottom: 0,
       screens: [],

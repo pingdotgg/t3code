@@ -816,7 +816,7 @@ const make = Effect.gen(function* () {
               dictionary,
             );
             return yield* finalizeTranscript(
-              options.speechCleanupStyle === "off" ? result.text : correct(result.text),
+              speechCleanupStyle(options) === "off" ? result.text : correct(result.text),
               options,
               translateToEnglish ? "en" : language === "auto" ? undefined : language,
               definition.id,
@@ -1057,7 +1057,7 @@ const make = Effect.gen(function* () {
             );
         }
         finished = true;
-        return options.speechCleanupStyle === "off" ? text : correct(text);
+        return speechCleanupStyle(options) === "off" ? text : correct(text);
       }).pipe(
         Effect.flatMap((text) =>
           finalizeTranscript(

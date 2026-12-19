@@ -11,6 +11,7 @@ import {
   type VoiceTranscriptSegment,
 } from "@t3tools/client-runtime/voice-input";
 
+import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import { VoiceInputMeter } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
@@ -18,12 +19,18 @@ const VOICE_METERING_INTERVAL_MS = 80;
 const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
+type StagedMarkup = {
+  readonly text: string;
+  readonly attachment: DraftComposerImageAttachment;
+  readonly discard: () => void;
+};
+
 export type VoiceTranscriptFinalizer = (input: {
   readonly transcript: string;
   readonly segments: ReadonlyArray<VoiceTranscriptSegment>;
   readonly durationMs: number;
   readonly signal: AbortSignal;
-}) => Promise<string | null>;
+}) => Promise<string | StagedMarkup | null>;
 
 export type VoiceInputTarget = {
   readonly environmentId?: EnvironmentId | undefined;
@@ -35,7 +42,13 @@ export type VoiceInputTarget = {
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
   readonly readResetGeneration?: (() => number) | undefined;
-  readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
+  readonly commitDraft: (
+    ...args: [
+      ...Parameters<VoiceInputControllerDependencies["commitDraft"]>,
+      attachment?: DraftComposerImageAttachment,
+    ]
+  ) => void;
+  readonly beginMarkup?: () => void;
   readonly recordingHandler?: VoiceRecordingHandler | null;
   readonly onSegments?: (segments: ReadonlyArray<VoiceTranscriptSegment>) => void;
   readonly finalizeTranscript?: VoiceTranscriptFinalizer;
@@ -149,6 +162,7 @@ export class VoiceInputSession {
     this.dependencies = dependencies;
     let cleanup: ReturnType<typeof prepareMobileSpeechCleanup> | undefined;
     let segments: readonly VoiceTranscriptSegment[] = [];
+    let staged: StagedMarkup | undefined;
     this.controller = new VoiceInputController({
       ...dependencies,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
@@ -194,13 +208,32 @@ export class VoiceInputSession {
                   }
                 : {}),
               transcribe: (uri, input) => prepared.transcribe(uri, input).catch(recoverSilence),
-              finalize: (transcript, signal) =>
-                finalize({
+              finalize: async (transcript, signal) => {
+                const result = await finalize({
                   transcript,
                   segments,
                   durationMs: Math.max(this.recordedMs, segments.at(-1)?.endMs ?? 0),
                   signal,
-                }),
+                });
+                if (result === null || typeof result === "string") return result;
+                if (signal.aborted) {
+                  result.discard();
+                  return null;
+                }
+                // The controller releases its signal after every exit, including stale drafts.
+                staged = result;
+                signal.addEventListener(
+                  "abort",
+                  () => {
+                    if (staged === result) {
+                      staged = undefined;
+                      result.discard();
+                    }
+                  },
+                  { once: true },
+                );
+                return result.text;
+              },
             };
           },
         };
@@ -230,11 +263,16 @@ export class VoiceInputSession {
         return revision === this.startRevision ? draft : null;
       },
       commitDraft: (text, selection, rebase) => {
+        if (staged) {
+          this.target?.commitDraft(text, selection, rebase, staged.attachment);
+          staged = undefined;
+        } else {
+          this.target?.commitDraft(text, selection, rebase);
+        }
         // Native events can outlive the hook that started the recording, including after navigation.
         if (rebase && this.target?.readResetGeneration) {
           this.transcript = { id: ++this.nextTranscriptId, text, rebase };
         }
-        this.target?.commitDraft(text, selection, rebase);
       },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
@@ -369,6 +407,7 @@ export class VoiceInputSession {
     this.pendingSend = null;
     this.transcript = null;
     this.target = target;
+    target.beginMarkup?.();
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({

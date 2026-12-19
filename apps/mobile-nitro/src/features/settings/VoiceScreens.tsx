@@ -698,15 +698,17 @@ export function VoiceScreen() {
               : m(msg("Remove fillers and use standard punctuation and capitalization."))
         }
       >
-        <SegmentedControl
-          options={[
-            { value: "off", label: m(msg("Off")) },
-            { value: "casual", label: m(msg("Casual")) },
-            { value: "clean", label: m(msg("Clean")) },
-          ]}
-          selected={style}
-          onSelect={(speechCleanupStyle) => void savePreferences({ speechCleanupStyle })}
-        />
+        <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 12 }}>
+          <SegmentedControl
+            options={[
+              { value: "off", label: m(msg("Off")) },
+              { value: "casual", label: m(msg("Casual")) },
+              { value: "clean", label: m(msg("Clean")) },
+            ]}
+            selected={style}
+            onSelect={(speechCleanupStyle) => void savePreferences({ speechCleanupStyle })}
+          />
+        </View>
         <ToggleRow
           title={m(msg("Clean up transcripts"))}
           description={m(

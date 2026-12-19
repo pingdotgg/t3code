@@ -21,6 +21,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
@@ -351,6 +352,32 @@ function modelReconciliationHarness(
 }
 
 describe("mobile composer drafts", () => {
+  it("adds dictated text and its image together or leaves a full draft untouched", () => {
+    const image = {
+      type: "image",
+      id: "sheet",
+      name: "markup-mosaic.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 123,
+      previewUri: "file:///sheet.jpg",
+    } as const;
+    expect(setComposerDraftText("thread", "See #1", image)).toBe(true);
+    expect(getComposerDraftSnapshot("thread")).toMatchObject({
+      text: "See #1",
+      attachments: [image],
+    });
+    const full = {
+      text: "Original",
+      attachments: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, i) => ({
+        ...image,
+        id: String(i),
+      })),
+    };
+    appAtomRegistry.set(composerDraftsAtom, { thread: full });
+    expect(setComposerDraftText("thread", "See #2", image)).toBe(false);
+    expect(getComposerDraftSnapshot("thread")).toMatchObject(full);
+  });
+
   it.each([false])(
     "restores visible file chips from legacy drafts (archived: %s)",
     async (archived) => {
