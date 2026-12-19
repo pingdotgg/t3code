@@ -129,7 +129,12 @@ import {
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import { F, layerAdapterTest, makeClaudeHarness } from "./ClaudeAdapterV2.harness.testkit.ts";
+import {
+  F,
+  layerAdapterTest,
+  makeClaudeHarness,
+  NATIVE_SESSION,
+} from "./ClaudeAdapterV2.harness.testkit.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
@@ -16415,66 +16420,62 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     yield* harness.awaitTerminal(1);
   });
 
-  // CronCreate and /loop jobs live only in the Claude process, which the SDK
-  // reports only through the Stop hook's session_crons.
-  it.effect("a pending session cron keeps the idle Claude session from being released", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-session-cron-1"),
-          text: "Run this at 00:13.",
-          attachments: [],
-        }),
-      );
-      const cron: SessionCronSummary = {
-        id: "35f28405",
-        schedule: "13 0 * * *",
-        recurring: false,
-        prompt: "Start the overnight task.",
-      };
-      yield* Effect.promise(() =>
-        Promise.all(
-          (harness.getOpenedOptions()?.hooks?.Stop ?? []).flatMap((matcher) =>
-            matcher.hooks.map((hook) =>
+  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
+    ({ exitsDuringTurn }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run this at 00:13.");
+        const cron: SessionCronSummary = {
+          id: "35f28405",
+          schedule: "13 0 * * *",
+          recurring: false,
+          prompt: "Start the overnight task.",
+        };
+        yield* Effect.forEach(
+          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+          (hook) =>
+            Effect.promise((signal) =>
               hook(
                 {
                   hook_event_name: "Stop",
-                  session_id: WAKE_NATIVE_SESSION,
+                  session_id: NATIVE_SESSION,
                   transcript_path: "/tmp/transcript.jsonl",
                   cwd: "/tmp",
                   stop_hook_active: false,
                   session_crons: [cron],
                 },
                 undefined,
-                { signal: new AbortController().signal },
+                { signal },
               ),
             ),
-          ),
-        ),
-      );
-      yield* harness.offerAndWait(
-        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000013439", result: "Scheduled." }),
-      );
-      yield* harness.awaitTerminal(1);
-      assert.isTrue(
-        yield* harness.hasPendingBackgroundWork,
-        "a session cron that has not fired must keep the session from being released",
-      );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+          { concurrency: "unbounded", discard: true },
+        );
+        yield* h.finishTurn("Scheduled.");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+        assert.lengthOf(h.publishedRoster(), 1);
+        assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
+
+        if (exitsDuringTurn) {
+          yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
+          yield* h.claude.endStream;
+          yield* h.awaitTerminal(2);
+        } else {
+          yield* h.runtime.interruptTurn({
+            providerThread: h.lastProviderThread(),
+            providerTurnId: h.harness.terminals()[0]!.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+        }
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.status === "idle" &&
+            (e.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepEqual(h.publishedRoster(), []);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   const publishedRoster = (harness: Effect.Success<typeof makeWakeHarness>) =>
