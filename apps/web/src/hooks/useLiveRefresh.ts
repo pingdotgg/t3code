@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useId } from "react";
+import { HiddenThreadContext } from "../components/chat/backgroundThread";
+import { use, useEffect, useEffectEvent, useId } from "react";
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
@@ -87,11 +88,12 @@ export function useLiveRefresh(
   } = {},
 ): void {
   const {
-    enabled = true,
+    enabled: requested = true,
     key,
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
   } = options;
+  const enabled = !use(HiddenThreadContext) && requested;
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
     if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
   });

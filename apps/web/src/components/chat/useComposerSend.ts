@@ -1176,7 +1176,7 @@ export function useComposerSend(input: ComposerSendInput) {
         projectTitle: activeProject.title,
       }).finally(() => {
         sendInFlightRef.current = false;
-        if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
+        if (showsWait) resetLocalDispatch();
       });
       if (layoutApproval.status === "cancelled") return;
       if (layoutApproval.status === "blocked") {
@@ -2008,7 +2008,7 @@ export function useComposerSend(input: ComposerSendInput) {
       setDockedDraftHeroThreadKey((currentThreadKey) =>
         currentThreadKey === activeThreadKey ? null : currentThreadKey,
       );
-      if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
+      if (!sendQueuesBehindSetup) resetLocalDispatch();
     }
   };
 

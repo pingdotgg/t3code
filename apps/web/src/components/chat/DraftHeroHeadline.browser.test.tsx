@@ -69,12 +69,9 @@ it("starting without a project moves focus to the newly mounted No project trigg
   await expect
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
-  await vi.waitFor(() => {
-    const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
-    expect(trigger?.textContent).toBe("No project");
-    expect(document.activeElement).toBe(trigger);
-  });
-  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
+  const trigger = page.getByRole("combobox", { name: "No project" });
+  await expect.element(trigger).toHaveTextContent("No project");
+  await expect.element(trigger).toHaveFocus();
 });
 
 it("lays a right-to-left project name out right to left in the project tooltip", async () => {

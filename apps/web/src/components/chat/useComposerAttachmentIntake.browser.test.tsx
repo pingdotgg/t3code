@@ -1,3 +1,5 @@
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useEffect } from "react";
 import {
   EnvironmentId,
@@ -11,6 +13,9 @@ import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/sta
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
+import { pausableRegistry } from "../../state/pausedRegistry";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { pendingDraftWork } from "./pendingDraftWork";
 import {
   type ComposerImageAttachment,
   DraftId,
@@ -565,4 +570,32 @@ it("falls back to local file paths when files exceed attachment limits", async (
     threadId,
     "'huge.png' is too large to attach, even after compression.",
   );
+});
+
+it("settles attachment work after its chat is paused and released", async () => {
+  const parent = AtomRegistry.make();
+  const slot = pausableRegistry(parent);
+  const query = Atom.make<AsyncResult.AsyncResult<string>>(AsyncResult.initial());
+  const staged = Promise.withResolvers<boolean>();
+  function Import() {
+    const run = useAtomQueryRunner(() => query);
+    useEffect(() => {
+      staged.resolve(
+        pendingDraftWork.stageAttachment("draft", async () => (await run(null))._tag === "Success"),
+      );
+    }, [run]);
+    return null;
+  }
+  {
+    await using _screen = await render(
+      <RegistryContext value={slot.registry}>
+        <Import />
+      </RegistryContext>,
+    );
+    expect(pendingDraftWork.has("draft")).toBe(true);
+    slot.setPaused(true);
+  }
+  parent.set(query, AsyncResult.success("done"));
+  expect(await staged.promise).toBe(true);
+  expect(pendingDraftWork.has("draft")).toBe(false);
 });

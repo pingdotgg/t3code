@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -62,7 +63,7 @@ import {
   UnplugIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { use, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
@@ -544,7 +545,8 @@ export function ThreadRelationshipsPanel(props: {
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
-  const threadHasSubagents = useThreadHasSubagents(ref);
+  const hiddenThread = use(HiddenThreadContext);
+  const threadHasSubagents = useThreadHasSubagents(hiddenThread ? null : ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();

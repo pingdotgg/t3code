@@ -25,15 +25,15 @@ export function useLocalDispatchState(input: {
   activePendingUserInput: RuntimeRequestId | null;
   threadError: string | null | undefined;
 }) {
-  const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
-  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
-  if (localDispatchThreadKey !== input.threadKey) {
-    setLocalDispatchThreadKey(input.threadKey);
-    setLocalDispatch(null);
-  }
+  const { threadKey } = input;
+  const [localDispatch, setLocalDispatch] = useState<
+    (LocalDispatchSnapshot & { readonly threadKey: string }) | null
+  >(null);
+  if (localDispatch && localDispatch.threadKey !== threadKey) setLocalDispatch(null);
 
+  // A hidden chat still owns its send. A slot reused for another chat does not.
   const resetLocalDispatch = () => {
-    setLocalDispatch(null);
+    setLocalDispatch((current) => (current?.threadKey === threadKey ? null : current));
   };
 
   const serverAcknowledgedLocalDispatch = hasServerAcknowledgedLocalDispatch({
@@ -64,11 +64,14 @@ export function useLocalDispatchState(input: {
           ? active
           : { ...active, preparingWorktree, submissionIntent, providerInstanceId };
       }
-      return createLocalDispatchSnapshot(input.activeThread, {
-        ...options,
-        environmentId: input.environmentId,
-        latestUserMessageId: input.latestUserMessageId,
-      });
+      return {
+        threadKey,
+        ...createLocalDispatchSnapshot(input.activeThread, {
+          ...options,
+          environmentId: input.environmentId,
+          latestUserMessageId: input.latestUserMessageId,
+        }),
+      };
     });
   };
 

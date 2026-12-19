@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
@@ -42,6 +42,7 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { useActionRegistry } from "~/state/pausedRegistry";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
@@ -468,7 +469,7 @@ export function IssueDetailPanel({
   const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
-  const registry = useContext(RegistryContext);
+  const registry = useActionRegistry();
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;

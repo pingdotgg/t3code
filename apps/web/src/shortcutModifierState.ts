@@ -112,8 +112,12 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
       return () => {
         listeners.delete(listener);
         if (listeners.size > 0) return;
-        stopTracking?.();
-        stopTracking = null;
+        // React releases the previous chat before subscribing the next one in the same commit.
+        queueMicrotask(() => {
+          if (listeners.size > 0) return;
+          stopTracking?.();
+          stopTracking = null;
+        });
       };
     },
     getSnapshot: () => state,

@@ -1,6 +1,8 @@
 import {
   memo,
+  use,
   useEffect,
+  useSyncExternalStore,
   useImperativeHandle,
   useState,
   type MouseEventHandler,
@@ -23,7 +25,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
-import { useShortcutModifierState } from "../../shortcutModifierState";
+import { shortcutModifierStore } from "../../shortcutModifierState";
+import { HiddenThreadContext } from "./backgroundThread";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -50,6 +53,7 @@ interface ComposerPrimaryActionsProps {
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
+  threadKey?: string;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
@@ -120,6 +124,7 @@ export interface ComposerStopHandle {
 }
 
 function useStopPhase(input: {
+  threadKey?: string | undefined;
   runId: string | null;
   canInterrupt: boolean;
   canOperateThread: boolean;
@@ -131,7 +136,10 @@ function useStopPhase(input: {
   // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
   const [stopClicked, setStopClicked] = useState(false);
   const [stopRunId, setStopRunId] = useState(runId);
-  if (runId !== null && stopRunId !== runId) {
+  const [stopThread, setStopThread] = useState(input.threadKey);
+  if (stopThread !== input.threadKey || (runId !== null && stopRunId !== runId)) {
+    setStopThread(input.threadKey);
+    setStopClicked(false);
     setStopRunId(runId);
     setStopPhase(null);
   } else if (canOperateThread) {
@@ -269,6 +277,8 @@ export function CollapsedComposerStopAction({
   );
 }
 
+const noopSubscribe = () => () => {};
+
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
@@ -276,6 +286,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   pendingAction,
   isRunning,
   canInterrupt,
+  threadKey,
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
@@ -305,6 +316,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
   const [stopPhase, requestStop] = useStopPhase({
+    threadKey,
     runId,
     canInterrupt,
     canOperateThread,
@@ -315,13 +327,19 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const hidden = use(HiddenThreadContext);
   const isMac = isMacPlatform(navigator.platform);
   const key = isMac ? "metaKey" : "ctrlKey";
-  const keyboard = useShortcutModifierState()[key];
+  const previewAlternate = !hidden && isRunning && canSteer && !isEditingQueuedMessage;
+  const keyboard = useSyncExternalStore(
+    hidden ? noopSubscribe : shortcutModifierStore.subscribe,
+    () => previewAlternate && shortcutModifierStore.getSnapshot()[key],
+  );
   const [pointer, setPointer] = useState<boolean | null>(null);
 
   // Paste clears shortcut hints for dictation. Over Send, preview what a click would do.
   const syncPointer: PointerEventHandler<HTMLButtonElement> = (event) => {
+    if (!previewAlternate) return;
     const override = event[key] === keyboard ? null : event[key];
     if (override !== pointer) setPointer(override);
   };
@@ -351,7 +369,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier: pointer ?? keyboard,
+      alternateModifier: previewAlternate && (pointer ?? keyboard),
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
@@ -515,7 +533,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
-      ref={pointer === null ? undefined : watchModifier}
+      ref={previewAlternate && pointer !== null ? watchModifier : undefined}
       onPointerEnter={syncPointer}
       onPointerMove={syncPointer}
       onPointerDownCapture={syncPointer}

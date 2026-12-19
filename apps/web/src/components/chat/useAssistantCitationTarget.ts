@@ -98,7 +98,7 @@ export function useAssistantCitationTarget({
           // Find in Thread closes on window bubble after this document listener.
           if (!event.defaultPrevented) {
             const inSideChat = isInSideChatPane(event.target);
-            const findBars = doc.querySelectorAll("[data-thread-find-bar]");
+            const findBars = doc.querySelectorAll("[data-thread-find-bar]:not([inert] *)");
             if (Array.from(findBars).some((bar) => isInSideChatPane(bar) === inSideChat)) return;
           }
           const bareEscape = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;

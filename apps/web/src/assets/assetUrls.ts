@@ -21,6 +21,7 @@ import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
 import { usePreparedConnection } from "~/state/session";
+import { useVisibleAtom } from "~/state/useVisibleAtom";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -44,11 +45,14 @@ export function useAssetUrlState(
   );
   const preparedConnection = usePreparedConnection(environmentId);
   const result = useAtomValue(
-    blocked !== null || environmentId === null || resource === null
-      ? EMPTY_ASSET_URL_ATOM
-      : revision === undefined
-        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+    useVisibleAtom(
+      blocked !== null || environmentId === null || resource === null
+        ? null
+        : revision === undefined
+          ? assetEnvironment.createUrl({ environmentId, input: { resource } })
+          : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+      EMPTY_ASSET_URL_ATOM,
+    ),
   );
   if (blocked !== null) return blocked;
   return {
@@ -106,6 +110,8 @@ export function useAssetUrlRefresh(
   };
 }
 
+const EMPTY_ASSETS = Atom.make<never[]>([]);
+
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
@@ -116,10 +122,13 @@ export function useAssetUrls(
     ? resources
     : resources.filter((resource) => !isFileResource(resource));
   const results = useAtomValue(
-    assetEnvironment.createUrls({
-      environmentId,
-      resources: allowedResources,
-    }),
+    useVisibleAtom(
+      assetEnvironment.createUrls({
+        environmentId,
+        resources: allowedResources,
+      }),
+      EMPTY_ASSETS,
+    ),
   );
   if (preparedConnection._tag === "None") return resources.map(() => null);
   const urls: Array<string | null> = [];

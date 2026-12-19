@@ -1,10 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
-import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useMessages, msg } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { HiddenThreadContext } from "../chat/backgroundThread";
+import { use, useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 
@@ -12,6 +13,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
+  const hidden = use(HiddenThreadContext);
   const m = useMessages();
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
@@ -143,6 +145,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   };
 
   const load = function loadDirectory(directoryPath: string, refresh = false): Promise<void> {
+    if (hidden) return Promise.resolve();
     const existing = requests.current.get(directoryPath);
     if (existing) {
       if (!refresh) return existing;
@@ -167,20 +170,23 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
   useEffect(() => {
     active.current = true;
-    if (!requests.current.has("") && !loaded.current.has("")) void startRequest("", false);
+    if (!hidden && !requested.current.has("")) void startRequest("", false);
     return () => {
       active.current = false;
     };
-  }, [startRequest]);
+  }, [hidden, startRequest]);
 
-  // A folder read fails at once while its environment is unreachable; read it again once a new
-  // session is up rather than leaving the error until someone retries by hand.
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
-  // A listener alone does not compute the atom, so nothing would follow the connection.
-  useAtomMount(sessionGeneration);
-  useAtomSubscribe(sessionGeneration, () => {
-    for (const path of errors.keys()) void load(path);
-  });
+  // Check the current session on return too. A hidden chat can miss the reconnect notification.
+  const lastVisibleSession = useRef<number | null>(null);
+  useAtomSubscribe(
+    environmentCatalog.sessionGenerationAtom(environmentId),
+    (session) => {
+      if (hidden || lastVisibleSession.current === session) return;
+      lastVisibleSession.current = session;
+      for (const path of errors.keys()) void load(path);
+    },
+    { immediate: true },
+  );
 
   const entries: ProjectEntry[] = [];
   const visit = (path: string) => {

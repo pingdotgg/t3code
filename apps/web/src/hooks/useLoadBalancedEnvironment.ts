@@ -1,9 +1,9 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useContext } from "react";
+import { useActionRegistry } from "~/state/pausedRegistry";
 
 import { serverEnvironment } from "../state/server";
 
@@ -46,7 +46,7 @@ export function useLoadBalancedEnvironment(
   environmentIds: readonly EnvironmentId[],
   weights: Readonly<Record<string, number>>,
 ) {
-  const registry = useContext(RegistryContext);
+  const registry = useActionRegistry();
   const refresh = (ids: readonly EnvironmentId[]) => {
     for (const environmentId of ids) {
       registry.refresh(serverEnvironment.hostResources({ environmentId, input: {} }));

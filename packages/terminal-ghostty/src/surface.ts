@@ -958,6 +958,10 @@ export class GhosttyTerminalSurface {
     this.forceFullRender = true;
     this.scrollbarDirty = true;
     if (!visible) {
+      this.input.removeEventListener("beforeinput", this.onBeforeInput);
+      this.clearLineAnnouncement();
+      this.clearInputMirror();
+      this.accessibleLine.textContent = "";
       this.cancelPendingPaste();
       if (this.composing) this.input.style.opacity = "0";
       this.linkActivationRequestId += 1;
@@ -967,6 +971,7 @@ export class GhosttyTerminalSurface {
       this.setSelectionAutoscroll(0);
       return;
     }
+    this.input.addEventListener("beforeinput", this.onBeforeInput);
     this.fit();
   }
 
@@ -1591,7 +1596,7 @@ export class GhosttyTerminalSurface {
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
     // The key that opens or focuses the terminal never reaches the input.
-    if (isTerminalHardwareKey(event, this.composing)) this.setHardwareKeys(true);
+    if (this.visible && isTerminalHardwareKey(event, this.composing)) this.setHardwareKeys(true);
   };
 
   private setHardwareKeys(hardwareKeys: boolean): void {
@@ -2360,7 +2365,7 @@ export class GhosttyTerminalSurface {
     this.view.addEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.addEventListener("focus", this.onFocus);
     this.input.addEventListener("blur", this.onBlur);
-    this.input.addEventListener("beforeinput", this.onBeforeInput);
+    if (this.visible) this.input.addEventListener("beforeinput", this.onBeforeInput);
     this.input.addEventListener("input", this.onInput);
     this.input.addEventListener("paste", this.onPaste);
     this.input.addEventListener("copy", this.onCopyEvent);

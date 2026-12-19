@@ -90,13 +90,15 @@ const SCROLLBAR_HIT_PX = 16;
 const WHEEL_SCROLL_WINDOW_MS = 150;
 
 /**
- * Owns the timeline scroll node's input listeners for as long as the node is
- * mounted, and turns them into one navigation signal.
+ * Keep the scroll node and its position while hidden. Only the visible timeline
+ * should hear window events, including scroll keys with focus on the body.
  */
 export function attachTimelineViewport(
   scrollNode: HTMLElement,
   onFrameResize?: (frame: HTMLIFrameElement) => void,
+  visible = true,
 ): TimelineViewport & {
+  readonly setVisible: (visible: boolean) => void;
   readonly dispose: () => void;
 } {
   // A thread pop-out's timeline is in another window, with its own selection, focus and events.
@@ -236,19 +238,39 @@ export function attachTimelineViewport(
       onFrameResize?.(frame);
     }
   };
-  // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
-  view.addEventListener("message", handleFrameResize, true);
+  let stopListening: (() => void) | undefined;
+  const setVisible = (shown: boolean) => {
+    if (!shown) {
+      stopListening?.();
+      stopListening = undefined;
+      return;
+    }
+    if (stopListening) return;
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
+    view.addEventListener("message", handleFrameResize, capture);
+    view.addEventListener("pointerup", releaseMouse, capture);
+    view.addEventListener("pointerdown", cancelMiddleScroll, capture);
+    view.addEventListener("pointercancel", cancelMiddleScroll, capture);
+    view.addEventListener("blur", cancelMiddleScroll, { signal: controller.signal });
+    view.addEventListener("pointercancel", releaseMouse, capture);
+    const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
+    stopListening = () => {
+      controller.abort();
+      unregisterKeyDown();
+      releaseMouse();
+      cancelMiddleScroll();
+      lastDiagonalWheel = -Infinity;
+    };
+  };
+  setVisible(visible);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
-  view.addEventListener("pointerup", releaseMouse, true);
-  view.addEventListener("pointerdown", cancelMiddleScroll, true);
-  view.addEventListener("pointercancel", cancelMiddleScroll, true);
-  view.addEventListener("blur", cancelMiddleScroll);
-  view.addEventListener("pointercancel", releaseMouse, true);
-  const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
+    setVisible,
     scrollNode,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -272,19 +294,13 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
-      view.removeEventListener("message", handleFrameResize, true);
+      setVisible(false);
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);
       scrollNode.removeEventListener("wheel", handleWheel);
       scrollNode.removeEventListener("touchmove", handleTouchMove);
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
-      view.removeEventListener("pointerup", releaseMouse, true);
-      view.removeEventListener("pointerdown", cancelMiddleScroll, true);
-      view.removeEventListener("pointercancel", cancelMiddleScroll, true);
-      view.removeEventListener("blur", cancelMiddleScroll);
-      view.removeEventListener("pointercancel", releaseMouse, true);
-      unregisterKeyDown();
     },
   };
 }

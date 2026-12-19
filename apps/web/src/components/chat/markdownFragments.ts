@@ -41,11 +41,12 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
     if (localTarget) return localTarget;
   }
 
-  const doc = anchor.ownerDocument;
+  const scope = anchor.closest("[data-thread-slot]") ?? anchor.ownerDocument;
+  const targets = Array.from(scope.querySelectorAll<HTMLElement>("[id]:not([inert] *)"));
   return (
-    doc.getElementById(sanitizedId) ??
-    doc.getElementById(decodedId) ??
-    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    targets.find((element) => element.id === sanitizedId) ??
+    targets.find((element) => element.id === decodedId) ??
+    targets.find(matchesFragment) ??
     null
   );
 }

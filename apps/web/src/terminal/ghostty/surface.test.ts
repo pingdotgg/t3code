@@ -98,6 +98,9 @@ describe("GhosttyTerminalSurface visibility", () => {
       private readonly captures = new Set<number>();
 
       setAttribute() {}
+      closest() {
+        return null;
+      }
       setSelectionRange(start: number, end: number) {
         this.selectionStart = start;
         this.selectionEnd = end;
@@ -336,6 +339,20 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["$ echo hi", 8, 8]);
     expect(description?.textContent).toBe("");
     expect(announcement?.textContent).toBe("");
+
+    // A history reply that arrives in another chat must not be announced on return.
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.setVisible(false);
+    surface.write("\r\x1b[K$ hidden");
+    harness.flushFrame();
+    expect([input.value, announcement?.textContent]).toEqual(["", ""]);
+    surface.setVisible(true);
+    harness.flushFrame();
+    expect([input.value, input.selectionStart, announcement?.textContent]).toEqual([
+      "$ hidden",
+      8,
+      "",
+    ]);
 
     // History recall redraws the line; a trailing space before the cursor is part of it.
     key(surface, "ArrowUp", "ArrowUp");

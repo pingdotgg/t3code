@@ -7,6 +7,8 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { Atom } from "effect/reactivity";
 
+import { use } from "react";
+import { HiddenThreadContext } from "./backgroundThread";
 import { serverEnvironment } from "../../state/server";
 
 const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotRefreshAtomFamily({
@@ -30,7 +32,7 @@ export function useProviderWorkspaceSnapshotRefresh(input: {
 }): { readonly refresh: () => void; readonly scanning: boolean } {
   const { environmentId, gitCwd, instanceId } = input;
   const atom =
-    environmentId && gitCwd && instanceId
+    !use(HiddenThreadContext) && environmentId && gitCwd && instanceId
       ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd: gitCwd })
       : idleRefreshAtom;
   return {

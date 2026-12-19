@@ -16,6 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import { useVisibleAtom } from "~/state/useVisibleAtom";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -198,9 +199,10 @@ export function useProjectEntriesQuery(
   const resolve = providedResolve ?? currentMessages;
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
-  const atom = canReadFiles
-    ? getProjectEntriesQueryAtom(environmentId, cwd, directoryPath)
-    : EMPTY_PROJECT_ENTRIES_QUERY_ATOM;
+  const atom = useVisibleAtom(
+    canReadFiles ? getProjectEntriesQueryAtom(environmentId, cwd, directoryPath) : null,
+    EMPTY_PROJECT_ENTRIES_QUERY_ATOM,
+  );
   const result = useAtomValue(revisionedQuery(atom, canReadFiles ? revision : undefined));
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
@@ -262,10 +264,10 @@ export function useProjectFileQuery(
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const isQueryEnabled = enabled;
-  const atom =
-    enabled && canReadFiles
-      ? getProjectFileQueryAtom(environmentId, cwd, relativePath)
-      : EMPTY_PROJECT_FILE_QUERY_ATOM;
+  const atom = useVisibleAtom(
+    enabled && canReadFiles ? getProjectFileQueryAtom(environmentId, cwd, relativePath) : null,
+    EMPTY_PROJECT_FILE_QUERY_ATOM,
+  );
   const result = useAtomValue(atom);
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();

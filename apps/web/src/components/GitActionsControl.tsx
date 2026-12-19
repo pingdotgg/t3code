@@ -28,7 +28,8 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { HiddenThreadContext } from "./chat/backgroundThread";
+import { memo, use, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";
@@ -1234,7 +1235,7 @@ function CheckoutGitActionsControl({
 
   useAtomMount(
     vcsStatusRevalidation(
-      activeEnvironmentId !== null && gitCwd !== null
+      !use(HiddenThreadContext) && activeEnvironmentId !== null && gitCwd !== null
         ? { environmentId: activeEnvironmentId, cwd: gitCwd }
         : null,
     ),

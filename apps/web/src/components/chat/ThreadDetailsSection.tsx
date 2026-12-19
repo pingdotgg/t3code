@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 
@@ -17,10 +17,11 @@ export function ThreadDetailsSection({
   separated?: boolean;
   showHeading?: boolean;
 }) {
+  const id = `${headingId}-${useId()}`;
   return (
     <section
       {...props}
-      aria-labelledby={showHeading ? headingId : undefined}
+      aria-labelledby={showHeading ? id : undefined}
       aria-label={showHeading ? undefined : title}
       // A row can still render nothing (a fresh draft quiets Git actions), so an empty section
       // collapses, and a divider only follows a section that has content.
@@ -36,7 +37,7 @@ export function ThreadDetailsSection({
         )}
       >
         <h3
-          id={headingId}
+          id={id}
           className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
         >
           {title}

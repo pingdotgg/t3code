@@ -1,5 +1,8 @@
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { HiddenThreadContext } from "../components/chat/backgroundThread";
+import { useEnvironmentQuery } from "../state/query";
 import { act, fakeTimers, render } from "../../test/render";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "./useLiveRefresh";
 
@@ -19,7 +22,52 @@ function Probe(props: {
   return null;
 }
 
+function Checks({
+  query,
+  poll,
+}: {
+  query: Atom.Atom<AsyncResult.AsyncResult<string>>;
+  poll: () => void;
+}) {
+  const { refresh } = useEnvironmentQuery(query);
+  useLiveRefresh(
+    () => {
+      poll();
+      refresh();
+    },
+    { key: "checks", intervalMs: 45_000 },
+  );
+  return null;
+}
+
 describe("useLiveRefresh", () => {
+  it("defers a prepared chat's query until shown and stops polling when hidden", async () => {
+    using _timers = fakeTimers({ now: 1_000_000 });
+    const read = vi.fn(() => AsyncResult.success("pending"));
+    const poll = vi.fn();
+    const query = Atom.make(read);
+    const chat = (hidden: boolean) => (
+      <HiddenThreadContext value={hidden}>
+        <Checks query={query} poll={poll} />
+      </HiddenThreadContext>
+    );
+    await using screen = await render(chat(true), { router: false });
+    await act(() => vi.advanceTimersByTime(45_000));
+    expect(read).not.toHaveBeenCalled();
+    expect(poll).not.toHaveBeenCalled();
+
+    await screen.rerender(chat(false));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTime(45_000));
+    expect(poll).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(chat(true));
+    await act(() => vi.advanceTimersByTime(130_000));
+    expect(poll).toHaveBeenCalledTimes(1);
+    await screen.rerender(chat(false));
+    expect(poll).toHaveBeenCalledTimes(2);
+  });
+
   it("with refreshOnShow, reads on every show unless it read within the floor", async () => {
     const refresh = vi.fn();
     // The first enable reads the clock.

@@ -27,7 +27,7 @@ export function findAssistantCitationSourceAnchor(
   citation: AssistantCitation,
 ): AssistantCitationSourceAnchor | null {
   const source = [
-    ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+    ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]:not([inert] *)"),
   ].find(
     (element) =>
       element.dataset.assistantCitationSource === citation.messageId &&

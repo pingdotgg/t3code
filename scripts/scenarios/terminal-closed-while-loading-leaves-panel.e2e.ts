@@ -44,14 +44,14 @@ test(
         return send.call(this, data);
       };
     });
-    // The app loads the renderer once at startup; hold only the fetch the panel terminal makes.
+    // Vite serves the URL module with ?import&url. Holding that module blocks terminal.attach.
     let holdRenderer = false;
     let releaseRenderer = () => {};
     const rendererHeld = new Promise<void>((resolve) => {
       releaseRenderer = resolve;
     });
-    await browser.route(/ghostty-vt[^/?]*\.wasm(?!\?url)/, async (route) => {
-      if (holdRenderer) await rendererHeld;
+    await browser.route(/ghostty-vt[^/?]*\.wasm/, async (route) => {
+      if (holdRenderer && !new URL(route.request.url).searchParams.has("url")) await rendererHeld;
       await route.continue();
     });
 

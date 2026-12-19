@@ -27,8 +27,11 @@ export function registerChatOverlay(retain: Retainer) {
   chatRetainers.push(retain);
 }
 
-export function dismissChatOverlays(threadKey: string) {
-  for (const retain of chatRetainers) retain((key) => key !== threadKey);
+export function dismissChatOverlays(threadKey: string, host: HTMLElement) {
+  // Side chats have their own keys, but their dialogs leave with the parent.
+  const keep = (key: string) =>
+    key !== threadKey && !host.querySelector(`[data-chat-column="${CSS.escape(key)}"]`);
+  for (const retain of chatRetainers) retain(keep);
 }
 
 /**

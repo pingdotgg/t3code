@@ -38,7 +38,8 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   useChildThreadInputs: (() => state.childThreadInputs) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { useLocalDispatchState } from "./useLocalDispatchState";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -54,6 +55,7 @@ function threadInput(threadId: string, branch: string) {
   const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
   return {
     routeThreadKey: scopedThreadKey(ref),
+    sendInFlightRef: { current: false },
     activeThread: thread as never,
     activeThreadId: ref.threadId,
     activeThreadRef: ref,
@@ -106,9 +108,19 @@ function RestoreBranchHarness(props: {
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
-  readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
+  const dispatch = useLocalDispatchState({
+    environmentId,
+    threadKey: props.thread.routeThreadKey,
+    activeThread: props.thread.activeThread,
+    activeLatestRun: null,
+    latestUserMessageId: null,
+    phase: "ready",
+    activePendingApproval: null,
+    activePendingUserInput: null,
+    threadError: null,
+  });
   const lifecycle = useThreadLifecycle({
     ...props.thread,
     environmentId,
@@ -136,12 +148,11 @@ function RestoreBranchHarness(props: {
       },
     } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
-    sendInFlightRef: { current: false },
     setOptimisticUserMessages: () => undefined,
     setThreadError: props.setThreadError ?? (() => undefined),
     clearUsageLimitsFor: () => undefined,
-    beginLocalDispatch: () => undefined,
-    resetLocalDispatch: props.resetLocalDispatch ?? (() => undefined),
+    beginLocalDispatch: dispatch.beginLocalDispatch,
+    resetLocalDispatch: dispatch.resetLocalDispatch,
     scrollToEnd: () => undefined,
     persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
   });
@@ -160,6 +171,7 @@ function RestoreBranchHarness(props: {
       </button>
       <button
         type="button"
+        disabled={dispatch.isSendBusy}
         onClick={() => void lifecycle.sendStandaloneCommand("/goal clear", "Failed")}
       >
         Clear goal
@@ -286,39 +298,51 @@ it.each(["Success", "Failure"] as const)(
   },
 );
 
-it.each([{ switchThread: false, resets: 1 }])(
-  "a failed goal command resets the local send only on its own thread (switch: $switchThread)",
-  async ({ switchThread, resets }) => {
+it.each(["hidden", "reused"])(
+  "a failed command clears only its own send when the chat is %s",
+  async (scenario) => {
     setup();
-    const completions: Array<(result: unknown) => void> = [];
-    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
-    const resetLocalDispatch = vi.fn();
+    const first = Promise.withResolvers<unknown>();
+    const second = Promise.withResolvers<unknown>();
+    state.switchRef = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
     const setThreadError = vi.fn();
     const threadA = threadInput("thread:a", "main");
     const threadB = threadInput("thread:b", "main");
-    const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
+    const currentRouteThreadKeyRef: { current: string | null } = {
+      current: threadA.routeThreadKey,
+    };
     const harness = (thread: ThreadInput) => (
       <RestoreBranchHarness
         thread={thread}
         currentRouteThreadKeyRef={currentRouteThreadKeyRef}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
-        resetLocalDispatch={resetLocalDispatch}
         setThreadError={setThreadError}
       />
     );
     await using screen = await render(harness(threadA));
-    await page.getByRole("button", { name: "Clear goal" }).click();
-    await vi.waitFor(() => expect(completions).toHaveLength(1));
-    if (switchThread) {
-      // ChatView stays mounted, so thread B's own send shares this local dispatch state.
+    const send = page.getByRole("button", { name: "Clear goal" });
+    await send.click();
+    await expect.element(send).toBeDisabled();
+    currentRouteThreadKeyRef.current = null;
+    if (scenario === "reused") {
       currentRouteThreadKeyRef.current = threadB.routeThreadKey;
       await screen.rerender(harness(threadB));
+      await send.click();
+      await expect.element(send).toBeDisabled();
     }
-    completions[0]!({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) });
-    await vi.waitFor(() =>
-      expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
+    await act(() =>
+      first.resolve({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) }),
     );
-    expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
+    expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed");
+    if (scenario === "reused") {
+      await expect.element(send).toBeDisabled();
+      await act(() => second.resolve({ _tag: "Success", value: undefined }));
+    } else {
+      await expect.element(send).toBeEnabled();
+    }
   },
 );

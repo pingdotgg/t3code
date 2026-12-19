@@ -48,6 +48,7 @@ import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
+import { useVisibleAtom } from "./useVisibleAtom";
 import { vcsEnvironment } from "./vcs";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
@@ -283,7 +284,7 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
   const results = useAtomValue(
-    pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
+    useVisibleAtom(pagesKey === null ? null : vcsRefPagesAtom(pagesKey), EMPTY_VCS_REF_PAGES_ATOM),
   );
   const values = results.flatMap((result) => {
     const value = AsyncResult.getOrElse(result, () => null);

@@ -77,7 +77,7 @@ const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 // so we must leave its letters alone or the composer takes them first.
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
   const launcherKeys = eventDocument(event)
-    .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
+    .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]:not([inert] *)`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
   const key = surfaceShortcutKey(event);
@@ -89,7 +89,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
   const rawCount = eventDocument(event)
-    .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
+    .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]:not([inert] *)`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
   const optionCount = Number.parseInt(rawCount, 10);
@@ -116,7 +116,10 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
   const doc = eventDocument(event);
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
-  if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  if (
+    doc.querySelector('[data-chat-column-maximized-away="true"]:not([data-thread-slot][inert] *)')
+  )
+    return false;
   return true;
 }
 

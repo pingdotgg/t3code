@@ -26,7 +26,7 @@ test(
     const tabs = () =>
       browser.evaluate(() =>
         Array.from(
-          document.querySelectorAll("[data-right-panel-tab-list] [data-active-tab]"),
+          document.querySelectorAll("[data-right-panel-tab-list]:not([inert] *) [data-active-tab]"),
           (tab) => {
             const { left, top, width, height } = tab.getBoundingClientRect();
             return { x: left + width / 2, y: top + height / 2, label: tab.textContent };
