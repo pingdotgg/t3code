@@ -92,6 +92,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -3366,6 +3367,71 @@ describe("AcpAdapterV2", () => {
       const methods = yield* pollProtocolMethods(protocolEvents);
       assert.isTrue(methods.includes("session/load") || methods.includes("session/resume"));
       assert.notInclude(methods, "session/prompt");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("names the session's effort in the runtime notes and resends them when it changes", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-effort");
+      const pick = (value: string): ModelSelection => ({
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value }],
+      });
+      let effort = "medium";
+      const effortOption = (): EffectAcpSchema.SessionConfigOption => ({
+        id: "effort",
+        name: "Effort",
+        category: "thought_level",
+        type: "select",
+        currentValue: effort,
+        options: ["auto", "medium", "high"].map((value) => ({ value, name: value })),
+      });
+      const prompts: Array<string> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              getConfigOptions: runtime.getConfigOptions.pipe(
+                Effect.map((options) => [...options, effortOption()]),
+              ),
+              setConfigOption: (id, value) =>
+                id === "effort"
+                  ? Effect.sync(() => {
+                      effort = String(value);
+                      return { configOptions: [effortOption()] };
+                    })
+                  : runtime.setConfigOption(id, value),
+              prompt: (payload, options) => {
+                prompts.push(
+                  payload.prompt.map((block) => (block.type === "text" ? block.text : "")).join(""),
+                );
+                return runtime.prompt(payload, options);
+              },
+            }),
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const harness = yield* AdapterHarness.open(adapter, { modelSelection: pick("high") });
+      const thread = yield* harness.ensureThread();
+      for (const value of ["high", "high", "medium", "auto"]) {
+        yield* thread.turn("next", { modelSelection: pick(value) });
+      }
+      assert.deepEqual(
+        prompts.map((text) =>
+          text.includes("<runtime_info>")
+            ? (/with (\S+) reasoning effort/.exec(text)?.[1] ?? "unnamed")
+            : undefined,
+        ),
+        ["high", undefined, "medium", "unnamed"],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -444,6 +444,12 @@ describe("OpenCodeAdapterV2", () => {
       } else {
         assert.equal(Object.hasOwn(payload, "variant"), false);
       }
+      if (request !== "command") {
+        assert.equal(
+          String(payload.system).includes("with medium reasoning effort"),
+          Object.hasOwn(payload, "variant"),
+        );
+      }
       if (kind === "unset") assert.equal(inventoryCalls, 0);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
