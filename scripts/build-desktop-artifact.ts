@@ -769,6 +769,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
+  "update-publisher-missing",
   "file-limit-exceeded",
 ]);
 
@@ -798,6 +799,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "wsl-runtime-invalid") {
       return "Windows packaged payload contains an invalid WSL runtime archive.";
+    }
+    if (this.reason === "update-publisher-missing") {
+      return "Windows packaged payload app-update.yml is missing the expected signing publisherName.";
     }
     if (this.reason === "sidecar-invalid") {
       return "Windows packaged payload contains an invalid server.asar sidecar.";
@@ -2929,6 +2933,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
+    ...(signed && (platform === "mac" || platform === "win") ? { forceCodeSigning: true } : {}),
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3490,6 +3495,13 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
+const WindowsAppUpdateConfig = Schema.Struct({
+  publisherName: Schema.optional(
+    Schema.Union([Schema.NonEmptyString, Schema.Array(Schema.NonEmptyString)]),
+  ),
+});
+const decodeWindowsAppUpdateConfig = Schema.decodeEffect(fromYaml(WindowsAppUpdateConfig));
+
 export const validateWindowsPackagedPayload = Effect.fn(
   "desktopArtifact.validateWindowsPackagedPayload",
 )(function* (input: {
@@ -3498,6 +3510,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly targetArch: typeof BuildArch.Type;
   readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
+  readonly expectedPublisherName?: string;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
 }) {
@@ -3692,6 +3705,37 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
+  if (input.expectedPublisherName !== undefined) {
+    const appUpdatePath = path.join(resourcesDir, "app-update.yml");
+    const invalidUpdatePublisher = (cause: unknown) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "update-publisher-missing",
+        packagedAppDir,
+        cause,
+      });
+    if (!(yield* isFile(appUpdatePath))) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "update-publisher-missing",
+        packagedAppDir,
+        missingFiles: ["resources/app-update.yml"],
+      });
+    }
+    const appUpdateYaml = yield* fs
+      .readFileString(appUpdatePath)
+      .pipe(Effect.mapError(invalidUpdatePublisher));
+    const appUpdate = yield* decodeWindowsAppUpdateConfig(appUpdateYaml).pipe(
+      Effect.mapError(invalidUpdatePublisher),
+    );
+    const publishers = [appUpdate.publisherName ?? []].flat();
+    if (!publishers.includes(input.expectedPublisherName)) {
+      return yield* invalidUpdatePublisher(
+        new Error(
+          `app-update.yml publisherName ([${publishers.join(", ")}]) does not include "${input.expectedPublisherName}"`,
+        ),
+      );
+    }
+  }
+
   const fileCount = yield* countPayloadFiles(packagedAppDir);
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
@@ -3724,29 +3768,85 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
-export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const asarPaths: string[] = [];
-    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
-      if (!entry.startsWith("mac")) continue;
-      const outputDir = path.join(input.stageDistDir, entry);
-      const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
-      for (const app of apps) {
-        if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
-        }
+class MacPackagedSignatureError extends Schema.TaggedError<MacPackagedSignatureError>()(
+  "MacPackagedSignatureError",
+  { appPath: Schema.String, detail: Schema.String },
+) {
+  override get message(): string {
+    return `Signed macOS build produced an invalid or non-Developer-ID app signature at ${this.appPath}: ${this.detail}`;
+  }
+}
+
+const findMacPackagedApps = Effect.fn("desktopArtifact.findMacPackagedApps")(function* (
+  stageDistDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const appPaths: string[] = [];
+  for (const entry of yield* fs.readDirectory(stageDistDir)) {
+    if (!entry.startsWith("mac")) continue;
+    const outputDir = path.join(stageDistDir, entry);
+    const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
+    for (const app of apps) {
+      if (app.endsWith(".app")) {
+        appPaths.push(path.join(outputDir, app));
       }
     }
-    if (asarPaths.length === 0) {
-      return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
-    }
-    for (const asarPath of asarPaths) {
-      yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+  }
+  if (appPaths.length === 0) {
+    return yield* new MacPackagedAppMissingError({ stageDistDir });
+  }
+  return appPaths;
+});
+
+const verifyMacPackagedSignatures = Effect.fn("desktopArtifact.verifyMacPackagedSignatures")(
+  function* (input: { readonly stageDistDir: string }) {
+    const appPaths = yield* findMacPackagedApps(input.stageDistDir);
+    for (const appPath of appPaths) {
+      const verify = yield* spawnAndCollectOutput(
+        ChildProcess.make("codesign", ["--verify", "--deep", "--strict", appPath]),
+      );
+      if (verify.exitCode !== 0) {
+        return yield* new MacPackagedSignatureError({
+          appPath,
+          detail:
+            (verify.stderr || verify.stdout).trim() ||
+            `codesign --verify exited ${verify.exitCode}`,
+        });
+      }
+      const inspect = yield* spawnAndCollectOutput(
+        ChildProcess.make("codesign", ["-dv", "--verbose=4", appPath]),
+      );
+      const output = `${inspect.stdout}\n${inspect.stderr}`.trim();
+      if (
+        inspect.exitCode !== 0 ||
+        output.includes("Signature=adhoc") ||
+        !output.includes("Authority=Developer ID Application:")
+      ) {
+        return yield* new MacPackagedSignatureError({
+          appPath,
+          detail: output || `codesign -dv exited ${inspect.exitCode}`,
+        });
+      }
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Verified macOS Developer ID signature (${String(appPaths.length)} app bundle(s)).`,
+    );
+  },
+);
+
+export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
+  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+    const path = yield* Path.Path;
+    const appPaths = yield* findMacPackagedApps(input.stageDistDir);
+    for (const appPath of appPaths) {
+      yield* verifyPackagedBundleIsSelfContained({
+        asarPath: path.join(appPath, "Contents/Resources/app.asar"),
+        verbose: input.verbose ?? false,
+      });
+    }
+    yield* Effect.log(
+      `[desktop-artifact] Validated macOS payload (${String(appPaths.length)} app bundle(s)).`,
     );
   },
 );
@@ -4388,6 +4488,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   if (options.platform === "win") {
+    const expectedPublisherName =
+      options.signed &&
+      (options.target === "nsis" || options.target.startsWith("nsis-")) &&
+      stagePackageJson.build.publish !== null
+        ? (yield* AzureTrustedSigningOptionsConfig).publisherName
+        : undefined;
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
@@ -4397,6 +4503,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
+      ...(expectedPublisherName !== undefined ? { expectedPublisherName } : {}),
       verbose: options.verbose,
     });
   }
@@ -4406,6 +4513,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // x64 builds on arm64 runners; the arm64 check covers the shared JS bundle.
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
+  }
+  // electron-builder 26 skips forceCodeSigning's missing-identity error when a custom mac.sign hook is set.
+  if (options.platform === "mac" && options.signed && hostPlatform === "darwin") {
+    yield* verifyMacPackagedSignatures({ stageDistDir });
   }
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
