@@ -165,6 +165,7 @@ const fixture = Effect.fn("fixture")(function* (
   const androidAvailable = yield* Ref.make(true);
   const iosAvailable = yield* Ref.make(true);
   const encoderResult = yield* Ref.make({ code: 0, stdout: " V....D libx264", stderr: "" });
+  const simctlResult = yield* Ref.make({ code: 0, stdout: '{"devices":{}}', stderr: "" });
   const screenshotBody = yield* Ref.make(minimalPng);
   const listing = {
     hangs: false,
@@ -282,18 +283,20 @@ const fixture = Effect.fn("fixture")(function* (
   const run = (command: string, args: ReadonlyArray<string>) =>
     command === "emulator"
       ? Effect.succeed({ code: 0, stdout: "Pixel_API_35\n", stderr: "" })
-      : command === "adb" && args.join(" ") === "devices"
-        ? Effect.sync(
-            () =>
-              connection.adbDevices ?? {
-                code: 0,
-                stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
-                stderr: "",
-              },
-          )
-        : command === "adb" && args.includes("sys.boot_completed")
-          ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
-          : Ref.get(encoderResult);
+      : command === "xcrun" && args[0] === "simctl" && args[1] === "list"
+        ? Ref.get(simctlResult)
+        : command === "adb" && args.join(" ") === "devices"
+          ? Effect.sync(
+              () =>
+                connection.adbDevices ?? {
+                  code: 0,
+                  stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
+                  stderr: "",
+                },
+            )
+          : command === "adb" && args.includes("sys.boot_completed")
+            ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
+            : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
     hostId: LOCAL_DEVICE_HOST_ID,
     origin: "http://device.test",
@@ -414,6 +417,7 @@ const fixture = Effect.fn("fixture")(function* (
     connection,
     devices,
     encoderResult,
+    simctlResult,
     screenshotBody,
     discoveryErrors,
     androidAvailable,
@@ -710,6 +714,67 @@ it.effect(
     }),
 );
 
+// regression: #16083 the hub skips simulators that were never booted, such as fresh iPads
+it.effect("lists never-booted simulators from simctl and keeps hub rows while simctl fails", () =>
+  Effect.gen(function* () {
+    const { service, devices, simctlResult } = yield* fixture();
+    const iphone = {
+      id: DeviceId.make("AAAA-1111"),
+      name: "iPhone",
+      platform: "ios",
+      version: "iOS 26",
+      booted: true,
+      physical: false,
+    } as const;
+    const simctlFails = { code: 1, stdout: "", stderr: "CoreSimulator failed" };
+    const iosRows = (listed: { readonly devices: ReadonlyArray<DeviceSummary> }) =>
+      listed.devices
+        .filter((device) => device.platform === "ios")
+        .map(({ id, booted }) => ({ id, booted }));
+    devices.push(iphone);
+    yield* Ref.set(simctlResult, simctlFails);
+    yield* service.configure({ enabled: true, agentAccessEnabled: true });
+    expect(iosRows(yield* service.list)).toEqual([{ id: "AAAA-1111", booted: true }]);
+
+    yield* Ref.set(simctlResult, {
+      code: 0,
+      stdout: JSON.stringify({
+        devices: {
+          "com.apple.CoreSimulator.SimRuntime.iOS-26-1": [
+            { udid: "aaaa-1111", name: "iPhone", state: "Booted", isAvailable: true },
+            { udid: "BBBB-2222", name: "iPad Air", state: "Shutdown", isAvailable: true },
+          ],
+          "com.apple.CoreSimulator.SimRuntime.watchOS-11-0": [
+            { udid: "CCCC-3333", name: "Apple Watch", state: "Shutdown", isAvailable: true },
+          ],
+        },
+      }),
+      stderr: "",
+    });
+    const listed = yield* service.list;
+    expect(listed.devices.find((device) => device.id === "BBBB-2222")?.version).toBe("iOS 26.1");
+    expect(iosRows(listed)).toEqual([
+      { id: "AAAA-1111", booted: true },
+      { id: "BBBB-2222", booted: false },
+    ]);
+
+    yield* Ref.set(simctlResult, simctlFails);
+    devices.splice(
+      0,
+      1,
+      { ...iphone, booted: false },
+      { ...iphone, id: DeviceId.make("DDDD-4444") },
+    );
+    const failed = yield* service.list;
+    expect(iosRows(failed)).toEqual([
+      { id: "BBBB-2222", booted: false },
+      { id: "AAAA-1111", booted: false },
+      { id: "DDDD-4444", booted: true },
+    ]);
+    expect(failed.hostStatuses.local?.incompletePlatforms).toBeUndefined();
+  }),
+);
+
 it.effect.each([
   {
     ios: true,
@@ -842,7 +907,12 @@ it.effect.each(["shutdown", "close"] as const)(
           return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: deviceId }));
         }),
       );
-      const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
+      const run = (command: string) =>
+        Effect.succeed({
+          code: 0,
+          stdout: command === "xcrun" ? '{"devices":{}}' : "",
+          stderr: "",
+        });
       const ready: DeviceHost.DeviceHostReady = {
         nodePath: process.execPath,
         hub: { origin: "http://device.test" },
@@ -1031,7 +1101,12 @@ it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(
           throw new Error(`Unexpected hub path: ${path}`);
         }),
       );
-      const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
+      const run = (command: string) =>
+        Effect.succeed({
+          code: 0,
+          stdout: command === "xcrun" ? '{"devices":{}}' : "",
+          stderr: "",
+        });
       const ready: DeviceHost.DeviceHostReady = {
         nodePath: process.execPath,
         hub: { origin: "http://device.test" },
@@ -1120,7 +1195,10 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
   (hostId) =>
     Effect.gen(function* () {
       let enumeration = { code: 1, stdout: "private stdout", stderr: "private stderr" };
-      const run = () => Effect.sync(() => enumeration);
+      const run = (command: string) =>
+        Effect.sync(() =>
+          command === "xcrun" ? { code: 0, stdout: '{"devices":{}}', stderr: "" } : enumeration,
+        );
       const hubDevices = [
         { id: "iphone", name: "iPhone", platform: "ios", physical: false },
         { id: "phone", name: "Pixel", platform: "android", physical: true },

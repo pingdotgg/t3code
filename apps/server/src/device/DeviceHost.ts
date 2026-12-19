@@ -114,6 +114,8 @@ export interface DeviceOperations {
       readonly androidDiscoveryIncomplete?: boolean;
       /** Platforms that could not be listed; their last known devices stay listed. */
       readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
+      /** Platforms listed only in part; their last known devices missing from this list stay listed. */
+      readonly partialPlatforms?: ReadonlyArray<DevicePlatform>;
     },
     DeviceOperationError
   >;

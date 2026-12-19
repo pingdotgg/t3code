@@ -37,6 +37,7 @@ const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
 const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
+const SIMCTL_LIST_TIMEOUT_MS = 30_000;
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
@@ -46,10 +47,30 @@ const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list a
 // expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
 const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
+const IOS_SIMULATOR_RUNTIME_PREFIX = "com.apple.CoreSimulator.SimRuntime.iOS-";
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
 xcrun simctl io "$1" screenshot --type=png "$f" >/dev/null && base64 -i "$f"`;
+
+const SimctlDevice = Schema.Struct({
+  udid: Schema.String,
+  name: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.String),
+  isAvailable: Schema.optional(Schema.Boolean),
+});
+const SimctlDeviceList = Schema.Struct({
+  devices: Schema.Record(Schema.String, Schema.Array(SimctlDevice)),
+});
+const decodeSimctlDeviceList = Schema.decodeUnknownOption(Schema.fromJsonString(SimctlDeviceList));
+
+const iosSimulatorVersion = (runtimeIdentifier: string): string | null => {
+  if (!runtimeIdentifier.startsWith(IOS_SIMULATOR_RUNTIME_PREFIX)) return null;
+  const osVersion = runtimeIdentifier
+    .slice(IOS_SIMULATOR_RUNTIME_PREFIX.length)
+    .replaceAll("-", ".");
+  return osVersion ? `iOS ${osVersion}` : "iOS";
+};
 
 const HubDevice = Schema.Struct({
   id: Schema.String,
@@ -204,6 +225,35 @@ export const makeDeviceHubOperations = (options: {
     );
   });
 
+  // expo-device-hub omits iOS simulators without a CoreSimulator lastUsedAt/lastBootedAt
+  // timestamp (such as never-booted iPads), so supplement from simctl.
+  const listIosSimulators = Effect.gen(function* () {
+    const listed = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"], {
+      timeoutMs: SIMCTL_LIST_TIMEOUT_MS,
+    });
+    if (listed.code !== 0) return undefined;
+    const parsed = decodeSimctlDeviceList(listed.stdout);
+    if (Option.isNone(parsed)) return undefined;
+    const simulators: Array<HostDevice> = [];
+    for (const [runtimeIdentifier, runtimeDevices] of Object.entries(parsed.value.devices)) {
+      const version = iosSimulatorVersion(runtimeIdentifier);
+      if (version === null) continue;
+      for (const device of runtimeDevices) {
+        const id = device.udid.trim();
+        if (!id || device.isAvailable !== true) continue;
+        simulators.push({
+          id,
+          name: device.name?.trim() || "Simulator",
+          platform: "ios",
+          version,
+          booted: (device.state ?? "").toLowerCase() === "booted",
+          physical: false,
+        });
+      }
+    }
+    return simulators;
+  });
+
   const list: DeviceOperations["list"] = Effect.gen(function* () {
     const listed = yield* fetchJson(
       HttpClientRequest.get(`${origin}/api/devices`),
@@ -286,11 +336,33 @@ export const makeDeviceHubOperations = (options: {
     const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+    let simulatorsPartial = false;
+    if (!simulatorsUnlisted && (yield* options.platformAvailable("ios"))) {
+      const simctlSimulators = yield* listIosSimulators;
+      if (simctlSimulators === undefined) {
+        simulatorsPartial = true;
+        details.push("Could not list iOS simulators (xcrun simctl list devices available --json).");
+      } else {
+        const seenIosIds = new Set(
+          devices
+            .filter((device) => device.platform === "ios")
+            .map((device) => device.id.toUpperCase()),
+        );
+        for (const simulator of simctlSimulators) {
+          const key = simulator.id.toUpperCase();
+          if (!seenIosIds.has(key)) {
+            seenIosIds.add(key);
+            devices.push(simulator);
+          }
+        }
+      }
+    }
     return {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
+      ...(simulatorsPartial ? { partialPlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 
