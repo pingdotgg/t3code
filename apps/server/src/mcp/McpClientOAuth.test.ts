@@ -49,7 +49,7 @@ const oauthServer = (
           readonly tokenRequests: Array<TokenRequest>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
-          /** A refresh with a set answer says it arrived, and sends it once released. */
+          /** Hold a registration or a refresh with a set answer until released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
           readonly close: () => void;
         }>((resolve) => {
@@ -101,7 +101,12 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                const answer = () => json(201, { client_id: "registered" });
+                if (mock.held === undefined) return answer();
+                mock.held.arrived();
+                return void mock.held.release.then(answer);
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -161,6 +166,28 @@ const layer = McpClientOAuth.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+);
+
+it.effect("accepts the retry's callback when the first registration finishes last", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "logs",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    mock.held = { arrived: arrived.resolve, release: release.promise };
+    const first = yield* oauth.start(server).pipe(Effect.forkChild);
+    yield* Effect.promise(() => arrived.promise);
+    mock.held = undefined;
+    const retry = yield* oauth.start(server);
+    release.resolve();
+    yield* Fiber.await(first);
+    yield* oauth.complete(server, approve(retry.authorizationUrl).toString());
+    assert.strictEqual(yield* oauth.status(server), "signedIn");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () =>

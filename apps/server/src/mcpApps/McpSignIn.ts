@@ -177,6 +177,8 @@ const make = Effect.gen(function* () {
   const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
+  /** The latest start per sign-in, so one a retry replaced can't hand the retry to the agent. */
+  const latestStart = new Map<string, symbol>();
 
   /**
    * The server, when T3 signs it in itself for the gateway rather than the agent: Labs on now,
@@ -326,6 +328,8 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
+      const attempt = Symbol();
+      latestStart.set(key, attempt);
       owners.delete(key);
       const target = yield* gatewayTarget(input);
       if (target !== undefined) {
@@ -337,6 +341,9 @@ const make = Effect.gen(function* () {
         // T3 refused where the server sends its sign-in: nothing else may sign it in either.
         if (started.failure.untrusted === true) {
           return yield* fail(input.server, started.failure.detail);
+        }
+        if (latestStart.get(key) !== attempt) {
+          return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server
         // stays the agent's rather than the gateway's.

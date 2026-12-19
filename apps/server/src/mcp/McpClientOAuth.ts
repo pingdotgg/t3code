@@ -280,8 +280,7 @@ const make = Effect.gen(function* () {
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
   const unsaved = new Map<string, StoredToken>();
-  /** Sign-outs per server, so a start that began before one never publishes its attempt. */
-  const signOuts = new Map<string, number>();
+  const latestStart = new Map<string, symbol>();
   /**
    * The grant each background refresh waits on and the latest config to refresh it with. A read
    * that finds the grant unusable under newer settings removes it, so none goes out stale.
@@ -499,7 +498,8 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
-    const signOutsAtStart = signOuts.get(key) ?? 0;
+    const attempt = Symbol();
+    latestStart.set(key, attempt);
     const url = urlOf(server);
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
@@ -549,10 +549,11 @@ const make = Effect.gen(function* () {
       params.set("prompt", "consent");
     }
     const startedAt = yield* Clock.currentTimeMillis;
-    // Checked and published with nothing in between, so a sign-out can't land between the two.
-    if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
+    // A retry or sign-out during discovery or registration supersedes this start.
+    if (latestStart.get(key) !== attempt) {
       return yield* fail(server, `Start the sign-in to ${server.name} again.`);
     }
+    latestStart.delete(key);
     pending.set(key, {
       startedAt,
       configuredClient: registered !== undefined,
@@ -841,7 +842,7 @@ const make = Effect.gen(function* () {
     yield* refreshLock.withLock(
       key,
       Effect.gen(function* () {
-        signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
+        latestStart.delete(key);
         pending.delete(key);
         // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
         yield* store
