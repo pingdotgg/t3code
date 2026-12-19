@@ -131,6 +131,7 @@ it.effect("removes clean clones of earlier builds from the source cache", () =>
     const { triage } = yield* makeTriage();
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual((yield* fs.readDirectory(source)).toSorted(), [RELEASE_COMMIT]);
   }).pipe(Effect.provide(TestLayer)),
@@ -235,6 +236,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
     );
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual(
       (yield* fs.readDirectory(source)).toSorted(),

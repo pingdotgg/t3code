@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -34,6 +35,8 @@ export class TriageService extends Context.Service<
     readonly prepare: (
       input: ServerPrepareTriageInput,
     ) => Effect.Effect<ServerPrepareTriageResult, ServerPrepareTriageError>;
+    /** Waits for the background removal of earlier builds' clones. */
+    readonly drain: Effect.Effect<void>;
   }
 >()("t3/triage/TriageService") {}
 
@@ -171,7 +174,11 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* (keep: string) {
+  // The commit the newest session was handed. Read per entry, so a prune still
+  // running when main moves never removes the clone a later session uses.
+  let keep: string | undefined;
+  let prune: Fiber.Fiber<void> | undefined;
+  const pruneSourceCache = Effect.fn("TriageService.pruneSourceCache")(function* () {
     for (const entry of yield* fs.readDirectory(sourceDir)) {
       if (entry === keep || !/^[0-9a-f]{7,40}$/.test(entry)) continue;
       const directory = path.join(sourceDir, entry);
@@ -195,7 +202,14 @@ const make = Effect.gen(function* () {
         reason: "the repository listed neither the release tag nor main.",
       } satisfies TriageSourceClone;
     }
-    yield* pruneSourceCache(source.commit).pipe(Effect.ignoreCause({ log: true }));
+    keep = source.commit;
+    // Checking and deleting each old clone takes seconds; the session need not wait.
+    if (prune === undefined || prune.pollUnsafe() !== undefined) {
+      prune = yield* pruneSourceCache().pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(serviceScope),
+      );
+    }
     const directory = path.join(sourceDir, source.commit);
     if (yield* fs.exists(directory)) {
       // Our clones appear only when complete, but an agent may have cloned
@@ -252,7 +266,9 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TriageService.of({ prepare });
+  const drain = Effect.suspend(() => (prune === undefined ? Effect.void : Fiber.join(prune)));
+
+  return TriageService.of({ prepare, drain });
 });
 
 export const layer = Layer.effect(TriageService, make);
