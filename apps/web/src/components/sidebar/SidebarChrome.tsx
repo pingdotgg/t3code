@@ -334,6 +334,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<ActivityIcon />}
+            label={gt`Continuity`}
+            onClick={handleContinuityClick}
+          />
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -367,11 +372,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleToggleBotsMode}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ActivityIcon />}
-            label={gt`Continuity`}
-            onClick={handleContinuityClick}
-          />
         </>
       )}
       <SidebarThreadUndoNotice />

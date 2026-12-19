@@ -674,6 +674,9 @@ export function createOpenConnectFetchHandler(options?: {
         return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
       }
       const listRes = await vault.fetch("https://vault.internal/internal/devices/list");
+      if (!listRes.ok && listRes.status >= 500 && listRes.status !== 502) {
+        return withHeaders(Response.json({ error: "devices_list_failed" }, { status: 500 }), cors);
+      }
       return withHeaders(listRes, cors);
     }
 
