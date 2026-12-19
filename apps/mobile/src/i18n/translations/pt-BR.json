@@ -12207,6 +12207,12 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "3cb585534932b731": "Este aviso de licença não está disponível.",
   "df2361ee48971150": "Código-fonte do projeto",
+  "145b287be45d28f1": ["Reconecte ", ["environments"], " para alterar este projeto."],
+  "7c5de3ea6357032a": [
+    "Esta conexão não tem a permissão “Operar tarefas” em ",
+    ["environments"],
+    ". Pareie novamente com essa permissão para alterar este projeto."
+  ],
   "29a061fbe49d10e2": "Falha ao atualizar o projeto",
   "968bcc4426330d6d": "Esta conexão não pode mais alterá-lo.",
   "0a024541e6199e37": ["Falha ao atualizar \"", ["project"], "\""],

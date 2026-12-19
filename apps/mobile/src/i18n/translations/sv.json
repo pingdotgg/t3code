@@ -12110,6 +12110,12 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "3cb585534932b731": "Licensmeddelandet är inte tillgängligt.",
   "df2361ee48971150": "Projektkälla",
+  "145b287be45d28f1": ["Återanslut ", ["environments"], " för att ändra det här projektet."],
+  "7c5de3ea6357032a": [
+    "Den här anslutningen saknar behörigheten ”Hantera uppgifter” i ",
+    ["environments"],
+    ". Parkoppla den på nytt med den behörigheten för att ändra det här projektet."
+  ],
   "29a061fbe49d10e2": "Kunde inte uppdatera projektet",
   "968bcc4426330d6d": "Den här anslutningen kan inte längre ändra det.",
   "0a024541e6199e37": ["Kunde inte uppdatera ”", ["project"], "”"],

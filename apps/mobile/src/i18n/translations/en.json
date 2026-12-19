@@ -12020,6 +12020,12 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "3cb585534932b731": "This license notice is unavailable.",
   "df2361ee48971150": "Project source",
+  "145b287be45d28f1": ["Reconnect ", ["environments"], " to change this project."],
+  "7c5de3ea6357032a": [
+    "This connection lacks the Operate tasks permission on ",
+    ["environments"],
+    ". Pair it again with that permission to change this project."
+  ],
   "29a061fbe49d10e2": "Failed to update project",
   "968bcc4426330d6d": "This connection can no longer change it.",
   "0a024541e6199e37": ["Failed to update \"", ["project"], "\""],
