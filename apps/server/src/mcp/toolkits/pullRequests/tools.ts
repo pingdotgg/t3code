@@ -365,6 +365,9 @@ export const snoozedUnwatchNext = (snoozedUntil: string) =>
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
 
+export const CHECKS_UNAVAILABLE_WATCH_NEXT =
+  "T3 Code could not read this PR's checks from the host, so the watch cannot wake you when CI finishes. Check CI yourself; the watch still wakes you on comments, conflicts, and merge or close.";
+
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
   source: ThreadPullRequestLinkSource,

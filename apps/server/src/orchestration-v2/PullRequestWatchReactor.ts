@@ -432,10 +432,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       error?._tag === "PullRequestUnavailableError" && error.reason !== "provider-unsupported"
         ? error.message
         : null;
+    const forbidden = providerFailureReason(cause) === "forbidden";
     return record(target, null, {
       text:
         unusable === null
-          ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
+          ? forbidden
+            ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the host refused to read it with the current credential. Check it yourself, and call watch_pull_request only if it is still open.`
+            : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
           : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the T3 Code server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`,
       notification: {
         source: { kind: "monitor" },
@@ -742,8 +745,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       }
       const failures = (readFailures.get(group.key) ?? 0) + 1;
       readFailures.set(group.key, failures);
+      // A refusal will not fix itself between sweeps; surface it instead of holding the watch.
+      const failureLimit = reason === "forbidden" ? 1 : READ_FAILURE_LIMIT;
       if (
-        failures >= READ_FAILURE_LIMIT &&
+        failures >= failureLimit &&
         (yield* eachTarget(unended, (target) => giveUp(target, detailRead.cause)))
       ) {
         readFailures.delete(group.key);

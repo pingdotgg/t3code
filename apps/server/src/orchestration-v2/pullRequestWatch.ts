@@ -215,14 +215,18 @@ export function evaluatePullRequestWatch(
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
   // push. CI can register late on any host, so every host waits, but running out of time is news
   // only where a host always reports checks: elsewhere an empty list can mean there are none.
+  // Checks that were running and are now hidden get the same bounded wait as a fresh head.
   const awaitedBefore =
-    headMoved || watch.awaitingBaseline === "all"
+    headMoved ||
+    watch.awaitingBaseline === "all" ||
+    (unread && checks.length === 0 && checksPending && watch.checksAwaitedSince == null)
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ?? null);
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-  if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+  if (awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
+    // Checks the host will not list may still exist, so the hold ends without calling them absent.
+    if (!unread && detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
