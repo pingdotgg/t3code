@@ -210,13 +210,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`background compaction`,
-    msg({ context: "settings search keyword" })`agent feedback`,
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
     msg({ context: "settings search keyword" })`restart`,
     msg({ context: "settings search keyword" })`manage environments`,
+    msg({ context: "settings search keyword" })`agent feedback`,
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
