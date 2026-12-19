@@ -805,11 +805,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         },
       } satisfies AntigravityProviderState,
     ]);
-    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
+    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
   });
 
   const signedOut = resetUsage.pipe(
