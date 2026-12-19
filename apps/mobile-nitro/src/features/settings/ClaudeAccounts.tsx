@@ -64,27 +64,14 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
-export function ClaudeAccount(props: {
-  readonly environment: SettingsTarget;
-  readonly provider: ServerProvider;
-}) {
-  const { environment, provider } = props;
+/** Edit and Remove for a Claude instance, shared by both Claude account rows. */
+export function useClaudeAccountActions(environment: SettingsTarget, provider: ServerProvider) {
   const m = useMessages();
-  const theme = useTheme();
   const [editing, setEditing] = useState(false);
   const { run, pending, error } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -104,6 +91,76 @@ export function ClaudeAccount(props: {
     );
     if (choice === 1) void run({ operation: "remove", instanceId: provider.instanceId });
   };
+  const menu = editing ? null : (
+    <EllipsisMenu
+      pill
+      accessibilityTitle={m(msg`${{ account: name }} options`)}
+      disabled={pending}
+      items={[
+        { id: "edit", title: m(msg("Edit")), systemImage: "pencil" },
+        ...(removable
+          ? [
+              {
+                id: "remove",
+                title: m(msg("Remove")),
+                systemImage: "trash",
+                destructive: true,
+              },
+            ]
+          : []),
+      ]}
+      onSelect={(id) => {
+        if (pending) return;
+        if (id === "edit") setEditing(true);
+        else if (id === "remove") void remove();
+      }}
+    />
+  );
+  const footer = editing ? (
+    <ClaudeAccountForm
+      environment={environment}
+      instanceId={provider.instanceId}
+      initial={{ name: instance?.displayName ?? "", configDir }}
+      onDone={() => setEditing(false)}
+    />
+  ) : error !== null ? (
+    <ClaudeAccountError error={error} />
+  ) : null;
+  return { configDescription: configDir || m(msg("Default config folder")), menu, footer };
+}
+
+function ClaudeAccountError(props: { readonly error: string }) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={15}
+      color={theme.danger}
+      numberOfLines={0}
+      layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}
+    >
+      {props.error}
+    </Text>
+  );
+}
+
+export function ClaudeAccount(props: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+}) {
+  const { environment, provider } = props;
+  const m = useMessages();
+  const theme = useTheme();
+  const account = useClaudeAccountActions(environment, provider);
+  const name = provider.displayName ?? "Claude";
+  const status = !provider.enabled
+    ? m(msg("Turned off"))
+    : provider.auth.status === "authenticated"
+      ? m(msg("Signed in"))
+      : provider.auth.status === "unauthenticated"
+        ? m(msg("Not signed in"))
+        : !provider.installed
+          ? m(msg("Not installed"))
+          : null;
   return (
     <View>
       <View
@@ -124,58 +181,14 @@ export function ClaudeAccount(props: {
             {name}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-            {[
-              name === "Claude" ? null : "Claude",
-              status,
-              configDir || m(msg("Default config folder")),
-            ]
+            {[name === "Claude" ? null : "Claude", status, account.configDescription]
               .filter(Boolean)
               .join(" · ")}
           </Text>
         </View>
-        {editing ? null : (
-          <EllipsisMenu
-            pill
-            accessibilityTitle={m(msg`${{ account: name }} options`)}
-            disabled={pending}
-            items={[
-              { id: "edit", title: m(msg("Edit")), systemImage: "pencil" },
-              ...(removable
-                ? [
-                    {
-                      id: "remove",
-                      title: m(msg("Remove")),
-                      systemImage: "trash",
-                      destructive: true,
-                    },
-                  ]
-                : []),
-            ]}
-            onSelect={(id) => {
-              if (pending) return;
-              if (id === "edit") setEditing(true);
-              else if (id === "remove") void remove();
-            }}
-          />
-        )}
+        {account.menu}
       </View>
-      {editing ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={provider.instanceId}
-          initial={{ name: instance?.displayName ?? "", configDir }}
-          onDone={() => setEditing(false)}
-        />
-      ) : error !== null ? (
-        <Text
-          fontSize={15}
-          color={theme.danger}
-          numberOfLines={0}
-          layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}
-        >
-          {error}
-        </Text>
-      ) : null}
+      {account.footer}
     </View>
   );
 }

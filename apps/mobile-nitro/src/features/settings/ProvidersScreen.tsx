@@ -10,13 +10,12 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -30,8 +29,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
-import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
+import { AddClaudeAccount, ClaudeAccount, useClaudeAccountActions } from "./ClaudeAccounts.tsx";
+import { CLAUDE_DRIVER, DEFAULT_CLAUDE_INSTANCE_ID } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 
@@ -93,12 +92,7 @@ function EnvironmentProviders(props: {
   return (
     <GroupedSection title={props.target.label}>
       {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
+        <ProviderAccount key={provider.instanceId} environment={props.target} provider={provider} />
       ))}
       {accounts.length === 0 && claudeAccounts.length === 0 ? (
         <TextBlock
@@ -114,13 +108,17 @@ function EnvironmentProviders(props: {
 }
 
 function ProviderAccount(props: {
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel: string;
+  readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
-  const { environmentId, provider } = props;
+  const { environment, provider } = props;
+  const environmentId = environment.environmentId;
   const m = useMessages();
   const theme = useTheme();
+  // An added Claude account is its own config folder, which the row shows and lets you edit or remove.
+  const claudeAccount = useClaudeAccountActions(environment, provider);
+  const isClaudeAccount =
+    provider.driver === CLAUDE_DRIVER && provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
@@ -239,7 +237,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+        msg`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -256,13 +254,17 @@ function ProviderAccount(props: {
         key={email}
         provider={provider}
         name={name}
-        status={
-          name === providerName || provider.driver === "acpRegistry"
-            ? status
-            : [providerName, status].filter(Boolean).join(" · ")
-        }
+        status={[
+          name === providerName || provider.driver === "acpRegistry" ? null : providerName,
+          status,
+          isClaudeAccount ? claudeAccount.configDescription : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         email={email}
+        trailing={isClaudeAccount ? claudeAccount.menu : null}
       />
+      {isClaudeAccount ? claudeAccount.footer : null}
       {needsExternalSetup && provider.setup?.documentationUrl ? (
         <View layout={{ marginLeft: 18, marginRight: 18, marginBottom: 10 }}>
           <OpenLink url={provider.setup.documentationUrl} label={m(msg("Docs"))} />
@@ -426,6 +428,7 @@ function ProviderAccountSummary(props: {
   readonly name: string;
   readonly status: string | null | undefined;
   readonly email: string | undefined;
+  readonly trailing?: ReactNode;
 }) {
   const theme = useTheme();
   const [revealed, setRevealed] = useState(false);
@@ -452,6 +455,7 @@ function ProviderAccountSummary(props: {
             : (props.status ?? "")}
         </Text>
       </View>
+      {props.trailing}
     </View>
   );
   if (!props.email) return content;

@@ -36,8 +36,8 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
-import { CLAUDE_DRIVER } from "./claude-accounts";
+import { AddClaudeAccount, ClaudeAccount, useClaudeAccountActions } from "./ClaudeAccounts";
+import { CLAUDE_DRIVER, DEFAULT_CLAUDE_INSTANCE_ID } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -173,6 +173,10 @@ function ProviderAccount({
   );
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
+  // An added Claude account is its own config folder, which the row shows and lets you edit or remove.
+  const claudeAccount = useClaudeAccountActions(environment, provider);
+  const isClaudeAccount =
+    provider.driver === CLAUDE_DRIVER && provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -327,7 +331,8 @@ function ProviderAccount({
     );
   }
   function onMenuAction(id: string) {
-    if (id === "signOut") signOut();
+    if (id.startsWith("claude:")) claudeAccount.onAction(id);
+    else if (id === "signOut") signOut();
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
@@ -338,7 +343,12 @@ function ProviderAccount({
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") startSignIn();
   }
+  const claudeActions =
+    isClaudeAccount && !claudeAccount.editing && !claudeAccount.pending
+      ? claudeAccount.actions
+      : [];
   const accountActions: MenuAction[] = [
+    ...claudeActions,
     ...removeActions,
     ...(canSignIn
       ? [
@@ -432,6 +442,23 @@ function ProviderAccount({
       onPress={() => startSignIn()}
     />
   ) : null;
+  const accountMenuShown = !pending && signedIn && !active && accountActions.length > 0;
+  const claudeMenu =
+    claudeActions.length > 0 && !accountMenuShown && !active ? (
+      <Menu
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={gt`${{ provider: name }} account options`}
+        title={name}
+        actions={claudeActions}
+        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+      >
+        <ControlPill
+          icon="ellipsis"
+          accessibilityLabel={gt`${{ provider: name }} account options`}
+        />
+      </Menu>
+    ) : null;
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View
@@ -446,16 +473,31 @@ function ProviderAccount({
           <ProviderAccountSummary
             key={email}
             name={name}
-            status={
-              name === providerName || provider.driver === "acpRegistry"
-                ? status
-                : [providerName, status].filter(Boolean).join(" · ")
-            }
+            status={[
+              name === providerName || provider.driver === "acpRegistry" ? null : providerName,
+              status,
+              isClaudeAccount ? claudeAccount.configDescription : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             email={email}
           />
         </View>
-        {trailing}
+        {claudeMenu ? (
+          <View className="flex-row items-center gap-2">
+            {trailing}
+            {claudeMenu}
+          </View>
+        ) : (
+          trailing
+        )}
       </View>
+      {isClaudeAccount ? claudeAccount.form : null}
+      {isClaudeAccount && !claudeAccount.form && claudeAccount.error ? (
+        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
+          {claudeAccount.error}
+        </Text>
+      ) : null}
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
