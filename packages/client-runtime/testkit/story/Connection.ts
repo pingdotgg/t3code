@@ -190,6 +190,15 @@ export const Connection = {
     );
   },
 
+  setFocusAllowlist(boxes: ReadonlyArray<HostRef> | null): StoryStep {
+    const label = boxes === null ? "none" : boxes.map((b) => b.environmentId).join(", ");
+    return doStep(`set Focus allowlist to [${label}]`, (state) =>
+      state
+        .registry()
+        .setFocusAllowlist(boxes === null ? null : new Set(boxes.map((b) => b.environmentId))),
+    );
+  },
+
   removeRoute(box: HostRef, connectionId: string): StoryStep {
     return doStep(`remove route ${connectionId} from ${box.environmentId}`, (state) =>
       state.registry().removeRoute(box.environmentId, connectionId),
