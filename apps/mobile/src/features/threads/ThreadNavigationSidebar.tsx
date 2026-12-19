@@ -719,7 +719,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             count={item.count}
             disabled={item.disabled}
             expanded={item.expanded}
-            onToggle={toggleWorkingShelf}
+            onToggle={() => {
+              shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+              toggleWorkingShelf();
+            }}
             pane="sidebar"
           />
         );
@@ -729,7 +732,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             count={item.count}
             disabled={item.disabled}
             expanded={item.expanded}
-            onToggle={toggleSnoozedShelf}
+            onToggle={() => {
+              shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+              toggleSnoozedShelf();
+            }}
             pane="sidebar"
           />
         );
@@ -739,7 +745,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             count={item.count}
             disabled={item.disabled}
             expanded={item.expanded}
-            onToggle={toggleSettledShelf}
+            onToggle={() => {
+              shelfAnchor.notifyShelfToggle(item.key, !item.expanded);
+              toggleSettledShelf();
+            }}
             pane="sidebar"
           />
         );
