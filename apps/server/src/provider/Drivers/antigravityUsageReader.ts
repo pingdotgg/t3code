@@ -183,7 +183,9 @@ export const antigravityRateModel = (model: string) => {
             ? "gemini-4-carbon"
             : base === "gemini-3-flash"
               ? "gemini-3-flash-preview"
-              : base;
+              : base === "gemini-3.1-pro"
+                ? "gemini-3.1-pro-preview"
+                : base;
 };
 
 function withRateModel(record: UsageRecord): UsageRecord {
