@@ -468,7 +468,10 @@ interface PsEnvironmentRow {
   readonly group: number;
   readonly threadId: ThreadId | null;
   readonly mcpServer: boolean;
+  readonly environmentHidden: boolean;
 }
+
+const ENVIRONMENT_ASSIGNMENT = /\s[A-Za-z_][A-Za-z0-9_]*=/;
 
 /**
  * Reads macOS `ps -E -o pid=,ppid=,pgid=,command=`, which appends each process's launch
@@ -480,15 +483,22 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(line);
     if (!match) continue;
     const value = AGENT_THREAD_ASSIGNMENT.exec(match[4]!)?.[1];
+    const isDevTools = DEVTOOLS_PORT_ARGUMENT.test(match[4]!);
     rows.set(Number(match[1]), {
       parent: Number(match[2]),
       group: Number(match[3]),
-      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,
+      threadId: value && !isDevTools ? ThreadId.make(value) : null,
       mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),
+      environmentHidden: !isDevTools && !ENVIRONMENT_ASSIGNMENT.test(match[4]!),
     });
   }
   return rows;
 };
+
+// A title rewrite (Next.js sets `next-server`) overwrites the memory `ps -E` reads, and the
+// environment goes with it; the nearest ancestor that still shows one has the same launch env.
+// An agent CLI or MCP server ancestor is skipped: its hidden child may be the agent's own tool.
+const HIDDEN_ENVIRONMENT_ANCESTORS = 3;
 
 const parsePsParents = (raw: string): ReadonlyMap<number, number> => {
   const parents = new Map<number, number>();
@@ -677,6 +687,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // only requests made before its socket snapshot. An exit during a scan needs another.
   let requestedAgentScan = 1;
   let completedAgentScan = 0;
+  let ancestorRetryScan = 0;
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
     pids: ReadonlyArray<number>,
@@ -725,10 +736,45 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           timeout: Duration.millis(PS_TIMEOUT_MS),
           maxOutputBytes: PS_MAX_OUTPUT_BYTES,
         });
-      const rows = parsePsEnvironmentRows(
-        (yield* ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", unread.join(",")]))
-          .stdout,
+      const readEnvironmentRows = (pids: ReadonlyArray<number>) =>
+        ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
+          Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
+        );
+      const rows = new Map(yield* readEnvironmentRows(unread));
+      const listenerCount = rows.size;
+      const helperGroups = new Map<number, number>();
+      let hidden = new Map(
+        [...rows].flatMap(([pid, row]) =>
+          row.environmentHidden && row.parent > 1 ? [[pid, row.parent] as const] : [],
+        ),
       );
+      for (let depth = 0; depth < HIDDEN_ENVIRONMENT_ANCESTORS && hidden.size > 0; depth += 1) {
+        const ancestors = yield* readEnvironmentRows([...new Set(hidden.values())]).pipe(
+          Effect.orElseSucceed(() => new Map<number, PsEnvironmentRow>()),
+        );
+        const next = new Map<number, number>();
+        for (const [pid, ancestorPid] of hidden) {
+          const ancestor = ancestors.get(ancestorPid);
+          if (ancestor === undefined) {
+            // Omit unresolved listeners so the next scan retries instead of caching a miss.
+            rows.delete(pid);
+            continue;
+          }
+          if (!ancestor.environmentHidden) {
+            if (
+              ancestor.threadId !== null &&
+              !ancestor.mcpServer &&
+              !isServerSpawnedChild(ancestor.parent, process.pid, launcherPid)
+            ) {
+              rows.set(pid, { ...rows.get(pid)!, threadId: ancestor.threadId });
+              if (ancestor.group !== ancestorPid) helperGroups.set(pid, ancestor.group);
+            }
+          } else if (ancestor.parent > 1) {
+            next.set(pid, ancestor.parent);
+          }
+        }
+        hidden = next;
+      }
       const readParents = (pids: ReadonlyArray<number>) =>
         pids.length === 0
           ? Effect.succeed(new Map<number, number>())
@@ -737,14 +783,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
               Effect.orElseSucceed(() => new Map<number, number>()),
             );
       const leaderParents = yield* readParents([
-        ...new Set(
-          [...rows.values()].flatMap(({ group, threadId }) =>
+        ...new Set([
+          ...[...rows.values()].flatMap(({ group, threadId }) =>
             threadId === null || rows.has(group) ? [] : [group],
           ),
-        ),
+          ...helperGroups.values(),
+        ]),
       ]);
       const leaderParent = (group: number) =>
         rows.get(group)?.parent ?? leaderParents.get(group) ?? null;
+      for (const [pid, group] of helperGroups) {
+        if (isServerSpawnedChild(leaderParent(group), process.pid, launcherPid)) {
+          rows.set(pid, { ...rows.get(pid)!, threadId: null });
+        }
+      }
+      // Retry once per scan request even after agent exit, without polling a missing parent forever.
+      if (rows.size < listenerCount && requestedAgentScan !== ancestorRetryScan) {
+        requestedAgentScan += 1;
+        ancestorRetryScan = requestedAgentScan;
+      }
       const starterPids = [
         ...new Set(
           [...rows].flatMap(([pid, { parent, group, threadId, mcpServer }]) =>
