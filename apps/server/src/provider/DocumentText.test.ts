@@ -279,7 +279,8 @@ describe("DocumentText", () => {
         ],
         [
           "character-style",
-          String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}}Status: {\b\*\cs7 Ready}{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
+          String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}}` +
+            String.raw`Status: {\b\*\cs7 Ready}{\*\cs8 draft}{\*\cs9 old}{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
           "Status: Ready.",
         ],
         [
