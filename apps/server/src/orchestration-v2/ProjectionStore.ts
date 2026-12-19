@@ -1525,7 +1525,17 @@ export function applyToProjection(
       };
     // A session is a provider process; opening or stopping one is not work on the thread.
     case "provider-session.attached":
+      return {
+        ...projection,
+        providerSessions: upsertById(projection.providerSessions, event.payload),
+      };
     case "provider-session.updated":
+      if (
+        (event.payload.status === "stopped" || event.payload.status === "error") &&
+        !projection.providerSessions.some((session) => session.id === event.payload.id)
+      ) {
+        return projection;
+      }
       return {
         ...projection,
         providerSessions: upsertById(projection.providerSessions, event.payload),

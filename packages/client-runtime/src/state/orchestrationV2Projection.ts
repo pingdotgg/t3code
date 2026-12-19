@@ -443,7 +443,17 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     // Session lifecycle is not activity, as on the server.
     case "provider-session.attached":
+      return {
+        ...projection,
+        providerSessions: upsertEntity(projection.providerSessions, event.payload),
+      };
     case "provider-session.updated":
+      if (
+        (event.payload.status === "stopped" || event.payload.status === "error") &&
+        !projection.providerSessions.some((session) => session.id === event.payload.id)
+      ) {
+        return projection;
+      }
       return {
         ...projection,
         providerSessions: upsertEntity(projection.providerSessions, event.payload),
