@@ -10,6 +10,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
@@ -189,6 +190,40 @@ describe("thread execution presentation", () => {
       ],
     } as unknown as typeof v2Projection;
     expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
+  });
+
+  it("offers Resume for a run that failed before start because its workspace folder was missing", () => {
+    const failed = { ...run("missing-folder", 1, "failed"), rootNodeId: NodeId.make("root") };
+    const item = {
+      id: TurnItemId.make("missing-folder-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Provider session failed to open",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "provider_error" as const,
+        message:
+          "This thread's workspace folder no longer exists or is not a directory: /repo/demo",
+        code: WORKSPACE_MISSING_ERROR_CODE,
+        retryable: null,
+      },
+    };
+    const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
+    expect(deriveThreadRuntime(projection)).toMatchObject({
+      status: "failed",
+      lastErrorCode: WORKSPACE_MISSING_ERROR_CODE,
+    });
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
   });
 
   it("keeps a subscription limit visible while later messages stay queued", () => {
