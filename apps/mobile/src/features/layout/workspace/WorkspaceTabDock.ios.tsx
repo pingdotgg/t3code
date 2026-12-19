@@ -84,6 +84,14 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         onCompose={() => onCompose?.()}
         onSelectionChange={({ nativeEvent }) => {
           const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
+          // UITabBar reports a tap on the selected item too.
+          if (
+            tab &&
+            tab !== "settings" &&
+            !workspace.settingsOpen &&
+            tab === workspace.state.selectedTab
+          )
+            workspace.requestScrollToTop(tab);
           if (tab) selectTab(tab);
         }}
         // Keep the host stable while UIKit updates the bars' intrinsic size and safe area together.

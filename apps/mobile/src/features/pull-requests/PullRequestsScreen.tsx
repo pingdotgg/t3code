@@ -55,6 +55,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
+import { useTabScrollToTop } from "../layout/workspace/useTabScrollToTop";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 function PullRequestListError(props: { readonly message: string }) {
@@ -124,6 +125,9 @@ export function PullRequestsScreen(
       offset: tab.scrollOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabScrollToTop("pullRequests", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const maintainVisiblePosition = {
     data: tab.searchMode === "resting",

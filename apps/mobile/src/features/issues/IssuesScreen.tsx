@@ -50,6 +50,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
+import { useTabScrollToTop } from "../layout/workspace/useTabScrollToTop";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   useWorkspaceTabControls,
@@ -138,6 +139,9 @@ export function IssuesScreen(
       offset: tab.scrollOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabScrollToTop("issues", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;

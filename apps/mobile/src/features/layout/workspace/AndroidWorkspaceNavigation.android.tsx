@@ -27,10 +27,11 @@ import {
 } from "./android-workspace-tabs";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
-import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { workspaceUsesColumns } from "./workspace-tabs-state";
 import {
   FLOATING_TABS,
   floatingTabsBarWidth,
@@ -102,6 +103,7 @@ export function AndroidWorkspaceNavigation(props: {
   const connectionState = useWorkspaceConnectionState();
   const keyboardVisible = useSoftKeyboardShowing();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { panes } = useWorkspacePaneState();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const window = useWindowDimensions();
@@ -162,6 +164,14 @@ export function AndroidWorkspaceNavigation(props: {
           // The provider renders inside the root stack's layout, so the container's root state is
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
+          // A re-tap scrolls the list only where it already shows: in the split's sidebar, or as
+          // Home with no page over it. Over a page it just returns to the list, as before.
+          const listShown =
+            layout.usesSplitView && workspaceUsesColumns(workspace.state.selectedTab)
+              ? panes.primarySidebarVisible
+              : rootState?.routes[rootState.index]?.name === "Home";
+          if (tab !== "settings" && tab === selectedTab && listShown)
+            workspace.requestScrollToTop(tab);
           // Between list tabs over Home alone the reset changes nothing, but its new state object
           // still re-renders every screen that reads focus.
           const alreadyHome =
