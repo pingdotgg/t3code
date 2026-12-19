@@ -617,6 +617,15 @@ it.effect(
         assert.deepEqual(yield* launches.quotaBlocks, [[claudeInstanceId, claudeModel]]);
         assert.isUndefined(waitingForOpus.pollUnsafe());
 
+        yield* launches.finish(RunAttemptId.make("foreground-opus-45"), true, {
+          instanceId: claudeInstanceId,
+          model: "claude-opus-4-5",
+          startedAt: DateTime.toEpochMillis(yield* DateTime.now),
+        });
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* launches.quotaBlocks, [[claudeInstanceId, claudeModel]]);
+        assert.isUndefined(waitingForOpus.pollUnsafe());
+
         yield* TestClock.adjust("1 minute");
         yield* publishHub(
           hubSnapshot(claudeDriver, yield* DateTime.now, [

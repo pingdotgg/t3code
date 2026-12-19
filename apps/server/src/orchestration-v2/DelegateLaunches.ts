@@ -545,7 +545,7 @@ function reconcileHubHold(
         return hold;
       }
       const confirmedAt =
-        nextReset > hold.reset
+        nextReset !== hold.reset
           ? Math.max(hold.confirmedAt ?? hold.at, ...pending.map((outcome) => outcome.checkedAt))
           : hold.confirmedAt;
       return {
@@ -1266,7 +1266,16 @@ const make = Effect.gen(function* () {
         if (quota) {
           const previous = account.quota;
           if (!previous || quota.reset > previous.reset) account.quota = quota;
-          else if (previous.reset && quota.reset && quota.at > previous.at) {
+          else if (
+            previous.reset &&
+            quota.at > previous.at &&
+            (quota.reset > 0 ||
+              modelCooldown?.accountResetAt === null ||
+              (!modelCooldown && "failure" in item && item.failure.class === "usage_limit")) &&
+            (quota.hubModel === undefined ||
+              previous.hubModel === undefined ||
+              quota.hubModel === previous.hubModel)
+          ) {
             account.quota = { ...previous, at: quota.at };
           } else if (!previous.reset && !quota.reset) {
             account.quota = {
@@ -1318,9 +1327,17 @@ const make = Effect.gen(function* () {
         if (changed) yield* signal;
         return;
       }
-      const { key } = yield* accountKey(target.instanceId);
+      const { key, provider } = yield* accountKey(target.instanceId);
       const account = accounts.get(launchKey(key, target.model));
       if (account) {
+        const endpoint =
+          provider?.auth.endpoint ??
+          (yield* instances
+            .getInstance(target.instanceId)
+            .pipe(
+              Effect.flatMap((entry) => (entry ? entry.snapshot.getSnapshot : Effect.undefined)),
+            ))?.auth.endpoint;
+        const hasEndpoint = endpoint !== undefined;
         if (
           account.quota &&
           quotaMatchesModel(account.quota, target.model) &&
@@ -1334,8 +1351,12 @@ const make = Effect.gen(function* () {
         }
         if (target.model) {
           for (const [id, hold] of account.modelResets) {
+            const clears =
+              typeof hold.model === "object" && (hasEndpoint || hold.hubModel !== undefined)
+                ? hold.model.modelIds?.length === 1 && hold.model.modelIds[0] === target.model
+                : holdMatchesModel(id, hold, target.model);
             if (
-              holdMatchesModel(id, hold, target.model) &&
+              clears &&
               (target.startedAt === undefined ||
                 target.startedAt > Math.max(hold.at, hold.confirmedAt ?? 0))
             ) {

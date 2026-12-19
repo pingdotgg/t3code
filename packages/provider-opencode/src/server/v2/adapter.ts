@@ -5258,7 +5258,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const finishControl = lock.withPermit(
         Effect.suspend(() =>
           state.active === turn
-            ? finishTurn(state, { status: "completed", localCommand: true })
+            ? finishTurn(state, turn.heldEnd ?? { status: "completed", localCommand: true })
             : Effect.void,
         ),
       );

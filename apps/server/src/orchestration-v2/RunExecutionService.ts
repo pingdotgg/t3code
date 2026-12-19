@@ -2317,7 +2317,7 @@ export const layer: Layer.Layer<
                 ? undefined
                 : {
                     instanceId: input.run.providerInstanceId,
-                    model: input.run.modelSelection.model,
+                    model: latestRootTurn?.model ?? input.run.modelSelection.model,
                     ...(startedAt === undefined ? {} : { startedAt }),
                   },
             );
