@@ -488,7 +488,21 @@ type MarkdownSourceState = {
 
 const markdownSourceKey = new PluginKey<MarkdownSourceState>("composer-markdown-source");
 
-function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
+/** The edit before Markdown markers were revealed or hidden, including edits replayed after undo. */
+export function originalComposerEdit(tr: Transaction): Transaction | null {
+  if (tr.getMeta(markdownSourceKey)) return null;
+  const edit = (tr.getMeta(replayKey) as Transaction | undefined) ?? tr;
+  return edit.docChanged ? edit : null;
+}
+
+interface MarkdownSourceOptions {
+  canReveal?: (state: EditorState) => boolean;
+}
+
+function markdownSourcePlugin(
+  type: MarkType,
+  { canReveal }: MarkdownSourceOptions,
+): Plugin<MarkdownSourceState> {
   let view: EditorView | null = null;
   // Rewriting under a held mouse reflows the text, and the browser's next
   // hit-test moves the selection. A click normalizes once the button is
@@ -561,7 +575,7 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
         },
       },
     },
-    appendTransaction(transactions, _, state) {
+    appendTransaction(transactions, previous, state) {
       if (transactions[0]?.getMeta(replayKey)) {
         return collapseRevealed(state, markdownSourceKey.getState(state)?.revealed ?? []);
       }
@@ -572,8 +586,21 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
       if (transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(markdownSourceKey))) {
         return null;
       }
-      if (!transactions.some((tr) => tr.docChanged || tr.selectionSet)) return null;
+      const revealChanged = canReveal?.(previous) !== canReveal?.(state);
+      if (!revealChanged && !transactions.some((tr) => tr.docChanged || tr.selectionSet)) {
+        return null;
+      }
       const source = markdownSourceKey.getState(state);
+      // Vim commands act on what is shown, so markers appear only while typing. After undo the
+      // rewrite stays out of history, as `normalizeDetached` keeps its own.
+      if (canReveal?.(state) === false) {
+        const tr = state.tr;
+        collapseMarkdownSource(tr);
+        if (!tr.docChanged) return null;
+        tr.setMeta(markdownSourceKey, []);
+        if (source?.detached || undoDepth(state) === 0) tr.setMeta("addToHistory", false);
+        return tr;
+      }
       if (source?.detached) return normalizeDetached(state, source.revealed);
       // A paste is not typing: the caret ends past the pasted text's closing markers.
       const tr = normalizeMarkdownSource(
@@ -594,7 +621,7 @@ export function collapseDetachedMarkdownSource(state: EditorState): EditorState 
 }
 
 /** Keeps source `normalizeDetached` revealed out of what undo, redo and edits see. */
-const MarkdownSourceHistoryExtension = Extension.create({
+const MarkdownSourceHistoryExtension = Extension.create<MarkdownSourceOptions>({
   name: "composer-markdown-source-history",
   // Runs after undo grouping, so a rebased edit keeps the grouping chosen for it.
   priority: 1,
@@ -610,9 +637,10 @@ const MarkdownSourceHistoryExtension = Extension.create({
         (undoing ? undo : redo)(editor.state, next);
       }
       const source = markdownSourceKey.getState(editor.state);
-      const tr = editor.view.composing
-        ? null
-        : normalizeDetached(editor.state, source?.revealed ?? []);
+      const tr =
+        editor.view.composing || this.options.canReveal?.(editor.state) === false
+          ? null
+          : normalizeDetached(editor.state, source?.revealed ?? []);
       if (tr) next(tr);
       return;
     }
@@ -628,7 +656,7 @@ const MarkdownSourceHistoryExtension = Extension.create({
   },
 });
 
-export const ComposerMarkdownSourceExtension = TiptapMark.create({
+export const ComposerMarkdownSourceExtension = TiptapMark.create<MarkdownSourceOptions>({
   name: MARKDOWN_SOURCE_MARK,
   // Its shortcuts run ahead of the style marks' own.
   priority: 1001,
@@ -671,9 +699,9 @@ export const ComposerMarkdownSourceExtension = TiptapMark.create({
     };
   },
   addExtensions() {
-    return [MarkdownSourceHistoryExtension];
+    return [MarkdownSourceHistoryExtension.configure(this.options)];
   },
   addProseMirrorPlugins() {
-    return [markdownSourcePlugin(this.type), replayPlugin];
+    return [markdownSourcePlugin(this.type, this.options), replayPlugin];
   },
 });

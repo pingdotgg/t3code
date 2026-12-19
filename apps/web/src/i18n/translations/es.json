@@ -23775,5 +23775,21 @@
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
-  "8077d6efcae6cf94": "Cargando issues"
+  "8077d6efcae6cf94": "Cargando issues",
+  "0c193cdb4d67f233": ["Modo ", ["label"], " de Vim"],
+  "00f1852a110a4daa": "Modo Vim",
+  "c5c6fc898f39f2fe": "Asignaciones de Vim",
+  "4d63ca472d1f7c62": "Edita los prompts con las teclas de Vim. Pulsa Escape para el modo normal.",
+  "79dacb61fe768044": "Restablecer el modo Vim al valor predeterminado",
+  "719400b4f96246d1": ["Opción desconocida ", ["subject"]],
+  "b53fe400ae84481b": ["Valor no válido en ", ["subject"]],
+  "f11cd9149605f249": "No se admiten asignaciones de expresiones",
+  "8b7347c8029e5ad0": "Una asignación necesita las teclas y lo que hacen",
+  "58371adb5c141716": ["No hay ninguna asignación de ", ["subject"], " que quitar"],
+  "62fa06a2fb5c6446": [["subject"], " no se admite aquí"],
+  "4b4dcc7fa6660b4d": "Asignaciones y opciones, una por línea, como en un vimrc: comandos map, unmap, set y let mapleader.",
+  "095d29227250156d": "Restablecer las asignaciones de Vim al valor predeterminado",
+  "f163bfc1c810cbf8": ["Línea ", ["line"], ": ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

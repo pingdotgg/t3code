@@ -151,6 +151,17 @@ function readRoutePanelsOpen(router: AnyRouter) {
   };
 }
 
+function isVimCtrlEscapeTarget(event: KeyboardEvent) {
+  return (
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.key === "[" || event.code === "BracketLeft") &&
+    event.target instanceof HTMLElement &&
+    event.target.closest('[data-vim-enabled][contenteditable="true"], .composer-vim-panel') !== null
+  );
+}
+
 function registerNavigationHistoryCommands(router: AnyRouter): () => void {
   return registerCommands(
     {
@@ -167,7 +178,7 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
     },
     {
       capture: true,
-      when: (event) => !isKeybindingCaptureTarget(event),
+      when: (event) => !isKeybindingCaptureTarget(event) && !isVimCtrlEscapeTarget(event),
       context: () => ({
         ...readRoutePanelsOpen(router),
         usagePageOpen: readUsagePageOpen(router),

@@ -16,6 +16,26 @@ The composer renders Markdown live as you type and reveals raw markers when your
 - In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
 - In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block.
 
+## Vim mode
+
+On web and desktop, turn on **Settings → Chat → Vim mode** to edit prompts with vim keys. The composer starts in insert mode, so typing works as usual. Press `Esc` or `Ctrl+[` for normal mode; if a menu or suggestion is open, the first `Esc` closes it.
+
+- Motions, operators, text objects, counts, visual and visual line mode, `.`, registers, marks, macros, `/` search, and `:` commands such as `:s` work as in vim. In an empty composer, `k` and `j` step through earlier prompts, as `ArrowUp` and `ArrowDown` do.
+- In normal mode with no command pending, sending follows **Settings → Chat → Send shortcut**. Use `Enter` unless your setting requires `Cmd+Enter` on macOS or `Ctrl+Enter` elsewhere, either always or only for multiline prompts.
+- Commands act on the text as shown: chips count as one character, and Markdown markers appear only while you type. Yanking and putting keeps chips, styles, headings, and list items.
+- The composer returns to insert mode after you send and when focus leaves it.
+- Yanks stay in the app. Use the `"+` register, as in `"+y`, for the system clipboard (web needs HTTPS or localhost).
+- Outside macOS, `Ctrl` keys stay with the app except `Ctrl+R`, `Ctrl+A`, `Ctrl+X`, `Ctrl+I`, `Ctrl+E`, `Ctrl+Y`, `Ctrl+D`, `Ctrl+U`, and `Ctrl+O` when not bound to a [keybinding](./keybindings.md). Insert mode keeps the browser's own keys.
+- Visual block mode is not supported.
+
+Add mappings and options under **Settings → Chat → Vim mappings**, one per line as in a vimrc. The map commands (`nnoremap`, `inoremap`, `vmap`, …), `unmap`, `mapclear`, `set` (`pcre`, `insertModeEscKeysTimeout`, and `langmap`), and `let mapleader` / `let maplocalleader` work; any other line is reported by number. A key you map is yours in vim mode (except `Esc` leaving insert mode).
+
+```vim
+let mapleader = " "
+inoremap jk <Esc>
+nnoremap <leader>d dd
+```
+
 ## Attach files
 
 Attach up to **100 files** per message:

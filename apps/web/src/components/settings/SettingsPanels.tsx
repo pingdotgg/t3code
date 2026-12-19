@@ -130,6 +130,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { VimrcSettings } from "./VimrcSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -589,6 +590,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
+    ...(settings.vimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.vimModeEnabled ? [gt`Vim mode`] : []),
+    ...(settings.vimrc !== DEFAULT_UNIFIED_SETTINGS.vimrc ? [gt`Vim mappings`] : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
     ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
       ? [gt`Resize image attachments`]
@@ -735,6 +738,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+      vimModeEnabled: DEFAULT_UNIFIED_SETTINGS.vimModeEnabled,
+      vimrc: DEFAULT_UNIFIED_SETTINGS.vimrc,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
@@ -1325,6 +1330,28 @@ export function ChatSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...setting("vim-mode")}
+          description={gt`Edit prompts with vim keys. Press Escape for normal mode.`}
+          resetAction={
+            settings.vimModeEnabled !== DEFAULT_UNIFIED_SETTINGS.vimModeEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset vim mode to default`}
+                onClick={() =>
+                  updateSettings({ vimModeEnabled: DEFAULT_UNIFIED_SETTINGS.vimModeEnabled })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.vimModeEnabled}
+              onCheckedChange={(checked) => updateSettings({ vimModeEnabled: Boolean(checked) })}
+              aria-label={gt`Vim mode`}
+            />
+          }
+        />
+        {settings.vimModeEnabled ? <VimrcSettings /> : null}
         <SettingsRow
           {...setting("send-shortcut")}
           description={gt`Choose when Enter sends a prompt or inserts a new line`}

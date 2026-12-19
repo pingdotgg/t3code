@@ -72,6 +72,9 @@ const syncHtmlFullscreen = () => {
 syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
+// A reload never reports the old document's exit, so each document reports its start.
+void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, { keys: [] });
+
 let primaryPasteEnabled = true;
 try {
   primaryPasteEnabled =
@@ -154,6 +157,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+  setVimKeysActive: (keys, threadPopoutName) =>
+    ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, {
+      keys,
+      ...(threadPopoutName === undefined ? {} : { threadPopoutName }),
+    }),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

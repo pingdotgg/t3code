@@ -1,0 +1,220 @@
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { splitBlock } from "@tiptap/pm/commands";
+import { expect, it } from "vite-plus/test";
+import "~/index.css";
+import { render } from "../../test/render";
+
+import { createComposerVimController } from "../composer-vim-controller";
+import {
+  blocksComposerVimTextInput,
+  ComposerVimExtension,
+  type ComposerVimHooks,
+} from "../composer-vim";
+import { enterVimNormalMode, Vim, VimHost } from "./vimEngine";
+
+// The engine's own suite, run against the composer's vim buffer. Each name below is a case the
+// composer does not support or handles on purpose like the composer rather than like vim.
+const KNOWN_DIFFERENCES = new Set<string>([
+  // Visual block mode.
+  "vim_c_visual_block",
+  "vim_c_visual_block_replay",
+  "vim_I_visual_block_replay",
+  "vim_visual_block_backwards",
+  "vim_d_visual_block",
+  "vim_D_visual_block",
+  "vim_s_visual_block",
+  "vim_g?",
+  "vim_visual_block_~",
+  "vim_._swapCase_visualBlock",
+  "vim_._delete_visualBlock",
+  "vim_><visualblock",
+  "vim_Yy_blockwise",
+  "vim_A_visual_block",
+  "vim_I_visual_block",
+  "vim_r_visual_block",
+  "vim_R_visual",
+  "vim_visual_block_move_to_eol",
+  "vim_visual_block_different_line_lengths",
+  "vim_visual_block_truncate_on_short_line",
+  "vim_visual_block_corners",
+  "vim_visual_block_mode_switch",
+  "vim_visual_block_crossing_short_line",
+  "vim_visual_block_curPos_on_exit",
+  "vim_reselect_visual_block",
+  "vim_o_visual_block",
+  "vim_changeCase_visual_block",
+  "vim_blockwise_paste",
+  "vim_blockwise_paste_long/short_line",
+  "vim_blockwise_paste_cut_paste",
+  "vim_blockwise_paste_from_register",
+  "vim_blockwise_paste_last_line",
+  "vim_yank_visual_block",
+  "vim_ex_imap",
+  "vim_langmap_visual_block",
+  "vim_langmap_visual_block_no_ctrl_remap",
+  // Folding, syntax tokens, and HTML tags.
+  "vim_j_with_folding",
+  "vim_k_with_folding",
+  "vim_%_seek_skip",
+  "vim_%_skip_string",
+  "vim_%_skip_comment",
+  "vim_gcc",
+  "vim_=",
+  "vim_dat_open_tag",
+  "vim_dat_inside_tag",
+  "vim_dat_close_tag",
+  "vim_dit_open_tag",
+  "vim_dit_inside_tag",
+  "vim_dit_close_tag",
+  'vim_ci" for two strings',
+  "vim_ex_set_filetype",
+  "vim_ex_set_filetype_null",
+  // Window scrolling and screen lines, which the composer's height decides.
+  "vim_gj_gk",
+  "vim_g0_g$",
+  "vim_page_motions",
+  "vim_HML",
+  "vim_zb_to_bottom",
+  "vim_zt_to_top",
+  "vim_zb<zz",
+  "vim_zz<zt",
+  "vim_scrollMotion",
+  "vim_gq_and_gw",
+  // Insert mode Ctrl keys and editing keys, which stay with the app and the browser.
+  "vim_insert_ctrl_o",
+  "vim_insert_ctrl_u",
+  "vim_insert_ctrl_w",
+  "vim_i_repeat_delete",
+  "vim_insert",
+  "vim_i_backspace",
+  "vim_i_overwrite_backspace",
+  "vim_i_forward_delete",
+  "vim_._insert",
+  "vim_._insert_o_indent",
+  "vim_._delete",
+  "vim_._delete_repeat",
+  "vim_i_indent_right",
+  "vim_i_indent_left",
+  "vim_<C-c>copy",
+  "vim_<C-r>_insert_mode",
+  // Tab indentation and smart indent.
+  "vim_]p_with_tab_indents",
+  "vim_]p_with_spaces_translated_to_tabs",
+  // macOS keyboard input.
+  "vim_option_key_on_mac",
+]);
+
+// Cases whose own assertions run unawaited and would fail after the suite returns.
+const NOT_RUN = new Set(["vim_on_mode_change"]);
+
+const HOOKS: ComposerVimHooks = {
+  dismiss: () => false,
+  send: () => {},
+  history: () => false,
+  isAppShortcut: () => false,
+};
+
+function paragraphs(value: string) {
+  return {
+    type: "doc",
+    content: value.split("\n").map((line) => ({
+      type: "paragraph",
+      ...(line ? { content: [{ type: "text", text: line }] } : {}),
+    })),
+  };
+}
+
+function createEditor(
+  place: HTMLElement,
+  options: { value?: string },
+  disposables: DisposableStack,
+) {
+  const element = document.createElement("div");
+  place.append(element);
+  let controller: ReturnType<typeof createComposerVimController> | null = null;
+  const editor = new Editor({
+    element,
+    extensions: [StarterKit.configure({ undoRedo: { newGroupDelay: 0 } }), ComposerVimExtension],
+    content: paragraphs(options.value ?? ""),
+    editorProps: {
+      handleKeyDown: (_view, event) => {
+        if (!controller?.handleKeyDown(event, HOOKS)) return false;
+        event.preventDefault();
+        return true;
+      },
+      handleTextInput: (view) => blocksComposerVimTextInput(view),
+    },
+  });
+  disposables.defer(() => editor.destroy());
+  const panel = document.createElement("div");
+  element.append(panel);
+  controller = createComposerVimController(editor, {
+    panel,
+    pasteTooLarge: "Paste too large",
+    richText: false,
+    parseMarkdown: () => [],
+    vimrc: "",
+  });
+  disposables.defer(() => controller?.destroy());
+  const { host } = controller;
+  Object.assign(host, {
+    setSize() {},
+    refresh() {},
+    getMode: () => ({ name: undefined }),
+  });
+  // The suite types text by calling this on the focused element.
+  Object.assign(editor.view.dom, {
+    _handleInputEventForTest(text: string) {
+      const { view } = editor;
+      if (blocksComposerVimTextInput(view)) return;
+      if (text === "\n") {
+        splitBlock(view.state, view.dispatch);
+        return;
+      }
+      view.dispatch(view.state.tr.insertText(text));
+    },
+  });
+  enterVimNormalMode(host);
+  host.setCursor(0, 0);
+  return host;
+}
+
+type SuiteCase = { name: string; run: () => Promise<void>; expectedFail: boolean };
+
+it("passes the vim engine's own suite", async () => {
+  const { vimTests } = await import("@replit/codemirror-vim-core/test/vim_test.js");
+  await using screen = await render(null);
+  const place = screen.container;
+  place.id = "testground";
+  let caseDisposables: DisposableStack;
+  const CodeMirror = Object.assign(
+    (target: HTMLElement, options: { value?: string }) =>
+      createEditor(target, options, caseDisposables),
+    VimHost,
+    { Vim, Pos: VimHost.Pos, isMac: VimHost.isMac, version: "composer" },
+  );
+  const cases: SuiteCase[] = [];
+  vimTests(CodeMirror, (name, run, expectedFail) => {
+    cases.push({ name, run, expectedFail: expectedFail === true });
+  });
+  const failures: Array<{ name: string; message: string }> = [];
+  for (const test of cases) {
+    if (test.expectedFail || NOT_RUN.has(test.name)) continue;
+    using disposables = new DisposableStack();
+    caseDisposables = disposables;
+    disposables.defer(() => place.replaceChildren());
+    try {
+      await test.run();
+    } catch (error) {
+      failures.push({
+        name: test.name,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  const failedNames = new Set(failures.map((entry) => entry.name));
+  const unexpected = failures.filter((entry) => !KNOWN_DIFFERENCES.has(entry.name));
+  const fixed = [...KNOWN_DIFFERENCES].filter((name) => !failedNames.has(name));
+  expect({ unexpected, fixed }).toEqual({ unexpected: [], fixed: [] });
+});

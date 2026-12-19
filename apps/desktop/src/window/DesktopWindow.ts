@@ -53,6 +53,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
+import { isVimMenuKeyClaimed, setVimClaimedKeys } from "./vimKeys.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
@@ -904,6 +905,22 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    const handleWindowShortcut = (
+      target: Electron.BrowserWindow,
+      event: Electron.Event,
+      input: Electron.Input,
+    ) => {
+      const contents = target.webContents;
+      const mac = environment.platform === "darwin";
+      const plainModifier = (mac ? input.meta : input.control) && !input.alt && !input.shift;
+      const key = input.key.toLowerCase();
+      const claimed = !mac && plainModifier && isVimMenuKeyClaimed(contents.id, key);
+      quitShortcutHandler(event, input, claimed);
+      if (target.isDestroyed()) return;
+      contents.setIgnoreMenuShortcuts(
+        claimed || (plainModifier && target === window && key === "w"),
+      );
+    };
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -932,7 +949,10 @@ export const make = Effect.gen(function* () {
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      const popoutContentsId = popout.webContents.id;
+      popout.webContents.on("before-input-event", (event, input) => {
+        handleWindowShortcut(popout, event, input);
+      });
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
@@ -941,6 +961,7 @@ export const make = Effect.gen(function* () {
         }
       });
       popout.once("closed", () => {
+        setVimClaimedKeys(popoutContentsId, []);
         threadPopouts.delete(frameName);
         if (threadPopouts.size === 0 && !window.isDestroyed()) {
           holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
@@ -988,16 +1009,9 @@ export const make = Effect.gen(function* () {
       }
     });
     window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
+      handleWindowShortcut(window, event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
       const modifier = environment.platform === "darwin" ? input.meta : input.control;
@@ -1229,6 +1243,10 @@ export const make = Effect.gen(function* () {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
+    const mainWebContentsId = window.webContents.id;
+    window.webContents.once("destroyed", () => {
+      setVimClaimedKeys(mainWebContentsId, []);
+    });
     window.on("closed", () => {
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;

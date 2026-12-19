@@ -3924,10 +3924,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const offerToStorePastedSecret = (
     clipboard: PastedComposerClipboard,
-    data: DataTransfer,
+    plainText: string,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
+    const paste = detectPastedSecrets(plainText, clipboard.text);
     if (!paste) return false;
     const [first] = paste.secrets;
     if (
@@ -3969,6 +3969,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     return true;
   };
+  const onVimClipboardPaste = useStableCallback((text: string) =>
+    offerToStorePastedSecret({ text, context: null }, text, readLiveComposerSelection()),
+  );
   const removeKey = useStableCallback((id: number) =>
     setPendingKeys((current) => current.filter((key) => key.id !== id)),
   );
@@ -4105,7 +4108,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !bypassAutoAttachment &&
       offerToStorePastedSecret(
         paste,
-        clipboardData,
+        readPastedPlainText(clipboardData),
         appendAtEnd ? null : readLiveComposerSelection(),
       );
     if (!pastedContextHasFiles) {
@@ -5156,6 +5159,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     editorRef={composerEditorRef}
                     richTextEnabled={settings.composerRichTextEnabled}
+                    vimModeEnabled={settings.vimModeEnabled}
+                    vimrc={settings.vimrc}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
@@ -5174,6 +5179,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
                     onPaste={onComposerPasteStable}
+                    onVimClipboardPaste={onVimClipboardPaste}
                     placeholder={
                       isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback

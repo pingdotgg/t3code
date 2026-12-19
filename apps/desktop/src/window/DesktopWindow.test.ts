@@ -46,6 +46,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { setVimKeysActive } from "../ipc/methods/window.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
@@ -68,12 +69,12 @@ const environmentInput = {
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
-function makeFakeBrowserWindow() {
+function makeFakeBrowserWindow(id = 1) {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
   const webContents = {
-    id: 1,
+    id,
     session: {
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
@@ -576,6 +577,53 @@ describe("DesktopWindow", () => {
         );
         beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("routes redo and quit shortcuts to Vim only in the popout that claimed them", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow(2);
+      const layer = layerTest({
+        window: main.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "linux",
+      });
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const frameName = "t3-thread-popout:1";
+        main.webContentsListeners.get("did-create-window")?.(popout.window, { frameName });
+        const claim = (keys: string[]) =>
+          setVimKeysActive.handler(
+            { keys, threadPopoutName: frameName },
+            { sender: main.window.webContents },
+          );
+        const preventDefault = vi.fn();
+        const press = (target: typeof main, key: string) =>
+          target.webContentsListeners.get("before-input-event")?.(
+            { preventDefault },
+            {
+              type: "keyDown",
+              key,
+              control: true,
+              meta: false,
+              shift: false,
+              alt: false,
+            },
+          );
+        yield* claim(["r", "q"]);
+        press(popout, "r");
+        press(main, "r");
+        press(popout, "q");
+        assert.equal(preventDefault.mock.calls.length, 0);
+        yield* claim([]);
+        press(popout, "q");
+        assert.equal(preventDefault.mock.calls.length, 1);
+        assert.deepEqual(popout.setIgnoreMenuShortcuts.mock.calls, [[true], [true], [false]]);
+        assert.deepEqual(main.setIgnoreMenuShortcuts.mock.calls, [[false]]);
       }).pipe(Effect.provide(layer));
     }),
   );

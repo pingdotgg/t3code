@@ -1,5 +1,5 @@
 import { closeHistory, history, redo, redoDepth, undo, undoDepth } from "@tiptap/pm/history";
-import type { Schema } from "@tiptap/pm/model";
+import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { EditorState, type Plugin, Selection } from "@tiptap/pm/state";
 
 import { collapseDetachedMarkdownSource } from "./markdownSource.ts";
@@ -17,6 +17,13 @@ interface HistorySnapshot {
   readonly doc: Record<string, unknown>;
   readonly selection: Record<string, unknown>;
 }
+
+// Draft swaps keep the document but reconfigure its plugins. Retain only command boundaries,
+// not the Vim host or its mode, for the lifetime of the saved document.
+export const draftVimHistory = new WeakMap<
+  ProseMirrorNode,
+  { depth: number; checkpoints: number[]; redoTargets: number[] }
+>();
 
 function hasComposerHistory(state: EditorState): boolean {
   return undoDepth(state) > 0 || redoDepth(state) > 0;
@@ -182,6 +189,8 @@ export function restoreComposerDraftEditorState(input: {
     entry.retained?.clear();
     return null;
   }
+  const boundaries = draftVimHistory.get(savedState.doc);
+  if (boundaries) draftVimHistory.set(rehydrated.doc, boundaries);
   entry.editorState = rehydrated;
   return rehydrated;
 }
