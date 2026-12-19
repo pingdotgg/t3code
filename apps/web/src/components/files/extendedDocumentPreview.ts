@@ -871,8 +871,9 @@ const RTF_LIST_BULLETS = new Map([
   [0xf0a7, "\u25aa"],
 ]);
 
-// It writes other characters in Word's Symbol font as U+F020 to U+F0FF too: the printable Adobe
-// Symbol encoding, 16 to a row, as in the agent's Word text. Blank entries are glyph pieces.
+// It writes other characters in the Symbol font as U+F020 to U+F0FF too, with the font named but
+// not always marked \fcharset2. The printable Adobe Symbol encoding, 16 to a row, matching the
+// server's Word mapping; blank entries are glyph pieces.
 // https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
 const RTF_SYMBOL_ROWS = [
   " !∀#∃%&∋()∗+,−./",
@@ -887,8 +888,8 @@ const RTF_SYMBOL_ROWS = [
   "°±″≥×∝∂•÷≠≡≈…  ↵",
   "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
   "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-  "◊〈®©™∑",
-  " 〉∫⌠ ⌡",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
 ];
 
 const RTF_UNDERLINE_WORD =
@@ -988,10 +989,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
-  const fontNames = new Map<number, string>();
+  const symbolNamedFonts = new Set<number>();
+  // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
+  let fontName: { depth: number; text: string } | undefined;
   const symbolCharacter = (code: number) => {
-    if (code < 0xf020 || code > 0xf0ff || !/^\s*symbol\s*;/i.test(fontNames.get(state.font) ?? ""))
-      return;
+    if (code < 0xf020 || code > 0xf0ff || !symbolNamedFonts.has(state.font)) return;
     const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
     return glyph === " " && code !== 0xf020 ? undefined : glyph;
   };
@@ -1073,8 +1075,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
-    if (state.fontTable)
-      fontNames.set(state.font, (fontNames.get(state.font) ?? "") + String.fromCharCode(value));
+    if (state.fontTable && fontName?.depth === stack.length) {
+      if (value !== 0x3b) fontName.text += String.fromCharCode(value);
+      else {
+        if (fontName.text.trim().toLowerCase() === "symbol") symbolNamedFonts.add(state.font);
+        fontName = undefined;
+      }
+    }
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
@@ -1191,7 +1198,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
           symbolFonts.delete(arg);
-          fontNames.delete(arg);
+          symbolNamedFonts.delete(arg);
+          fontName = { depth: stack.length, text: "" };
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
