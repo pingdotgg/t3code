@@ -21,8 +21,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentProject,
+  type EnvironmentThreadShell,
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
+import { createThreadDeliveryStatusRefresh } from "@t3tools/client-runtime/state/thread-delivery-status-refresh";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
@@ -404,6 +406,25 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
+const threadDeliveryStatusRefresh = createThreadDeliveryStatusRefresh({
+  refresh: orchestrationEnvironment.refreshThreadDeliveryStatus,
+  serverConfigAtom: serverEnvironment.configValueAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+});
+
+// A child, so the start and end of a refresh do not re-render the thread screen.
+function RefreshedThreadDeliveryStatusBar(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly deliveryStatus: EnvironmentThreadShell["deliveryStatus"];
+}) {
+  return (
+    <ThreadDeliveryStatusBar
+      deliveryStatus={props.deliveryStatus}
+      refreshing={useAtomValue(threadDeliveryStatusRefresh.refreshingAtom(props.threadRef))}
+    />
+  );
+}
+
 /**
  * apps/mobile's thread sync status: cached messages are checking in while the environment is
  * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
@@ -519,6 +540,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
+  useAtomMount(threadDeliveryStatusRefresh.openAtom(threadRef));
 
   useEffect(() => {
     if (projectId === null) return;
@@ -1247,7 +1269,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
-        {shell ? <ThreadDeliveryStatusBar deliveryStatus={shell.deliveryStatus} /> : null}
+        {shell ? (
+          <RefreshedThreadDeliveryStatusBar
+            threadRef={threadRef}
+            deliveryStatus={shell.deliveryStatus}
+          />
+        ) : null}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}

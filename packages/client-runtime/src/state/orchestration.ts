@@ -212,6 +212,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:archive-older-threads",
       tag: ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads,
     }),
+    refreshThreadDeliveryStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:refresh-thread-delivery-status",
+      tag: ORCHESTRATION_V2_WS_METHODS.refreshThreadDeliveryStatus,
+      concurrency: {
+        mode: "singleFlight",
+        key: (target) => JSON.stringify([target.environmentId, target.input.threadId]),
+      },
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

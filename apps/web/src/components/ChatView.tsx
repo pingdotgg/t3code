@@ -465,6 +465,10 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
+import {
+  ThreadDeliveryStatusRefreshOnOpen,
+  ThreadDeliveryStatusRefreshSpinner,
+} from "./chat/ThreadDeliveryStatusRefresh";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -3939,7 +3943,10 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   const threadDeliveryStatusLine =
     isServerThread && hasThreadDeliveryStatus(activeThreadShell?.deliveryStatus) ? (
-      <ThreadDeliveryStatusLabels status={activeThreadShell.deliveryStatus} />
+      <ThreadDeliveryStatusLabels
+        status={activeThreadShell.deliveryStatus}
+        trailing={<ThreadDeliveryStatusRefreshSpinner threadRef={routeThreadRef} />}
+      />
     ) : null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
@@ -4969,6 +4976,7 @@ export default function ChatView(props: ChatViewProps) {
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
+      <ThreadDeliveryStatusRefreshOnOpen threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
