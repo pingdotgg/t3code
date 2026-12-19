@@ -68,6 +68,19 @@ through `/api/preview/tunnel` on the environment's own origin:
   on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
   the listeners do not check the owner.
 
+## Passkey consent belongs to the viewing Mac
+
+The Mac cannot independently attest the page displayed by a remote Chromium process. A
+compromised host can claim any origin, even when the stream is authenticated. Treat the
+host as a recipient of the signed-in session. Require local confirmation of the site and
+environment for each request, following a gesture in the focused viewer. An agent taking
+an action or a viewer watching the same stream cannot grant consent.
+
+Keep each assertion on the controlling viewer's connection and bind delivery to the original
+top-level execution context. A frame survives navigation and its numeric context ID can be
+reused across processes. An outstanding request dies on handoff, even if control later
+returns to the same viewer.
+
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.

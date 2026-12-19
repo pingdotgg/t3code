@@ -542,3 +542,40 @@ describe("ServerBrowserSurface frame cap", () => {
     expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
   });
 });
+
+it("requires a fresh gesture in the streamed tab for each local passkey prompt", async () => {
+  setup();
+  const getPasskey = vi.fn(async () => null);
+  vi.stubGlobal("desktopBridge", { preview: { getPasskey, cancelPasskey: vi.fn() } });
+  try {
+    const { screen, canvas } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      handlers.onViewport({ width: 400, height: 300 });
+      mocks.painted?.();
+    });
+    const request = {
+      id: "remote-request",
+      origin: "https://login.example.com",
+      options: {
+        challenge: "AQ",
+        allowCredentials: [],
+        timeout: 60000,
+        userVerification: "required" as const,
+      },
+    };
+    const requestSignIn = () => handlers.onPasskey!(request, new AbortController().signal);
+    await requestSignIn();
+    expect(getPasskey).not.toHaveBeenCalled();
+    await userEvent.click(canvas);
+    await requestSignIn();
+    await requestSignIn();
+    expect(getPasskey).toHaveBeenCalledTimes(1);
+    expect(getPasskey).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId: "environment-copy" }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

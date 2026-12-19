@@ -66,6 +66,27 @@ const makeGuest = (origin = "https://accounts.example.com") => {
 
 const bridgeLayer = layerFor({ t3codeWebAuthn: { browserPasskeys: true } });
 
+const remoteRequest = {
+  id: "request",
+  environmentId: "dev-box",
+  origin: "https://accounts.example.com",
+  options: {
+    rpId: "example.com",
+    challenge: "AQ",
+    allowCredentials: ["Ag"],
+    userVerification: "discouraged" as const,
+    timeout: 60_000,
+  },
+};
+
+const remoteHost = () =>
+  ({
+    webContents: { mainFrame: { isDestroyed: () => false } },
+    isDestroyed: () => false,
+    isFocused: () => true,
+    getNativeWindowHandle: () => Buffer.from([1]),
+  }) as unknown as Electron.BrowserWindow;
+
 const attestationObject = (authData: ReadonlyArray<number>) => {
   const text = (value: string) => [0x60 + value.length, ...Buffer.from(value)];
   const bytes = (value: ReadonlyArray<number>) => [0x58, value.length, ...value];
@@ -269,6 +290,76 @@ describe("PreviewPasskeys", () => {
     }).pipe(Effect.provide(bridgeLayer)),
   );
 
+  it.effect("checks the remote origin and RP before asking to sign in", () =>
+    Effect.gen(function* () {
+      const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+      const host = remoteHost();
+      for (const [origin, rpId] of [
+        ["https://accounts.example.com", "other.example.com"],
+        ["https://example.com", "com"],
+        ["https://site.github.io", "github.io"],
+        ["http://example.com", "example.com"],
+        ["https://example.com/path", "example.com"],
+        ["https://127.0.0.1", "127.0.0.1"],
+        ["https://app.localhost", "app.localhost"],
+      ] as const) {
+        const request = { ...remoteRequest, origin, options: { ...remoteRequest.options, rpId } };
+        assert.isNull(yield* Effect.promise(() => passkeys.getPasskey(host, request)));
+      }
+      assert.strictEqual(electron.showMessageBox.mock.calls.length, 0);
+
+      electron.showMessageBox.mockResolvedValueOnce({ response: 1 });
+      assert.isNull(yield* Effect.promise(() => passkeys.getPasskey(host, remoteRequest)));
+      const prompt = electron.showMessageBox.mock.calls[0]?.[1];
+      assert.include(prompt.message, remoteRequest.origin);
+      assert.include(prompt.detail, remoteRequest.environmentId);
+      assert.strictEqual(prompt.defaultId, prompt.cancelId);
+      assert.strictEqual(webauthn.getCredential.mock.calls.length, 0);
+    }).pipe(Effect.provide(bridgeLayer)),
+  );
+
+  it.effect("requires verification, discards cancelled assertions and keeps extensions local", () =>
+    Effect.gen(function* () {
+      const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+      const host = remoteHost();
+      const assertion = {
+        credentialId: "Ag",
+        clientDataJSON: "Aw",
+        authenticatorData: "BA",
+        signature: "BQ",
+        userHandle: "Bg",
+      };
+      const result = {
+        success: true,
+        data: { ...assertion, extensions: { prf: { results: { first: "Bw" } } } },
+      };
+      const started = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<typeof result>();
+      electron.showMessageBox.mockResolvedValue({ response: 0 });
+      webauthn.getCredential.mockImplementationOnce(() => {
+        started.resolve();
+        return pending.promise;
+      });
+      const run = Effect.promise(() => passkeys.getPasskey(host, remoteRequest));
+      const first = yield* Effect.forkChild(run);
+      yield* Effect.promise(() => started.promise);
+      passkeys.cancelPasskey(remoteRequest.id);
+      assert.isNull(yield* run);
+      pending.resolve(result);
+      assert.isNull(yield* Fiber.join(first));
+
+      webauthn.getCredential.mockResolvedValueOnce(result);
+      assert.deepStrictEqual(yield* run, assertion);
+      const [options, context] = webauthn.getCredential.mock.calls[1]!;
+      assert.strictEqual(options.userVerification, "required");
+      assert.deepStrictEqual(options.challenge, Buffer.from([1]));
+      assert.deepStrictEqual(options.allowCredentials, [
+        { type: "public-key", id: Buffer.from([2]) },
+      ]);
+      assert.strictEqual(context.currentOrigin, remoteRequest.origin);
+    }).pipe(Effect.provide(bridgeLayer)),
+  );
+
   it.effect("turns each path on only for builds signed for it", () =>
     Effect.gen(function* () {
       const entitled = yield* PreviewPasskeys.PreviewPasskeys.pipe(
@@ -286,6 +377,8 @@ describe("PreviewPasskeys", () => {
         [{ touchID: { keychainAccessGroup: "ABC1234567.com.t3tools.t3code.webauthn" } }],
       ]);
       assert.isFalse(entitled.bridgeEnabled);
+      assert.isNull(yield* Effect.promise(() => entitled.getPasskey(remoteHost(), remoteRequest)));
+      assert.strictEqual(electron.showMessageBox.mock.calls.length, 0);
       const { guest, handlers } = makeGuest();
       entitled.attachGuest(guest);
       assert.strictEqual(handlers.size, 0);

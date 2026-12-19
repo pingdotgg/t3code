@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
+import {
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+  type PreviewPasskeyAssertion,
+  type PreviewPasskeyRequest,
+} from "@t3tools/contracts";
 
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
@@ -64,6 +68,70 @@ describe("preview stream control", () => {
     generation: 1,
     dialog: null,
   };
+
+  it("only answers a passkey request on the controlling connection and generation", async () => {
+    const request: PreviewPasskeyRequest = {
+      id: "challenge",
+      origin: "https://example.org",
+      options: {
+        challenge: "YQ",
+        allowCredentials: [],
+        timeout: 30000,
+        userVerification: "required",
+      },
+    };
+    const assertion = {
+      credentialId: "YQ",
+      authenticatorData: "Yg",
+      clientDataJSON: "Yw",
+      signature: "ZA",
+      userHandle: null,
+    };
+    const pending = Promise.withResolvers<PreviewPasskeyAssertion>();
+    const onPasskey = vi.fn(
+      (_request: PreviewPasskeyRequest, _signal: AbortSignal) => pending.promise,
+    );
+    const events = {
+      onPasskey,
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    };
+    const owned = { ...agent, controller: "you" as const, generation: 2 };
+    const offer = (generation: number) => JSON.stringify({ type: "passkey", generation, request });
+    const passive = createPreviewStreamClient({ ...target, interactive: false }, events);
+    expect(new URL(FakeSocket.current.url).searchParams.has("passkeys")).toBe(false);
+    FakeSocket.current.control(owned);
+    FakeSocket.current.message(offer(2));
+    passive.stop();
+    const client = createPreviewStreamClient(target, events);
+    const socket = FakeSocket.current;
+    expect(new URL(socket.url).searchParams.get("passkeys")).toBe("1");
+    socket.control(agent);
+    socket.message(offer(1));
+    socket.control(owned);
+    socket.message(offer(1));
+    expect(onPasskey).not.toHaveBeenCalled();
+    socket.message(offer(2));
+    socket.message(offer(2));
+    expect(onPasskey).toHaveBeenCalledTimes(1);
+    socket.control({ ...owned, generation: 3 });
+    expect(onPasskey.mock.calls[0]![1].aborted).toBe(true);
+    socket.message(offer(3));
+    socket.message(JSON.stringify({ type: "passkeyClosed", id: request.id }));
+    expect(onPasskey.mock.calls[1]![1].aborted).toBe(true);
+    pending.resolve(assertion);
+    await pending.promise;
+    expect(socket.sent).toEqual([]);
+
+    socket.message(offer(3));
+    await pending.promise;
+    expect(socket.sent.map((data) => JSON.parse(data))).toEqual([
+      { type: "passkeyResult", id: request.id, assertion },
+    ]);
+    client.stop();
+  });
 
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();

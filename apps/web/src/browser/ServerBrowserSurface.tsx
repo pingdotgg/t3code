@@ -46,6 +46,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
+import { readEnvironment } from "~/state/environments";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
@@ -75,6 +76,7 @@ const MAX_UNAUTHORIZED_REFUSALS = 3;
 const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
+const PASSKEY_GESTURE_MS = 5_000;
 const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
@@ -229,6 +231,7 @@ export function ServerBrowserSurface(props: {
   const resolve = useMessages();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const passkeyGestureRef = useRef<number | null>(null);
   const keySentRef = useRef(false);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
@@ -323,6 +326,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const clearInput = () => {
+    passkeyGestureRef.current = null;
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -535,6 +539,7 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+    const { getPasskey, cancelPasskey } = window.desktopBridge?.preview ?? {};
     const client = createPreviewStreamClient(
       {
         access,
@@ -568,6 +573,29 @@ export function ServerBrowserSurface(props: {
         onClipboard: (text) => void copyPageText(text),
         onDownload: (download) => downloadReady(download),
         onPopup: popupOpened,
+        ...(getPasskey &&
+          cancelPasskey && {
+            onPasskey: async (request, signal) => {
+              const gesture = passkeyGestureRef.current;
+              passkeyGestureRef.current = null;
+              const doc = canvas.ownerDocument;
+              if (
+                gesture === null ||
+                performance.now() - gesture > PASSKEY_GESTURE_MS ||
+                doc.hidden ||
+                !doc.hasFocus() ||
+                doc.activeElement !== inputRef.current ||
+                !canvas.checkVisibility({ visibilityProperty: true })
+              )
+                return null;
+              const cancel = () => void cancelPasskey(request.id).catch(() => undefined);
+              signal.addEventListener("abort", cancel, { once: true });
+              const environmentLabel = readEnvironment(environmentId)?.label;
+              return getPasskey({ ...request, environmentId, environmentLabel }).finally(() =>
+                signal.removeEventListener("abort", cancel),
+              );
+            },
+          }),
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
         onViewport: (viewport) => {
@@ -809,6 +837,7 @@ export function ServerBrowserSurface(props: {
       });
     };
     if (type === "pointerdown") {
+      if (event.isTrusted && event.button === 0) passkeyGestureRef.current = performance.now();
       focusInput();
       event.currentTarget.setPointerCapture(pointerId);
       flushInput();
@@ -896,6 +925,14 @@ export function ServerBrowserSurface(props: {
     const shortcut = event.ctrlKey || event.metaKey;
     if (shortcut && event.key.toLowerCase() === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
+    if (
+      action === "down" &&
+      event.isTrusted &&
+      !event.repeat &&
+      !shortcut &&
+      (event.key === "Enter" || event.key === " ")
+    )
+      passkeyGestureRef.current = performance.now();
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
       ? undefined

@@ -163,6 +163,34 @@ export type PreviewNavStatus = typeof PreviewNavStatus.Type;
 export const PreviewRuntime = Schema.Literals(["desktop", "server"]);
 export type PreviewRuntime = typeof PreviewRuntime.Type;
 
+// Only the fields needed for an assertion cross the preview stream. Extension
+// inputs and outputs (notably PRF secrets) stay out of the protocol.
+const PasskeyBytes = Schema.String.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+);
+export const PreviewPasskeyOptions = Schema.Struct({
+  challenge: PasskeyBytes,
+  rpId: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(253))),
+  allowCredentials: Schema.Array(PasskeyBytes).check(Schema.isMaxLength(64)),
+  userVerification: Schema.Literals(["preferred", "required", "discouraged"]),
+  timeout: PositiveInt.check(Schema.isLessThanOrEqualTo(120_000)),
+});
+export const PreviewPasskeyRequest = Schema.Struct({
+  id: Schema.NonEmptyString.check(Schema.isMaxLength(64)),
+  origin: Schema.NonEmptyString.check(Schema.isMaxLength(512)),
+  options: PreviewPasskeyOptions,
+});
+export type PreviewPasskeyRequest = typeof PreviewPasskeyRequest.Type;
+export const PreviewPasskeyAssertion = Schema.Struct({
+  credentialId: PasskeyBytes,
+  clientDataJSON: PasskeyBytes,
+  authenticatorData: PasskeyBytes,
+  signature: PasskeyBytes,
+  userHandle: Schema.NullOr(PasskeyBytes),
+});
+export type PreviewPasskeyAssertion = typeof PreviewPasskeyAssertion.Type;
+
 /** Sent as a `hostSetup` message, then as the JSON reason for close code 4503 (shortened to fit 123 bytes). */
 export const PreviewStreamHostSetup = Schema.Struct({
   need: Schema.Literals(["sandbox", "libraries"]),
