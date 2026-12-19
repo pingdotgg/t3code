@@ -66,6 +66,7 @@ import {
   scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
+import { useUsageLimitConfig } from "../../state/presentation";
 import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -204,6 +205,7 @@ export function NewTaskDraftScreen(props: {
   const selectedEnvironmentServerConfig = useEnvironmentServerConfig(
     selectedProject?.environmentId ?? null,
   );
+  const composerServerConfig = useUsageLimitConfig(selectedEnvironmentServerConfig);
   const environmentConnected = connectionState === "connected";
   const canOperate = useEnvironmentScope(
     selectedProject?.environmentId ?? null,
@@ -1134,7 +1136,7 @@ export function NewTaskDraftScreen(props: {
         selectedThreadQueueCount={0}
         queuedMessages={[]}
         dispatchingMessageId={null}
-        serverConfig={selectedEnvironmentServerConfig}
+        serverConfig={composerServerConfig}
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
         onChangeDraftMessage={flow.setPrompt}

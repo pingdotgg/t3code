@@ -41,6 +41,7 @@ import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
@@ -107,6 +108,9 @@ export function useComposerLocalCommands(
     else if (consumeCommand()) await fork(target);
   };
   const config = picks.config;
+  const usageLimitSources = useAtomValue(
+    environmentPresentations.usageLimitSourcesAtom(threadRef.environmentId),
+  );
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
     null;
@@ -139,11 +143,7 @@ export function useComposerLocalCommands(
     offersUsageLimits:
       !editingQueuedMessage &&
       provider !== null &&
-      hasProviderUsageLimits(
-        provider.driver,
-        config?.providers ?? [],
-        config?.usageLimitSources ?? [],
-      ),
+      hasProviderUsageLimits(provider.driver, config?.providers ?? [], usageLimitSources),
     hasCompactableConversation: hasThread && shell?.latestUserMessageAt != null,
     codexFeedback: hasThread && provider?.driver === "codex",
     activeProviderThreadId: shell?.activeProviderThreadId ?? null,

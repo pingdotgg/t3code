@@ -5,7 +5,9 @@ import {
   type EnvironmentId,
   type ServerConfig,
   type ServerProvider,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
+import { withRemoteHubs } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -240,6 +242,30 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("environment-presentations-with-providers"));
 
+  // A hub only one environment reads still serves another environment's instance sent to it.
+  const usageLimitSourcesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): UsageLimitSourceSnapshots => {
+      const config = get(input.serverConfigValueAtom(environmentId));
+      const sources = config?.usageLimitSources ?? [];
+      const endpoints = new Set(
+        config?.providers.flatMap((provider) => provider.auth.endpoint ?? []),
+      );
+      if (endpoints.size === 0) return sources;
+      const next = withRemoteHubs(
+        sources,
+        environmentId,
+        endpoints,
+        get(presentationsWithProvidersAtom),
+      );
+      const previous = Option.getOrNull(get.self<UsageLimitSourceSnapshots>());
+      return previous !== null &&
+        previous.length === next.length &&
+        previous.every((source, index) => source === next[index])
+        ? previous
+        : next;
+    }).pipe(Atom.withLabel(`environment-usage-limit-sources:${environmentId}`)),
+  );
+
   return {
     presentationAtom,
     connectionAtom,
@@ -248,6 +274,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
+    usageLimitSourcesAtom,
   };
 }
 

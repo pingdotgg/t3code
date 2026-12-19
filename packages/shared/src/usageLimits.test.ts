@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  type LimitPresentations,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -23,6 +24,7 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  withRemoteHubs,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1286,6 +1288,79 @@ describe("/usage-limits", () => {
     ]);
     expect(mixed[2]).toBe(unrelated);
     expect(mixed[3]).toBe(disabled);
+  });
+});
+
+describe("withRemoteHubs", () => {
+  const local = EnvironmentId.make("local");
+  const limits = { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] };
+  const hubAt = (endpoint: string) => ({
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy" as const,
+    label: "Accounts",
+    origin: endpoint,
+    endpoint,
+    checkedAt: limits.checkedAt,
+    accounts: [
+      {
+        id: "pool",
+        driver: ProviderDriverKind.make("codex"),
+        usageLimits: { ...limits, resetCredits: { availableCount: 1, nextCreditId: "credit" } },
+      },
+    ],
+  });
+  const routed = (endpoint: string) =>
+    provider({
+      usageLimits: {
+        checkedAt: limits.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+      auth: { status: "authenticated", type: "customEndpoint", endpoint },
+    });
+  const failedAt = (endpoint: string) => ({
+    ...hubAt(endpoint),
+    checkedAt: "2026-09-03T11:30:00.000Z",
+    accounts: [],
+    error: "Management key rejected",
+  });
+  const shown = (
+    endpoint: string,
+    localSources: ReturnType<typeof hubAt>[],
+    ...remoteSources: ReturnType<typeof hubAt>[][]
+  ) => {
+    const presentations: LimitPresentations = new Map(
+      [localSources, ...remoteSources].map((usageLimitSources, index) => [
+        index === 0 ? local : EnvironmentId.make(`remote-${index}`),
+        {
+          entry: { target: { label: index === 0 ? "Local" : "Remote" } },
+          serverConfig: { providers: [], usageLimitSources },
+        },
+      ]),
+    );
+    const selected = routed(endpoint);
+    return collectProviderUsageLimits(
+      selected.instanceId,
+      [selected],
+      withRemoteHubs(localSources, local, new Set([endpoint]), presentations),
+      now,
+    )?.accounts.map((account) => [account.id, account.resetCreditInput ?? null]);
+  };
+
+  it("reads another environment's hub at this instance's remote endpoint, once", () => {
+    const proxy = "https://proxy.example.com";
+    // Only the environment that reads the hub can redeem its credits, and the copy's id is not
+    // that environment's source id, which a different hub here may share.
+    expect(shown(proxy, [], [hubAt(proxy)])).toEqual([[`${proxy}:pool`, null]]);
+    expect(shown(proxy, [], [failedAt(proxy)], [hubAt(proxy)])).toEqual([[`${proxy}:pool`, null]]);
+    expect(shown(proxy, [hubAt(proxy)], [hubAt(proxy)])).toEqual([
+      ["hub:pool", { sourceId: "hub", accountId: "pool", creditId: "credit" }],
+    ]);
+  });
+
+  it("ignores another machine's loopback hub", () => {
+    const loopback = "http://127.0.0.1:8317";
+    expect(shown(loopback, [], [hubAt(loopback)])).toEqual([["codex", { instanceId: "codex" }]]);
   });
 });
 

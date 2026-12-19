@@ -14,6 +14,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -1076,6 +1077,61 @@ export function instanceHubs(
 ): UsageLimitSourceSnapshots {
   const endpoint = provider.auth.endpoint;
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
+}
+
+// Source ids are that environment's, so only it can redeem the hub's credits, and the copy is
+// keyed by its endpoint so it cannot share an id with a different hub here.
+const withoutCredits = new WeakMap<UsageLimitSourceSnapshot, UsageLimitSourceSnapshot>();
+function readOnlyHub(source: UsageLimitSourceSnapshot, endpoint: string): UsageLimitSourceSnapshot {
+  let copy = withoutCredits.get(source);
+  if (copy === undefined) {
+    copy = {
+      ...source,
+      id: UsageLimitSourceId.make(endpoint),
+      accounts: source.accounts.map(
+        ({ usageLimits: { resetCredits: _, ...usageLimits }, ...account }) => ({
+          ...account,
+          usageLimits,
+        }),
+      ),
+    };
+    withoutCredits.set(source, copy);
+  }
+  return copy;
+}
+
+/** Adds the hubs other environments read at a remote `endpoints` entry this environment does not read. */
+export function withRemoteHubs(
+  sources: UsageLimitSourceSnapshots,
+  environmentId: EnvironmentId,
+  endpoints: ReadonlySet<string>,
+  presentations: LimitPresentations,
+): UsageLimitSourceSnapshots {
+  const local = new Set(sources.map((source) => source.endpoint));
+  const remote = new Map<string, UsageLimitSourceSnapshot>();
+  for (const [id, presentation] of presentations) {
+    if (id === environmentId) continue;
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      const endpoint = source.endpoint;
+      if (source.origin === undefined || !endpoints.has(source.origin)) continue;
+      if (endpoint === undefined || local.has(endpoint)) continue;
+      if (hubIdentity(id, source) !== endpoint) continue;
+      // A failed read elsewhere must not hide a readable one; among readable reads, the freshest wins.
+      const previous = remote.get(endpoint);
+      const readable = source.accounts.length > 0;
+      const previousReadable = previous !== undefined && previous.accounts.length > 0;
+      if (
+        previous === undefined ||
+        (readable && !previousReadable) ||
+        (readable === previousReadable &&
+          Date.parse(source.checkedAt) > Date.parse(previous.checkedAt))
+      ) {
+        remote.set(endpoint, source);
+      }
+    }
+  }
+  if (remote.size === 0) return sources;
+  return [...sources, ...[...remote].map(([endpoint, source]) => readOnlyHub(source, endpoint))];
 }
 
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */
