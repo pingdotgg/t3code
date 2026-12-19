@@ -387,9 +387,15 @@ const READINESS_POLLER_STAGGER = Duration.millis(250);
 // A backend that answers before it is ready answers fast, which would have every poller retry on
 // the short interval. While it answers, the pollers share one probe per this interval instead.
 const ANSWERING_READINESS_INTERVAL = Duration.millis(500);
-// Sharing stops this long before the first poller times out, so a backend that turns ready near
-// the deadline is still probed in time for the answer to arrive.
+// Each poller stops sharing this long before its own deadline, so near the deadline the pollers
+// retry staggered and on the short interval again.
 const UNPACED_READINESS_TAIL = Duration.times(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT, 2);
+// Sharing shifts when each poller probes, by less than one retry and probe. That much past its
+// deadline keeps a backend that turned ready in time from being reported as failed.
+const SHARED_READINESS_GRACE = Duration.sum(
+  DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT,
+  DEFAULT_BACKEND_READINESS_INTERVAL,
+);
 
 interface HttpReadinessOptions extends BackendProcessContext {
   readonly timeout: Duration.Duration;
@@ -402,28 +408,27 @@ const waitForHttpReady = Effect.fnUntraced(function* (
   if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return yield* pollHttpReady(options);
   const client = yield* HttpClient.HttpClient;
   const interval = Duration.toMillis(ANSWERING_READINESS_INTERVAL);
-  const pacedUntil =
-    (yield* Clock.currentTimeMillis) +
-    Duration.toMillis(options.timeout) -
-    Duration.toMillis(UNPACED_READINESS_TAIL);
+  const paced = Duration.toMillis(options.timeout) - Duration.toMillis(UNPACED_READINESS_TAIL);
   const quietUntil = yield* Ref.make(0);
   const noteAnswer = Clock.currentTimeMillis.pipe(
     Effect.flatMap((now) => Ref.update(quietUntil, (until) => Math.max(until, now + interval))),
   );
-  const awaitTurn = Clock.currentTimeMillis.pipe(
-    Effect.flatMap((now) =>
-      Ref.modify(quietUntil, (until) =>
-        until > now && pacedUntil > now
-          ? [Math.min(until, pacedUntil) - now, until + interval]
-          : [0, until],
+  const awaitTurn = (pacedUntil: number) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Ref.modify(quietUntil, (until) =>
+          until > now && pacedUntil > now
+            ? [Math.min(until, pacedUntil) - now, until + interval]
+            : [0, until],
+        ),
       ),
-    ),
-    Effect.flatMap((wait) => (wait > 0 ? Effect.sleep(Duration.millis(wait)) : Effect.void)),
-  );
+      Effect.flatMap((wait) => (wait > 0 ? Effect.sleep(Duration.millis(wait)) : Effect.void)),
+    );
   return yield* Effect.raceAll(
     Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
       Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(
-        Effect.andThen(pollHttpReady(options, awaitTurn)),
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.flatMap((startedAt) => pollHttpReady(options, awaitTurn(startedAt + paced))),
       ),
     ),
   ).pipe(
@@ -446,7 +451,9 @@ const pollHttpReady = Effect.fnUntraced(function* (
     path,
     ...(probe === undefined ? {} : { accept: probe.accept }),
     ...(beforeProbe === undefined ? {} : { beforeProbe }),
-    timeoutMs: Duration.toMillis(options.timeout),
+    timeoutMs:
+      Duration.toMillis(options.timeout) +
+      (beforeProbe === undefined ? 0 : Duration.toMillis(SHARED_READINESS_GRACE)),
     intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
     probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
     makeError: ({ cause }) =>

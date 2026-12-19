@@ -1018,32 +1018,39 @@ describe("DesktopBackendManager", () => {
 
   it.effect("a WSL backend that turns ready just before the deadline is not reported failed", () =>
     Effect.gen(function* () {
-      const ready = yield* Deferred.make<void>();
-      const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
-      const instance = yield* makeTestInstance({
-        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
-        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
-        onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
-        ),
-        httpClientLayer: layerHttpClient((request) =>
-          Clock.currentTimeMillis.pipe(
-            Effect.flatMap((now) =>
-              now < 179_600
-                ? Effect.as(Effect.sleep(Duration.millis(1)), 503)
-                : Effect.as(Effect.sleep(Duration.millis(850)), 200),
-            ),
-            Effect.map((code) => responseForRequest(request, code)),
+      // The second case fails when the pollers stop taking turns at the same moment.
+      for (const [readyAt, rejectAfter] of [
+        [179_600, 1],
+        [179_825, 50],
+      ] as const) {
+        const startedAt = yield* Clock.currentTimeMillis;
+        const ready = yield* Deferred.make<void>();
+        const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+        const instance = yield* makeTestInstance({
+          config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
+          onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
           ),
-        ),
-      });
-      yield* instance.start;
-      yield* TestClock.adjust(Duration.millis(180_750));
+          httpClientLayer: layerHttpClient((request) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) =>
+                now - startedAt < readyAt
+                  ? Effect.as(Effect.sleep(Duration.millis(rejectAfter)), 503)
+                  : Effect.as(Effect.sleep(Duration.millis(850)), 200),
+              ),
+              Effect.map((code) => responseForRequest(request, code)),
+            ),
+          ),
+        });
+        yield* instance.start;
+        yield* TestClock.adjust(Duration.millis(180_750));
 
-      assert.isTrue(yield* Deferred.isDone(ready));
-      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+        assert.isTrue(yield* Deferred.isDone(ready));
+        assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+      }
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
