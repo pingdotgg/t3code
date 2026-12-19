@@ -70,6 +70,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
     read: Effect.Effect<
       Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
         workflowApprovalsRequired?: number;
+        hasHiddenCancellation?: true;
       },
       GitHubPullRequestApiError
     >,
@@ -186,6 +187,9 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           const value = {
             state: fresh.state,
             checks: fresh.checks,
+            ...(fresh.hasHiddenCancellation
+              ? { hasHiddenCancellation: fresh.hasHiddenCancellation }
+              : {}),
             ...(fresh.workflowApprovalsRequired === undefined
               ? {}
               : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),

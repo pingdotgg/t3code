@@ -6,6 +6,7 @@ import type {
   EnvironmentId,
   PullRequestCheck,
   PullRequestChecksState,
+  PullRequestDetail,
   PullRequestListEntry,
   PullRequestRef,
   ScopedThreadRef,
@@ -121,7 +122,7 @@ function ChecksBody({
 
 export function PullRequestChecksPopover({
   checksState,
-  checks: providedChecks,
+  detail: providedDetail,
   listEntry,
   stale = false,
   environmentId,
@@ -134,7 +135,7 @@ export function PullRequestChecksPopover({
   render,
 }: {
   checksState: PullRequestChecksState;
-  checks?: ReadonlyArray<PullRequestCheck>;
+  detail?: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">;
   listEntry?: Pick<PullRequestListEntry, "state" | "updatedAt" | "observedAt">;
   stale?: boolean;
   environmentId?: EnvironmentId;
@@ -152,7 +153,7 @@ export function PullRequestChecksPopover({
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const [open, setOpen] = useState(false);
   const target =
-    !stale && providedChecks === undefined && environmentId !== undefined && reference !== undefined
+    !stale && providedDetail === undefined && environmentId !== undefined && reference !== undefined
       ? { environmentId, input: reference }
       : null;
   const detailQuery = useEnvironmentQuery(
@@ -165,7 +166,7 @@ export function PullRequestChecksPopover({
   )?.value;
   const currentAnswer =
     listEntry && answer && comparePullRequestSummaries(listEntry, answer) >= 0 ? answer : null;
-  const detail = listEntry ? currentAnswer : detailQuery.error === null ? detailQuery.data : null;
+  const detail = providedDetail ?? currentAnswer;
   const staleDetail =
     stale ||
     (listEntry &&
@@ -173,20 +174,11 @@ export function PullRequestChecksPopover({
       detailQuery.data !== null &&
       !detailQuery.isPending &&
       detailQuery.error === null);
-  const checks = providedChecks ?? detail?.checks;
-  const visibleState =
-    !stale &&
-    checks !== undefined &&
-    (currentAnswer ||
-      detail?.hasHiddenCancellation ||
-      (checksState === "failing" && checks.some((check) => check.status === "cancelled")))
-      ? classifyPullRequestChecks(checks)
-      : checksState;
-  const hiddenCancellation =
-    detail?.hasHiddenCancellation && (visibleState === "passing" || visibleState === "none");
-  const displayState = hiddenCancellation ? "cancelled" : visibleState;
+  const checks = detail?.checks;
+  const displayState = !stale && detail ? classifyPullRequestChecks(detail) : checksState;
   const presentation = pullRequestChecksStatePresentation(displayState, resolve);
-  const stateOnly = displayState === "none" || hiddenCancellation;
+  const stateOnly =
+    displayState === "none" || (displayState === "cancelled" && detail?.hasHiddenCancellation);
   const summary =
     checks === undefined || stale
       ? null
@@ -287,7 +279,7 @@ export function PullRequestChecksPopover({
           </p>
         ) : detailQuery.error !== null ? (
           <p className="text-muted-foreground text-xs">{detailQuery.error}</p>
-        ) : visibleState === "none" ? null : checks !== undefined ? (
+        ) : checks?.length === 0 ? null : checks !== undefined ? (
           <ChecksBody checks={checks} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <p className="text-muted-foreground text-xs">

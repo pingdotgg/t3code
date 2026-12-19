@@ -6,6 +6,19 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
+/** A superseded job can be absent from the display list but still count in the rollup. */
+export function hiddenCancellation({
+  checksState,
+  checks,
+}: {
+  readonly checksState?: PullRequestChecksState | null | undefined;
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+}) {
+  return checksState === "cancelled" && !checks.some((check) => check.status === "cancelled")
+    ? { hasHiddenCancellation: true as const }
+    : {};
+}
+
 const zonedDateTimePattern =
   /^(?:\d{4}|[+-]\d{6})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
 

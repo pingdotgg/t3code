@@ -325,18 +325,19 @@ export function isPullRequestConflicting(
 
 export type PullRequestChecksState = "none" | "pending" | "failing" | "cancelled" | "passing";
 
-export function classifyPullRequestChecks(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState {
-  if (checks.length === 0) return "none";
+export function classifyPullRequestChecks({
+  checks,
+  hasHiddenCancellation,
+}: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">): PullRequestChecksState {
   if (checks.some((check) => check.status === "failure")) {
     return "failing";
   }
   if (checks.some((check) => check.status === "pending" || check.status === "action-required")) {
     return "pending";
   }
-  if (checks.some((check) => check.status === "cancelled")) return "cancelled";
-  return "passing";
+  if (hasHiddenCancellation || checks.some((check) => check.status === "cancelled"))
+    return "cancelled";
+  return checks.length === 0 ? "none" : "passing";
 }
 
 export function describePullRequestChecks(
@@ -384,14 +385,16 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail:
+    | (PullRequestActionableDetail & Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">)
+    | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
   if (detail.isDraft) {
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }
-  const checks = classifyPullRequestChecks(detail.checks);
+  const checks = classifyPullRequestChecks(detail);
   if (checks === "failing") return "fix";
   if (checks === "pending" || checks === "cancelled") return null;
   return canPerformPullRequestAction(detail, "merge") &&

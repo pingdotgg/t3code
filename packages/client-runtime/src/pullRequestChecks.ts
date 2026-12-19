@@ -18,10 +18,13 @@ export function resolvePullRequestDetailChecks(
     !checks.checks.some((check) => check.status === "action-required")
       ? 0
       : detail.workflowApprovalsRequired);
+  // The marker describes exactly one set of jobs. A newer passing read clears it.
+  const { hasHiddenCancellation: _, ...metadata } = detail;
   return {
-    ...detail,
+    ...metadata,
     state: detail.state === "merged" ? "merged" : checks.state,
     checks: checks.checks,
+    ...(checks.hasHiddenCancellation ? { hasHiddenCancellation: true } : {}),
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
 }

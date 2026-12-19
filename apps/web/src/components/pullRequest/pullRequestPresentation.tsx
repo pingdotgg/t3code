@@ -4,6 +4,7 @@ import type {
   PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
+  PullRequestDetail,
   PullRequestLabel,
   PullRequestMergeability,
   PullRequestReviewDecision,
@@ -331,14 +332,14 @@ export function pullRequestChecksStatePresentation(
   return { ...presentation, label: resolve(presentation.label) };
 }
 
-export function pullRequestChecksState(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
-  if (checks.length === 0) return null;
+export function pullRequestChecksState({
+  checks,
+  hasHiddenCancellation,
+}: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">): PullRequestChecksState | null {
   const statuses = new Set(checks.map((check) => check.status));
   if (statuses.has("failure")) return "failing";
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
-  if (statuses.has("cancelled")) return "cancelled";
+  if (hasHiddenCancellation || statuses.has("cancelled")) return "cancelled";
   return statuses.has("success") ? "passing" : null;
 }
 

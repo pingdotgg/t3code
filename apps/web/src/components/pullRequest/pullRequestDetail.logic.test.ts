@@ -932,6 +932,9 @@ describe("the compact row's single action slot", () => {
 
   it("counts failures separately from cancelled checks", () => {
     expect(
+      resolveThreadPanelPullRequestAction(openDetail({ hasHiddenCancellation: true })),
+    ).toBeNull();
+    expect(
       resolveThreadPanelPullRequestAction(openDetail({ checks: [check("cancelled")] })),
     ).toBeNull();
     expect(describePullRequestChecks([check("success"), check("cancelled")])).toBe("1 cancelled");
