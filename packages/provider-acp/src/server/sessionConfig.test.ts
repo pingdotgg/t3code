@@ -167,4 +167,21 @@ describe("acpProviderOptionDescriptors", () => {
     expect(currentValueFor(option)).toBeUndefined();
     expect(currentValueFor({ ...option, currentValue: "" })).toBe(ACP_EMPTY_OPTION_VALUE);
   });
+
+  it("clips long names without splitting an emoji", () => {
+    const [descriptor] = acpProviderOptionDescriptors({
+      configOptions: [
+        {
+          id: "effort",
+          name: `${"a".repeat(255)}😀`,
+          type: "select",
+          currentValue: "x",
+          options: [{ value: "x", name: "X" }],
+        },
+      ],
+      modeState: undefined,
+    });
+
+    expect(descriptor?.label).toBe("a".repeat(255));
+  });
 });
