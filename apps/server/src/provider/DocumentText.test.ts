@@ -550,6 +550,8 @@ describe("DocumentText", () => {
       const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
       const group = (base: string, properties = "") =>
         `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      const square = (base: string) =>
+        `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
       // The shape Pandoc emits for an annotated overbrace.
       const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
       const cases = [
@@ -560,10 +562,9 @@ describe("DocumentText", () => {
           "above[→](A)",
         ],
         [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
-        [
-          "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
-          "y^2",
-        ],
+        [square("y"), "y^2"],
+        [mathRun("(a+b") + square(")"), "(a+b)^2"],
+        [mathRun("|x") + square("|"), "|x|^2"],
       ] as const;
       for (const extension of [".docx", ".pptx"] as const) {
         const word = extension === ".docx";
@@ -586,11 +587,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v21.txt" : "-v20.txt");
-        NodeFS.writeFileSync(stale, "(x+y)^sum");
+        const stale = path + (word ? "-v22.txt" : "-v21.txt");
+        NodeFS.writeFileSync(stale, "(a+b ())^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v22.txt" : "-v21.txt");
+        const current = path + (word ? "-v23.txt" : "-v22.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1094,9 +1095,9 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v9.txt"
               : item.ext === "docx"
-                ? path + "-v22.txt"
+                ? path + "-v23.txt"
                 : item.ext === "pptx"
-                  ? path + "-v21.txt"
+                  ? path + "-v22.txt"
                   : item.ext === "epub"
                     ? path + "-v18.txt"
                     : extractedTextPath(path);
