@@ -5,7 +5,11 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -18,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -651,4 +656,140 @@ it.effect(
 
       assert.strictEqual(again.runs[0], first.runs[0]);
     }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("starts a turn without reading a long thread's oldest finished run", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const threadId = ThreadId.make("thread:long-turn-start");
+    const providerThreadId = ProviderThreadId.make("provider-thread:long-turn-start");
+    yield* store.apply({
+      id: EventId.make("event:thread:long-turn-start"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: threadId,
+        projectId: ProjectId.make("project:long-turn-start"),
+        title: "Long",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: providerThreadId,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const runIds = Array.from({ length: 21 }, (_, index) =>
+      RunId.make(`run:long-turn-start:${index}`),
+    );
+    for (const [index, runId] of runIds.entries()) {
+      const finished = index < runIds.length - 1;
+      const attemptId = RunAttemptId.make(`attempt:long-turn-start:${index}`);
+      const rootNodeId = NodeId.make(`root:long-turn-start:${index}`);
+      yield* store.apply({
+        id: EventId.make(`event:run:long-turn-start:${index}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: index + 1,
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          providerThreadId: finished ? providerThreadId : null,
+          userMessageId: MessageId.make(`message:long-turn-start:${index}`),
+          rootNodeId,
+          activeAttemptId: finished ? attemptId : null,
+          status: finished ? "completed" : "queued",
+          requestedAt: now,
+          startedAt: finished ? now : null,
+          completedAt: finished ? now : null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      if (!finished) continue;
+      const providerTurnId = ProviderTurnId.make(`provider-turn:long-turn-start:${index}`);
+      yield* store.apply({
+        id: EventId.make(`event:attempt:long-turn-start:${index}`),
+        type: "run-attempt.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: attemptId,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId,
+          providerInstanceId: instanceId,
+          providerThreadId,
+          providerTurnId,
+          reason: "initial",
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:provider-turn:long-turn-start:${index}`),
+        type: "provider-turn.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: providerTurnId,
+          providerThreadId,
+          nodeId: rootNodeId,
+          runAttemptId: attemptId,
+          nativeTurnRef: { driver, nativeId: `native:${index}`, strength: "strong" },
+          ordinal: index + 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+    }
+
+    const reads: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const observe: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (/_projection_(runs|run_attempts|provider_turns)\b/.test(compiled[0])) {
+        reads.push(compiled);
+      }
+      return Effect.succeed(statement);
+    };
+    yield* store
+      .getTurnStartContext(threadId, runIds.at(-1)!)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+
+    const oldest = [runIds[0]!, "attempt:long-turn-start:0", "provider-turn:long-turn-start:0"];
+    const leaked: Array<string> = [];
+    for (const [query, params] of reads) {
+      if (!query.includes("payload_json")) continue;
+      for (const row of yield* sql.unsafe<{ payload_json: string }>(query, params)) {
+        const id = JSON.parse(row.payload_json).id;
+        if (oldest.includes(id)) leaked.push(`${id} in: ${query.replace(/\s+/g, " ").trim()}`);
+      }
+    }
+    assert.deepEqual(leaked, [], leaked.join("\n"));
+  }).pipe(Effect.provide(layerDatabase)),
 );

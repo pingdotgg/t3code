@@ -3685,3 +3685,96 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("an agent's message to a long thread does not read its oldest finished run", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:agent-dispatch-history");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-agent-dispatch-history"),
+      threadId,
+      projectId: ProjectId.make("project:agent-dispatch-history"),
+      title: "Long history",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("first-agent-dispatch-history"),
+      threadId,
+      messageId: MessageId.make("message:agent-dispatch-history:first"),
+      text: "First",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const template = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+    const now = yield* DateTime.now;
+    const runIds = Array.from({ length: 20 }, (_, index) =>
+      index === 0 ? template.id : RunId.make(`run:agent-dispatch-history:${index}`),
+    );
+    for (const [index, runId] of runIds.entries()) {
+      yield* projections.apply({
+        id: EventId.make(`event:agent-dispatch-history:${index}`),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          ...template,
+          id: runId,
+          ordinal: template.ordinal + index,
+          userMessageId: MessageId.make(`message:agent-dispatch-history:${index}`),
+          status: "completed",
+          queuePosition: null,
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+    }
+
+    const reads: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const observe: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (/^\s*SELECT payload_json\s+FROM orchestration_v2_projection_runs\b/.test(compiled[0])) {
+        reads.push(compiled);
+      }
+      return Effect.succeed(statement);
+    };
+    // Wakes, delegated results and continuations are all agent-created dispatches.
+    yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("wake-agent-dispatch-history"),
+        threadId,
+        messageId: MessageId.make("message:agent-dispatch-history:wake"),
+        text: "Background command finished",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+
+    const leaked: Array<string> = [];
+    for (const [query, params] of reads) {
+      for (const row of yield* sql.unsafe<{ payload_json: string }>(query, params)) {
+        if (JSON.parse(row.payload_json).id === runIds[0]) {
+          leaked.push(query.replace(/\s+/g, " ").trim());
+        }
+      }
+    }
+    assert.deepEqual(leaked, [], leaked.join("\n"));
+    const runs = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+    assert.equal(runs.at(-1)!.status, "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
