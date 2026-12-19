@@ -40,9 +40,12 @@ export function detectPullRequestComposerTrigger(
 ): PullRequestComposerTrigger | null {
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
-  if (next !== undefined && !/\s/.test(next)) return null;
+  if (next !== undefined && next !== ")" && !/\s/.test(next)) return null;
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
+  const parenthesizedMention = next === ")" && text.startsWith("(@", start);
+  if (next === ")" && !parenthesizedMention) return null;
+  if (parenthesizedMention) start += 1;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
   const sigil = match[2];
@@ -56,12 +59,15 @@ export function detectPullRequestComposerTrigger(
     : null;
 }
 
-/** Replaces the trigger with `token` and leaves the caret past the space after it. */
+/** Replaces the trigger with `token` and leaves the caret before a closing parenthesis or past the space after it. */
 export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
 ): { text: string; cursor: number } {
+  if (trigger.kind === "mention" && text[trigger.rangeEnd] === ")") {
+    return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, token);
+  }
   const followedBySpace = /[ \t]/.test(text[trigger.rangeEnd] ?? "");
   if (!followedBySpace) {
     return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, `${token} `);

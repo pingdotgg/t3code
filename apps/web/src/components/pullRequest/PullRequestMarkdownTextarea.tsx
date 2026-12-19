@@ -215,7 +215,13 @@ export function PullRequestMarkdownTextarea({
   const select = (completion: PullRequestCompletion) => {
     if (trigger === null || element === null) return;
     const next = insertPullRequestCompletion(value, trigger, completion.token);
-    flushSync(() => onValueChange(next.text));
+    flushSync(() => {
+      onValueChange(next.text);
+      if (trigger.kind === "mention" && value[trigger.rangeEnd] === ")") {
+        // The caret stays inside the parentheses, where the completed mention still matches.
+        setDismissedAt(trigger.rangeStart);
+      }
+    });
     element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
   };
