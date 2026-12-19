@@ -443,6 +443,7 @@ export function ScheduledTasksSettings(target: {
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
+    linkedActionsId?: string;
     template?: Partial<DraftState>;
   } | null>(null);
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
@@ -476,13 +477,15 @@ export function ScheduledTasksSettings(target: {
   }
   if (linkedTask && linkedEnvironmentId !== undefined && openedLinkTaskId !== target.taskId) {
     setOpenedLinkTaskId(target.taskId);
-    if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
+    if (editor === null) {
+      setEditor({
+        environmentId: linkedEnvironmentId,
+        task: linkedTask,
+        linkedActionsId: taskActionsId(linkedEnvironmentId, linkedTask.id),
+      });
+    }
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
-  const linkedActionsId =
-    editor?.task && editor.task.id === target.taskId && editor.environmentId === linkedEnvironmentId
-      ? taskActionsId(editor.environmentId, editor.task.id)
-      : undefined;
   const closeEditor = async () => {
     setEditor(null);
     if (target.taskId === undefined) return;
@@ -492,8 +495,8 @@ export function ScheduledTasksSettings(target: {
       replace: true,
     });
     // The thread link is behind Settings. Focus the row after navigation so it scrolls into view.
-    if (!linkedActionsId) return;
-    const actions = document.getElementById(linkedActionsId);
+    if (!editor?.linkedActionsId) return;
+    const actions = document.getElementById(editor.linkedActionsId);
     if (actions && !actions.matches(":disabled")) actions.focus();
     else document.getElementById(section.id)?.focus();
   };
@@ -578,7 +581,7 @@ export function ScheduledTasksSettings(target: {
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
           initialEnvironmentId={editor.environmentId}
-          linked={linkedActionsId !== undefined}
+          linked={editor.linkedActionsId !== undefined}
           task={editor.task}
           template={editor.template}
           onClose={closeEditor}
