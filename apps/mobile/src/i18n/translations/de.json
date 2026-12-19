@@ -2348,10 +2348,10 @@
   "cd6d6c0e481568bc": "Die Umgebung konnte nicht aktualisiert werden.",
   "4d740e0fd35a516f": ["Neuer Versuch · Versuch ", ["attempt"]],
   "2ca15ba9ec14d00b": "Trace-ID kopieren",
-  "67e439ff3d0be9b6": [
-    "Verwaltet von ",
+  "70ad1163f8600e5b": [
+    "This environment connects through ",
     ["product"],
-    ". Tunnel-Details werden automatisch aktualisiert."
+    ", so its address can't be edited here."
   ],
   "cecfa113874fcc15": "Verfügbar · Relay online",
   "f2435b5aff67d882": "Relay ist offline.",

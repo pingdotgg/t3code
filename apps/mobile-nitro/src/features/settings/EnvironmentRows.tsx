@@ -479,7 +479,7 @@ export function ConnectionEnvironmentRow(props: {
           {relay ? (
             <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
               {m(
-                msg`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`,
+                msg`This environment connects through ${{ product: "T3 Connect" }}, so its address can't be edited here.`,
               )}
             </Text>
           ) : (

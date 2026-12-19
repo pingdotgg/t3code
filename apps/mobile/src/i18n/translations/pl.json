@@ -2497,10 +2497,10 @@
   "cd6d6c0e481568bc": "Nie udało się zaktualizować środowiska.",
   "4d740e0fd35a516f": ["Ponawianie · próba ", ["attempt"]],
   "2ca15ba9ec14d00b": "Skopiuj identyfikator trace'a",
-  "67e439ff3d0be9b6": [
-    "Zarządzane przez ",
+  "70ad1163f8600e5b": [
+    "This environment connects through ",
     ["product"],
-    ". Szczegóły tunelu aktualizują się automatycznie."
+    ", so its address can't be edited here."
   ],
   "cecfa113874fcc15": "Dostępne · Relay online",
   "f2435b5aff67d882": "Relay jest offline.",

@@ -2386,10 +2386,10 @@
   "cd6d6c0e481568bc": "Não foi possível atualizar o ambiente.",
   "4d740e0fd35a516f": ["Tentando novamente · tentativa ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copiar ID de rastreamento",
-  "67e439ff3d0be9b6": [
-    "Gerenciado pelo ",
+  "70ad1163f8600e5b": [
+    "This environment connects through ",
     ["product"],
-    ". Os detalhes do túnel são atualizados automaticamente."
+    ", so its address can't be edited here."
   ],
   "cecfa113874fcc15": "Disponível · Relay online",
   "f2435b5aff67d882": "O relay está offline.",

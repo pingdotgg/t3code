@@ -256,7 +256,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
+              {gt`This environment connects through ${{ product: "T3 Connect" }}, so its address can't be edited here.`}
             </Text>
           ) : (
             <ConnectionFormField
