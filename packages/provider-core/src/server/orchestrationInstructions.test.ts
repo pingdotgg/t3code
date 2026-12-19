@@ -119,12 +119,27 @@ describe("T3 device instructions", () => {
       "Again.",
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+    const withDeferred = t3AcpPromptWithInstructions({
+      prompt: "Link the PR.",
+      state: { ...state, toolExposure: "deferred" },
+    });
+    assert.include(
+      withDeferred,
+      "only `orchestrator_capabilities`, `delegate_task`, `task_status`, and `tool_search` are declared directly",
+    );
+    assert.include(
+      withDeferred,
+      "call `tool_search` with the tool name to load it for the session",
+    );
+    assert.notInclude(withDeferred, "tool_call(");
+    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "Deferred T3 tools");
     const withProxy = t3AcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    assert.notInclude(withProxy, "with the tool name to load it for the session");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
