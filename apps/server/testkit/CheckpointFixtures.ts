@@ -160,6 +160,7 @@ export function checkpointStoreTestLayer(
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
+    resolveDiffBase: (input) => Effect.succeed(input.fromCheckpointRef),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,
     ...overrides,
