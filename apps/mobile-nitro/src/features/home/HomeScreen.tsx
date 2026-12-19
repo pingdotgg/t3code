@@ -184,7 +184,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
-  ENVIRONMENT_MACHINE_SYMBOLS,
+  ENVIRONMENT_MACHINE_MENU_SYMBOLS,
   sameProjects,
   ThreadListRow,
   threadRowsEqual,
@@ -719,7 +719,7 @@ function ChatsContent() {
             value: environment.environmentId,
             label: environment.environmentLabel,
             systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
+              ENVIRONMENT_MACHINE_MENU_SYMBOLS[
                 machineByEnvironmentId.get(environment.environmentId) ?? "server"
               ],
           })),

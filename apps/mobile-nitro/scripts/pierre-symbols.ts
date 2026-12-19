@@ -161,6 +161,8 @@ const SYMBOLS: Record<string, string> = {
   lock: "IconLock",
   "lock.fill": "IconLock:fill",
   "lock.open": "IconUnlock",
+  "machine.linux": "IconLinux",
+  "machine.mini-pc": "IconMiniPc",
   macmini: "IconMiniPc",
   macstudio: "IconWorkstation",
   magnifyingglass: "IconMagnifyingGlass",

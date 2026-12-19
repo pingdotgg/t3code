@@ -121,6 +121,20 @@ const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
 const builtInSprite = trees.getBuiltInSpriteSheet("complete");
 
 const directory = NodePath.join(import.meta.dirname, "../src/ui/icons");
+// Environment machine glyphs drawn as on web, from the artwork scripts/pierre-symbols.ts uses.
+const MACHINE_GLYPHS = Object.entries({
+  "machine.linux": "IconLinux",
+  "machine.mini-pc": "IconMiniPc",
+}).map(([name, icon]) => ({
+  name,
+  icon,
+  svg: NodeFS.readFileSync(
+    NodePath.join(directory, "pierre-custom", icon, "outline-24px.svg"),
+    "utf8",
+  )
+    .replace("<svg ", '<svg width="24" height="24" ')
+    .replaceAll("currentColor", "#000000"),
+}));
 NodeFS.rmSync(directory, { recursive: true, force: true });
 NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
 
@@ -144,6 +158,9 @@ for (const [name, component] of Object.entries(TABLER_GLYPHS).toSorted(([a], [b]
   writeGlyph(name, `tabler-${file}`, tablerSvg(component, 2));
 }
 writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
+for (const glyph of MACHINE_GLYPHS) {
+  writeGlyph(glyph.name, `machine-${glyph.icon.replace(/^Icon/, "").toLowerCase()}`, glyph.svg);
+}
 
 // Android draws SF Symbols with Pierre icons instead: scripts/pierre-symbols.ts.
 

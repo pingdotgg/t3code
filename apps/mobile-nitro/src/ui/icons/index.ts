@@ -12,6 +12,8 @@ import glyph_tabler_git_pull_request_draft from "./tabler-git-pull-request-draft
 import glyph_tabler_robot from "./tabler-robot.svg";
 import glyph_tabler_user_exclamation from "./tabler-user-exclamation.svg";
 import glyph_browser_app from "./browser-app.svg";
+import glyph_machine_linux from "./machine-linux.svg";
+import glyph_machine_minipc from "./machine-minipc.svg";
 import file_agents from "./files/agents.svg";
 import file_astro from "./files/astro.svg";
 import file_babel from "./files/babel.svg";
@@ -91,6 +93,8 @@ export const glyphIcons: Record<string, ImageLoader> = {
   robot: glyph_tabler_robot,
   "user.exclamation": glyph_tabler_user_exclamation,
   "browser.app": glyph_browser_app,
+  "machine.linux": glyph_machine_linux,
+  "machine.mini-pc": glyph_machine_minipc,
 };
 
 /** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */

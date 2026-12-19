@@ -139,6 +139,8 @@ internal val PIERRE_SYMBOLS: Map<String, String> = mapOf(
   "lock" to "ic_pierre_lock",
   "lock.fill" to "ic_pierre_lock_fill",
   "lock.open" to "ic_pierre_unlock",
+  "machine.linux" to "ic_pierre_linux",
+  "machine.mini-pc" to "ic_pierre_mini_pc",
   "macmini" to "ic_pierre_mini_pc",
   "macstudio" to "ic_pierre_workstation",
   "magnifyingglass" to "ic_pierre_magnifying_glass",

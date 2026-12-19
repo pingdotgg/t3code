@@ -107,6 +107,7 @@ import pierre_keyboard_dismiss from "./pierre-android/keyboard_dismiss.svg";
 import pierre_laptop from "./pierre-android/laptop.svg";
 import pierre_layers from "./pierre-android/layers.svg";
 import pierre_link from "./pierre-android/link.svg";
+import pierre_linux from "./pierre-android/linux.svg";
 import pierre_list_bullet from "./pierre-android/list_bullet.svg";
 import pierre_list_number from "./pierre-android/list_number.svg";
 import pierre_lock from "./pierre-android/lock.svg";
@@ -322,6 +323,8 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   lock: pierre_lock,
   "lock.fill": pierre_lock_fill,
   "lock.open": pierre_unlock,
+  "machine.linux": pierre_linux,
+  "machine.mini-pc": pierre_mini_pc,
   macmini: pierre_mini_pc,
   macstudio: pierre_workstation,
   magnifyingglass: pierre_magnifying_glass,

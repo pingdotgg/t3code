@@ -13,6 +13,12 @@ export const ENVIRONMENT_MACHINE_SYMBOLS = {
   "mac-studio": "macstudio",
 } as const satisfies Record<EnvironmentMachineKind, AppSymbolName>;
 
+// Native menus take only SF Symbols, so the web glyphs replace these just where we draw the icon.
+const ENVIRONMENT_MACHINE_GLYPHS: Partial<Record<EnvironmentMachineKind, AppSymbolName>> = {
+  linux: "machine.linux",
+  "mac-mini": "machine.mini-pc",
+};
+
 const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string | Msg> = {
   server: msg({ context: "machine type" })`Server`,
   cloud: msg("Cloud VM"),
@@ -32,7 +38,7 @@ export function EnvironmentMachineSymbol(props: {
   return (
     <SymbolView
       accessibilityLabel={m(ENVIRONMENT_MACHINE_KIND_LABELS[props.kind])}
-      name={ENVIRONMENT_MACHINE_SYMBOLS[props.kind]}
+      name={ENVIRONMENT_MACHINE_GLYPHS[props.kind] ?? ENVIRONMENT_MACHINE_SYMBOLS[props.kind]}
       size={props.size}
       tintColorClassName={props.tintColorClassName}
       type="monochrome"
