@@ -19,7 +19,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -179,36 +179,77 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  type Failure = (typeof failures)[number];
+  /** Where a failing server is removed from, and why it can't be, if it can't. */
+  const failureRemoval = (
+    {
+      name,
+      canDisable,
+      definedBy,
+      projectId,
+    }: Pick<Failure, "name" | "canDisable" | "definedBy" | "projectId">,
+    current: ServerSettings,
+  ) => {
+    const projectTransport = projectId
+      ? current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
+      : undefined;
+    const config = definedBy === "settings" ? configOf(configs, name) : undefined;
+    const source: McpServerRemoveSource | null = config
+      ? { transport: config.transport }
+      : definedBy === "project" && projectId && projectTransport
+        ? {
+            projectId,
+            projectLabel: checkouts.get(projectId)?.workspaceRoot ?? projectId,
+            transport: projectTransport,
+          }
+        : definedBy === "agent" && canDisable && !isT3McpServer(current, name)
+          ? "agent"
+          : null;
+    const path =
+      definedBy === "agent"
+        ? "disabledAgentMcpServers"
+        : definedBy === "project"
+          ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
+          : `mcpServers.${name}`;
+    const locked = isManagedSettingPath(policy, path) ? managed : undefined;
+    const disabled =
+      locked !== undefined || (definedBy === "project" ? !canWriteSettings : !canEdit);
+    return { source, locked, disabled };
+  };
+  // The same server can fail in several providers or projects; Remove all removes it once.
+  const removableFailures = settings
+    ? [
+        ...new Map(
+          failures.flatMap((failure) => {
+            const { source, disabled } = failureRemoval(failure, settings);
+            const { name, definedBy, projectId } = failure;
+            // Turning off an agent's server applies to every project.
+            const key = JSON.stringify(
+              source === "agent" ? [name, definedBy] : [name, definedBy, projectId],
+            );
+            return source && !disabled ? [[key, { key, name, source }] as const] : [];
+          }),
+        ).values(),
+      ]
+    : [];
 
   return (
     <SettingsPageContainer>
       {canManage && settings && failures.length > 0 ? (
-        <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
+        <SettingsSection
+          id="mcp-failures"
+          title={gt`Needs attention`}
+          headerAction={
+            <RemoveAllMcpServers environmentId={environmentId} servers={removableFailures} />
+          }
+        >
           {failures.map(
             ({ name, instanceId, provider, signIn, canDisable, definedBy, projectId }) => {
               const checkout = projectId ? checkouts.get(projectId) : undefined;
-              const projectTransport = projectId
-                ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
-                : undefined;
-              const config = definedBy === "settings" ? configOf(configs, name) : undefined;
-              const source = config
-                ? { transport: config.transport }
-                : definedBy === "project" && projectId && projectTransport
-                  ? {
-                      projectId,
-                      projectLabel: checkout?.workspaceRoot ?? projectId,
-                      transport: projectTransport,
-                    }
-                  : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
-                    ? ("agent" as const)
-                    : null;
-              const path =
-                definedBy === "agent"
-                  ? "disabledAgentMcpServers"
-                  : definedBy === "project"
-                    ? `projectSettingsOverrides.${projectId}.mcpServers.${name}`
-                    : `mcpServers.${name}`;
-              const locked = isManagedSettingPath(policy, path) ? managed : undefined;
+              const { source, locked, disabled } = failureRemoval(
+                { name, canDisable, definedBy, projectId },
+                settings,
+              );
               return (
                 <SettingsRow
                   key={JSON.stringify([instanceId, name, definedBy, projectId])}
@@ -265,10 +306,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                             environmentId={environmentId}
                             name={name}
                             source={source}
-                            disabled={
-                              locked !== undefined ||
-                              (definedBy === "project" ? !canWriteSettings : !canEdit)
-                            }
+                            disabled={disabled}
                           />
                         </EditControl>
                       ) : null}
@@ -625,31 +663,19 @@ function ServerGroupLabel({ group }: { readonly group: McpServerGroup }) {
   }
 }
 
-function RemoveMcpServer({
-  environmentId,
-  name,
-  source,
-  disabled,
-  compact,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly name: string;
-  readonly source:
-    | "agent"
-    | {
-        readonly transport: McpServerConfig["transport"];
-        readonly projectId?: ProjectId;
-        readonly projectLabel?: string;
-      };
-  readonly disabled: boolean;
-  readonly compact?: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
+type McpServerRemoveSource =
+  | "agent"
+  | {
+      readonly transport: McpServerConfig["transport"];
+      readonly projectId?: ProjectId;
+      readonly projectLabel?: string;
+    };
+
+/** Removes one server from where it is defined, signing out of an HTTP server first. */
+function useRemoveMcpServerCommand(environmentId: EnvironmentId) {
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
-  const removeServer = async () => {
+  return async (name: string, source: McpServerRemoveSource) => {
     if (source === "agent") {
       return save({
         environmentId,
@@ -668,9 +694,135 @@ function RemoveMcpServer({
       : { mcpServers: { [name]: null } };
     return save({ environmentId, input: { patch } });
   };
+}
+
+function RemoveAllMcpServers({
+  environmentId,
+  servers,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly servers: ReadonlyArray<{
+    readonly key: string;
+    readonly name: string;
+    readonly source: McpServerRemoveSource;
+  }>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const removeServer = useRemoveMcpServerCommand(environmentId);
+  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  // The list is fixed when the dialog opens: rows leave Needs attention as they are removed.
+  const [confirmed, setConfirmed] = useState(servers);
+  const count = confirmed.length;
   const remove = async () => {
     setRemoving("busy");
-    const result = await removeServer();
+    const failed: Array<{ name: string; description: string }> = [];
+    // One at a time: each removal saves settings, and HTTP servers sign out first.
+    for (const { name, source } of confirmed) {
+      const result = await removeServer(name, source);
+      if (result._tag === "Failure") {
+        failed.push({ name, description: formatEnvironmentQueryError(result.cause, m) });
+      }
+    }
+    setRemoving(null);
+    const [firstFailure] = failed;
+    toastManager.add(
+      firstFailure === undefined
+        ? {
+            type: "success",
+            title: gt`Removed ${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}`,
+          }
+        : {
+            type: "error",
+            title: gt`Couldn't remove ${{ failed: failed.length }} of ${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}`,
+            description: `${failed.map(({ name }) => name).join(", ")}: ${firstFailure.description}`,
+          },
+    );
+  };
+
+  if (removing === null && servers.length < 2) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={removing !== null}
+        onClick={() => {
+          setConfirmed(servers);
+          setRemoving("confirm");
+        }}
+      >
+        <Trash2Icon aria-hidden />
+        <T>Remove all</T>
+      </Button>
+      <AlertDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open && removing !== "busy") setRemoving(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Remove ${plural({ count }, { one: part`${{ count }} MCP server`, other: part`${{ count }} MCP servers` })}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              <span className="block">
+                <T>
+                  T3 Code signs out of servers it holds a sign-in for, unless another configuration
+                  uses that sign-in. Servers from your agents' own configs stay there, and you can
+                  turn them back on under Found in your agents.
+                </T>
+              </span>
+              <span className="mt-2 block max-h-40 overflow-y-auto">
+                {confirmed.map(({ key, name }) => (
+                  <span key={key} className="block break-all">
+                    {name}
+                  </span>
+                ))}
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={removing === "busy"}
+              render={<Button variant="outline" disabled={removing === "busy"} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={removing === "busy"}
+              onClick={() => void remove()}
+            >
+              {removing === "busy" && <Spinner size="sm" />}
+              <T>Remove all</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
+  );
+}
+
+function RemoveMcpServer({
+  environmentId,
+  name,
+  source,
+  disabled,
+  compact,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  readonly source: McpServerRemoveSource;
+  readonly disabled: boolean;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const removeServer = useRemoveMcpServerCommand(environmentId);
+  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
+  const remove = async () => {
+    setRemoving("busy");
+    const result = await removeServer(name, source);
     setRemoving(null);
     toastManager.add(
       result._tag === "Failure"
