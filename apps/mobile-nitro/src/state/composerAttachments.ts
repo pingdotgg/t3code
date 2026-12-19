@@ -39,10 +39,13 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
+import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -71,7 +74,8 @@ type UploadRequest = {
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
 const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
-const draftAttachmentsAtom = Atom.family((key: string) =>
+export const draftAttachmentKeysAtom = Atom.map(draftsAtom, Object.keys);
+export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
 // A canceled edit and its replacement can use the same key while native copies are still running.
@@ -341,7 +345,7 @@ export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId
   uploads().retry(uploadKey(environmentId, attachmentId));
 }
 
-function setDraft(
+function setLiveDraft(
   key: string,
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
@@ -354,22 +358,19 @@ function setDraft(
   );
 }
 
-export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
-  return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
+function setDraft(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+) {
+  setLiveDraft(key, environmentId, attachments);
+  // An unsent new chat saves its files with its picks, including imports that finish after it closed.
+  const { newChat, newChatPicks } = readComposerDraft(key);
+  if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
 }
 
-/** Deletes the attachments' cached copies. */
-export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
-  for (const attachment of attachments) {
-    void t3Platform()
-      .removeCacheFiles(attachment.path)
-      .catch(() => undefined);
-    if (attachment.thumbnailPath !== "") {
-      void t3Platform()
-        .removeCacheFiles(attachment.thumbnailPath)
-        .catch(() => undefined);
-    }
-  }
+export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
+  return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
@@ -388,6 +389,13 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
 }
+
+// A removed environment's draft attachments and their files go with it.
+clearWhenEnvironmentRemoved((environmentId) => {
+  for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
+    if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
+  }
+});
 
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
@@ -422,7 +430,8 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
-  setDraft(
+  // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
+  setLiveDraft(
     key,
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
