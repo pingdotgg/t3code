@@ -20,6 +20,19 @@ const onHost = (project: ChangeRequestProjectIdentity, link: ReturnType<typeof p
   definition.isChangeRequestInRepository(project, link) ||
   definition.canReadChangeRequestOnHost(project, link);
 
+describe("Forgejo commit URLs", () => {
+  const sha = "a".repeat(40);
+  const commit = (url: string) => definition.parseCommitUrl?.(new URL(url)) ?? null;
+
+  it("reads a server mounted below `/-/`, but not GitLab's `/-/commit/` route", () => {
+    expect(commit(`https://forgejo.example.com/-/maria/project/commit/${sha}`)).toMatchObject({
+      repository: "-/maria/project",
+      sha,
+    });
+    expect(commit(`https://gitlab.com/groups/gitlab-org/-/commit/${sha}`)).toBeNull();
+  });
+});
+
 describe("Forgejo change request URLs", () => {
   it("reads nested paths and keeps the server's port as the authority", () => {
     expect(parse("http://git.example.test:3000/Team/Repo/pulls/42/files")).toEqual({
