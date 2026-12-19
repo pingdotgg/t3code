@@ -6,11 +6,13 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  ThreadId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import type {
   OrchestrationV2ThreadShell,
   ProjectId,
@@ -19,7 +21,6 @@ import type {
   WorktreeCleanupRules,
   StorageCleanupReport,
   TaskFolder,
-  ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -55,6 +56,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
@@ -360,6 +362,7 @@ const make = Effect.gen(function* () {
   const reconcileBranch = yield* WorktreeBranchSync.makeReconcile;
   const terminals = yield* TerminalManager.TerminalManager;
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
+  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
@@ -2493,12 +2496,17 @@ const make = Effect.gen(function* () {
         path.relative(logsRoot, providerThreadLogPath(config.providerEventLogPath, threadId));
       // Thread ids that normalize to the same file name keep it while any of them is live.
       const live = new Set(rows.filter((row) => !row.deleted).map((row) => relative(row.threadId)));
-      return new Set(
-        rows
-          .filter((row) => row.deleted)
-          .map((row) => relative(row.threadId))
-          .filter((file) => !live.has(file)),
-      );
+      const deleted = new Map<string, Array<ThreadId>>();
+      for (const row of rows) {
+        if (!row.deleted) continue;
+        const file = relative(row.threadId);
+        if (live.has(file)) continue;
+        const owners = deleted.get(file) ?? [];
+        owners.push(ThreadId.make(row.threadId));
+        deleted.set(file, owners);
+      }
+      for (const owners of deleted.values()) owners.sort();
+      return deleted;
     },
   );
 
@@ -2510,21 +2518,24 @@ const make = Effect.gen(function* () {
     removed: { files: number; bytes: number },
   ) {
     if (days === null || !(yield* fs.exists(root))) return removed;
-    const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : new Set();
+    const deletedThreadLogs = rotatedLogs
+      ? yield* deletedThreadProviderLogs(root)
+      : new Map<string, Array<ThreadId>>();
     // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
     if (realRoot !== path.join(realParent, path.basename(root))) return removed;
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
       directory: string,
-    ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
+    ): Effect.fn.Return<void, PlatformError | ServerSettingsError | SqlError.SqlError> {
       for (const { name, type } of yield* fs.readDirectoryEntries(directory)) {
         const target = path.join(directory, name);
         if (!inside(realRoot, target)) continue;
-        const eligibleFile =
-          !rotatedLogs ||
-          /\.(?:log|ndjson)\.\d+$/.test(name) ||
-          deletedThreadLogs.has(path.relative(realRoot, target));
+        const isRotatedLog = /\.(?:log|ndjson)\.\d+$/.test(name);
+        const relativePath = path.relative(realRoot, target);
+        const ownerThreadIds =
+          rotatedLogs && !isRotatedLog ? deletedThreadLogs.get(relativePath) : undefined;
+        const eligibleFile = !rotatedLogs || isRotatedLog || ownerThreadIds !== undefined;
         if (type === "SymbolicLink" || (type === "File" && !eligibleFile)) continue;
         const stat = yield* fs.lstat(target);
         if (stat.type === "SymbolicLink") continue;
@@ -2534,12 +2545,56 @@ const make = Effect.gen(function* () {
         } else if (stat.type === "File" && eligibleFile) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
-            const current = (yield* settingsService.getSettings).storageCleanup;
-            if ((rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days)
-              return;
-            yield* fs.remove(target);
-            removed.files++;
-            removed.bytes += reclaimableFileBytes(stat);
+            let owners = ownerThreadIds ?? [];
+            while (true) {
+              const lockedOwners = owners;
+              const removeEligibleFile = Effect.gen(function* () {
+                const current = (yield* settingsService.getSettings).storageCleanup;
+                if (
+                  (rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days
+                )
+                  return "stop" as const;
+                // Re-check under sorted owner locks so a concurrent re-import or colliding thread keeps its live log.
+                if (rotatedLogs && !isRotatedLog) {
+                  const currentOwners = (yield* deletedThreadProviderLogs(root)).get(relativePath);
+                  if (currentOwners === undefined) return "skip" as const;
+                  if (
+                    currentOwners.length !== lockedOwners.length ||
+                    currentOwners.some((id, index) => id !== lockedOwners[index])
+                  ) {
+                    owners = currentOwners;
+                    return "retry" as const;
+                  }
+                }
+                const currentStat = yield* fs
+                  .lstat(target)
+                  .pipe(
+                    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+                  );
+                if (currentStat === null || currentStat.type !== "File") return "skip" as const;
+                const currentRealPath = yield* fs
+                  .realPath(target)
+                  .pipe(
+                    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+                  );
+                if (currentRealPath !== target) return "skip" as const;
+                const currentModified = Option.getOrNull(currentStat.mtime);
+                if (currentModified === null || currentModified.getTime() >= now - days * DAY_MS) {
+                  return "skip" as const;
+                }
+                yield* fs.remove(target);
+                removed.files++;
+                removed.bytes += reclaimableFileBytes(currentStat);
+                return "removed" as const;
+              });
+              const outcome = yield* lockedOwners.reduceRight(
+                (effect, threadId) => threadCommands.withLock(threadId, effect),
+                removeEligibleFile,
+              );
+              if (outcome === "retry") continue;
+              if (outcome === "stop") return;
+              break;
+            }
           }
         }
       }
@@ -2554,14 +2609,7 @@ const make = Effect.gen(function* () {
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
-    const rows = yield* sql<{
-      threadId: string;
-      worktreePath: string | null;
-      workspaceRoot: string | null;
-      scopeId: string | null;
-      cwd: string | null;
-      repositoryScope: number | null;
-    }>`
+    const retainedCheckpointThreadsSql = sql`
       WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
         -- Only deleted threads are cleaned, so seed from what live run forks show.
         SELECT CASE WHEN json_valid(payload_json)
@@ -2576,7 +2624,36 @@ const make = Effect.gen(function* () {
         JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
         WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
       )
+    `;
+    const isCheckpointThreadEligible = (threadId: ThreadId, deletedAt: string) =>
+      sql<{ readonly eligible: number }>`
+        ${retainedCheckpointThreadsSql}
+        SELECT 1 AS eligible
+        FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id = ${threadId}
+          AND t.deleted_at = ${deletedAt}
+          AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox e
+            WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+          )
+        LIMIT 1
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((result) => result.length > 0),
+      );
+    const rows = yield* sql<{
+      threadId: string;
+      deletedAt: string;
+      worktreePath: string | null;
+      workspaceRoot: string | null;
+      scopeId: string | null;
+      cwd: string | null;
+      repositoryScope: number | null;
+    }>`
+      ${retainedCheckpointThreadsSql}
       SELECT t.thread_id AS "threadId",
+        t.deleted_at AS "deletedAt",
         json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
         p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
         json_extract(s.payload_json, '$.cwd') AS cwd,
@@ -2596,13 +2673,20 @@ const make = Effect.gen(function* () {
     // listing of the repository holding its refs has been cleaned. Git answers from an enclosing
     // repository when a nested one is gone, so that repository must be the checkout rooted at
     // the scope's cwd or, for a thread worktree that no longer exists, at the project's.
+    const deletedAtByThread = new Map<ThreadId, string>();
+    const threadIdByPrefix = new Map<string, ThreadId>();
+    const threadIdByScopeId = new Map<string, ThreadId>();
     const scopeIdByPrefix = new Map<string, string>();
     const checkouts = new Map<string, Array<{ scopeId: string; removedWorktree: string | null }>>();
-    const cleanedScopeIds = new Set<string>();
+    const cleanedScopeIdsByThread = new Map<ThreadId, Set<string>>();
+    const skippedThreadIds = new Set<ThreadId>();
     for (const row of rows) {
+      const threadId = ThreadId.make(row.threadId);
+      deletedAtByThread.set(threadId, row.deletedAt);
       // Derive ownership from tombstones, never from absence in this database:
       // another T3 home can own refs in the same Git repository.
       const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      threadIdByPrefix.set(prefixes[0]!, threadId);
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -2610,6 +2694,8 @@ const make = Effect.gen(function* () {
             ordinalWithinScope: 0,
           })).slice(0, -1),
         );
+        threadIdByPrefix.set(prefixes[1]!, threadId);
+        threadIdByScopeId.set(row.scopeId, threadId);
         scopeIdByPrefix.set(prefixes[1]!, row.scopeId);
         if (row.cwd !== null && !isWslSharePath(row.cwd)) {
           const scopeCwd = path.resolve(row.cwd);
@@ -2683,7 +2769,6 @@ const make = Effect.gen(function* () {
     }
     for (const [commonDir, { cwd, prefixes, scopeIds }] of repositories) {
       yield* Effect.gen(function* () {
-        yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, prefixes);
         // Small sets of deleted scopes need not enumerate active threads' refs.
         // For large sets, retain the single broad query rather than spawning
         // multiple Git processes or building an unbounded command line.
@@ -2704,50 +2789,103 @@ const make = Effect.gen(function* () {
             /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
           );
         });
-        if (refs.length > 0) {
-          yield* git.execute({
-            operation: "StorageCleanup.deleteCheckpointRefs",
-            cwd,
-            // Remove a symbolic checkpoint itself, never its branch/tag target.
-            args: ["update-ref", "--no-deref", "-z", "--stdin"],
-            stdin: refs.map((ref) => `delete ${ref}\0\0`).join(""),
-          });
-          yield* Effect.logInfo("storage cleanup removed checkpoint refs", {
-            refCount: refs.length,
-          });
+        const byThread = new Map<
+          ThreadId,
+          { prefixes: Set<string>; refs: string[]; scopeIds: Set<string> }
+        >();
+        const bucket = (threadId: ThreadId | undefined) => {
+          if (threadId === undefined) return undefined;
+          let entry = byThread.get(threadId);
+          if (entry === undefined) {
+            entry = { prefixes: new Set(), refs: [], scopeIds: new Set() };
+            byThread.set(threadId, entry);
+          }
+          return entry;
+        };
+        for (const prefix of prefixes) bucket(threadIdByPrefix.get(prefix))?.prefixes.add(prefix);
+        for (const ref of refs)
+          bucket(threadIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1)))?.refs.push(ref);
+        for (const scopeId of scopeIds)
+          bucket(threadIdByScopeId.get(scopeId))?.scopeIds.add(scopeId);
+        let removedRefCount = 0;
+        for (const [
+          threadId,
+          { prefixes: threadPrefixes, refs: threadRefs, scopeIds: threadScopeIds },
+        ] of byThread) {
+          if (threadPrefixes.size === 0 || skippedThreadIds.has(threadId)) continue;
+          const deletedAt = deletedAtByThread.get(threadId);
+          if (deletedAt === undefined) continue;
+          yield* threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              // Serialize with re-import so a restored thread keeps its capture index and live refs.
+              if (!(yield* isCheckpointThreadEligible(threadId, deletedAt))) {
+                skippedThreadIds.add(threadId);
+                return;
+              }
+              yield* CheckpointCaptureIndex.removeForScopes(fs, path, commonDir, threadPrefixes);
+              if (threadRefs.length > 0) {
+                yield* git.execute({
+                  operation: "StorageCleanup.deleteCheckpointRefs",
+                  cwd,
+                  // Remove a symbolic checkpoint itself, never its branch/tag target.
+                  args: ["update-ref", "--no-deref", "-z", "--stdin"],
+                  stdin: threadRefs.map((ref) => `delete ${ref}\0\0`).join(""),
+                });
+                removedRefCount += threadRefs.length;
+              }
+              // A cut-off listing can hide refs of any scope; the next sweep lists what is left.
+              if (result.stdoutTruncated) return;
+              const cleaned = cleanedScopeIdsByThread.get(threadId) ?? new Set<string>();
+              for (const scopeId of threadScopeIds) cleaned.add(scopeId);
+              // Refs found here prove this repository held the scope, wherever its cwd sat in it.
+              for (const ref of threadRefs) {
+                const scopeId = scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
+                if (scopeId !== undefined) cleaned.add(scopeId);
+              }
+              if (cleaned.size > 0) cleanedScopeIdsByThread.set(threadId, cleaned);
+            }),
+          );
         }
-        // A cut-off listing can hide refs of any scope; the next sweep lists what is left.
-        if (result.stdoutTruncated) return;
-        for (const scopeId of scopeIds) cleanedScopeIds.add(scopeId);
-        // Refs found here prove this repository held the scope, wherever its cwd sat in it.
-        for (const ref of refs) {
-          const scopeId = scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
-          if (scopeId !== undefined) cleanedScopeIds.add(scopeId);
+        if (removedRefCount > 0) {
+          yield* Effect.logInfo("storage cleanup removed checkpoint refs", {
+            refCount: removedRefCount,
+          });
         }
       }).pipe(
         Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
       );
     }
-    const cleaned = [...cleanedScopeIds];
-    for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
-      const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
-      // A re-import can restore the thread while Git runs; its rows then stay.
-      const stillDeleted = sql`thread_id IN (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
-      )`;
-      yield* sql.withTransaction(
+    const stillDeleted = sql`thread_id IN (
+      SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+    )`;
+    for (const [threadId, threadScopeIds] of cleanedScopeIdsByThread) {
+      if (skippedThreadIds.has(threadId)) continue;
+      const deletedAt = deletedAtByThread.get(threadId);
+      if (deletedAt === undefined) continue;
+      const cleaned = [...threadScopeIds];
+      yield* threadCommands.withLock(
+        threadId,
         Effect.gen(function* () {
-          yield* sql`
-            DELETE FROM orchestration_v2_projection_checkpoints
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
-          `;
-          yield* sql`
-            DELETE FROM orchestration_v2_projection_checkpoint_scopes
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
-          `;
+          if (!(yield* isCheckpointThreadEligible(threadId, deletedAt))) return;
+          for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
+            const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_checkpoints
+                  WHERE ${sql.in("scope_id", batch)} AND thread_id = ${threadId} AND ${stillDeleted}
+                `;
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_checkpoint_scopes
+                  WHERE ${sql.in("scope_id", batch)} AND thread_id = ${threadId} AND ${stillDeleted}
+                `;
+              }),
+            );
+            yield* Effect.yieldNow;
+          }
         }),
       );
-      yield* Effect.yieldNow;
     }
   });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
