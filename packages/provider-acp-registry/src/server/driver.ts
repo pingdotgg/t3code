@@ -228,6 +228,7 @@ function modelsFromDiscovery(
       : discovered.map((model) => ({
           slug: model.id,
           name: model.name,
+          ...(model.group ? { subProvider: model.group } : {}),
           isCustom: false,
           ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
           capabilities: capabilitiesFor(model),
@@ -417,6 +418,7 @@ export function applyAcpRegistryLiveConfiguration(
           id: model.slug,
           name: model.name,
           description: null,
+          ...(model.subProvider ? { group: model.subProvider } : {}),
         })),
         currentModelId: selectedProbedModelId,
       };
