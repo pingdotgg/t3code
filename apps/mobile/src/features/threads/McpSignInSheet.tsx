@@ -155,21 +155,19 @@ export function McpSignInSheet(props: {
           onPress={() => void openSignInPage()}
           fullWidth
         />
-        {url !== null ? (
-          <TextInput
-            accessibilityLabel={gt`Address of the page your browser opened`}
-            placeholder="http://127.0.0.1:…/callback?code=…"
-            value={callbackUrl}
-            onChangeText={setCallbackUrl}
-            editable={!busy}
-            autoCorrect={false}
-            autoCapitalize="none"
-            keyboardType="url"
-            spellCheck={false}
-            returnKeyType="done"
-            onSubmitEditing={() => void finish()}
-          />
-        ) : null}
+        <TextInput
+          accessibilityLabel={gt`Address of the page your browser opened`}
+          placeholder="http://127.0.0.1:…/callback?code=…"
+          value={callbackUrl}
+          onChangeText={setCallbackUrl}
+          editable={!busy}
+          autoCorrect={false}
+          autoCapitalize="none"
+          keyboardType="url"
+          spellCheck={false}
+          returnKeyType="done"
+          onSubmitEditing={() => void finish()}
+        />
         {error !== null ? (
           <Text
             accessibilityRole="alert"
@@ -179,16 +177,14 @@ export function McpSignInSheet(props: {
             {error}
           </Text>
         ) : null}
-        {url !== null ? (
-          <Button
-            label={gt`Finish sign-in`}
-            tone="primary"
-            loading={busy}
-            disabled={busy || callbackUrl.trim().length === 0}
-            onPress={() => void finish()}
-            fullWidth
-          />
-        ) : null}
+        <Button
+          label={gt`Finish sign-in`}
+          tone="primary"
+          loading={busy}
+          disabled={busy || callbackUrl.trim().length === 0}
+          onPress={() => void finish()}
+          fullWidth
+        />
         {canDismiss && settings != null && ownServer ? (
           <Button
             label={gt`Turn off`}
