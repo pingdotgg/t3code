@@ -101,6 +101,8 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const CODEX_PERMISSION_PROFILE_REJECTION =
   /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
 
+const ACP_METHOD_NAME = /^[A-Za-z_][\w/.-]{0,63}$/u;
+
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
@@ -214,14 +216,25 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         }
-        // ACP reserves -32000 for auth_required; the agent's own text is not shown.
-        case "AcpRequestError":
-          if ((cause as Record<string, unknown>).code !== -32000) break;
-          return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
-            category: categoryMessage(),
-          };
+        // The agent's own text is not shown; only the request and its JSON-RPC code are.
+        case "AcpRequestError": {
+          const { code, method } = cause as Record<string, unknown>;
+          // ACP reserves -32000 for auth_required.
+          if (code === -32000) {
+            return {
+              known:
+                "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          if (category === undefined || typeof code !== "number" || !Number.isSafeInteger(code)) {
+            break;
+          }
+          const request =
+            typeof method === "string" && ACP_METHOD_NAME.test(method) ? ` ${method}` : "";
+          reason = `the agent rejected${request} with error ${code}`;
+          return { known: categoryMessage(), category: categoryMessage() };
+        }
         case "ContextHandoffDeliveryUncertainError":
           return {
             known:

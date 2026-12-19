@@ -151,7 +151,33 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32000)) }).message,
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
-  assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  assert.equal(
+    knownProviderFailureMessage(sessionOpenFailure(-32603)),
+    "The provider session could not be opened: the agent rejected with error -32603. Check that the provider is installed and signed in, then retry the turn.",
+  );
+});
+
+it("names the rejected ACP request without the agent's own text", () => {
+  const failure = makeProviderFailure({
+    cause: Cause.fail({
+      _tag: "ProviderSessionOpenError",
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId: ProviderSessionId.make("provider-session:rejected"),
+        cause: {
+          _tag: "AcpRequestError",
+          code: -32603,
+          method: "session/new",
+          message: "MCP gh failed: Authorization: Bearer private-value",
+          data: { details: "Authorization: Bearer private-value" },
+        },
+      }),
+    }),
+  });
+  assert.equal(
+    failure.message,
+    "The provider session could not be opened: the agent rejected session/new with error -32603. Check that the provider is installed and signed in, then retry the turn.",
+  );
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

@@ -123,7 +123,7 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
     cause,
     ...(isAcpRequestError(cause)
       ? {
-          message: cause.message,
+          message: cause.errorMessage,
           code: String(cause.code),
           class:
             agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED

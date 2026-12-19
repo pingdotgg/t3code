@@ -1013,6 +1013,9 @@ export function selectAcpAgentAuthMethod(
   return authMethods?.find((method) => method.type === undefined || method.type === "agent");
 }
 
+/** The MCP server T3 injects into every ACP session; the rest are the user's. */
+const T3_MCP_SERVER_NAME = "t3-code";
+
 function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
@@ -2342,6 +2345,32 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
 
+  // One MCP server an agent cannot start fails the whole session/new, and agents on the ACP SDKs
+  // answer with a generic -32603 that names no server. Retrying with only T3's own server opens
+  // the session without the user's servers instead of failing every attempt the same way.
+  const createSessionKeepingOwnMcp = (
+    payload: EffectAcpSchema.NewSessionRequest,
+    create: (
+      payload: EffectAcpSchema.NewSessionRequest,
+    ) => Effect.Effect<EffectAcpSchema.NewSessionResponse, EffectAcpErrors.AcpError>,
+  ) => {
+    const ownServers = payload.mcpServers.filter((server) => server.name === T3_MCP_SERVER_NAME);
+    const userServers = payload.mcpServers.filter((server) => server.name !== T3_MCP_SERVER_NAME);
+    return create(payload).pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag === "AcpRequestError" && error.code === -32603 && userServers.length > 0,
+        () =>
+          Effect.logWarning("acp-session.mcp-servers-dropped", {
+            droppedMcpServers: userServers.map((server) => ({
+              name: server.name,
+              transport: "type" in server ? server.type : "stdio",
+            })),
+          }).pipe(Effect.andThen(create({ ...payload, mcpServers: ownServers }))),
+      ),
+    );
+  };
+
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
     const meta = options.sessionMeta?.(initializeResult);
     const additionalDirectories = [
@@ -2454,10 +2483,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           mcpServers: sessionMcpServers(initializeResult),
           ...additionalDirectories,
         } satisfies EffectAcpSchema.NewSessionRequest;
-        const created = yield* runLoggedRequest(
-          "session/new",
-          createPayload,
-          withStartupTimeout("session/new", acp.agent.createSession(createPayload)),
+        const created = yield* createSessionKeepingOwnMcp(createPayload, (payload) =>
+          runLoggedRequest(
+            "session/new",
+            payload,
+            withStartupTimeout("session/new", acp.agent.createSession(payload)),
+          ),
         );
         sessionId = created.sessionId;
         sessionSetupResult = created;
@@ -2681,10 +2712,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.NewSessionRequest;
-          return runLoggedRequest(
-            "session/new",
-            requestPayload,
-            acp.agent.createSession(requestPayload),
+          return createSessionKeepingOwnMcp(requestPayload, (payload) =>
+            runLoggedRequest("session/new", payload, acp.agent.createSession(payload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),

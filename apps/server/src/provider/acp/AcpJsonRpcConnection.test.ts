@@ -526,6 +526,51 @@ describe("AcpSessionRuntime", () => {
     },
   );
 
+  it.effect(
+    "opens without the user's MCP servers when the agent fails session/new over them",
+    () => {
+      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      const serverNames = (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
+        (
+          (event.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
+            ?.mcpServers ?? []
+        ).map((server) => server.name);
+      return Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+        const started = yield* runtime.start();
+        expect(started.sessionId).toBe("mock-session-1");
+        const newSessions = requestEvents.filter((event) => event.method === "session/new");
+        expect(newSessions.map((event) => [event.status, serverNames(event)])).toEqual([
+          ["started", ["t3-code", "broken"]],
+          ["failed", ["t3-code", "broken"]],
+          ["started", ["t3-code"]],
+          ["succeeded", ["t3-code"]],
+        ]);
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            ...mockRuntimeOptions,
+            spawn: {
+              command: mockAgentCommand,
+              args: mockAgentArgs,
+              env: { T3_ACP_REJECT_MCP_SERVER: "broken" },
+            },
+            mcpServers: [
+              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
+              { name: "broken", command: "/nonexistent-mcp-binary", args: [], env: [] },
+            ],
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                requestEvents.push(event);
+              }),
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+    },
+  );
+
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
     return Effect.gen(function* () {
