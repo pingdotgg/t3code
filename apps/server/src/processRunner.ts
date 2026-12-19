@@ -29,6 +29,8 @@ export interface ProcessRunInput {
   readonly shell?: boolean | undefined;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
+  /** POSIX children start in their own session and process group unless this is false. */
+  readonly detached?: boolean | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
@@ -327,6 +329,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
           extendEnv,
         }
       : {}),
+    ...(input.detached !== undefined ? { detached: input.detached } : {}),
     forceKillAfter: FORCE_KILL_AFTER,
   } satisfies ChildProcess.CommandOptions;
   const spawn = spawner

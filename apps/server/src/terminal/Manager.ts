@@ -2322,6 +2322,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             .run({
               command: "stty",
               args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
+              // A detached stty leads its own session, so opening the PTY before node-pty's spawn
+              // helper does makes it the PTY's controlling terminal, and its exit hangs up the shell.
+              detached: false,
               timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
               timeoutBehavior: "timedOutResult",
             })
