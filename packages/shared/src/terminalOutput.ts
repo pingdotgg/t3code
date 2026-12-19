@@ -320,9 +320,6 @@ function deleteChars(line: Line, col: number, count: number): Line {
   return runs;
 }
 
-const DELETE_CHARS = /^\u001b\[(\d*)P$/u;
-const DELETE_CHARS_RUN = /\u001b\[(\d*)P/uy;
-
 function serializeLine(line: Line): string {
   let out = "";
   let current = "";
@@ -573,6 +570,8 @@ class Terminal {
   private readonly owned = new WeakSet<Line>();
   /** A run of an owned line and its starting column, where the last overwrite began. */
   private runHint: { line: Line; index: number; col: number } | null = null;
+  /** Cells deleted at the cursor but not yet removed: each DCH rebuilds the line, so runs apply once. */
+  private deleting = 0;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -584,7 +583,14 @@ class Terminal {
     this.saved = screen.saved;
   }
 
+  private applyDeletion(): void {
+    if (this.deleting === 0) return;
+    this.lines[this.row] = deleteChars(this.lines[this.row]!, this.col, this.deleting);
+    this.deleting = 0;
+  }
+
   write(text: string, insert = false): void {
+    this.applyDeletion();
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -700,6 +706,7 @@ class Terminal {
   }
 
   newline(): void {
+    this.applyDeletion();
     this.row += 1;
     this.col = 0;
     if (this.row === this.lines.length) this.lines.push([]);
@@ -749,6 +756,11 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
+    if (final === "P") {
+      this.deleting = Math.min(Number.MAX_SAFE_INTEGER, this.deleting + count);
+      return;
+    }
+    this.applyDeletion();
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
@@ -808,9 +820,6 @@ class Terminal {
           this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
-      case "P":
-        this.lines[this.row] = deleteChars(this.lines[this.row]!, this.col, count);
-        return;
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
@@ -878,9 +887,9 @@ class Terminal {
   }
 
   escape(sequence: string): void {
-    if (sequence[1] === "[") {
-      this.csi(sequence.slice(2, -1), sequence.at(-1)!);
-    } else if (sequence === `${ESC}c`) {
+    if (sequence[1] === "[") return this.csi(sequence.slice(2, -1), sequence.at(-1)!);
+    this.applyDeletion();
+    if (sequence === `${ESC}c`) {
       // RIS clears like `clear` (ESC[3J ESC[2J) and also resets the pen and saved cursor.
       this.csi("3", "J");
       this.csi("2", "J");
@@ -914,9 +923,10 @@ class Terminal {
 
   private control(code: number): boolean {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
-    else if (code === 0x0d) this.col = 0;
-    else if (code === 0x08) this.col = Math.max(0, this.col - 1);
-    else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
+    else if (code === 0x0d || code === 0x08) {
+      this.applyDeletion();
+      this.col = code === 0x0d ? 0 : Math.max(0, this.col - 1);
+    } else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 
@@ -942,6 +952,12 @@ class Terminal {
 
   /** Applies `input`; returns the unfinished escape left at its end. */
   feed(input: string): string {
+    const pending = this.feedInput(input);
+    this.applyDeletion();
+    return pending;
+  }
+
+  private feedInput(input: string): string {
     if (
       this.pen === "" &&
       this.saved === null &&
@@ -994,22 +1010,9 @@ class Terminal {
           }
           return "";
         }
-        let next = end;
-        const deletion = DELETE_CHARS.exec(sequence);
-        if (deletion !== null) {
-          // Each DCH rebuilds the line, so a run of them is applied as one deletion.
-          let count = Math.max(1, Number(deletion[1]) || 1);
-          DELETE_CHARS_RUN.lastIndex = next;
-          for (let more; (more = DELETE_CHARS_RUN.exec(input)) !== null;) {
-            count = Math.min(Number.MAX_SAFE_INTEGER, count + Math.max(1, Number(more[1]) || 1));
-            next = DELETE_CHARS_RUN.lastIndex;
-          }
-          this.lines[this.row] = deleteChars(this.lines[this.row]!, this.col, count);
-        } else {
-          this.escape(sequence);
-        }
-        index = next - 1;
-        printable = next;
+        this.escape(sequence);
+        index = end - 1;
+        printable = end;
       } else if (code === 0x85) {
         this.newline(); // NEL is the C1 form of ESC E.
       } else {
