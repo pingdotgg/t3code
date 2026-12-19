@@ -394,7 +394,7 @@ describe("pull request detail decoding", () => {
             viewerCanUpdateBranch: false,
             baseRef: null,
             reviewRequests: { nodes: [] },
-            labels: { nodes: [] },
+            labels: { nodes: [], pageInfo: { hasNextPage: false } },
             commits: {
               nodes: [
                 {

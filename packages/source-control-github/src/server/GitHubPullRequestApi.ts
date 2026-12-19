@@ -109,6 +109,7 @@ import {
   toPullRequestActionSummary,
   toPullRequestCommitStats,
   toPullRequestCheckContextsPage,
+  toAppliedLabels,
   toPullRequestCore,
   toPullRequestFilesViewedPage,
   toPullRequestFileStatsPage,
@@ -688,6 +689,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApiError>;
+
+    /** The detail read for checks and head identity, which does not need every applied label. */
+    readonly getPullRequestDetailWithoutLabels: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<Omit<GitHubPullRequestCore, "labels">, GitHubPullRequestApiError>;
 
     readonly getPullRequestPreview: (input: {
       readonly cwd: string;
@@ -1418,6 +1427,15 @@ export const make = Effect.gen(function* () {
           )
         : Effect.succeed(value);
 
+  const foundResult =
+    (input: { readonly cwd: string; readonly host: string; readonly operation: string }) =>
+    <A>(
+      result: Result.Result<A | null, Error>,
+    ): Effect.Effect<A, GitHubPullRequestReadError | GitHubRequestPolicy.GitHubApiNotFoundError> =>
+      Result.isFailure(result)
+        ? Effect.fail(readError(input.cwd, input.operation, result.failure))
+        : found(input)(result.success);
+
   /**
    * The pages of a cursor connection, read one after another until GitHub has no more,
    * `maxPages` have been read, or `until` is satisfied. `truncated` says pages remained when
@@ -1883,9 +1901,9 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
-  const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
-    "GitHubPullRequestApi.getPullRequestDetail",
-  )(function* (input) {
+  const readPullRequestDetail = Effect.fn("GitHubPullRequestApi.readPullRequestDetail")(function* (
+    input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
+  ) {
     const { owner, name } = parseRepositorySelector(input.repository);
     const target = {
       ...input,
@@ -1949,10 +1967,27 @@ export const make = Effect.gen(function* () {
         );
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
-    if (!githubDotCom || repository == null || pr == null) return core;
+    const labels = toAppliedLabels(pr?.labels ?? null);
+    if (!githubDotCom || repository == null || pr == null) return { core, labels };
     const mergeCapabilities = yield* readPullRequestMergeCapabilities(target, repository, pr);
-    return { ...core, viewerAccess: { ...core.viewerAccess, mergeCapabilities } };
+    return { core: { ...core, viewerAccess: { ...core.viewerAccess, mergeCapabilities } }, labels };
   });
+
+  const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestDetail",
+  )(function* (input) {
+    const { core, labels } = yield* readPullRequestDetail(input);
+    if (Result.isFailure(labels)) {
+      return yield* readError(input.cwd, "getPullRequestDetail", labels.failure);
+    }
+    return core;
+  });
+
+  const getPullRequestDetailWithoutLabels: GitHubPullRequestApi["Service"]["getPullRequestDetailWithoutLabels"] =
+    (input) =>
+      readPullRequestDetail(input).pipe(
+        Effect.map(({ core: { labels: _labels, ...core } }) => core),
+      );
 
   const workflowApprovalLimit = 1_000;
   const workflowApprovalReadError = (cwd: string, cause: unknown) =>
@@ -2491,6 +2526,7 @@ export const make = Effect.gen(function* () {
     pullRequestEvents: yield* GitHubPullRequestEvents.make,
 
     getPullRequestDetail,
+    getPullRequestDetailWithoutLabels,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
@@ -2987,7 +3023,7 @@ export const make = Effect.gen(function* () {
         .pipe(
           graphql({ ...input, operation, allowReserve: true }),
           Effect.map(toLabelCandidates),
-          Effect.flatMap(found({ ...input, operation })),
+          Effect.flatMap(foundResult({ ...input, operation })),
         );
     }),
 
@@ -3229,7 +3265,7 @@ export const make = Effect.gen(function* () {
       }
       if (input.action === "approve-workflows") {
         const { owner, name } = parseRepositorySelector(input.repository);
-        return getPullRequestDetail(input).pipe(
+        return getPullRequestDetailWithoutLabels(input).pipe(
           Effect.flatMap((detail) => {
             if (detail.headSha == null || detail.headRepositoryOwner == null) {
               return Effect.fail(
@@ -3253,7 +3289,7 @@ export const make = Effect.gen(function* () {
                 Effect.forEach(
                   runs,
                   (run) =>
-                    getPullRequestDetail(input).pipe(
+                    getPullRequestDetailWithoutLabels(input).pipe(
                       Effect.flatMap((current) => {
                         if (current.headSha == null || current.headRepositoryOwner == null) {
                           return Effect.fail(

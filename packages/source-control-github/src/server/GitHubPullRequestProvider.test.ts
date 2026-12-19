@@ -326,46 +326,8 @@ describe("gitHubViewerPermissions", () => {
       Effect.provide(
         mockApi({
           revalidateChecks: (_input, read) => read,
-          getPullRequestDetail: () =>
-            Effect.succeed({
-              ...coreFields,
-              number: 7,
-              title: "Pull request 7",
-              url: "https://github.com/acme/web/pull/7",
-              author: null,
-              isCrossRepository: true,
-              headRepositoryOwner: "octocat",
-              headSha: "abc123",
-              headBranch: "feat/page",
-              baseBranch: "main",
-              state: "open",
-              isDraft: false,
-              mergeability: "mergeable",
-              reviewDecision: null,
-              additions: 1,
-              deletions: 1,
-              createdAt: "2026-07-01T00:00:00Z",
-              updatedAt: "2026-07-02T00:00:00Z",
-              reviewRequestLogins: [],
-              hasTeamReviewRequest: false,
-              checksState: "passing",
-              labels: [],
-              body: "",
-              changedFiles: 1,
-              mergedAt: null,
-              closedAt: null,
-              checks: [
-                {
-                  name: "manual gate",
-                  status: "action-required",
-                  description: null,
-                  url: "https://example.com/manual-gate",
-                },
-                { name: "build", status: "success", description: null, url: null },
-              ],
-              comments: [],
-              commits: [],
-            }),
+          getPullRequestDetail: () => Effect.succeed(forkDetail),
+          getPullRequestDetailWithoutLabels: () => Effect.succeed(forkDetail),
           listUnfinishedWorkflowRuns: () => Effect.succeed([]),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
@@ -390,6 +352,46 @@ describe("gitHubViewerPermissions", () => {
     ),
   );
 });
+
+const forkDetail = {
+  ...coreFields,
+  number: 7,
+  title: "Pull request 7",
+  url: "https://github.com/acme/web/pull/7",
+  author: null,
+  isCrossRepository: true,
+  headRepositoryOwner: "octocat",
+  headSha: "abc123",
+  headBranch: "feat/page",
+  baseBranch: "main",
+  state: "open" as const,
+  isDraft: false,
+  mergeability: "mergeable" as const,
+  reviewDecision: null,
+  additions: 1,
+  deletions: 1,
+  createdAt: "2026-07-01T00:00:00Z",
+  updatedAt: "2026-07-02T00:00:00Z",
+  reviewRequestLogins: [],
+  hasTeamReviewRequest: false,
+  checksState: "passing" as const,
+  labels: [],
+  body: "",
+  changedFiles: 1,
+  mergedAt: null,
+  closedAt: null,
+  checks: [
+    {
+      name: "manual gate",
+      status: "action-required" as const,
+      description: null,
+      url: "https://example.com/manual-gate",
+    },
+    { name: "build", status: "success" as const, description: null, url: null },
+  ],
+  comments: [],
+  commits: [],
+};
 
 const openDetail = {
   ...coreFields,
@@ -497,7 +499,8 @@ describe("getViewerPermissions", () => {
   ) =>
     mockApi({
       revalidateChecks: (_input, read) => read,
-      getPullRequestDetail: () =>
+      getPullRequestDetail: () => Effect.die("Permissions do not need applied labels"),
+      getPullRequestDetailWithoutLabels: () =>
         SourceControlRateLimit.Interactive.pipe(
           Effect.tap((allowReserve) => Effect.sync(() => onDetail(allowReserve))),
           Effect.flatMap(() => detail),

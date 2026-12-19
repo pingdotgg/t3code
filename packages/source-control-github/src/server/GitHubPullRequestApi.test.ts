@@ -111,7 +111,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdateBranch: true,
         baseRef: { compare: { behindBy: 2 } },
         reviewRequests: { nodes: [] },
-        labels: { nodes: [] },
+        labels: { nodes: [], pageInfo: { hasNextPage: false } },
         commits: { nodes: [] },
         ...pullRequest,
       },
@@ -3047,6 +3047,64 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each([
+    { name: "missing connection", labels: null },
+    { name: "missing nodes", labels: { nodes: null, pageInfo: { hasNextPage: false } } },
+    { name: "missing label", labels: { nodes: [null], pageInfo: { hasNextPage: false } } },
+    {
+      name: "another page",
+      labels: {
+        nodes: [{ name: "other", color: "ff0000", description: null }],
+        pageInfo: { hasNextPage: true },
+      },
+    },
+  ])("rejects incomplete applied labels only where labels are read: $name", ({ labels }) =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const repository = {
+        labels: {
+          nodes: [{ name: "bug", color: "ff0000", description: null }],
+          pageInfo: { hasNextPage: false },
+        },
+        pullRequest: { labels },
+      };
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse({ labels })))))
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson({ data: { repository } }))))
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(coreResponse({ labels })))));
+      const detail = yield* Effect.flip(cli.getPullRequestDetail(pullRequestInput));
+      const picker = yield* Effect.flip(cli.listLabelCandidates(pullRequestInput));
+      expect(detail._tag).toBe("GitHubPullRequestReadError");
+      expect(picker._tag).toBe("GitHubPullRequestReadError");
+      const checks = yield* cli.getPullRequestDetailWithoutLabels(pullRequestInput);
+      expect(checks).toMatchObject({ headSha: "abc123", state: "open" });
+      expect(checks).not.toHaveProperty("labels");
+    }),
+  );
+
+  it.effect("keeps applied labels removable beyond the first repository page", () =>
+    Effect.gen(function* () {
+      const repository = {
+        labels: {
+          nodes: [{ name: "bug", color: "ff0000", description: null }],
+          pageInfo: { hasNextPage: true },
+        },
+        pullRequest: { labels: { nodes: [{ name: "urgent" }], pageInfo: { hasNextPage: false } } },
+      };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(encodeJson({ data: { repository } }))),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(yield* cli.listLabelCandidates(pullRequestInput)).toMatchObject({
+        candidates: [
+          { name: "urgent", isApplied: true },
+          { name: "bug", isApplied: false },
+        ],
+        truncated: true,
+      });
+    }),
+  );
+
   it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
@@ -3070,6 +3128,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   ],
                 },
                 labels: {
+                  pageInfo: { hasNextPage: false },
                   nodes: [{ name: "bug", color: "ff0000", description: "Something is broken" }],
                 },
                 commits: {
@@ -3307,7 +3366,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
   const aggregateOnly = (state: string) =>
     coreResponse({
       body: "Keep the description",
-      labels: { nodes: [{ name: "bug", color: "ff0000", description: null }] },
+      labels: {
+        pageInfo: { hasNextPage: false },
+        nodes: [{ name: "bug", color: "ff0000", description: null }],
+      },
       commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
     });
 

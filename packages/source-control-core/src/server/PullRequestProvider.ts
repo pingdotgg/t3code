@@ -495,6 +495,11 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestDetail, PullRequestProviderError>;
 
+  /** A fresh head read for pinned writes, for hosts whose full detail can fail on unrelated fields. */
+  readonly getChangeRequestHeadSha?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<string | null, PullRequestProviderError>;
+
   /**
    * For a provider that holds change request reads of its own: called when the service drops its
    * reads, so a refresh or a finished turn reaches the host. No scope forgets everything; a scope
