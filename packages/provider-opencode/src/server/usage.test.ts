@@ -337,12 +337,11 @@ describe("readOpenCodeUsage", () => {
       }
 
       const result = yield* readOpenCodeUsage(dir, 0);
-      // LiteLLM's nvidia_nim entries carry no prices, so the raw vendor-namespaced IDs stay unpriced.
-      for (const record of result.files.flatMap((file) => file.records)) {
-        assert.isDefined(record.rateModel, record.model);
-        assert.notStrictEqual(record.rateModel, record.model);
-      }
-      assert.strictEqual(result.files.flatMap((file) => file.records).length, 3);
+      // LiteLLM's nvidia_nim entries carry no prices and bare names are ambiguous across resellers.
+      assert.deepStrictEqual(
+        result.files.flatMap((file) => file.records).map((record) => record.rateModel),
+        ["zai/glm-5.3-flash", "minimax/minimax-m3.1-flash", "moonshot/kimi-k3.1-pro"],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

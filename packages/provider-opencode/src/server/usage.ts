@@ -40,10 +40,20 @@ function text(value: unknown): string {
 
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
-// OpenCode provider IDs whose vendor-namespaced model IDs (z-ai/glm-5.3-flash) LiteLLM lists
-// unpriced, so they are priced by the bare model name instead.
-const BARE_NAME_PRICED_PROVIDERS = new Set(["nvidia"]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+// LiteLLM lists NVIDIA's vendor-namespaced IDs (z-ai/glm-5.3-flash) unpriced, so they take the
+// model maker's own rate; bare names are ambiguous across resellers.
+const NVIDIA_MAKER_PREFIXES = new Map([
+  ["minimaxai", "minimax"],
+  ["moonshotai", "moonshot"],
+  ["z-ai", "zai"],
+]);
+
+function nvidiaRateModel(model: string): string | undefined {
+  const slash = model.indexOf("/");
+  const maker = NVIDIA_MAKER_PREFIXES.get(model.slice(0, slash));
+  return slash === -1 || maker === undefined ? undefined : `${maker}${model.slice(slash)}`;
+}
 
 function parseOpenCodeMessage(
   source: string,
@@ -83,8 +93,8 @@ function parseOpenCodeMessage(
   const rateModel =
     prefix !== undefined && !model.includes("/")
       ? `${prefix}/${model}`
-      : BARE_NAME_PRICED_PROVIDERS.has(providerId) && model.includes("/")
-        ? model.slice(model.lastIndexOf("/") + 1)
+      : providerId === "nvidia"
+        ? nvidiaRateModel(model)
         : undefined;
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
