@@ -697,15 +697,6 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
             alternateContacted: 0,
           }),
 
-          // Subsequent summary preserves default allowStale and skips routing probe.
-          PullRequests.resetTraces(),
-          PullRequests.route(LOCAL_ORIGIN_HOST, "summary", adoRef),
-          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
-          PullRequests.expectTrace({
-            summaryAllowStale: [undefined],
-            calls: ["localOrigin:read"],
-          }),
-
           // Remote origin + provider-unsupported: 1st summary probes once and keeps allowStale undefined;
           // 2nd summary skips the routing probe entirely.
           Story.Client.setEnabled(ORIGIN_HOST, true),

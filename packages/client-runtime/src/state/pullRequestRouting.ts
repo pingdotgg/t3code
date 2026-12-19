@@ -70,16 +70,18 @@ const hasState = Schema.is(
   Schema.Struct({ state: PullRequestState, isDraft: Schema.optional(Schema.Boolean) }),
 );
 const isInvalidation = Schema.is(PullRequestInvalidateInput);
-const readTimeout = (environmentId: EnvironmentId) =>
+const readTimeout = (environmentId: EnvironmentId, onTimeout?: () => void) =>
   Effect.timeoutOrElse({
     duration: "30 seconds",
-    orElse: () =>
-      Effect.fail(
+    orElse: () => {
+      onTimeout?.();
+      return Effect.fail(
         new EnvironmentRpcUnavailableError({
           environmentId,
           ...translatableMessage(msg("The environment did not respond to the PR request.")),
         }),
-      ),
+      );
+    },
   });
 interface RoutedRead {
   origin: EnvironmentId;
@@ -605,24 +607,14 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         sourceStarted = true;
         return observeOrigin(
           request(tag, strictInput).pipe(
-            Effect.timeoutOrElse({
-              duration: "30 seconds",
-              orElse: () => {
-                sourceTimedOut = true;
-                return Effect.fail(
-                  new EnvironmentRpcUnavailableError({
-                    environmentId: origin.target.environmentId,
-                    ...translatableMessage(
-                      msg("The environment did not respond to the PR request."),
-                    ),
-                  }),
-                );
-              },
+            readTimeout(origin.target.environmentId, () => {
+              sourceTimedOut = true;
             }),
           ),
         );
       }),
     );
+    // Without routing the strict, capped read buys nothing: read as a single environment would.
     const unroutedSource = Effect.suspend(() =>
       !sourceStarted || sourceTimedOut ? observeOrigin(request(tag, input)) : source,
     );
