@@ -296,10 +296,12 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/setup-apt-mirrors
+        if: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
 
       # The desktop tests compile the browser secret helper. The install runs in
       # the background while Vite+ installs; the step before the tests waits for it.
       - name: Start installing browser secret helper build libraries
+        if: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
         run: |
           # Fetch only the indexes these main and universe packages need. The full set is ~42 MB,
           # which a slow mirror can stretch past the wait below.
@@ -327,12 +329,14 @@ jobs:
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
       - name: Cache Electron download
+        if: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test preview artifact validation
@@ -342,6 +346,7 @@ jobs:
         run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
 
       - name: Finish installing browser secret helper build libraries
+        if: ${{ needs.changes.outputs.test_packages == '' || contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/desktop ') }}
         timeout-minutes: 5
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
@@ -351,6 +356,8 @@ jobs:
           exit "$(cat "$RUNNER_TEMP/apt-status")"
 
       # `changes` lists the affected packages, or nothing when all of them are.
+      # `@t3tools/mobile` is by far the longest suite in this job (~80-115s); starting
+      # it immediately alongside the rest avoids queuing it behind shorter suites.
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
@@ -358,17 +365,44 @@ jobs:
           T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: ${{ runner.temp }}/client-wire-benchmark.json
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
-          if [[ -n "$TEST_PACKAGES" ]]; then
-            filters=()
-            for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
-          fi
           # The runner's trace writer can crash on surrogate pairs in test output.
-          vp run --parallel --concurrency-limit 4 "${filters[@]}" test 2>&1 | python3 -u -c '
+          run_sanitized() {
+            "$@" 2>&1 | python3 -u -c '
           import sys
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+          }
+
+          run_mobile_first=false
+          other_filters=()
+          if [[ -z "$TEST_PACKAGES" ]]; then
+            run_mobile_first=true
+            other_filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
+          else
+            for package in $TEST_PACKAGES; do
+              if [[ "$package" == "@t3tools/mobile" ]]; then
+                run_mobile_first=true
+              else
+                other_filters+=(--filter "$package")
+              fi
+            done
+          fi
+
+          if [[ "$run_mobile_first" == true && ${#other_filters[@]} -gt 0 ]]; then
+            run_sanitized vp run --filter @t3tools/mobile test &
+            mobile_pid=$!
+            rest_status=0
+            run_sanitized vp run --parallel --concurrency-limit 3 "${other_filters[@]}" test || rest_status=$?
+            mobile_status=0
+            wait "$mobile_pid" || mobile_status=$?
+            if [[ "$rest_status" -ne 0 ]]; then exit "$rest_status"; fi
+            exit "$mobile_status"
+          elif [[ "$run_mobile_first" == true ]]; then
+            run_sanitized vp run --filter @t3tools/mobile test
+          else
+            run_sanitized vp run --parallel --concurrency-limit 4 "${other_filters[@]}" test
+          fi
 
       - name: Detect client wire benchmark report
         id: client_wire_benchmark
