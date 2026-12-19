@@ -79,6 +79,7 @@ export function useCommandPaletteRebuildItem(): CommandPaletteSubmenuItem {
                   type: "error",
                   title: gt`Rebuild request failed on ${{ machine }}`,
                   description: errorDisplayMessage(squashAtomCommandFailure(result), m),
+                  data: { fullDescription: true },
                   timeout: 0,
                 });
                 return;

@@ -12,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../config.ts";
 import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { SOURCE_REBUILD_WORKER } from "./sourceRebuildWorker.ts";
+import { sourceRebuildDiagnostics } from "./sourceRebuildDiagnostics.ts";
 
 export class SourceRebuild extends Context.Service<
   SourceRebuild,
@@ -115,9 +116,29 @@ const make = Effect.gen(function* () {
           Effect.map((contents) => contents.includes('"failed"')),
           Effect.orElseSucceed(() => false),
         );
+        const diagnostics = failed
+          ? yield* Effect.gen(function* () {
+              const file = yield* fs.open(job.logPath, { flag: "r" });
+              const { size } = yield* file.stat;
+              const start = size > 16_384n ? size - 16_384n : 0n;
+              const bytes = yield* file.readAlloc(16_384, { position: start });
+              if (Option.isNone(bytes)) return undefined;
+              let output = new TextDecoder().decode(bytes.value);
+              // A partial first line may start halfway through a credential.
+              if (start > 0n) {
+                const newline = output.indexOf("\n");
+                output = newline >= 0 ? output.slice(newline + 1) : "";
+              }
+              return sourceRebuildDiagnostics(output) || undefined;
+            }).pipe(
+              Effect.scoped,
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
         return yield* new SourceRebuildError({
           reason: failed ? "build" : "launch",
           logPath: job.logPath,
+          diagnostics,
         });
       }
       return {

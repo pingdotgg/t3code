@@ -1597,6 +1597,7 @@ export class SourceRebuildError extends Schema.TaggedError<SourceRebuildError>()
       "build",
     ]),
     logPath: Schema.optional(Schema.String),
+    diagnostics: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -1611,7 +1612,7 @@ export class SourceRebuildError extends Schema.TaggedError<SourceRebuildError>()
       case "prepare":
         return "Could not prepare the source rebuild. The current server was left running.";
       case "build":
-        return `Source rebuild failed before restart. The server was not stopped. Log: ${this.logPath}`;
+        return `Source rebuild failed before restart. The server was not stopped.${this.diagnostics ? `\n\n${this.diagnostics}` : ""}${this.logPath ? `\n\nFull log: ${this.logPath}` : ""}`;
       case "launch":
         return "Could not start the independent rebuild service. Check systemd user services and whether a rebuild is already running.";
     }
