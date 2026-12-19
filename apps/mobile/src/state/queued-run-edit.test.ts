@@ -160,6 +160,21 @@ describe("resolveQueuedEditPayload", () => {
       "unchipped",
     ]);
   });
+
+  it("sends an empty context when the user removed the message's only record", () => {
+    const notes: ChatAttachment = { ...image("notes"), type: "file", mimeType: "text/plain" };
+    const chip = record(notes, 0);
+    const originalText = `Summarize ${formatComposerContextReference(chip)}`;
+    const payload = resolveQueuedEditPayload({
+      edit: { ...edit([notes]), originalText, context: { version: 1, records: [chip] } },
+      draftContext: undefined,
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload.attachments).toEqual([]);
+    expect(payload.context).toEqual({ version: 1, records: [] });
+  });
 });
 
 describe("beginQueuedRunEdit", () => {
