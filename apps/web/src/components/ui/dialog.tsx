@@ -22,6 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
@@ -99,6 +100,23 @@ function DialogTrigger(props: DialogPrimitive.Trigger.Props) {
 
 function DialogClose(props: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
+}
+
+function DialogCloseButton({ label, size }: { label: string; size: ButtonSize }) {
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <DialogPrimitive.Close
+          aria-label={label}
+          className="absolute end-2 top-2"
+          render={<Button size={size} variant="ghost" />}
+        />
+      }
+    >
+      <XIcon />
+    </SharedTooltipTrigger>
+  );
 }
 
 function DialogBackdrop({
@@ -182,13 +200,10 @@ function DialogPopup({
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close
-            aria-label={gt({ context: "button, closes the dialog" })`Close`}
-            className="absolute end-2 top-2"
-            render={<Button size={closeButtonSize} variant="ghost" />}
-          >
-            <XIcon />
-          </DialogPrimitive.Close>
+          <DialogCloseButton
+            label={gt({ context: "button, closes the dialog" })`Close`}
+            size={closeButtonSize}
+          />
         )}
       </DialogPrimitive.Popup>
     ),
@@ -314,6 +329,7 @@ export {
   DialogTrigger,
   DialogPortal,
   DialogClose,
+  DialogCloseButton,
   DialogAction,
   useDialogActionInitialFocus,
   DialogBackdrop,
