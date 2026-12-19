@@ -47,6 +47,23 @@ export function museItemStatus(item: MuseItem): OrchestrationV2TurnItemStatus {
   return "failed";
 }
 
+function toolArgs(item: MuseItem): Record<string, unknown> | undefined {
+  if (!item.args) return undefined;
+  try {
+    return decodeToolArgs(item.args);
+  } catch {
+    // Streaming model-authored arguments may not be valid JSON yet.
+    return undefined;
+  }
+}
+
+export function museCommandLabel(item: MuseItem): string | undefined {
+  const { description, command } = toolArgs(item) ?? {};
+  if (typeof description === "string" && description.trim()) return description.trim();
+  if (item.commandText?.trim()) return item.commandText.trim();
+  return typeof command === "string" && command.trim() ? command.trim() : undefined;
+}
+
 export function isMuseCommand(item: MuseItem) {
   return item.kind === "userShell" || /shell|bash|exec_command/i.test(item.tool ?? "");
 }
@@ -55,14 +72,7 @@ export function museToolPresentation(
   item: MuseItem,
   status = museItemStatus(item),
 ): MuseToolPresentation {
-  let args: Record<string, unknown> | undefined;
-  if (item.args) {
-    try {
-      args = decodeToolArgs(item.args);
-    } catch {
-      // Streaming model-authored arguments may not be valid JSON yet.
-    }
-  }
+  const args = toolArgs(item);
   const stringArg = (...keys: string[]) => {
     for (const key of keys) {
       const value = args?.[key];

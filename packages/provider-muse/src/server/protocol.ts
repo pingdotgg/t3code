@@ -14,6 +14,14 @@ const MuseUsage = Schema.Struct({
 
 export const MuseItem = Schema.Struct({
   entryId: Schema.optional(Schema.String),
+  /** `toolCall`: `true` once Muse durably backgrounded the task; the work outlives the call. */
+  background: Schema.optional(Schema.Boolean),
+  backgroundInitiator: Schema.optional(Schema.String),
+  backgroundStatus: Schema.optional(
+    Schema.Struct({
+      state: Schema.optional(Schema.String),
+    }),
+  ),
   children: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -44,6 +52,7 @@ export const MuseItem = Schema.Struct({
   failureReason: Schema.optional(Schema.String),
   fallbackText: Schema.optional(Schema.String),
   commandText: Schema.optional(Schema.String),
+  statusLine: Schema.optional(Schema.String),
   exitCode: Schema.optional(Schema.Int),
   durationMs: Schema.optional(Schema.Finite),
   subagentId: Schema.optional(Schema.String),
@@ -160,6 +169,19 @@ export const MuseTurnCompleted = Schema.Struct({
     }),
   ),
   usage: Schema.optional(MuseUsage),
+});
+/** `task/list`: one row per live workload, monitors and backgrounded tool calls alike. */
+export const MuseTaskList = Schema.Struct({
+  tasks: Schema.Array(
+    Schema.Struct({
+      taskId: NonEmptyString,
+      kind: Schema.String,
+      status: Schema.String,
+      tool: Schema.optional(Schema.String),
+      command: Schema.optional(Schema.String),
+      executionMode: Schema.optional(Schema.String),
+    }),
+  ),
 });
 /** The latest instant a JavaScript Date holds; formatting a later one throws. */
 export const LATEST_DATE_MS = 8.64e15;
