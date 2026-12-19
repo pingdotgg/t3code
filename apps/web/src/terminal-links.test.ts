@@ -16,6 +16,33 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it.each([
+    ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
+    ["cat ", "./hello\\ world.ts", "./hello world.ts"],
+    ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
+    ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
+    ["", "C:\\Users\\Jane\\file.ts:12:3", "C:\\Users\\Jane\\file.ts:12:3"],
+  ])("links %s%s across its full terminal range", (prefix, raw, text) => {
+    expect(extractTerminalLinks(prefix + raw)).toEqual([
+      { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it.each([
+    ["/tmp/hello\\ world.ts:2:function f() {", "/tmp/hello world.ts:2", 0, 22],
+    ["cat /tmp/a\\ b\\ c.ts:function f() {", "/tmp/a b c.ts", 4, 19],
+  ] as const)("keeps the printed range of the fallback in %s", (line, text, start, end) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: `${text}:function`,
+        start,
+        end: line.indexOf(" f()"),
+        fallback: { text, end },
+      },
+    ]);
+  });
+
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
     "finds Windows path %s",
     (text) => {
