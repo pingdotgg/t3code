@@ -74,37 +74,8 @@ const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
 const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
 
-interface PingCohort {
-  readonly join: (wake: () => void) => () => void;
-  readonly notifyPing: (sender: () => void, nowNanos: bigint) => void;
-}
-
-/** Shares one ping wave across idle sockets so staggered environments wake the radio together. */
-function makePingCohort(minGapNanos: bigint): PingCohort {
-  const members = new Set<() => void>();
-  let lastWaveNanos: bigint | undefined;
-  return {
-    join: (wake) => {
-      members.add(wake);
-      return () => {
-        members.delete(wake);
-      };
-    },
-    notifyPing: (sender, nowNanos) => {
-      if (
-        lastWaveNanos !== undefined &&
-        nowNanos >= lastWaveNanos &&
-        nowNanos - lastWaveNanos < minGapNanos
-      ) {
-        return;
-      }
-      lastWaveNanos = nowNanos;
-      for (const wake of members) {
-        if (wake !== sender) wake();
-      }
-    },
-  };
-}
+/** Sockets of one client; a due ping lets the others ping early so the radio wakes once. */
+type PingCohort = Set<() => void>;
 
 function resolveAckWindow(advertised: number | undefined): number {
   if (advertised === undefined) return 1;
@@ -118,7 +89,7 @@ function withIdleOnlyClientPings(
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
     readonly onPingTimeout: () => void;
-    readonly pingCohort?: PingCohort | undefined;
+    readonly pingCohort: PingCohort;
   },
 ): Socket.Socket {
   const intervalMillis = Duration.toMillis(options.pingInterval);
@@ -159,13 +130,10 @@ function withIdleOnlyClientPings(
         pingWakeup = undefined;
         wake(Effect.void);
       };
-      const leavePingCohort =
-        pingCohort === undefined
-          ? undefined
-          : yield* Effect.acquireRelease(
-              Effect.sync(() => pingCohort.join(wakeForCoalescedPing)),
-              (leave) => Effect.sync(leave),
-            );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => pingCohort.add(wakeForCoalescedPing)),
+        () => Effect.sync(() => pingCohort.delete(wakeForCoalescedPing)),
+      );
 
       const waitForCoalescedPing = Effect.callback<void>((resume) => {
         if (coalescedPingRequested || closed) return resume(Effect.void);
@@ -176,9 +144,18 @@ function withIdleOnlyClientPings(
       });
 
       const sleepForPing = (delayNanos: bigint) =>
-        pingCohort === undefined
-          ? Effect.sleep(Duration.nanos(delayNanos))
-          : Effect.raceFirst(Effect.sleep(Duration.nanos(delayNanos)), waitForCoalescedPing);
+        Effect.raceFirst(Effect.sleep(Duration.nanos(delayNanos)), waitForCoalescedPing);
+
+      // Only a due ping wakes the cohort, so early pings never cascade.
+      const sendPing = (now: bigint, due: boolean) => {
+        lastPingSentNanos = now;
+        if (due) {
+          for (const wake of pingCohort) {
+            if (wake !== wakeForCoalescedPing) wake();
+          }
+        }
+        return writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+      };
 
       const wakeDemand = () => {
         if (demandWaiter === undefined) return;
@@ -247,7 +224,6 @@ function withIdleOnlyClientPings(
             );
             if (now >= timeoutAt) {
               closed = true;
-              leavePingCohort?.();
               readyBatch = undefined;
               options.onPingTimeout();
               failPull(
@@ -265,15 +241,9 @@ function withIdleOnlyClientPings(
             }
             const lastPingAt = lastPingSentNanos ?? firstPingSentNanos;
             const nextPingAt = lastPingAt + intervalNanos;
-            if (now >= nextPingAt) {
-              lastPingSentNanos = now;
-              options.pingCohort?.notifyPing(wakeForCoalescedPing, now);
-              yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
-              continue;
-            }
-            if (coalesced && now - lastPingAt >= minCoalescedIdleNanos) {
-              lastPingSentNanos = now;
-              yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+            const due = now >= nextPingAt;
+            if (due || (coalesced && now - lastPingAt >= minCoalescedIdleNanos)) {
+              yield* sendPing(now, due);
               continue;
             }
             yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
@@ -281,17 +251,10 @@ function withIdleOnlyClientPings(
           }
 
           const nextPingAt = lastInboundNanos + intervalNanos;
-          if (now >= nextPingAt) {
+          const due = now >= nextPingAt;
+          if (due || (coalesced && now - lastInboundNanos >= minCoalescedIdleNanos)) {
             firstPingSentNanos = now;
-            lastPingSentNanos = now;
-            options.pingCohort?.notifyPing(wakeForCoalescedPing, now);
-            yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
-            continue;
-          }
-          if (coalesced && now - lastInboundNanos >= minCoalescedIdleNanos) {
-            firstPingSentNanos = now;
-            lastPingSentNanos = now;
-            yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+            yield* sendPing(now, due);
             continue;
           }
           yield* sleepForPing(nextPingAt - now);
@@ -302,7 +265,6 @@ function withIdleOnlyClientPings(
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           closed = true;
-          leavePingCohort?.();
           wakeDemand();
         }),
       );
@@ -537,13 +499,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
-  const pingIntervalMillis = Duration.toMillis(pingInterval);
-  const pingCohort =
-    Number.isFinite(pingIntervalMillis) && pingIntervalMillis > 0
-      ? makePingCohort(
-          minBigInt(Duration.toNanosUnsafe(pingInterval) / 4n, MIN_COALESCED_PING_IDLE_NANOS),
-        )
-      : undefined;
+  const pingCohort: PingCohort = new Set();
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => {
