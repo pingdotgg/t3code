@@ -34,6 +34,7 @@ import {
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import type { AcpSessionModeState } from "@t3tools/provider-acp/server/sessionConfig";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -277,9 +278,18 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  session: { readonly modeState: AcpSessionModeState | undefined },
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
+  // The provider's remembered Auto can outlive a session that does not offer it. That session
+  // runs in `default`, where agy has reviewed nothing, so the user decides every call.
+  if (
+    policy.runtimeMode === "auto" &&
+    antigravitySessionMode("auto", session.modeState) !== "auto"
+  ) {
+    return "ask";
+  }
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
