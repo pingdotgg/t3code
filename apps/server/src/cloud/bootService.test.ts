@@ -109,6 +109,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    /** The task was registered from an elevated shell: this user may only read it. */
+    taskReadOnly?: boolean;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -140,9 +142,14 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         markersAtPreparation.push(yield* fs.exists(marker));
       }
       if (command === control.interruptCommand) return yield* Effect.interrupt;
+      const whoami = input.command === "D:\\WinNT\\System32\\whoami.exe";
       invocations.push(input);
       timeouts.set(command, input.timeout);
-      const failed = command === control.failCommand;
+      const accessDenied =
+        input.command === SCHTASKS &&
+        control.taskReadOnly === true &&
+        ["/Change", "/Delete", "/Create"].includes(input.args[0] ?? "");
+      const failed = command === control.failCommand || accessDenied;
       if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
         control.linger = "yes";
         control.managerReachable ||= control.lingerStartsManager;
@@ -193,8 +200,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         yield* fs.writeFileString(statePath, control.stateAfterStop);
       }
       return {
-        stdout:
-          input.command === "busctl"
+        stdout: whoami
+          ? `"pc\\theo","S-1-5-21-1-2-3-1001"\r\n`
+          : input.command === "busctl"
             ? JSON.stringify({
                 type: "as",
                 data: [
@@ -228,8 +236,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                       : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
-          taskMissing && input.args.includes("/HRESULT")
-            ? 0x80070002
+          (accessDenied || taskMissing) && input.args.includes("/HRESULT")
+            ? accessDenied
+              ? 0x80070005
+              : 0x80070002
             : failed ||
                 taskMissing ||
                 unitOutsideManager ||
@@ -1087,6 +1097,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(BootService.bootServiceProgramOf(task)).toBe(runtime.entryPath);
       expect(BootService.bootServiceBaseDirOf(task)).toBe(plan.baseDir);
       expect(task).toContain("<UserId>PC\\theo</UserId>");
+      expect(task).toContain(
+        "<SecurityDescriptor>D:(A;;FA;;;S-1-5-21-1-2-3-1001)</SecurityDescriptor>",
+      );
       expect(task).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
       // schtasks decodes undeclared UTF-8 with the ANSI code page; UTF-16LE with a BOM is read as is.
       expect([...(yield* fs.readFile(plan.unitPath)).subarray(0, 2)]).toEqual([0xff, 0xfe]);
@@ -1095,7 +1108,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         activeVersion: "1.2.3",
       });
       expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F /HRESULT`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
       // No launcher holds the lock here.
@@ -1106,7 +1119,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       });
 
       // A task that Task Scheduler refuses to delete stays installed, so a retry finds it.
-      control.failCommand = `${SCHTASKS} /Delete /TN t3code-PC-theo /F`;
+      control.failCommand = `${SCHTASKS} /Delete /TN t3code-PC-theo /F /HRESULT`;
       expect((yield* service.uninstall.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
       expect((yield* service.status).installed).toBe(true);
       control.failCommand = undefined;
@@ -1114,9 +1127,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       expect(yield* service.uninstall).toBe(true);
       expect(commands).toEqual([
-        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
+        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE /HRESULT`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
-        `${SCHTASKS} /Delete /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Delete /TN t3code-PC-theo /F /HRESULT`,
       ]);
       expect(control.task).toBeUndefined();
       expect((yield* service.status).installed).toBe(false);
@@ -1125,6 +1138,13 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* service.install();
       delete control.task;
       expect(yield* service.uninstall).toBe(true);
+
+      // One registered from an elevated shell says how to fix it, not just an exit code.
+      yield* service.install();
+      control.taskReadOnly = true;
+      const denied = yield* service.uninstall.pipe(Effect.flip);
+      expect(denied.message).toContain("registered from an elevated");
+      expect(control.task).toBeDefined();
     }),
   );
 
@@ -1156,7 +1176,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       yield* service.withStopped(Effect.sync(() => commands.push("repair")));
       expect(commands.filter((command) => !command.includes("/Query"))).toEqual([
-        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE`,
+        `${SCHTASKS} /Change /TN t3code-PC-theo /DISABLE /HRESULT`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
         "repair",
         `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
@@ -1181,7 +1201,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const inside = yield* makeService(undefined, "1.2.4", undefined, true);
       const relayMarker = `${plan.baseDir}/runtime/${DESKTOP_UPDATE_RESTART_MARKER_FILE}`;
       const handoff = [
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F /HRESULT`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ];
@@ -1211,6 +1231,15 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       expect(markersAtPreparation.at(-1)).toBe(false);
       expect(markersAtStop).toEqual([true, true]);
+      control.failCommand = undefined;
+
+      // An update from inside a task registered from an elevated shell cannot replace it.
+      control.taskReadOnly = true;
+      const newer = yield* makeService(undefined, "1.2.5", undefined, true);
+      const denied = yield* newer.install().pipe(Effect.flip);
+      expect(denied).toMatchObject({ _tag: "BootServiceCommandError", accessDenied: true });
+      expect(denied.message).toContain("registered from an elevated");
+      expect(control.task?.xml).not.toContain("1.2.5");
     }),
   );
 
