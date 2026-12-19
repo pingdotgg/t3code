@@ -27,13 +27,16 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   // On macOS the app can run with every window closed; the picker then stands alone.
   const owner = yield* windows.main;
+  // On Linux Wayland, Chromium sends unscaled DIP bounds in xdg_toplevel.set_max_size
+  // while scaling surface geometry by GTK text-scaling-factor, clipping fixed-size dialogs.
+  const resizable = environment.platform === "linux";
   const picker = yield* windows.create(
     {
       ...(Option.isSome(owner) ? { parent: owner.value, modal: true } : {}),
       width: 560,
       height: PICKER_HEIGHT,
       useContentSize: true,
-      resizable: false,
+      resizable,
       show: false,
       autoHideMenuBar: true,
       webPreferences: {
@@ -153,7 +156,9 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
       if (picker.isDestroyed()) return;
       const { width, height } = picker.getContentBounds();
       const nextHeight = Math.max(PICKER_HEIGHT, Math.min(size.height, 480));
-      if (nextHeight !== height) picker.setContentSize(width, nextHeight);
+      if (resizable ? nextHeight > height : nextHeight !== height) {
+        picker.setContentSize(width, nextHeight);
+      }
     });
     picker.once("closed", () => resume(Effect.undefined));
     picker.once("ready-to-show", () => {
