@@ -23,11 +23,16 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  isTerminalPhase,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  isRecentTerminalState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -634,15 +639,20 @@ const make = Effect.gen(function* () {
         }
         // When active work exists, require the snapshot to match the full current card so a
         // retried earlier subset (even from the same millisecond) cannot replace a newer snapshot.
+        // Drop terminal rows whose display lifetime elapsed after queuing so an unrelated
+        // completed thread expiring does not discard current active updates or alerts.
         if (currentAggregate.activeCount > 0) {
           if (input.aggregate.activeCount !== currentAggregate.activeCount) {
             return false;
           }
+          const jobActivities = input.aggregate.activities.filter(
+            (row) => !isTerminalPhase(row) || isRecentTerminalState(row, input.nowMs),
+          );
           const jobThreads = new Set(
-            input.aggregate.activities.map((row) => `${row.environmentId}\u0000${row.threadId}`),
+            jobActivities.map((row) => `${row.environmentId}\u0000${row.threadId}`),
           );
           return (
-            input.aggregate.activities.length === currentAggregate.activities.length &&
+            jobActivities.length === currentAggregate.activities.length &&
             currentAggregate.activities.every((row) =>
               jobThreads.has(`${row.environmentId}\u0000${row.threadId}`),
             )

@@ -587,6 +587,47 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               );
             }),
         ),
+
+        // An unrelated terminal row expiring past its 15m display lifetime must not drop a queued active update/alert.
+        Story.advance("16 minutes"),
+        Story.Host.publishActivity(box, "thread-expiring-done", {
+          phase: "completed",
+          headline: "Finished earlier",
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("14 minutes"),
+        Story.advance("59 seconds"),
+        Story.Host.publishActivity(box, "thread-active-after-expiry", {
+          phase: "waiting_for_approval",
+          headline: "Approve after expiry",
+        }),
+        Story.ok(),
+        Story.advance("2 seconds"),
+        Story.drainApns(),
+        Story.expect(
+          "queued active Live Activity update and alert still deliver after unrelated terminal row expires",
+          ({ ctx }) => {
+            const laRequest = ctx.http.apnsRequests.find((req) =>
+              req.url.includes("/3/device/la-retry-1"),
+            );
+            expect(laRequest).toBeDefined();
+            const body = decodeJson(laRequest!.bodyText) as {
+              readonly aps?: {
+                readonly alert?: { readonly title?: string; readonly body?: string };
+                readonly "content-state"?: { readonly props?: string };
+              };
+            };
+            expect(body.aps?.alert).toBeDefined();
+            const contentProps = decodeJson(body.aps?.["content-state"]?.props ?? "{}") as {
+              readonly activities?: ReadonlyArray<{ readonly threadId: string }>;
+            };
+            expect(contentProps.activities?.map((r) => r.threadId)).toContain(
+              "thread-active-after-expiry",
+            );
+          },
+        ),
       );
     },
   );
