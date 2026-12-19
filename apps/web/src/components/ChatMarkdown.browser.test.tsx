@@ -684,9 +684,11 @@ describe("ChatMarkdown raw HTML code block", () => {
       <ChatMarkdown cwd="/tmp/project" text={"<pre><code>npm install<br>npm test</code></pre>"} />,
     );
 
-    await expect
-      .poll(() => screen.container.querySelector(".chat-markdown-shiki")?.textContent)
-      .toBe("npm install\nnpm test");
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe(
+        "npm install\nnpm test",
+      ),
+    );
     using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     await screen.getByRole("button", { name: "Copy code" }).click();
     expect(write).toHaveBeenCalledWith("npm install\nnpm test");
