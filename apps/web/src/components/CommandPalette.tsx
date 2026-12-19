@@ -77,6 +77,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  MessagesSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -550,6 +551,7 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const botCleanView = useClientSettings((settings) => settings.botCleanView);
   const boringSidebarEnabled = useClientSettings((settings) =>
     settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
   );
@@ -1684,6 +1686,14 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         await toggleFloatingBot();
       },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:toggle-bot-clean-view",
+      searchTerms: ["bot", "messages", "clean", "steps", "details", "assistant"],
+      title: botCleanView ? gt`Show every step in the bot` : gt`Show messages only in the bot`,
+      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+      run: () => updateClientSettings({ botCleanView: !botCleanView }),
     });
   }
 

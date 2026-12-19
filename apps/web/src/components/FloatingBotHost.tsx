@@ -463,6 +463,11 @@ function FloatingBotAirFloatShell({
     });
   });
 
+  const syncGeometryNow = useStableCallback(() => {
+    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
+    syncGlassFrameNow(openSpringRef.current.x);
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies Frame 0 hidden opacity before first paint so bubbles never flash before spring-in
   useLayoutEffect(() => {
     syncGlassFrameNow(openSpringRef.current.x);
@@ -994,6 +999,7 @@ function FloatingBotAirFloatShell({
               onPruneOptimisticMessages={pruneOptimisticMessages}
               fadeRef={feedFadeRef}
               onGeometryChange={scheduleGeometrySync}
+              onGeometryFrame={syncGeometryNow}
             />
             {hudError !== null ? (
               <div
