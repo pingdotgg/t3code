@@ -948,8 +948,9 @@ export const AntigravityDriver: ProviderDriver<
         AcpSessionRuntime.AcpSessionRuntime["Service"],
         "getEvents" | "drainEvents" | "setModel"
       >,
+      refreshUsage = false,
     ) {
-      yield* provider.onSessionStarted(started);
+      yield* provider.onSessionStarted(started, undefined, { refreshUsage });
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
@@ -1153,6 +1154,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
       probe,
       probeUsage: usage.probe,
+      probeUsageViaAcp: usage.probeViaAcp,
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
@@ -1272,7 +1274,7 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
-      function* () {
+      function* ({ refreshUsage = false }: { readonly refreshUsage?: boolean } = {}) {
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow
@@ -1281,7 +1283,7 @@ export const AntigravityDriver: ProviderDriver<
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
-              yield* publishCatalog(started, runtime);
+              yield* publishCatalog(started, runtime, refreshUsage);
             }),
           )
           .pipe(Effect.provideService(Scope.Scope, processScope));

@@ -1,0 +1,118 @@
+[
+  {
+    "type": "expect_outbound",
+    "frame": {
+      "kind": "request",
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 2,
+        "capabilities": {},
+        "clientCapabilities": {},
+        "info": {
+          "name": "t3-code",
+          "version": "unknown"
+        }
+      }
+    }
+  },
+  {
+    "type": "emit_inbound",
+    "frame": {
+      "kind": "response",
+      "method": "initialize",
+      "result": {
+        "protocolVersion": 1,
+        "agentInfo": {
+          "name": "Antigravity ACP Server",
+          "version": "1.5.32"
+        },
+        "agentCapabilities": {
+          "loadSession": true
+        }
+      }
+    }
+  },
+  {
+    "type": "expect_outbound",
+    "frame": {
+      "kind": "request",
+      "method": "session/new",
+      "params": {
+        "cwd": "<workspace>",
+        "mcpServers": []
+      }
+    }
+  },
+  {
+    "type": "emit_inbound",
+    "frame": {
+      "kind": "response",
+      "method": "session/new",
+      "result": {
+        "sessionId": "session"
+      }
+    }
+  },
+  {
+    "type": "emit_inbound",
+    "frame": {
+      "kind": "notification",
+      "method": "session/update",
+      "params": {
+        "sessionId": "session",
+        "update": {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "usage",
+              "description": "Show session token usage and account quota"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "expect_outbound",
+    "frame": {
+      "kind": "request",
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "/usage"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "emit_inbound",
+    "frame": {
+      "kind": "notification",
+      "method": "session/update",
+      "params": {
+        "sessionId": "session",
+        "update": {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "### Session\n- Context: 0 / 1048576 tokens (0%)\n- Total tokens: 0\n\n### Quota\n- **Gemini Models**\n  - Weekly Limit Remaining: 75% (resets 2027-02-01 12:00 UTC)\n  - Five Hour Limit Remaining: 20% (resets 2027-02-01 12:00 UTC)\n- **Claude and GPT models**\n  - Weekly Limit Remaining: 100%\n  - Five Hour Limit Remaining: 100%"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "emit_inbound",
+    "frame": {
+      "kind": "response",
+      "method": "session/prompt",
+      "result": {
+        "stopReason": "end_turn"
+      }
+    }
+  }
+]

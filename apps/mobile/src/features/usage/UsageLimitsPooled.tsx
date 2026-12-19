@@ -1,3 +1,5 @@
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -16,8 +18,11 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  acpRetryCopy,
+  type AcpRetryStatus,
   collectExternalUsageLinks,
   collectLimitNotices,
+  type LimitNotice,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -536,6 +541,49 @@ function PoolWindowRow({
   );
 }
 
+function CheckViaAcp({ request }: { readonly request: NonNullable<LimitNotice["checkViaAcp"]> }) {
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const [status, setStatus] = useState<AcpRetryStatus>("idle");
+  const pending = status === "checking";
+  const retry = acpRetryCopy(status, useMessages());
+  const gt = useGT();
+  const feedback = status === "unreachable" ? gt`The request failed. Try again.` : retry.feedback;
+  const check = async () => {
+    setStatus("checking");
+    const result = await refresh(request);
+    setStatus(result._tag === "Failure" ? "unreachable" : (result.value.acpRetryOutcome ?? "idle"));
+  };
+  return (
+    <>
+      {retry.before ? (
+        <Text className="text-sm font-t3-medium text-warning-foreground">{retry.before}</Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        disabled={pending}
+        onPress={check}
+        className="min-h-11 justify-center self-start"
+      >
+        <Text className="text-sm font-t3-medium text-warning-foreground underline">
+          {retry.action}
+        </Text>
+      </Pressable>
+      {retry.after ? (
+        <Text className="text-sm font-t3-medium text-warning-foreground">{retry.after}</Text>
+      ) : null}
+      {feedback ? (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="text-sm text-warning-foreground"
+        >
+          {feedback}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -686,12 +734,7 @@ export function UsageLimitsSection({
         </View>
       ))}
       {notices.length > 0 || failedLabels.length > 0 ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3"
-        >
+        <View className="flex-row items-start gap-2 rounded-xl border border-warning-border bg-warning px-3.5 py-3">
           <SymbolView
             name="exclamationmark.triangle"
             size={16}
@@ -699,12 +742,25 @@ export function UsageLimitsSection({
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
-                {notice}
-              </Text>
+              <View key={notice.key}>
+                <Text
+                  accessible
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                  className="text-sm font-t3-medium text-warning-foreground"
+                >
+                  {notice.text}
+                </Text>
+                {notice.checkViaAcp ? <CheckViaAcp request={notice.checkViaAcp} /> : null}
+              </View>
             ))}
             {failedLabels.length > 0 ? (
-              <Text className="text-sm font-t3-medium text-warning-foreground">
+              <Text
+                accessible
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                className="text-sm font-t3-medium text-warning-foreground"
+              >
                 <T>
                   <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
                   known values.

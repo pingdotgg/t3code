@@ -9,6 +9,9 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
+export const AcpRetryOutcome = Schema.Literals(["success", "failed", "skipped"]);
+export type AcpRetryOutcome = typeof AcpRetryOutcome.Type;
+
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -59,6 +62,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   ),
   /** Limits need T3 to read the provider's sign-in, and the user has not allowed usage access yet. */
   needsUsageAccess: Schema.optional(Schema.Literal(true)),
+  /** The last read failed, but a one-off ACP /usage check can run, even with cached windows. */
+  acpRetryId: Schema.optional(TrimmedNonEmptyString),
   unavailable: Schema.optional(
     Schema.Struct({
       reason: Schema.Literals(["unsupported", "probeFailed"]),

@@ -3,6 +3,7 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
+  type AcpRetryOutcome,
   type AntigravitySettings,
   type ProviderSetupError,
   type RuntimeMode,
@@ -18,6 +19,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -46,7 +49,10 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import type {
+  ManagedServerProvider,
+  UsageRefreshOptions,
+} from "@t3tools/provider-core/server/snapshot";
 import {
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
@@ -62,7 +68,10 @@ const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
-// Never relabel existing windows when the profile gains or loses an address.
+// Both quota windows and one-off retries belong to a single sign-in.
+const hasAccountUsage = (limits: ServerProviderUsageLimits | undefined) =>
+  !!limits?.windows.length || !!limits?.acpRetryId;
+// Granting access can reveal an address for the first time after a failed read.
 const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
   (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
@@ -243,8 +252,9 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 ) {}
 
 type AntigravityUsageResult = ServerProviderUsageLimits & {
-  /** Present on successful quota reads, even when agy could not identify the account. */
+  /** Present for authoritative reads, including an empty result when the sign-in changed. */
   readonly cliEmail?: string | undefined;
+  readonly retrySkipped?: boolean;
 };
 
 interface AntigravityProviderOptions {
@@ -256,6 +266,7 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
+  readonly probeUsageViaAcp?: (acpRetryId?: string) => Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -372,7 +383,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
-  const usageRead = yield* FiberHandle.make();
+  const usageRead = yield* FiberHandle.make<AcpRetryOutcome, never>();
+  const awaitRetry = Effect.fn("AntigravityProvider.awaitRetry")(function* (
+    read: Fiber.Fiber<AcpRetryOutcome>,
+  ): Effect.fn.Return<AcpRetryOutcome> {
+    const exit = yield* Fiber.await(read);
+    if (Exit.isSuccess(exit)) return exit.value;
+    return Exit.hasInterrupts(exit) ? "skipped" : "failed";
+  });
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
@@ -386,11 +404,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
     ),
   );
+  let limitsMethod = settings.limitsMethod;
+  const usesAcp = () => limitsMethod === "acp" && settings.authMethod === "oauth-personal";
+  let readingViaAcp = false;
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
-  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* ({
+    throttled = false,
+    fresh = false,
+    acpRetryId,
+  }: {
+    throttled?: boolean;
+    fresh?: boolean;
+    acpRetryId?: string | undefined;
+  } = {}): Effect.fn.Return<void | AcpRetryOutcome> {
     if (!options.probeUsage) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     if (pendingAccountClears > 0) return;
@@ -402,13 +431,32 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ) {
       return;
     }
+    const useAcp = !!acpRetryId || usesAcp();
+    // Only explicit refreshes may start a quota session, even when ACP is the saved method.
+    if (useAcp) {
+      if (!fresh) return;
+      const { draft } = yield* SubscriptionRef.get(metadata);
+      if (
+        draft.auth.status === "unauthenticated" ||
+        (acpRetryId && draft.usageLimits?.acpRetryId !== acpRetryId)
+      )
+        return "skipped";
+    }
+    const probe = useAcp ? options.probeUsageViaAcp?.(acpRetryId) : options.probeUsage;
+    if (!probe) return;
+    const running = yield* FiberHandle.get(usageRead);
+    if (Option.isSome(running) && (!acpRetryId || readingViaAcp)) {
+      if (acpRetryId) return yield* awaitRetry(running.value);
+      return;
+    }
     lastUsageReadAt = now;
-    yield* FiberHandle.run(
+    readingViaAcp = useAcp;
+    const read = yield* FiberHandle.run(
       usageRead,
-      withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.flatMap((result: AntigravityUsageResult) =>
+      withUsageAccess(usageAccess, probe).pipe(
+        Effect.tap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
-            const { cliEmail, ...probed } = result;
+            const { cliEmail, retrySkipped: _retrySkipped, ...probed } = result;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
             return {
@@ -429,7 +477,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
+        Effect.tap(
           Deferred.await(republish).pipe(
             Effect.flatten,
             Effect.provideService(PublishingUsage, true),
@@ -437,16 +485,37 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             Effect.forkIn(scope),
           ),
         ),
+        Effect.map((result: AntigravityUsageResult): AcpRetryOutcome => {
+          if (
+            result.retrySkipped ||
+            result.needsUsageAccess ||
+            (result.unavailable?.reason === "unsupported" && !result.acpRetryId)
+          )
+            return "skipped";
+          return result.windows.length ? "success" : "failed";
+        }),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
-      { onlyIfMissing: true, startImmediately: false },
+      { startImmediately: false },
     );
+    // A one-off check supersedes a CLI read. Keep its action pending until it finishes.
+    if (acpRetryId) return yield* awaitRetry(read);
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
+  const resetUsageIfAccountChanged = Effect.fn("AntigravityProvider.resetUsageIfAccountChanged")(
+    function* (before: AntigravityProviderState, email: string | undefined) {
+      // A newer quota read may have discovered the address while this check was running.
+      const current = yield* SubscriptionRef.get(metadata);
+      if (current.authRevision !== before.authRevision || !isOtherAccount(current.draft, email))
+        return false;
+      yield* resetUsage;
+      return true;
+    },
+  );
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
   // Also resets the throttle, so a new grant reads at once.
   const denyUsage = Effect.gen(function* () {
@@ -491,9 +560,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
-    // A read already running belongs to the previous account; stop it before the address changes.
-    if (accountChanged) yield* resetUsage;
+    const accountChanged = yield* resetUsageIfAccountChanged(before, email);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -527,7 +594,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation ||
-            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
+            (hasAccountUsage(draft.usageLimits) && isOtherAccount(draft, email))
               ? undefined
               : draft.usageLimits,
           ...(missingInstallation
@@ -560,10 +627,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // check, the discarded windows belong to the old account and we need a new read.
     const discarded =
       accountChanged &&
-      before.draft.usageLimits?.windows.length &&
+      hasAccountUsage(before.draft.usageLimits) &&
       next.draft.auth.status !== "unauthenticated";
     if (initialized && (discarded || !(yield* PublishingUsage))) {
-      yield* refreshUsage(!accountChanged);
+      yield* refreshUsage({ throttled: !accountChanged });
     }
     return yield* options.stampIdentity(next.draft);
   });
@@ -595,7 +662,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Stream.runForEach(
           Effect.fnUntraced(function* ({ draft }) {
             const published = yield* getPublished;
-            if (published.usageLimits?.windows.length && published.auth.email !== draft.auth.email)
+            if (hasAccountUsage(published.usageLimits) && published.auth.email !== draft.auth.email)
               return;
             yield* publishSnapshot(yield* options.stampIdentity(draft));
           }),
@@ -608,7 +675,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
-    session?: { readonly resumed?: boolean },
+    session?: { readonly resumed?: boolean; readonly refreshUsage?: boolean },
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
@@ -624,8 +691,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
-    if (accountChanged) yield* resetUsage;
+    const accountChanged = yield* resetUsageIfAccountChanged(before, sessionEmail);
+    const fresh = session?.refreshUsage === true && usesAcp();
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
         state.authRevision !== before.authRevision &&
@@ -701,7 +768,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               Effect.ensuring(Effect.sync(() => void (pendingAccountClears -= 1))),
               Effect.andThen(SubscriptionRef.get(metadata)),
               Effect.flatMap((state) =>
-                state.draft.auth.status === "unauthenticated" ? Effect.void : refreshUsage(),
+                state.draft.auth.status === "unauthenticated"
+                  ? Effect.void
+                  : refreshUsage({ fresh }),
               ),
               Effect.forkIn(scope),
             );
@@ -710,8 +779,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
-      yield* refreshUsage();
+    if (
+      !accountChanged &&
+      (fresh || !before.draft.usageLimits || before.draft.usageLimits.unavailable)
+    ) {
+      yield* refreshUsage({ fresh });
     }
   });
 
@@ -852,16 +924,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ...managed,
       getSnapshot,
       // A revoked grant clears limits without a health check, which can hang. Each read launches
-      // agy, so only a user's refresh skips the interval, and it joins a read already running.
+      // agy, so only a user's refresh skips the interval. Ordinary refreshes join a running read.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
         fresh = false,
-      }: { readonly fresh?: boolean } = {}) {
+        acpRetryId,
+        configuredMethod,
+      }: UsageRefreshOptions = {}) {
+        if (acpRetryId && settings.authMethod !== "oauth-personal") return;
+        if (configuredMethod) {
+          limitsMethod = configuredMethod;
+          yield* FiberHandle.clear(usageRead);
+        }
         if (!settings.enabled || !options.probeUsage || usesCredentials) return;
         if (!(yield* usageAccess)) return yield* denyUsage;
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (draft.installed && draft.auth.status !== "unauthenticated")
+          return yield* refreshUsage({ fresh, acpRetryId });
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

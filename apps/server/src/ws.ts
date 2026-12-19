@@ -2488,6 +2488,13 @@ export const layerServerConfigWsRpc = (options: {
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
+            if (input.acpRetryId) {
+              const outcome = yield* providerRegistry.refreshUsageLimits(input.instanceId, {
+                fresh: input.fresh === true,
+                acpRetryId: input.acpRetryId,
+              });
+              return { providers: [], acpRetryOutcome: outcome ?? "skipped" };
+            }
             if (input.modelCatalogOnly === true) {
               yield* providerRegistry.refreshModelCatalog;
               return { providers: [] };
@@ -2558,7 +2565,8 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
+                // Settings reloads secrets as well. Model discovery alone must not start quota sessions.
+                yield* instance.refreshModels({ refreshUsage: input.reloadSecrets === true }).pipe(
                   Effect.mapError(
                     (error) =>
                       new ProviderSetupError({

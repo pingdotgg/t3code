@@ -151,11 +151,14 @@ type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
-    readonly auth?: { readonly type: string; readonly label: string };
+    readonly auth?: { readonly type: AntigravitySettings["authMethod"]; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly probeUsageViaAcp?: () => Effect.Effect<ServerProviderUsageLimits>;
+    readonly limitsMethod?: AntigravitySettings["limitsMethod"];
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
+    readonly clearUsage?: Effect.Effect<void>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -169,12 +172,19 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   );
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
   const provider = yield* makeAntigravityProvider(
-    decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
+    decodeSettings({
+      enabled: options.enabled ?? true,
+      authMethod: options.auth?.type,
+      limitsMethod: options.limitsMethod,
+      customModels: ["do-not-seed-me"],
+    }),
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.probeUsageViaAcp ? { probeUsageViaAcp: options.probeUsageViaAcp } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -313,7 +323,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       for (const auth of [
         { type: "oauth-personal", label: "Google account" },
         { type: "gemini-api-key", label: "Gemini API key" },
-      ]) {
+      ] as const) {
         const harness = yield* makeHarness({ auth });
         expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
           installed: false,
@@ -430,7 +440,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 
   it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
-      const auth = { type: "gemini-api-key", label: "Gemini API key" };
+      const auth = { type: "gemini-api-key", label: "Gemini API key" } as const;
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started, "/workspace");
@@ -865,11 +875,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* Ref.set(usage, {
           checkedAt: "2026-10-09T12:01:00.000Z",
           windows: [],
+          acpRetryId: "retry",
           unavailable: { reason: "probeFailed" },
         });
         yield* harness.provider.snapshot.refresh;
         yield* Deferred.await(failedReadApplied);
-        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual({
+          ...limits,
+          acpRetryId: "retry",
+        });
         // Refreshes are serialized: this one waits out the failed read's republish, so only
         // sign-out itself can clear the published limits below.
         yield* harness.provider.snapshot.refresh;
@@ -956,6 +970,258 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       yield* refresh({ fresh: true });
       expect((yield* back)?.auth.email).toBe(email);
+    }),
+  );
+
+  const failedUsage: ServerProviderUsageLimits = {
+    checkedAt: "2026-10-09T12:00:00.000Z",
+    windows: [],
+    acpRetryId: "retry",
+    unavailable: { reason: "probeFailed" },
+  };
+
+  it.effect.each(["cli", "acp"] as const)(
+    "keeps the configured limits method (%s) after a one-off ACP check",
+    (limitsMethod) =>
+      Effect.gen(function* () {
+        const reads = yield* Ref.make<string[]>([]);
+        const record = (method: string) =>
+          Ref.updateAndGet(reads, (all) => [...all, method]).pipe(
+            Effect.map((all) =>
+              all.length === 1
+                ? failedUsage
+                : {
+                    checkedAt: "2026-10-09T12:00:00.000Z",
+                    windows: [
+                      {
+                        id: "gemini-weekly",
+                        kind: "weekly" as const,
+                        label: "Weekly",
+                        usedPercent: all.length,
+                      },
+                    ],
+                  },
+            ),
+          );
+        const harness = yield* makeHarness({
+          limitsMethod,
+          probeUsage: record("cli"),
+          probeUsageViaAcp: () => record("acp"),
+        });
+        const published = (count: number) =>
+          harness.nextPublish((s) => s.usageLimits?.windows[0]?.usedPercent === count);
+        const first = yield* harness.nextPublish((s) => !!s.usageLimits?.acpRetryId);
+        yield* harness.initialize;
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const refresh = harness.provider.snapshot.refreshUsage!;
+        if (limitsMethod === "acp") {
+          yield* harness.provider.onSessionStarted(started);
+          yield* harness.provider.snapshot.refresh;
+          yield* refresh();
+          expect(yield* Ref.get(reads)).toEqual([]);
+          yield* refresh({ fresh: true });
+        }
+        yield* first;
+        const second = yield* published(2);
+        expect(yield* refresh({ fresh: true, acpRetryId: "previous-account" })).toBe("skipped");
+        expect(yield* Ref.get(reads)).toEqual([limitsMethod]);
+        expect(yield* refresh({ fresh: true, acpRetryId: "retry" })).toBe("success");
+        yield* second;
+        expect(yield* refresh({ fresh: true, acpRetryId: "retry" })).toBe("skipped");
+        expect(yield* Ref.get(reads)).toEqual([limitsMethod, "acp"]);
+        const third = yield* published(3);
+        yield* refresh({ fresh: true });
+        yield* third;
+        const switched = limitsMethod === "acp" ? "cli" : "acp";
+        const fourth = yield* published(4);
+        yield* refresh({ fresh: true, configuredMethod: switched });
+        yield* fourth;
+        const fifth = yield* published(5);
+        yield* refresh({ fresh: true });
+        yield* fifth;
+        expect(yield* Ref.get(reads)).toEqual([
+          limitsMethod,
+          "acp",
+          limitsMethod,
+          switched,
+          switched,
+        ]);
+      }),
+  );
+
+  const acpLimits: ServerProviderUsageLimits = {
+    checkedAt: failedUsage.checkedAt,
+    windows: [{ id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 }],
+  };
+
+  it.effect("retries cached ACP limits on settings refresh and skips a changed sign-in", () =>
+    Effect.gen(function* () {
+      let result = acpLimits;
+      const harness = yield* makeHarness({
+        limitsMethod: "acp",
+        probeUsage: Effect.die("Unexpected CLI read"),
+        probeUsageViaAcp: () => Effect.sync(() => result),
+      });
+      yield* harness.initialize;
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const refresh = harness.provider.snapshot.refreshUsage!;
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits?.windows.length);
+      yield* harness.provider.onAuthRequired;
+      yield* harness.provider.onSessionStarted(started, undefined, { refreshUsage: true });
+      expect((yield* initial)?.auth.status).toBe("authenticated");
+      const failed = yield* harness.nextPublish((s) => s.usageLimits?.acpRetryId === "retry");
+      result = failedUsage;
+      yield* refresh({ fresh: true });
+      expect((yield* failed)?.usageLimits?.windows).toEqual(acpLimits.windows);
+      const retried = yield* harness.nextPublish((s) => s.usageLimits?.acpRetryId === "again");
+      // A new sign-in drops the old windows but can still offer an ACP retry.
+      result = { ...failedUsage, unavailable: { reason: "unsupported" }, acpRetryId: "again" };
+      yield* harness.provider.onSessionStarted(started, undefined, { refreshUsage: true });
+      expect((yield* retried)?.usageLimits?.windows).toEqual([]);
+      // A setup failure replays the verified warning for that sign-in.
+      expect(yield* refresh({ fresh: true, acpRetryId: "again" })).toBe("failed");
+      result = {
+        checkedAt: acpLimits.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      };
+      expect(yield* refresh({ fresh: true, acpRetryId: "again" })).toBe("skipped");
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(result);
+    }),
+  );
+
+  it.effect("an older health check keeps the address discovered by an ACP retry", () =>
+    Effect.gen(function* () {
+      let email: string | undefined;
+      const harness = yield* makeHarness({
+        limitsMethod: "acp",
+        readAccountEmail: Effect.sync(() => email),
+        clearUsage: Effect.sync(() => {
+          email = undefined;
+        }),
+        probeUsage: Effect.die("Unexpected CLI read"),
+        probeUsageViaAcp: () =>
+          Effect.sync(() => (email ? { ...acpLimits, cliEmail: email } : failedUsage)),
+      });
+      yield* harness.initialize;
+      const { snapshot } = harness.provider;
+      const failed = yield* harness.nextPublish((s) => !!s.usageLimits?.acpRetryId);
+      yield* snapshot.refreshUsage!({ fresh: true });
+      yield* failed;
+
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(
+        harness.probe,
+        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      const stale = yield* Effect.forkChild(snapshot.refresh);
+      yield* Deferred.await(entered);
+      email = "user@example.com";
+      expect(yield* snapshot.refreshUsage!({ fresh: true, acpRetryId: "retry" })).toBe("success");
+      yield* Deferred.succeed(resume, initializeResult);
+      yield* Fiber.join(stale);
+      const updated = yield* snapshot.refresh;
+      expect(updated.auth.email).toBe("user@example.com");
+      expect(updated.usageLimits?.windows).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps an ACP retry on access grant and drops it when the account changes", () =>
+    Effect.gen(function* () {
+      let allowed = false;
+      let email = "first@example.com";
+      const harness = yield* makeHarness({
+        limitsMethod: "acp",
+        usageAccess: Effect.sync(() => allowed),
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Effect.die("Unexpected CLI read"),
+        probeUsageViaAcp: () => Effect.succeed(failedUsage),
+      });
+      yield* harness.initialize;
+      const { snapshot } = harness.provider;
+      const failed = yield* harness.nextPublish((s) => s.auth.email === email);
+      allowed = true;
+      yield* snapshot.refreshUsage!({ fresh: true });
+      expect((yield* failed)?.usageLimits?.acpRetryId).toBe("retry");
+      email = "second@example.com";
+      const updated = yield* snapshot.refresh;
+      expect(updated.auth.email).toBe(email);
+      expect(updated.usageLimits?.acpRetryId).toBeUndefined();
+      expect(yield* snapshot.refreshUsage!({ fresh: true, acpRetryId: "retry" })).toBe("skipped");
+    }),
+  );
+
+  it.effect("a stale ACP request preserves Gemini Enterprise CLI limits", () =>
+    Effect.gen(function* () {
+      const checkedAt = "2026-10-09T12:00:00.000Z";
+      const limits = {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Session", usedPercent: 10 }],
+      };
+      const harness = yield* makeHarness({
+        auth: { type: "oauth-business", label: "Gemini Enterprise" },
+        probeUsage: Effect.succeed(limits),
+        probeUsageViaAcp: () =>
+          Effect.succeed({
+            checkedAt,
+            windows: [],
+            unavailable: { reason: "unsupported" },
+          }),
+      });
+      const ready = yield* harness.nextPublish((s) => s.usageLimits?.windows.length === 1);
+      yield* harness.initialize;
+      yield* ready;
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true, acpRetryId: "retry" });
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+    }),
+  );
+
+  it.effect("two clients share one ACP check that supersedes the running CLI read", () =>
+    Effect.gen(function* () {
+      const cliStarted = yield* Deferred.make<void>();
+      const cliStopped = yield* Deferred.make<void>();
+      const acpStarted = yield* Deferred.make<void>();
+      const result = yield* Deferred.make<ServerProviderUsageLimits>();
+      const reads = yield* Ref.make(0);
+      const cliRead = yield* Ref.make(Effect.succeed(failedUsage));
+      const harness = yield* makeHarness({
+        probeUsage: Ref.get(cliRead).pipe(Effect.flatten),
+        probeUsageViaAcp: () =>
+          Ref.update(reads, (n) => n + 1).pipe(
+            Effect.andThen(Deferred.succeed(acpStarted, undefined)),
+            Effect.andThen(Deferred.await(result)),
+          ),
+      });
+      const firstFailure = yield* harness.nextPublish((s) => !!s.usageLimits?.acpRetryId);
+      yield* harness.initialize;
+      yield* firstFailure;
+      yield* Ref.set(
+        cliRead,
+        Deferred.succeed(cliStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(cliStopped, undefined)),
+        ),
+      );
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      yield* Deferred.await(cliStarted);
+      yield* harness.provider.snapshot.refreshUsage!({
+        fresh: true,
+        acpRetryId: "previous-account",
+      });
+      expect(yield* Deferred.isDone(cliStopped)).toBe(false);
+      const check = harness.provider.snapshot.refreshUsage!({ fresh: true, acpRetryId: "retry" });
+      const first = yield* Effect.forkChild(check);
+      yield* Deferred.await(acpStarted);
+      yield* Deferred.await(cliStopped);
+      const second = yield* Effect.forkChild(check, { startImmediately: true });
+      yield* Deferred.succeed(result, { ...failedUsage, acpRetryId: "retry-again" });
+      expect(yield* Fiber.join(first)).toBe("failed");
+      expect(yield* Fiber.join(second)).toBe("failed");
+      expect(yield* Ref.get(reads)).toBe(1);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits?.acpRetryId).toBe(
+        "retry-again",
+      );
     }),
   );
 

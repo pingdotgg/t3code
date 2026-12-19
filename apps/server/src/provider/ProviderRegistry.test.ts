@@ -1956,7 +1956,24 @@ it.layer(
       } as const satisfies ServerProvider;
 
       it("keeps the saved Google account through restart health checks", () => {
-        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, restartProbe);
+        const cached = { ...signedIn, auth: { ...signedIn.auth, email: "old@example.com" } };
+        const placeholder = ProviderRegistry.mergeProviderSnapshot(cached, {
+          ...restartProbe,
+          installed: false,
+        });
+        assert.deepStrictEqual(placeholder.auth, cached.auth);
+        const denied = ProviderRegistry.mergeProviderSnapshot(cached, {
+          ...restartProbe,
+          installed: false,
+          usageLimits: { checkedAt: restartProbe.checkedAt, windows: [], needsUsageAccess: true },
+        });
+        assert.deepStrictEqual(denied.auth, signedIn.auth);
+        const checked = ProviderRegistry.mergeProviderSnapshot(placeholder, {
+          ...restartProbe,
+          auth: { ...restartProbe.auth, email: "new@example.com" },
+        });
+        assert.deepStrictEqual(checked.auth, { ...signedIn.auth, email: "new@example.com" });
+        const merged = ProviderRegistry.mergeProviderSnapshot(checked, restartProbe);
         const { message: _uncheckedMessage, ...probeWithoutMessage } = restartProbe;
         assert.deepStrictEqual(merged, {
           ...probeWithoutMessage,
@@ -2222,6 +2239,12 @@ it.layer(
           yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
           assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
+          // A stale Antigravity action must not refresh the provider now using the same id.
+          yield* registry.refreshUsageLimits(first.instance.instanceId, {
+            fresh: true,
+            acpRetryId: "stale",
+          });
+          assert.deepStrictEqual(yield* first.takeUsageReads, []);
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);

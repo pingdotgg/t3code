@@ -1,4 +1,5 @@
 import {
+  AntigravityLimitsMethod,
   PROVIDER_DISPLAY_NAMES,
   providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
@@ -74,16 +75,28 @@ interface RegistryState {
 const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(a, b);
 
-const withoutPresentation = ({
+const isLimitsMethod = Schema.is(AntigravityLimitsMethod);
+
+function splitUsageMethod({ driver, config }: ProviderInstanceConfig) {
+  if (driver !== "antigravity") return { config };
+  const fields = config ?? {};
+  if (typeof fields !== "object" || Array.isArray(fields)) return { config };
+  const { limitsMethod = "cli", ...runtime } = fields as Record<string, unknown>;
+  // Invalid settings still need to reach the driver's schema validation.
+  if (!isLimitsMethod(limitsMethod)) return { config };
+  return { config: runtime, method: limitsMethod };
+}
+
+const runtimeConfig = ({
   displayName: _displayName,
   accentColor: _accentColor,
   usageAccess: _usageAccess,
   ...runtime
-}: ProviderInstanceConfig) => runtime;
+}: ProviderInstanceConfig) => ({ ...runtime, config: splitUsageMethod(runtime).config });
 
-// Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
+// Presentation and usage preferences are live. Changing them must not stop sessions.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
-  Equal.equals(withoutPresentation(a), withoutPresentation(b));
+  Equal.equals(runtimeConfig(a), runtimeConfig(b));
 
 // Only a catalog edit can leave an old provider alive. Never delay a credential,
 // permission, executable, environment, disable or removal change.
@@ -495,11 +508,23 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drain: (onClosed) =>
-        Effect.suspend(() => {
-          onDrained = onClosed;
-          return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
-        }),
+      drain: Effect.fn("ProviderInstanceRegistry.drain")(function* (onClosed: () => void) {
+        onDrained = onClosed;
+        yield* Deferred.succeed(superseded, undefined);
+        // Only the replacement follows later ACP opt-outs. Keep chat leases, but stop old probes.
+        if (
+          entry.driver === "antigravity" &&
+          usageAccess &&
+          sessions !== 0 &&
+          instance.snapshot.refreshUsage
+        ) {
+          usageAccess = false;
+          yield* instance.snapshot
+            .refreshUsage()
+            .pipe(Effect.ignore, Effect.forkIn(childScope, { startImmediately: true }));
+        }
+        return sessions !== 0;
+      }),
     },
   };
 });
@@ -615,12 +640,19 @@ const makeReconcile = <R>(input: {
             existing.setPresentation(entry);
             builtEntries.set(instanceId, { ...existing, entry });
             presentationChanged = true;
-            if (existing.entry.usageAccess !== entry.usageAccess) {
+            const { method } = splitUsageMethod(entry);
+            const methodChanged = method !== splitUsageMethod(existing.entry).method;
+            if (existing.entry.usageAccess !== entry.usageAccess || methodChanged) {
               const { snapshot } = existing.instance;
-              // The user changed access, so read now instead of waiting out a provider's interval.
-              yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
+              // Apply preferences in save order, before the next background read.
+              yield* (
+                snapshot.refreshUsage?.({
+                  fresh: true,
+                  ...(methodChanged && method ? { configuredMethod: method } : {}),
+                }) ?? snapshot.refresh
+              ).pipe(
                 Effect.ignore,
-                Effect.forkIn(existing.scope),
+                Effect.forkIn(existing.scope, { startImmediately: methodChanged }),
               );
             }
           }

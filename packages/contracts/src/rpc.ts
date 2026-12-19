@@ -440,6 +440,7 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import {
+  AcpRetryOutcome,
   UsageLimitSourceError,
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
@@ -863,6 +864,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
+    /** A one-off ACP read. Requires instanceId and fresh, and takes precedence over other refresh modes. */
+    acpRetryId: Schema.optional(TrimmedNonEmptyString),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**
@@ -886,7 +889,10 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      */
     machineCatalog: Schema.optional(Schema.Boolean),
   }),
-  success: ServerProviderUpdatedPayload,
+  success: Schema.Struct({
+    ...ServerProviderUpdatedPayload.fields,
+    acpRetryOutcome: Schema.optional(AcpRetryOutcome),
+  }),
   error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
 });
 

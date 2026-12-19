@@ -1,3 +1,4 @@
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 
 export const ANTIGRAVITY_CLI_MANIFEST_BASE =
@@ -24,6 +25,21 @@ export function antigravityCliTarget(platform: NodeJS.Platform, arch: string, mu
   }
   const os = platform === "win32" ? "windows" : platform;
   return `${os}_${arch === "x64" ? "amd64" : arch}${platform === "linux" && musl ? "_musl" : ""}`;
+}
+
+export function parseAntigravityCliVersion(output: string): string | null {
+  const match = /^(?:v|agy_acp_server_)?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(output.trim());
+  return match?.[1] ?? null;
+}
+
+export const ANTIGRAVITY_ACP_USAGE_MIN_VERSION = "1.5.31";
+
+export function acpUsageSupport(version: string | undefined) {
+  const parsed = parseAntigravityCliVersion(version ?? "");
+  if (parsed === null) return "unknown";
+  return compareSemverVersions(parsed, ANTIGRAVITY_ACP_USAGE_MIN_VERSION) >= 0
+    ? "supported"
+    : "updateRequired";
 }
 
 export function parseAntigravityCliRelease(

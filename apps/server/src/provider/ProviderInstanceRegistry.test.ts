@@ -357,14 +357,25 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const drainCases = ["last session", "removal", "failed swap", "access change", "rotated secret"];
+  const drainCases = [
+    "last session",
+    "removal",
+    "failed swap",
+    "access change",
+    "rotated secret",
+    "ACP disabled",
+  ];
   it.effect.each(drainCases)("drains old catalogs on %s", (reason) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       let failCreate = false;
+      const antigravity = reason === "ACP disabled";
+      const grants: Effect.Effect<boolean>[] = [];
       const driver: typeof CodexDriver = {
         ...CodexDriver,
+        ...(antigravity && { driverKind: ProviderDriverKind.make("antigravity") }),
         create: (input) => {
+          if (input.usageAccess) grants.push(input.usageAccess);
           if (failCreate) {
             return Effect.fail(
               new ProviderDriverError({
@@ -390,8 +401,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const entry = {
         driver: driver.driverKind,
         enabled: rotate,
+        ...(antigravity && { usageAccess: "allowed" as const }),
         ...(rotate && { environment: [{ name: "KEY", value: secret, sensitive: true }] }),
-        ...(reason !== "last session" && { config: { customModels: ["old"] } }),
+        ...(reason !== "last session" && {
+          config: { customModels: ["old"], ...(antigravity && { limitsMethod: "acp" }) },
+        }),
       };
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [driver],
@@ -417,7 +431,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           .pipe(Effect.scoped);
       const a = yield* open("a").pipe(Effect.forkChild({ startImmediately: true }));
       const b = yield* open("b").pipe(Effect.forkChild({ startImmediately: true }));
-      const next = { ...entry, config: { customModels: ["new"] } };
+      const next = { ...entry, config: { ...entry.config, customModels: ["new"] } };
       if (reason === "failed swap" || rotate) {
         failCreate = true;
         yield* mutator.reconcile({ [instanceId]: next });
@@ -428,6 +442,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* mutator.reconcile({ [instanceId]: next });
       expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
       yield* first.superseded!;
+      if (antigravity) {
+        yield* mutator.reconcile({ [instanceId]: { ...next, config: { customModels: ["new"] } } });
+        expect(yield* Effect.all(grants)).toEqual([false, true]);
+      }
       yield* Fiber.interrupt(a);
       expect(ended.pollUnsafe()).toBeUndefined();
       expect(yield* Effect.flip(open("stale"))).toMatchObject({
@@ -439,6 +457,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
       yield* Fiber.join(ended);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the live adapter when changing only the Antigravity limits method", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const driver = { ...CodexDriver, driverKind: ProviderDriverKind.make("antigravity") };
+      const entry = { driver: driver.driverKind, enabled: false };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      yield* mutator.reconcile({ [instanceId]: { ...entry, config: { limitsMethod: "acp" } } });
+      expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).toBe(first);
+      yield* mutator.reconcile({ [instanceId]: entry });
+      expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).toBe(first);
     }).pipe(Effect.provide(layerTest)),
   );
 

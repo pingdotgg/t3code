@@ -3,6 +3,7 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
+  type AcpRetryOutcome,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimit,
   type SecretReference,
@@ -33,6 +34,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import type { UsageRefreshOptions } from "@t3tools/provider-core/server/snapshot";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
@@ -150,8 +152,8 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly refreshUsageLimits: (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
-    ) => Effect.Effect<void>;
+      options?: UsageRefreshOptions,
+    ) => Effect.Effect<void | AcpRetryOutcome>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
@@ -408,10 +410,10 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  const auth = nextProvider.usageLimits
-    ? { ...previousProvider.auth, email: nextProvider.auth.email }
-    : previousProvider.auth;
-  return { auth, status };
+  const { email: cachedEmail, ...account } = previousProvider.auth;
+  const email =
+    nextProvider.installed || nextProvider.usageLimits ? nextProvider.auth.email : cachedEmail;
+  return { auth: email ? { ...account, email } : account, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */
@@ -1643,13 +1645,15 @@ export const layer = Layer.effect(
 
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
       instance: ProviderInstance,
-      fresh: boolean,
+      options: UsageRefreshOptions,
     ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot
-        .refreshUsage({ fresh })
-        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
+      const result = yield* instance.snapshot.refreshUsage(options).pipe(
+        Effect.bindTo("outcome"),
+        Effect.bind("snapshot", () => providerSource.getSnapshot),
+        Effect.exit,
+      );
       if (!(yield* isCurrentInstance(instance))) return;
       if (Exit.isFailure(result)) {
         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
@@ -1659,11 +1663,12 @@ export const layer = Layer.effect(
             failure: Cause.hasDies(result.cause) ? "defect" : "error",
           }),
         );
-        return;
+        return "failed" as const;
       }
-      yield* correlateSnapshotWithSource(providerSource, result.value).pipe(
+      yield* correlateSnapshotWithSource(providerSource, result.value.snapshot).pipe(
         Effect.flatMap(syncProvider),
       );
+      return result.value.outcome;
     });
 
     const refreshUsageLimitsInFlightRef = yield* Ref.make<Option.Option<Deferred.Deferred<void>>>(
@@ -1673,10 +1678,14 @@ export const layer = Layer.effect(
     const runAllUsageLimits = syncLiveSourcesAndContinue.pipe(
       Effect.andThen(Ref.get(liveSubsRef)),
       Effect.flatMap((instances) =>
-        Effect.forEach(instances.values(), (instance) => refreshOneUsage(instance, false), {
-          concurrency: "unbounded",
-          discard: true,
-        }),
+        Effect.forEach(
+          instances.values(),
+          (instance) => refreshOneUsage(instance, { fresh: false }),
+          {
+            concurrency: "unbounded",
+            discard: true,
+          },
+        ),
       ),
     );
 
@@ -1719,9 +1728,10 @@ export const layer = Layer.effect(
 
     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
       instanceId?: ProviderInstanceId,
-      options?: { readonly fresh?: boolean },
+      options: UsageRefreshOptions = {},
     ) {
-      const fresh = options?.fresh === true;
+      const fresh = options.fresh === true;
+      if (options.acpRetryId && (!fresh || instanceId === undefined)) return;
       // A user's refresh does not join an automatic one, which may skip a recent read.
       if (instanceId === undefined && !fresh) {
         yield* refreshAllUsageLimits();
@@ -1730,14 +1740,19 @@ export const layer = Layer.effect(
       yield* syncLiveSourcesAndContinue;
       const live = yield* Ref.get(liveSubsRef);
       if (instanceId === undefined) {
-        yield* Effect.forEach(live.values(), (instance) => refreshOneUsage(instance, true), {
-          concurrency: "unbounded",
-          discard: true,
-        });
+        yield* Effect.forEach(
+          live.values(),
+          (instance) => refreshOneUsage(instance, { fresh: true }),
+          {
+            concurrency: "unbounded",
+            discard: true,
+          },
+        );
         return;
       }
       const instance = live.get(instanceId);
-      if (instance) yield* refreshOneUsage(instance, fresh);
+      if (options.acpRetryId && instance?.driverKind !== "antigravity") return;
+      if (instance) return yield* refreshOneUsage(instance, options);
     });
 
     return {
@@ -1767,8 +1782,9 @@ export const layer = Layer.effect(
       ),
       refreshUsageLimits: (instanceId, options) =>
         refreshUsageLimits(instanceId, options).pipe(
-          Effect.catchCause(recoverRefreshFailure),
-          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            recoverRefreshFailure(cause).pipe(Effect.as("failed" as const)),
+          ),
         ),
       getProviderMaintenanceCapabilitiesForInstance,
       setProviderMaintenanceActionState,

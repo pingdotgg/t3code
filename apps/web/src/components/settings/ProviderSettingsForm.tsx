@@ -111,6 +111,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["CLAUDE_CONFIG_DIR path", msg("CLAUDE_CONFIG_DIR path")],
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
+  ["Limit check method", msg("Limit check method")],
+  ["CLI (default)", msg("CLI (default)")],
+  [
+    "Try ACP if the CLI can’t read limits. Switch back anytime.",
+    msg("Try ACP if the CLI can’t read limits. Switch back anytime."),
+  ],
   ["Sign-in method", msg("Sign-in method")],
   ["API key", msg("API key")],
   ["GCP project", msg("GCP project")],
@@ -276,8 +282,8 @@ function hasConfiguredValue(config: unknown, key: string): boolean {
 }
 
 /**
- * Without a `value`, lists every field. With one, a `visibleWhen` field is hidden only while empty:
- * a leftover value still reaches the server, so it stays visible and clearable.
+ * Without a `value`, lists every field. Keep leftover text and secrets clearable
+ * when the controlling option changes. An inactive select can keep its preference.
  */
 export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
@@ -311,7 +317,7 @@ export function deriveProviderSettingsFields(
       if (
         visibleWhen !== undefined &&
         value !== undefined &&
-        !hasConfiguredValue(value, key) &&
+        (formAnnotation.control === "select" || !hasConfiguredValue(value, key)) &&
         !visibleWhen.values.includes(
           readSelectValue(
             value,
