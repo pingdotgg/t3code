@@ -425,11 +425,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
   });
 
-  const giveUp = (
-    target: WatchTarget,
-    cause: Cause.Cause<PullRequestService.PullRequestError>,
-    failures = READ_FAILURE_LIMIT,
-  ) => {
+  const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
     const error = Option.getOrUndefined(Cause.findErrorOption(cause));
     // The message is the host's own setup instruction, never the subprocess output in `cause`.
     const unusable =
@@ -442,7 +438,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         unusable === null
           ? forbidden
             ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the host refused to read it with the current credential. Check it yourself, and call watch_pull_request only if it is still open.`
-            : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${failures} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
+            : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
           : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the T3 Code server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`,
       notification: {
         source: { kind: "monitor" },
@@ -753,7 +749,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       const failureLimit = reason === "forbidden" ? 1 : READ_FAILURE_LIMIT;
       if (
         failures >= failureLimit &&
-        (yield* eachTarget(unended, (target) => giveUp(target, detailRead.cause, failures)))
+        (yield* eachTarget(unended, (target) => giveUp(target, detailRead.cause)))
       ) {
         readFailures.delete(group.key);
       }

@@ -2154,47 +2154,6 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  /** Preserve policy errors; map not-found per lookup and other failures to read errors. */
-  const batchedRead = <A, E, R>(
-    input: { readonly cwd: string; readonly host: string; readonly operation: string },
-    effect: Effect.Effect<A, E, R>,
-  ): Effect.Effect<
-    A,
-    | Exclude<E, GraphQLClientError.GraphQLClientError>
-    | GitHubPullRequestReadError
-    | GitHubRequestPolicy.GitHubApiNotFoundError
-    | GitHubRequestPolicy.GitHubApiResponseError,
-    Exclude<R, GitHubGraphQlClient.GitHubGraphQlTarget>
-  > =>
-    effect.pipe(
-      Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
-        host: input.host,
-        operation: input.operation,
-      }),
-      Effect.mapError((error) =>
-        !isGraphQlClientError(error)
-          ? (error as Exclude<E, GraphQLClientError.GraphQLClientError>)
-          : isNotFoundOnly(error)
-            ? new GitHubRequestPolicy.GitHubApiNotFoundError({
-                host: input.host,
-                operation: input.operation,
-                githubErrors: GitHubGraphQlClient.describeErrors(error),
-                ...GitHubGraphQlClient.refusedCredential(error),
-              })
-            : error.reason._tag === "ResponseError"
-              ? new GitHubRequestPolicy.GitHubApiResponseError({
-                  host: normalizeHost(input.host),
-                  operation: input.operation,
-                  status: error.reason.status ?? 200,
-                  githubErrors: GitHubGraphQlClient.describeErrors(error),
-                  githubErrorTypes: error.reason.errors.map((entry) =>
-                    typeof entry["type"] === "string" ? entry["type"] : null,
-                  ),
-                })
-              : readError(input.cwd, input.operation, error),
-      ),
-    );
-
   // Batch by host/credential; isolate missing PRs.
   const summaryResolver = GraphQLResolver.aliased(client.PullRequestSummary, {
     batchKey: GitHubGraphQlClient.batchKey,
@@ -2233,10 +2192,7 @@ export const make = Effect.gen(function* () {
       }
       return toPullRequestSummary(pullRequest);
     },
-    (effect, input) =>
-      effect.pipe((effect) =>
-        batchedRead({ ...input, operation: "getPullRequestSummary" }, effect),
-      ),
+    (effect, input) => effect.pipe(graphql({ ...input, operation: "getPullRequestSummary" })),
   );
 
   // A missing fingerprint triggers a full watch read; a failed request fails the whole batch.
@@ -2259,7 +2215,7 @@ export const make = Effect.gen(function* () {
           return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);
         }),
         Effect.catchIf(isNotFoundOnly, () => Effect.succeed(null)),
-        (effect) => batchedRead({ ...input, operation: "getPullRequestWatchFingerprint" }, effect),
+        graphql({ ...input, operation: "getPullRequestWatchFingerprint" }),
       );
     };
 
@@ -2526,10 +2482,7 @@ export const make = Effect.gen(function* () {
         );
         return stats.flat();
       },
-      (effect, input) =>
-        effect.pipe((effect) =>
-          batchedRead({ ...input, operation: "listPullRequestStats" }, effect),
-        ),
+      (effect, input) => effect.pipe(graphql({ ...input, operation: "listPullRequestStats" })),
     ),
 
     getPullRequestSummary,

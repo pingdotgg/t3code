@@ -87,6 +87,8 @@ export class PullRequestWatchService extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
 
+const isProviderError = Schema.is(PullRequestProviderError);
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -174,7 +176,7 @@ const make = Effect.gen(function* () {
     let checksStateAtStart: PullRequestChecksState | undefined;
     let checksUnavailable = false;
     if (watching && !wasWatching) {
-      const read = yield* pullRequests
+      const result = yield* pullRequests
         .summary(
           {
             projectId: thread.projectId,
@@ -189,15 +191,17 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
             // A failed read leaves the seed to the link's last sync.
-            PullRequestOperationError: (error) => {
-              const cause = error.cause;
-              if (Schema.is(PullRequestProviderError)(cause) && cause.reason === "forbidden") {
-                checksUnavailable = true;
-              }
-              return Effect.undefined;
-            },
+            // A refusal is surfaced so the agent knows the watch may never see its checks.
+            PullRequestOperationError: (error) =>
+              Effect.succeed(
+                isProviderError(error.cause) && error.cause.reason === "forbidden"
+                  ? ("forbidden" as const)
+                  : undefined,
+              ),
           }),
         );
+      checksUnavailable = result === "forbidden";
+      const read = result === "forbidden" ? undefined : result;
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
@@ -256,7 +260,7 @@ const make = Effect.gen(function* () {
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),
-      ...(checksUnavailable && { checksUnavailable }),
+      ...(checksUnavailable && { checksUnavailable: true }),
     };
   }, Effect.scoped);
 
