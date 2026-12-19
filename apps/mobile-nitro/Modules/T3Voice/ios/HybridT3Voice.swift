@@ -24,7 +24,10 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     return .async {
       let session = AVAudioSession.sharedInstance()
       // Omitting .mixWithOthers adds ~800 ms to setActive(true) on iOS even when idle.
-      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .mixWithOthers]
+      var options: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
+      if !session.isOtherAudioPlaying {
+        options.insert(.mixWithOthers)
+      }
       if allowBluetooth {
         options.insert(.allowBluetoothHFP)
       } else {

@@ -1,10 +1,15 @@
 import AudioToolbox
+import AVFAudio
 import ExpoModulesCore
 import Foundation
 
 public class T3VoiceTranscriptionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3VoiceTranscription")
+
+    Function("isOtherAudioPlaying") {
+      AVAudioSession.sharedInstance().isOtherAudioPlaying
+    }
 
     Function("isAppleSpeechAvailable") {
       if #available(iOS 26, *) { return AppleSpeechEngine.isAvailable }
