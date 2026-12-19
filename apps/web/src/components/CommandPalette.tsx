@@ -64,9 +64,20 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   const state = useCommandPaletteStore();
   const [hasOpened, setHasOpened] = useState(state.open);
   if (state.open && !hasOpened) setHasOpened(true);
-  // Text typed before the views loaded; it seeds them once, so a later open starts empty.
-  const [loadingQuery, setLoadingQuery] = useState("");
-  if (!state.open && loadingQuery !== "") setLoadingQuery("");
+  // Text typed before the views loaded seeds only the view it was typed for: any other mode,
+  // palette session or later open starts as it would have without the wait.
+  const [loading, setLoading] = useState<{
+    readonly query: string;
+    readonly mode: SearchOverlayMode;
+    readonly session: number;
+  } | null>(null);
+  if (
+    loading !== null &&
+    (!state.open || loading.mode !== state.mode || loading.session !== state.session)
+  ) {
+    setLoading(null);
+  }
+  const loadingQuery = loading?.query ?? "";
 
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
@@ -138,7 +149,9 @@ export function CommandPalette({ children }: { children: ReactNode }) {
                 <LoadingCommandPaletteInput
                   mode={state.mode}
                   query={loadingQuery}
-                  onQueryChange={setLoadingQuery}
+                  onQueryChange={(query) =>
+                    setLoading({ query, mode: state.mode, session: state.session })
+                  }
                 />
               }
             >

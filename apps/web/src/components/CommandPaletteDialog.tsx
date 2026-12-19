@@ -364,11 +364,8 @@ export function CommandPaletteBody(props: {
       openIntent={props.openIntent}
       setOpen={props.setOpen}
       openChildSearch={props.openChildSearch}
-      initialContext={
-        props.initialQuery === ""
-          ? props.initialContext
-          : { query: props.initialQuery, linkedThreadSearch: null }
-      }
+      initialContext={props.initialContext}
+      initialQuery={props.initialQuery}
       submenuEscapeRef={props.submenuEscapeRef}
     />
   );
@@ -382,6 +379,7 @@ function OpenCommandPaletteDialog(props: {
     context: CommandPaletteReturnContext,
   ) => void;
   readonly initialContext: CommandPaletteReturnContext | undefined;
+  readonly initialQuery: string;
   readonly submenuEscapeRef: RefObject<(() => boolean) | null>;
 }) {
   const gt = useGT();
@@ -422,9 +420,10 @@ function OpenCommandPaletteDialog(props: {
   const linkedThreadRefs = useEnvironmentThreadRefs(linkedEnvironmentId);
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
     const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
+    // Text typed while the palette loaded searches the requested view, not the global list.
     return view
-      ? { query: "", views: [{ view, parentQuery: "" }] }
-      : createCommandPaletteSearchState(initialSearch.query);
+      ? { query: props.initialQuery, views: [{ view, parentQuery: "" }] }
+      : createCommandPaletteSearchState(props.initialQuery || initialSearch.query);
   });
   const { query, views: viewStack } = searchState;
   const viewGeneration = useRef(0);
