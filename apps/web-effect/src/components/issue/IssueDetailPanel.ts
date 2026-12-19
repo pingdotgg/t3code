@@ -33,6 +33,7 @@ import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, issueCopyTarget } from "../../lib/copyReference.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { GetIssue, IssueDetailTag } from "./issueQueries.ts";
 import type { View } from "effect/ui";
 import {
   ArrowUp,
@@ -293,25 +294,6 @@ export const IssueDetailPanelEvents = UiSchema.TaggedEnum({
   },
 });
 export type IssueDetailPanelEvents = typeof IssueDetailPanelEvents.Type;
-
-/** Rows and panels that show an issue's detail, as one invalidation target. */
-const IssueDetailTag = Query.Tag("issues/detail");
-
-/** apps/web's issue detail read: a reopened issue paints from it within 30 seconds. */
-class GetIssue extends Query.Service<GetIssue>()("issues/GetIssue", {
-  args: { reference: IssueRefArgs },
-  success: IssueDetail,
-  error: SourceControlApi.SourceControlError,
-  staleTime: "30 seconds",
-  tags: [IssueDetailTag],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference }) => api.issueDetail(toIssueRef(reference));
-    }),
-  );
-}
 
 /** The T3 threads that link the issue, read each time the panel opens. */
 class GetIssueLinkedThreads extends Query.Service<GetIssueLinkedThreads>()(

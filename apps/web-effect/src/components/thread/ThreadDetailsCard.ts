@@ -18,6 +18,7 @@ import {
   ResolvedKeybindingsConfig,
   RunId,
   ServerSettings,
+  type IssueDetail,
   type ScopedThreadRef,
   ThreadIssueLink,
   VcsRef,
@@ -49,6 +50,7 @@ import {
   GitMerge,
   GripVertical,
   CircleDot,
+  MessageSquare,
   MessagesSquare,
   MoreHorizontal,
   SlidersHorizontal,
@@ -87,6 +89,7 @@ import {
   threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { GetIssue } from "../issue/issueQueries.ts";
 import { diffCountsLabel, diffTotal } from "../../lib/diffStats.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -850,6 +853,17 @@ export const ThreadDetailsCard = Html.component({
         ].map((environmentId) => ({ viaEnvironmentId: props.environmentId, environmentId })),
       restore: false,
     },
+    // apps/web's thread-details issue rows read each issue for its comment count.
+    issueDetails: {
+      queryMany: GetIssue,
+      args: ({ props, queries }) =>
+        valueOf(queries.config)?.environment.capabilities.issues === true
+          ? (valueOf(queries.relations)?.issues ?? []).map((link) => ({
+              reference: { ...issueRefOf(link), environmentId: props.environmentId },
+            }))
+          : [],
+      restore: false,
+    },
     relations: {
       query: LiveThreadRelations,
       args: ({ props }) =>
@@ -1471,7 +1485,16 @@ export const ThreadDetailsCard = Html.component({
             pullRequestRows(h, m, model, props.threadId, props.environmentId, !isRepo),
           visible.branch &&
             relations !== null &&
-            issueRows(h, m, relations.issues, model.issuesExpanded),
+            issueRows(h, m, relations.issues, model.issuesExpanded, (link) =>
+              Option.getOrNull(
+                Option.flatMap(
+                  h.queries.issueDetails.get({
+                    reference: { ...issueRefOf(link), environmentId: props.environmentId },
+                  }),
+                  (entry) => AsyncResult.value(entry.result),
+                ),
+              ),
+            ),
         ],
         git: [
           visible.gitActions &&
@@ -1733,6 +1756,7 @@ export const ThreadDetailsCard = Html.component({
       GetRemoteCapableEditors.layer,
       LiveClientSettings.layer,
       LiveThreadRelations.layer,
+      GetIssue.layer,
       LiveLinkedThreadOpen.layer,
       LiveThreadFacts.layer,
       LiveThreadTaskList.layer,
@@ -1954,8 +1978,41 @@ function itemsMenu(
   });
 }
 
+const issueRefOf = (link: ThreadIssueLink) => ({
+  projectId: link.projectId,
+  tracker: link.tracker,
+  host: link.host ?? "",
+  scope: link.scope,
+  key: link.key,
+});
+
+/** apps/web's issue row comment count, once the issue has any. */
+function issueComments(h: H, m: M, count: number) {
+  if (count === 0) return null;
+  const formatted = count.toLocaleString(localeOf(m));
+  return h.span
+    .attr("role", "img")
+    .attr(
+      "aria-label",
+      m(
+        msg`${plural({ count }, { one: gtPart`${{ formatted }} comment`, other: gtPart`${{ formatted }} comments` })}`,
+      ),
+    )
+    .class("inline-flex shrink-0 items-center gap-0.5 tabular-nums")
+    .children(
+      LucideIcon(h, MessageSquare, { size: 12 }).attr("class", "size-3"),
+      h.span.attr("aria-hidden", "true").children(formatted),
+    );
+}
+
 /** apps/web ThreadDetailsIssueRows (compact): the first linked issue, the rest behind "Show N more". */
-function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded: boolean) {
+function issueRows(
+  h: H,
+  m: M,
+  issues: ReadonlyArray<ThreadIssueLink>,
+  expanded: boolean,
+  detailOf: (link: ThreadIssueLink) => IssueDetail | null,
+) {
   const [first, ...rest] = issues;
   if (first === undefined) return null;
   const row = (link: ThreadIssueLink) =>
@@ -1985,6 +2042,7 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
               .class("shrink-0 tabular-nums")
               .children(link.displayKey),
             h.span.class("truncate").children(link.scope),
+            issueComments(h, m, detailOf(link)?.commentCount ?? 0),
           ),
       );
   if (rest.length === 0) return row(first);
