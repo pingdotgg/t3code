@@ -85,7 +85,7 @@ export function applyCatalogDefault(
   const requestedSlug = catalog?.defaultChatModel;
   if (requestedSlug === undefined) return models;
   const slug =
-    models.find((model) => model.slug === requestedSlug)?.slug ??
+    models.find((model) => !model.isCustom && model.slug === requestedSlug)?.slug ??
     (matching?.family === undefined
       ? undefined
       : models.find(

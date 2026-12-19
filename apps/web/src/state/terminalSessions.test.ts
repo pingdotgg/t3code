@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type TerminalSummary } from "@t3tools/contracts";
-import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
-import { AtomRegistry } from "effect/reactivity";
+import {
+  applyTerminalMetadataStreamEvent,
+  selectRunningSubprocessTerminalIds,
+} from "@t3tools/client-runtime/state/terminal";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import { attachedTerminalSessionAtom, selectKnownTerminalSessions } from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
+const metadataAtom = await vi.hoisted(async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>>>(
+    AsyncResult.initial(true),
+  );
+});
 vi.mock("./terminal", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
@@ -14,7 +23,7 @@ vi.mock("./terminal", async () => {
         attachCalls.push(request);
         return Atom.make(AsyncResult.initial(true));
       },
-      metadata: () => Atom.make(AsyncResult.initial(true)),
+      metadata: () => metadataAtom,
     },
   };
 });
@@ -101,19 +110,46 @@ describe("selectKnownTerminalSessions", () => {
 });
 
 describe("attachedTerminalSessionAtom", () => {
-  it("attaches with the launch input it was keyed by", () => {
-    attachCalls.length = 0;
-    const input = {
-      threadId: threadA,
-      terminalId: "terminal-1",
-      cwd: "/repo",
-      worktreePath: null,
-      env: { T3CODE_PROJECT_ROOT: "/repo" },
-    };
-    const atom = attachedTerminalSessionAtom(environmentA, input);
-    expect(attachedTerminalSessionAtom(environmentA, { ...input })).toBe(atom);
+  it("notifies only the terminal whose metadata changed", () => {
+    const registry = AtomRegistry.make();
+    try {
+      const terminals = [threadA, threadB].flatMap((threadId) => [
+        summary(threadId, "terminal-1", { hasRunningSubprocess: false }),
+        summary(threadId, "terminal-2", { hasRunningSubprocess: false }),
+      ]);
+      let metadata: ReadonlyArray<TerminalSummary> = terminals;
+      registry.set(metadataAtom, AsyncResult.success(metadata));
+      const atomFor = (terminal: TerminalSummary) =>
+        attachedTerminalSessionAtom(environmentA, {
+          threadId: ThreadId.make(terminal.threadId),
+          terminalId: terminal.terminalId,
+          cwd: "/repo",
+          cols: 80,
+          rows: 24,
+        });
+      const notifications = terminals.map(() => 0);
+      terminals.forEach((terminal, index) => {
+        registry.subscribe(atomFor(terminal), () => notifications[index]!++, { immediate: true });
+      });
+      notifications.fill(0);
 
-    AtomRegistry.make().get(atom);
-    expect(attachCalls).toEqual([{ environmentId: environmentA, input }]);
+      const target = terminals[0]!;
+      for (let step = 1; step <= 4; step += 1) {
+        metadata = applyTerminalMetadataStreamEvent(metadata, {
+          type: "upsert",
+          terminal: {
+            ...target,
+            hasRunningSubprocess: step % 2 === 1,
+            updatedAt: `2026-09-04T00:00:0${step}.000Z`,
+          },
+        });
+        registry.set(metadataAtom, AsyncResult.success(metadata));
+      }
+
+      expect(notifications).toEqual([4, 0, 0, 0]);
+      expect(registry.get(atomFor(target)).hasRunningSubprocess).toBe(false);
+    } finally {
+      registry.dispose();
+    }
   });
 });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The CLI loopback OAuth callback is a Node HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- The CLI loopback OAuth callback is a Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -6,7 +6,8 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -66,6 +67,7 @@ const readLoopbackAuthorizationAction = Effect.fn(
   "cloud.cli_token.read_loopback_authorization_action",
 )(function* (input: Queue.Dequeue<Terminal.UserInput, Cause.Done>) {
   while (true) {
+    // oxlint-disable-next-line t3code/require-error-cause -- Queue's Done only says the input closed; the library QuitError takes no cause
     const event = yield* Queue.take(input).pipe(Effect.mapError(() => new Terminal.QuitError({})));
     const keyName = event.key.name.toLowerCase();
     if (!event.key.ctrl && !event.key.meta && keyName === "h") {
@@ -269,6 +271,7 @@ export const CloudCliTokenManagerError = Schema.Union([
   CloudCliAuthorizationDeniedError,
 ]);
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
+export const isCloudCliTokenManagerError = Schema.is(CloudCliTokenManagerError);
 
 export class CloudCliTokenManager extends Context.Service<
   CloudCliTokenManager,
@@ -366,12 +369,13 @@ const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
 });
 
 const makePkceRequest = Effect.gen(function* () {
-  const crypto = yield* Crypto.Crypto;
-  const verifier = Base64Url.encode(yield* crypto.randomBytes(32));
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
+  const verifier = Base64Url.encode(yield* random.randomBytes(32));
   const challenge = Base64Url.encode(
-    yield* crypto.digest("SHA-256", new TextEncoder().encode(verifier)),
+    yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
   );
-  const state = Base64Url.encode(yield* crypto.randomBytes(16));
+  const state = Base64Url.encode(yield* random.randomBytes(16));
   return { verifier, challenge, state };
 });
 
@@ -402,10 +406,10 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
     const response = yield* HttpClientRequest.post(metadata.tokenEndpoint).pipe(
       HttpClientRequest.bodyUrlParams(params),
       httpClient.execute,
-      Effect.asSome,
+      Effect.timeoutOption(OAUTH_REQUEST_TIMEOUT),
       Effect.catchIf(isTransportError, () => Effect.succeedNone),
     );
-    // Retry transport errors and 5xx while the device code is valid, backing off per RFC 8628 §3.5. Drain bodies to reuse connections.
+    // Retry transport errors, timeouts and 5xx while the device code is valid, backing off per RFC 8628 §3.5. Drain bodies to reuse connections.
     if (Option.isNone(response) || response.value.status >= 500) {
       if (Option.isSome(response)) yield* Effect.ignore(response.value.text);
       interval = Duration.sum(interval, DEVICE_AUTHORIZATION_SLOW_DOWN_INCREMENT);
@@ -468,9 +472,11 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
-  const services = Context.make(Crypto.Crypto, crypto).pipe(
+  const services = Context.make(SecureRandom.SecureRandom, random).pipe(
+    Context.add(Digest.Digest, digest),
     Context.add(HttpClient.HttpClient, httpClient),
   );
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -483,9 +489,11 @@ export const make = Effect.gen(function* () {
     return token;
   });
 
-  const clear = secrets
-    .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
-    .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
+  const clear = semaphore.withPermits(1)(
+    secrets
+      .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
+      .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause }))),
+  );
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
@@ -621,7 +629,9 @@ export const make = Effect.gen(function* () {
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
-        Terminal.isQuitError(cause) ? cause : new CloudCliAuthorizationError({ cause }),
+        Terminal.isQuitError(cause) || isCloudCliTokenManagerError(cause)
+          ? cause
+          : new CloudCliAuthorizationError({ cause }),
       ),
       Effect.provide(services),
     ),

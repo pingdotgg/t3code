@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ export function useDeviceControls(options: {
   visible: boolean;
 }) {
   const { environmentId, device, access, visible } = options;
+  const m = useMessages();
   const runAction = useAtomCommand(deviceEnvironment.action, { reportFailure: false });
   const { hostId, id: deviceId } = device;
   const key = { environmentId, hostId, deviceId };
@@ -39,7 +41,7 @@ export function useDeviceControls(options: {
 
   const available = detail !== null && visible;
   const act = async (body: ActionBody) => {
-    if (busy.current || !available) return;
+    if (busy.current || !available) return false;
     busy.current = true;
     setPending(true);
     setView((current) => ({ ...current, error: null }));
@@ -47,13 +49,14 @@ export function useDeviceControls(options: {
       environmentId,
       input: { hostId, deviceId, ...body } as DeviceActionInput,
     })
-      .then((result) =>
+      .then((result) => {
         setView((current) =>
           result._tag === "Success"
             ? { detail: result.value, error: null }
-            : { ...current, error: formatEnvironmentQueryError(result.cause) },
-        ),
-      )
+            : { ...current, error: result.cause },
+        );
+        return result._tag === "Success";
+      })
       .finally(() => {
         busy.current = false;
         setPending(false);
@@ -63,7 +66,7 @@ export function useDeviceControls(options: {
   return {
     detail,
     pending,
-    error,
+    error: error === null ? null : formatEnvironmentQueryError(error, m),
     act,
     disabled: pending || !detail || !visible,
     foregroundApp: foreground === undefined ? (detail?.foregroundApp ?? null) : foreground,

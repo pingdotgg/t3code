@@ -4,6 +4,7 @@ import {
   newProjectFolderName,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  resolvePastedPath,
   resolveWorkspaceFilePath,
 } from "./path.ts";
 
@@ -12,22 +13,30 @@ describe("path helpers", () => {
   it.each([
     ["report:123", "/workspace", "/workspace/report:123"],
     ["src/file", "C:\\Workspace\\", "C:\\Workspace\\src\\file"],
-    ["~/report:123", "/workspace", "~/report:123"],
   ])("resolves literal path %s within %s", (path, root, expected) => {
     expect(resolveWorkspaceFilePath(path, root)).toBe(expected);
   });
 
-  it("normalizes a bare Windows drive root the same as one with a trailing separator", () => {
-    expect(normalizeProjectPathForDispatch("C:")).toBe("C:\\");
-    expect(normalizeProjectPathForComparison("C:")).toBe("c:\\");
-    expect(normalizeProjectPathForComparison("C:")).toBe(normalizeProjectPathForComparison("C:\\"));
-    expect(normalizeProjectPathForComparison("C:")).toBe(normalizeProjectPathForComparison("C:/"));
+  it("keeps a drive-relative Windows path distinct from its root", () => {
+    expect(normalizeProjectPathForDispatch("C:")).toBe("C:");
+    expect(normalizeProjectPathForComparison("C:")).toBe("c:");
+    expect(normalizeProjectPathForComparison("C:")).not.toBe(
+      normalizeProjectPathForComparison("C:/"),
+    );
+    expect(normalizeProjectPathForComparison("C:/")).toBe(
+      normalizeProjectPathForComparison("C:\\"),
+    );
     expect(normalizeProjectPathForDispatch("C:\\repo\\")).toBe("C:\\repo");
   });
 
   it("names a new project's folder from any typed name", () => {
     expect(newProjectFolderName("Pinball Stats")).toBe("pinball-stats");
     expect(newProjectFolderName("  Café & Crème!  ")).toBe("cafe-creme");
+    expect(newProjectFolderName("Đặt tên dự án")).toBe("dat-ten-du-an");
+    expect(newProjectFolderName("Straßenbahn GROẞ")).toBe("strassenbahn-gross");
+    expect(newProjectFolderName("Łódź sklep")).toBe("lodz-sklep");
+    expect(newProjectFolderName("Øl på Þingvellir ı")).toBe("ol-pa-thingvellir-i");
+    expect(newProjectFolderName("Aŉa")).toBe("ana");
     expect(newProjectFolderName("../../etc")).toBe("etc");
     expect(newProjectFolderName("🎱🎱")).toBe("project");
     expect(newProjectFolderName(`${"a".repeat(63)} b`)).toBe("a".repeat(63));
@@ -35,6 +44,38 @@ describe("path helpers", () => {
     expect(newProjectFolderName("LPT1")).toBe("lpt1-project");
     expect(newProjectFolderName("console")).toBe("console");
   });
+});
+
+describe("resolvePastedPath", () => {
+  it.each([
+    ["Finder, a space", "", "'/Users/me/Monarch Money'", "/Users/me/Monarch Money"],
+    ["Finder, an apostrophe", "", "/Users/me/Bob\\'s\\ Stuff", "/Users/me/Bob's Stuff"],
+    ["Bash printf %q", "", "/work/Acme\\,\\ Inc", "/work/Acme, Inc"],
+    ["Bash escaped comma after three slashes", "", "///work/Acme\\,Inc", "///work/Acme,Inc"],
+    ["Bash escaped comma after the root", "", "/\\,work/repo", "/,work/repo"],
+    ["Explorer, a drive", "", '"C:\\Users\\me\\My Code"', "C:\\Users\\me\\My Code"],
+    ["after a prefilled folder", "~/", "~/'/Users/me/My Code'", "/Users/me/My Code"],
+  ])("reads the path copied from %s", (_source, previous, next, expected) => {
+    expect(resolvePastedPath(previous, next)).toBe(expected);
+  });
+
+  it.each([
+    ["typing a separator", "/Users/me", "/Users/me/"],
+    ["deleting", "/Users/me/", "/Users/me"],
+    ["mixed UNC share separator", "", "//host\\share\\team\\,notes"],
+    ["mixed UNC prefix", "", "/\\host/share/team\\,notes/repo"],
+    ["Windows separators", "", "C:\\Users\\me\\code"],
+  ])("keeps %s", (_case, previous, next) => {
+    expect(resolvePastedPath(previous, next)).toBe(next);
+  });
+
+  it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(
+    "leaves %s typed one character at a time",
+    (typed) => {
+      const box = [...typed].reduce((text, char) => resolvePastedPath(text, text + char), "");
+      expect(box).toBe(typed);
+    },
+  );
 });
 
 describe("workspaceRelativeFilePath", () => {
@@ -47,6 +88,9 @@ describe("workspaceRelativeFilePath", () => {
     ["/repo/project/../other/notes.md", "/repo/project", null],
     ["C:\\repo\\project\\src\\..\\..\\notes.md", "C:\\repo\\project", null],
     ["/repo/project/docs/a/../b.md", "/repo/project", "docs/a/../b.md"],
+    ["/repo/a/b.txt", "/repo", "a/b.txt"],
+    ["C:\\Repo\\src\\main.ts", "c:/repo/", "src/main.ts"],
+    ["\\\\SERVER\\Share\\Repo\\src\\main.ts", "\\\\server\\share\\repo", "src/main.ts"],
   ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
     expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
   });

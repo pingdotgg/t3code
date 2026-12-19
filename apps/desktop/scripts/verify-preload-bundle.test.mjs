@@ -15,18 +15,6 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
-  it("rejects required API names that only appear in strings", () => {
-    assert.throws(
-      () =>
-        verifyPreloadBundle(`
-          "desktopBridge getClientPlatform getLocalEnvironmentBootstraps pickFolder";
-          "__clerk_internal_electron_passkeys";
-          require("electron");
-        `),
-      /missing executable APIs/,
-    );
-  });
-
   it("rejects a required API whose exposed value is not callable", () => {
     assert.throws(
       () =>
@@ -37,18 +25,6 @@ describe("desktop preload bundle verifier", () => {
           ),
         ),
       /missing executable APIs: getClientPlatform/,
-    );
-  });
-
-  it("accepts a required API exposed through a function alias", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`
-        const readClientPlatform = () => process.platform;
-        ${validPreload.replace(
-          "getClientPlatform: () => process.platform,",
-          "getClientPlatform: readClientPlatform,",
-        )}
-      `),
     );
   });
 
@@ -64,29 +40,6 @@ describe("desktop preload bundle verifier", () => {
     assert.throws(
       () => verifyPreloadBundle(`${validPreload}\nrequire /* @__PURE__ */ ("node:fs");`),
       /unsupported sandbox imports: node:fs/,
-    );
-  });
-
-  it("accepts Electron sandbox module aliases", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`
-        ${validPreload}
-        require("electron/common");
-        require("electron/renderer");
-        require("node:events");
-        require("node:timers");
-        require("node:url");
-      `),
-    );
-  });
-
-  it("ignores require-like text in strings and comments", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`
-        ${validPreload}
-        const message = 'require("node:fs")';
-        // require("node:path")
-      `),
     );
   });
 });

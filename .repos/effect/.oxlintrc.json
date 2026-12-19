@@ -1,0 +1,119 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "extends": ["./packages/tools/oxc/oxlintrc.json"],
+  "ignorePatterns": [
+    "**/LLMS.md",
+    "**/dist",
+    "**/build",
+    "**/docs",
+    "**/*.tsbuildinfo",
+    "**/CHANGELOG.md",
+    "packages/effect/typeperf/**/*",
+    "packages/effect/src/StandardSchema.ts",
+    "packages/tools/graphql-generator/test/generated/**/*.graphql.ts",
+    "packages/effect/src/protobuf/ProtobufDescriptorProto.ts",
+    "!scratchpad/**/*",
+    "**/.*",
+    "!.agents",
+    "!.agents/**/*",
+    "!.changeset",
+    "!.changeset/**/*",
+    "!.envrc",
+    "!.github",
+    "!.github/**/*",
+    "!.gitignore",
+    "!.oxlintrc.json",
+    "!.vscode",
+    "!.vscode/**/*"
+  ],
+  "jsPlugins": ["@effect/oxc/oxlint"],
+  "overrides": [{
+    "files": ["**/{test,typetest,examples,ai-docs,benchmark,bundle,scripts,scratchpad}/**"],
+    "rules": {
+      "effect/no-bigint-literals": "off",
+      "eslint/no-console": "off",
+      "effect/no-import-from-barrel-package": "off"
+    }
+  }, {
+    "files": ["packages/ai/*/src/Generated.ts"],
+    "rules": {
+      "eslint/no-control-regex": "off"
+    }
+  }, {
+    // Only effect/ui/html and effect/ui/kit may use DOM types, so nothing else in effect/ui imports them.
+    "files": ["packages/effect/src/ui/*.ts", "packages/effect/src/ui/{internal,testing}/**"],
+    "rules": {
+      "eslint/no-restricted-imports": ["error", {
+        "patterns": [{
+          "regex": "(^|/)ui/(html|kit)(/|$)|^\\.{1,2}/(\\.\\./)*(html|kit)(/|$)",
+          "message": "Only effect/ui/html and effect/ui/kit may use DOM types; nothing else in effect/ui may import them."
+        }]
+      }]
+    }
+  }, {
+    // DOM instanceof checks fail across windows; use internal/dom.ts guards for nodes.
+    "files": ["packages/effect/src/ui/kit/**"],
+    "rules": {
+      "unicorn/no-instanceof-builtins": ["error", {
+        "include": [
+          "Node",
+          "Element",
+          "HTMLElement",
+          "HTMLInputElement",
+          "HTMLTextAreaElement",
+          "SVGElement",
+          "Document",
+          "ShadowRoot",
+          "Text",
+          "Event",
+          "MouseEvent",
+          "PointerEvent",
+          "KeyboardEvent",
+          "FocusEvent"
+        ]
+      }]
+    }
+  }, {
+    // Optional readers use shared keys from internal/ so standalone bundles omit unused owners.
+    "files": [
+      "packages/effect/src/ui/kit/Menu.ts",
+      "packages/effect/src/ui/kit/Select.ts",
+      "packages/effect/src/ui/kit/ToggleGroup.ts",
+      "packages/effect/src/ui/kit/Checkbox.ts"
+    ],
+    "rules": {
+      "eslint/no-restricted-imports": ["error", {
+        "patterns": [{
+          "regex": "(^|/)(Menubar|Toolbar|CheckboxGroup)(\\.ts)?$",
+          "allowTypeImports": true,
+          "message": "Read optional owners through their shared key in internal/ so standalone bundles omit unused owner implementations."
+        }]
+      }]
+    }
+  }, {
+    // Kit code reaches native modules through the host or Native.Device, so
+    // tests load it in Node. Only the files below import React Native.
+    "files": ["packages/ui/native/src/**"],
+    "rules": {
+      "eslint/no-restricted-imports": ["error", {
+        "patterns": [{
+          "regex": "^react-native(/|$)",
+          "allowTypeImports": true,
+          "message": "Reach native modules through the host or Native.Device, so tests can load this module in Node."
+        }]
+      }]
+    }
+  }, {
+    "files": [
+      "packages/ui/native/src/NativeApp.ts",
+      "packages/ui/native/src/NativeHttpClient.ts",
+      "packages/ui/native/src/internal/devOn.ts",
+      "packages/ui/native/src/networking/index.ts",
+      "packages/ui/native/src/kit/internal/asset.ts",
+      "packages/ui/native/src/kit/internal/process*.ts"
+    ],
+    "rules": {
+      "eslint/no-restricted-imports": "off"
+    }
+  }]
+}

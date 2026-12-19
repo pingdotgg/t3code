@@ -48,10 +48,10 @@ export class McpAppRequests extends Context.Service<
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8 = new TextEncoder();
 
-const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
+const readOnlyHint = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
-const toolTitle = (tool: ProviderAdapter.ProviderAdapterV2McpTool) =>
+const toolTitle = (tool: ProviderAdapter.ProviderAdapterMcpTool) =>
   Predicate.isObject(tool.annotations) && typeof tool.annotations.title === "string"
     ? tool.annotations.title
     : undefined;
@@ -64,6 +64,12 @@ const make = Effect.gen(function* () {
 
   const fail = (threadId: ThreadId, reason: McpAppRequestError["reason"], cause?: unknown) =>
     new McpAppRequestError({ threadId, reason, ...(cause === undefined ? {} : { cause }) });
+  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterError) =>
+    fail(
+      threadId,
+      cause._tag === "ProviderAdapterSessionStoppedError" ? "session-stopped" : "request-failed",
+      cause,
+    );
 
   const resolveApp = Effect.fn("McpAppRequests.resolveApp")(function* (input: {
     readonly threadId: ThreadId;
@@ -100,7 +106,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause))),
     );
     if (runtime === undefined) return yield* fail(input.threadId, "session-stopped");
-    const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps | undefined = runtime.mcpApps;
+    const mcpApps: ProviderAdapter.ProviderAdapterMcpApps | undefined = runtime.mcpApps;
     if (mcpApps === undefined) return yield* fail(input.threadId, "provider-unsupported");
     return { app, providerThread, mcpApps };
   });
@@ -112,7 +118,7 @@ const make = Effect.gen(function* () {
   ) {
     const tools = yield* resolved.mcpApps
       .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
-      .pipe(Effect.mapError((cause) => fail(threadId, "request-failed", cause)));
+      .pipe(Effect.mapError(adapterFailure(threadId)));
     return tools.find((tool) => tool.name === name);
   });
 
@@ -142,7 +148,7 @@ const make = Effect.gen(function* () {
         tool: input.name,
         arguments: input.arguments,
       })
-      .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
+      .pipe(Effect.mapError(adapterFailure(input.threadId)));
   });
 
   const readResource = Effect.fn("McpAppRequests.readResource")(function* (
@@ -155,7 +161,7 @@ const make = Effect.gen(function* () {
         server: resolved.app.server,
         uri: input.uri,
       })
-      .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
+      .pipe(Effect.mapError(adapterFailure(input.threadId)));
   });
 
   const descendsFrom = Effect.fn("McpAppRequests.descendsFrom")(function* (

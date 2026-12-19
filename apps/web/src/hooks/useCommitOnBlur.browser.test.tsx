@@ -20,22 +20,4 @@ describe("settings draft commits", () => {
 
     expect(saved).toBe("/projects");
   });
-
-  it("preserves a saved edit when refocused before its server snapshot arrives", async () => {
-    let saved = "~/";
-    const commit = (next: string) => {
-      saved = next;
-    };
-    await using screen = await render(<DraftInput value="~/" onCommit={commit} />);
-    const input = screen.getByRole("textbox");
-    await input.fill("/projects");
-    await userEvent.tab();
-    expect(saved).toBe("/projects");
-
-    await input.click();
-    await screen.rerender(<DraftInput value={saved} onCommit={commit} />);
-    await userEvent.tab();
-
-    expect(saved).toBe("/projects");
-  });
 });

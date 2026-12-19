@@ -1,0 +1,3 @@
+"@effect/opentelemetry/NodeSdk#Configuration":
+  replacement: "NodeSdk.Configuration"
+  note: "Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options. Set samplers and span limits in `tracerConfig`; they are no longer read from `OTEL_*` environment variables."

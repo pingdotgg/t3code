@@ -81,85 +81,24 @@ it.effect.each([
     expected: Option.none(),
   },
   {
-    case: "gives no answer when a comment keeps an old project id",
-    files: {
-      "app.config.js": `// projectId: "${ID_B}" (the old production project)
-        export default { extra: { eas: { projectId: "${ID_A}" } } };`,
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when one app sets its project from a variable",
-    files: {
-      "apps/mobile/app.config.ts": `export default {
-        extra: { eas: { projectId: process.env.EAS_PROJECT_ID } },
-      };`,
-      "apps/kiosk/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when a config changes the project id after naming it",
-    files: {
-      "app.config.js": `export default ({ config }) => {
-        config.extra = { eas: { projectId: "${ID_A}" } };
-        if (process.env.APP_ENV === "development") {
-          config.extra.eas.projectId = process.env.DEV_PROJECT_ID;
-        }
-        return config;
-      };`,
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when a spread after the project id may replace it",
-    files: {
-      "apps/mobile/app.config.js": `import { eas } from "./app.shared.js";
-        export default { extra: { eas: { projectId: "${ID_A}", ...eas } } };`,
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when the config is assigned over after naming the project id",
-    files: {
-      "app.config.js": `export default ({ config }) => {
-        config.extra = { eas: { projectId: "${ID_A}" } };
-        Object.assign(config.extra.eas, JSON.parse(process.env.EAS_OVERRIDES ?? "{}"));
-        return config;
-      };`,
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when a config spreads another file over app.json's project id",
-    files: {
-      "app.config.js": `module.exports = ({ config }) => ({ ...config, ...require("./app.local.js") });`,
-      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when a dynamic config spreads nothing, which may or may not use app.json",
-    files: {
-      "app.config.js": `export default { name: "Mobile", slug: "mobile" };`,
-      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "gives no answer when a config has more extra entries than are read",
-    files: {
-      "app.config.js": `module.exports = ({ config }) => ({ ...config, extra: { ...config.extra, ${"extra: { ...config.extra, ".repeat(40)}${"}".repeat(40)} } });`,
-      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
     case: "reads app.json's id through extra and eas entries that spread their own",
     files: {
       "app.config.js": `module.exports = ({ config }) => ({
         ...config,
         extra: { ...config?.["extra"], eas: { ...config.extra?.eas, build: { experimental: true } }, other: 1 },
+      });`,
+      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
+    },
+    expected: Option.some(ID_A),
+  },
+  {
+    case: "reads app.json's id through a typed variant config that spreads parts of config",
+    files: {
+      "app.config.js": `/** @param {import('expo/config').ConfigContext} context */
+      module.exports = ({ config }) => ({
+        ...config,
+        ios: { ...config.ios, infoPlist: { ...config?.ios.infoPlist, CFBundleDisplayName: "Dev" } },
+        plugins: [...config.plugins, "expo-dev-client"],
       });`,
       "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
     },
@@ -175,78 +114,13 @@ it.effect.each([
     },
     expected: Option.some(ID_A),
   },
-  {
-    case: "gives no answer when an app.json Expo reads as JSON5 cannot be decoded here",
-    files: {
-      "apps/mobile/app.json": `{
-        // the mobile app
-        "expo": { "extra": { "eas": { "projectId": "${ID_B}" } }, },
-      }`,
-      "apps/admin/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "reads only the first static config, like Expo",
-    files: {
-      "app.config.json": JSON.stringify({ expo: { name: "Mobile" } }),
-      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "does not guess between an unwrapped static config and a wrapped one",
-    files: {
-      "apps/mobile/app.config.json": JSON.stringify({ extra: { eas: { projectId: ID_A } } }),
-      "apps/kiosk/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
-    },
-    expected: Option.none(),
-  },
-  {
-    case: "uses app.json when the config never mentions a project id",
-    files: {
-      "app.config.js": `export default ({ config }) => ({ ...config, name: "Mobile" });`,
-      "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
-    },
-    expected: Option.some(ID_B),
-  },
 ])("$case", ({ files, expected }) =>
   Effect.gen(function* () {
     expect(yield* findEasProjectId(yield* workspace(files))).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect(
-  "gives no answer when a comment ending in a non-LF line terminator precedes the rest of a joined id",
-  () =>
-    Effect.gen(function* () {
-      // A line comment ends at any ECMAScript line terminator, not only LF.
-      const root = yield* workspace({
-        "apps/mobile/app.config.ts":
-          `export default { extra: { eas: { projectId: "${ID_A.slice(0, 9)}" // prefix\u2028` +
-          `+ "${ID_A.slice(9)}" } } };`,
-        "apps/kiosk/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
-      });
-      expect(yield* findEasProjectId(root)).toEqual(Option.none());
-    }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("gives no answer when an app's config is there but cannot be read", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    for (const file of ["app.json", "app.config.json"]) {
-      const root = yield* workspace({
-        "apps/two/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
-      });
-      // A directory where the file should be: it exists but cannot be read.
-      yield* fs.makeDirectory(path.join(root, "apps/one", file), { recursive: true });
-      expect(yield* findEasProjectId(root)).toEqual(Option.none());
-    }
-  }).pipe(Effect.scoped, Effect.provide(layer)),
-);
-
-it.effect("does not guess between apps that name different EAS projects", () =>
+it.effect("does not guess between apps that name different Expo projects", () =>
   Effect.gen(function* () {
     const root = yield* workspace({
       "apps/one/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),

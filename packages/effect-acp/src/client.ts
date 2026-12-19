@@ -51,6 +51,7 @@ export interface AcpClientOptions {
   readonly onTermination?: AcpProtocol.AcpPatchedProtocolOptions["onTermination"];
   readonly onOutgoingResponseFailure?: AcpProtocol.AcpPatchedProtocolOptions["onOutgoingResponseFailure"];
   readonly onOutgoingResponse?: AcpProtocol.AcpPatchedProtocolOptions["onOutgoingResponse"];
+  readonly onUndecodableNotification?: AcpProtocol.AcpPatchedProtocolOptions["onUndecodableNotification"];
   readonly transformStdout?: (
     stdout: ChildProcessSpawner.ChildProcessHandle["stdout"],
   ) => AcpProtocol.AcpStdio["stdin"];
@@ -60,6 +61,11 @@ export interface AcpClientOptions {
 }
 
 type AcpClientRaw = {
+  /**
+   * Inbound notifications. Unread ones are kept best-effort: the newest 32 whose
+   * JSON lines fit in 16Mi characters, always including the latest. Ends with the
+   * connection.
+   */
   readonly notifications: Stream.Stream<AcpProtocol.AcpIncomingNotification>;
   readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
   readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
@@ -279,6 +285,8 @@ interface BufferedNotificationHandler<A> {
   readonly pending: Array<A>;
 }
 
+const isPromptSuggestionsUpdate = Schema.is(AcpSchemaV1.PromptSuggestionsUpdate);
+
 function normalizeContentBlock(content: AcpSchemaV2.ContentBlock): AcpSchema.ContentBlock {
   switch (content.type) {
     case "text":
@@ -458,6 +466,32 @@ function normalizeSessionUpdate(
         },
       };
     }
+    // Newer than the v2 schema we generate from, so the v1 shape validates it.
+    case "prompt_suggestions_update": {
+      if (!isPromptSuggestionsUpdate(update)) {
+        return {
+          ...base,
+          update: {
+            sessionUpdate: "_t3_unknown",
+            originalSessionUpdate: update.sessionUpdate,
+            raw: update,
+          },
+        };
+      }
+      const known = update;
+      return {
+        ...base,
+        update: {
+          sessionUpdate: "prompt_suggestions_update",
+          suggestions: known.suggestions.map((suggestion) => ({
+            prompt: suggestion.prompt.map((block) =>
+              normalizeContentBlock(block as AcpSchemaV2.ContentBlock),
+            ),
+          })),
+          ...(known._meta == null ? {} : { _meta: known._meta }),
+        },
+      };
+    }
     case "state_update":
     case "terminal_update":
     case "terminal_output_chunk":
@@ -522,6 +556,15 @@ function normalizeV1SessionUpdate(
             raw: notification.update,
           },
     };
+  }
+  const update = notification.update;
+  // v1 defines a null tool name as unchanged; v2 consumers read null as a clear.
+  if (
+    (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+    update.name === null
+  ) {
+    const { name: _name, ...rest } = update;
+    return { ...notification, update: rest } as unknown as AcpSchema.SessionNotification;
   }
   if (notification.update.sessionUpdate !== "available_commands_update") {
     return notification as unknown as AcpSchema.SessionNotification;
@@ -680,10 +723,14 @@ function toV2InitializeRequest(
   request: AcpSchema.InitializeRequest,
 ): AcpSchemaV2.InitializeRequest {
   const capabilities = request.clientCapabilities;
+  // Unstable and newer than the v2 schema release we generate from; v2 agents read it here.
+  const promptSuggestions =
+    capabilities?.session?.promptSuggestions == null ? {} : { session: { promptSuggestions: {} } };
   return {
     protocolVersion: 2,
     info: request.clientInfo ?? { name: "t3-code", version: "unknown" },
     capabilities: {
+      ...promptSuggestions,
       ...(capabilities?.auth?.terminal === true ? { auth: { terminal: {} } } : {}),
       ...(capabilities?.elicitation == null ? {} : { elicitation: capabilities.elicitation }),
       ...(capabilities?._meta === undefined ? {} : { _meta: capabilities._meta }),
@@ -782,6 +829,8 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     | ((method: string, params: unknown) => Effect.Effect<void, AcpError.AcpError>)
     | undefined;
   let negotiatedProtocolGeneration: 1 | 2 | undefined;
+  let sessionDeleteSupported = false;
+  let advertisedClientCapabilities: AcpSchema.InitializeRequest["clientCapabilities"] | undefined;
 
   const runNotificationHandlers = <A>(
     registration: BufferedNotificationHandler<A>,
@@ -904,6 +953,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       ? { onOutgoingResponseFailure: options.onOutgoingResponseFailure }
       : {}),
     ...(options.onOutgoingResponse ? { onOutgoingResponse: options.onOutgoingResponse } : {}),
+    ...(options.onUndecodableNotification
+      ? { onUndecodableNotification: options.onUndecodableNotification }
+      : {}),
     transformSessionUpdate: (notification) => {
       const normalized =
         negotiatedProtocolGeneration === 1
@@ -968,6 +1020,16 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
               CLIENT_METHODS.elicitation_create,
               cause,
             ).toProtocolError(),
+          ),
+          Effect.filterOrFail(
+            (request) =>
+              advertisedClientCapabilities === undefined ||
+              (request.mode !== "form" && request.mode !== "url") ||
+              advertisedClientCapabilities.elicitation?.[request.mode] != null,
+            (request) =>
+              AcpError.AcpRequestError.invalidParams(
+                `Elicitation mode '${request.mode}' was not advertised by the client.`,
+              ).toProtocolError(),
           ),
           Effect.flatMap((request) =>
             runHandler(
@@ -1073,22 +1135,27 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     },
     agent: {
       initialize: (payload) =>
-        callRpc(
-          AGENT_METHODS.initialize,
-          rpc[AGENT_METHODS.initialize](toNegotiatingInitializeRequest(payload)),
-        ).pipe(
-          Effect.map((response) => {
-            // ACP v1 protocolVersion values were not generation identifiers in
-            // every shipped agent. Antigravity, for example, reports version 2
-            // with the v1 agentInfo/agentCapabilities response shape.
-            if (isV2InitializeResponse(response)) {
-              negotiatedProtocolGeneration = 2;
-              return normalizeInitializeResponse(response);
-            }
-            negotiatedProtocolGeneration = 1;
-            return response as AcpSchema.InitializeResponse;
-          }),
-        ),
+        Effect.suspend(() => {
+          advertisedClientCapabilities = payload.clientCapabilities ?? {};
+          return callRpc(
+            AGENT_METHODS.initialize,
+            rpc[AGENT_METHODS.initialize](toNegotiatingInitializeRequest(payload)),
+          ).pipe(
+            Effect.map((response) => {
+              // ACP v1 protocolVersion values were not generation identifiers in
+              // every shipped agent. Antigravity, for example, reports version 2
+              // with the v1 agentInfo/agentCapabilities response shape.
+              const isV2 = isV2InitializeResponse(response);
+              negotiatedProtocolGeneration = isV2 ? 2 : 1;
+              const normalized = isV2
+                ? normalizeInitializeResponse(response)
+                : (response as AcpSchema.InitializeResponse);
+              sessionDeleteSupported =
+                normalized.agentCapabilities?.sessionCapabilities?.delete != null;
+              return normalized;
+            }),
+          );
+        }),
       authenticate: (payload) =>
         negotiatedProtocolGeneration === 1
           ? callRpc(
@@ -1182,9 +1249,11 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           Effect.map((response) => response as AcpSchema.CloseSessionResponse),
         ),
       deleteSession: (payload) =>
-        negotiatedProtocolGeneration === 1
-          ? Effect.fail(AcpError.AcpRequestError.methodNotFound(AGENT_METHODS.session_delete))
-          : callRpc(AGENT_METHODS.session_delete, rpc[AGENT_METHODS.session_delete](payload)),
+        Effect.suspend(() =>
+          sessionDeleteSupported
+            ? callRpc(AGENT_METHODS.session_delete, rpc[AGENT_METHODS.session_delete](payload))
+            : Effect.fail(AcpError.AcpRequestError.methodNotFound(AGENT_METHODS.session_delete)),
+        ),
       listProviders: (payload) =>
         negotiatedProtocolGeneration === 1
           ? Effect.fail(AcpError.AcpRequestError.methodNotFound(AGENT_METHODS.providers_list))

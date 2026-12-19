@@ -1,8 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   DEFAULT_SERVER_SETTINGS,
   AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -22,9 +24,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 
 const encodeConfig = Schema.encodeSync(ServerConfig);
 const decodeClaims = Schema.decodeUnknownSync(
@@ -112,6 +114,12 @@ const config: ServerConfig = {
   settings: {
     ...DEFAULT_SERVER_SETTINGS,
     usageLimitSources: {
+      [UsageLimitSourceId.make("budget")]: {
+        kind: "http",
+        enabled: true,
+        url: "http://localhost:9999/budget",
+        managementKey: "",
+      },
       [UsageLimitSourceId.make("hub")]: {
         kind: "cliproxy",
         enabled: true,
@@ -139,6 +147,14 @@ const config: ServerConfig = {
 };
 const sources = [
   {
+    id: UsageLimitSourceId.make("budget"),
+    kind: "http",
+    label: "Budget",
+    checkedAt: summary.readAt,
+    accounts: [],
+    quotaAccounts: [{ id: "plan", label: "My plan", windows: limits.windows }],
+  },
+  {
     id: UsageLimitSourceId.make("hub"),
     kind: "cliproxy",
     label: "Test hub",
@@ -151,8 +167,10 @@ const sources = [
 ];
 
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(
-    Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer)),
+  runCliWith(args, { version: "0.0.0" }).pipe(
+    Effect.provide(
+      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
+    ),
   );
 
 // A local RPC fixture, not provider data. All CLI parsing, transport and auth storage are real.
@@ -165,8 +183,8 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
   const server = yield* Effect.acquireRelease(
     Effect.promise(
       () =>
-        new Promise<NodeSocket.NodeWS.WebSocketServer>((resolve) => {
-          const server: NodeSocket.NodeWS.WebSocketServer = new NodeSocket.NodeWS.WebSocketServer(
+        new Promise<NodeWS.WebSocketServer>((resolve) => {
+          const server: NodeWS.WebSocketServer = new NodeWS.WebSocketServer(
             { port: 0, host: "127.0.0.1" },
             () => {
               resolve(server);
@@ -271,6 +289,15 @@ const decodeLimits = Schema.decodeUnknownEffect(
           }),
         }),
       ),
+      quotaSources: Schema.Array(
+        Schema.Struct({
+          accounts: Schema.Array(
+            Schema.Struct({
+              windows: Schema.Array(Schema.Struct({ remainingPercent: Schema.Number })),
+            }),
+          ),
+        }),
+      ),
       notices: Schema.Array(Schema.String),
     }),
   ),
@@ -343,10 +370,15 @@ describe("t3 usage", () => {
     "reads cached limits including hubs, deduplicates accounts and omits redemption actions",
     () =>
       Effect.gen(function* () {
-        const { baseDir, requests } = yield* setupServer(true);
+        const { baseDir, requests, sessions } = yield* setupServer(true);
         yield* runCli(["usage", "limits", "--base-dir", baseDir]);
         const text = (yield* TestConsole.logLines).join("\n");
         const output = yield* decodeLimits(text);
+        assert.deepEqual(
+          sessions.map((session) => session.scopes),
+          [[AuthOrchestrationReadScope]],
+        );
+        assert.equal(output.quotaSources[0]?.accounts[0]?.windows[0]?.remainingPercent, 20);
         assert.equal(output.accounts.length, 2);
         assert.equal(output.accounts[0]?.limits.windows[0]?.remainingPercent, 20);
         assert.equal(output.accounts[0]?.limits.resetCredits.availableCount, 2);
@@ -414,7 +446,7 @@ describe("t3 usage", () => {
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure")
         assert.include(String(result.failure), "running T3 Code server");
-      assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "state.sqlite")));
+      assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
   it.effect("offers read-only limits, tokens and cost commands", () =>
