@@ -244,6 +244,7 @@ function makeFakeCodexAppServers() {
   // `busy` stands in for `pgrep -g`: whether Codex's process group still runs its startup work.
   const startupWork = {
     busy: false,
+    pgrepCalls: 0,
     polled: Deferred.makeUnsafe<void>(),
     holdAccount: false,
     accountRequested: Deferred.makeUnsafe<void>(),
@@ -251,6 +252,7 @@ function makeFakeCodexAppServers() {
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       if (command._tag === "StandardCommand" && command.command === "pgrep") {
+        startupWork.pgrepCalls += 1;
         yield* Deferred.succeed(startupWork.polled, undefined);
         const code = ChildProcessSpawner.ExitCode(startupWork.busy ? 0 : 1);
         return ChildProcessSpawner.makeHandle({
@@ -495,6 +497,39 @@ it.effect("closing the provider stops a probed Codex during or after the probe",
     yield* Deferred.await(startupWork.accountRequested);
     yield* Scope.close(duringProbe, Exit.void);
     assert.strictEqual(helpers[1]!.closed, true);
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unexpected http request")),
+    ),
+  ),
+);
+
+it.effect("backs off startup-work polling until the grace period expires", () =>
+  Effect.gen(function* () {
+    const { helpers, spawner, startupWork } = makeFakeCodexAppServers();
+    startupWork.busy = true;
+    const providerScope = yield* Scope.make();
+
+    const status = yield* checkCodexProviderStatus(defaultCodexSettings, undefined, {}).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(Scope.Scope, providerScope),
+    );
+    assert.strictEqual(status.status, "error");
+    yield* Deferred.await(startupWork.polled);
+    assert.strictEqual(startupWork.pgrepCalls, 1);
+    assert.strictEqual(helpers[0]!.closed, false);
+
+    yield* TestClock.adjust("59 seconds");
+    assert.strictEqual(helpers[0]!.closed, false);
+    assert.strictEqual(startupWork.pgrepCalls, 15);
+
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual(helpers[0]!.closed, true);
+    assert.strictEqual(startupWork.pgrepCalls, 15);
+    yield* Scope.close(providerScope, Exit.void);
   }).pipe(
     Effect.provide(NodeServices.layer),
     Effect.provideService(HostProcess.Platform, "linux"),
