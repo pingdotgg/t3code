@@ -220,10 +220,13 @@ const MISSING_PLATFORM_PACKAGE = "Missing optional dependency";
 
 export function getProviderReinstallCommand(provider: ServerProvider | undefined) {
   const advisory = provider?.versionAdvisory;
+  // An installed CLI that cannot start reports unknown auth; reinstalling is its repair path.
+  const unstartable =
+    provider?.installed === true && provider.version === null && provider.auth.status === "unknown";
   if (
     !provider?.installed ||
     !provider.enabled ||
-    provider.auth.status !== "authenticated" ||
+    (provider.auth.status !== "authenticated" && !unstartable) ||
     provider.status !== "error" ||
     provider.version ||
     !provider.message?.includes(MISSING_PLATFORM_PACKAGE) ||

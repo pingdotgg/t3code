@@ -55,6 +55,12 @@ const UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
 const UPDATE_BUSY_MESSAGE =
   "Active turns or a running server are using this provider. Finish or stop them, then try updating again.";
 
+// A saved CLI whose launcher cannot start reports no version and unknown auth. Reinstalling is
+// the only in-app repair, so keep it available for an enabled instance without opening bulk
+// updates to unauthenticated providers.
+const isUnstartableInstallation = (provider: ServerProvider | undefined): boolean =>
+  provider?.installed === true && provider.version === null && provider.auth.status === "unknown";
+
 export interface ProviderMaintenanceCommandResult {
   readonly stdout: string;
   readonly stderr: string;
@@ -536,7 +542,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     if (
       !isConfigured ||
       !connectedProvider?.enabled ||
-      connectedProvider.auth.status !== "authenticated"
+      (connectedProvider.auth.status !== "authenticated" &&
+        !isUnstartableInstallation(connectedProvider))
     ) {
       return yield* new ServerProviderUpdateError({
         provider,
@@ -725,7 +732,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               );
               if (
                 !refreshedProvider?.enabled ||
-                refreshedProvider.auth.status !== "authenticated"
+                (refreshedProvider.auth.status !== "authenticated" &&
+                  !isUnstartableInstallation(refreshedProvider))
               ) {
                 return yield* finish(
                   makeUpdateState({

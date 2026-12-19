@@ -29,20 +29,36 @@ it.effect("persists authenticated default Claude sign-in for update eligibility"
 
     const settings = yield* serverSettings.getSettings;
     const provider = { enabled: true, auth: { status: "authenticated" } };
-    expect(settings.providerInstances[instanceId]).toMatchObject({
-      driver: "claudeAgent",
-      enabled: true,
-      config: {
-        binaryPath: config.binaryPath,
-        homePath: config.homePath,
-        customModels: config.customModels,
-      },
-    });
+    // The default record stays `{ driver }`: materializing its defaults would make reconcile
+    // replace the live instance and close the sign-in flow that saved it.
+    expect(settings.providerInstances[instanceId]).toMatchObject({ driver: "claudeAgent" });
+    expect(settings.providerInstances[instanceId]?.config).toBeUndefined();
     expect(
       settings.providerInstances[instanceId] !== undefined &&
         provider.enabled &&
         provider.auth.status === "authenticated",
     ).toBe(true);
+  }).pipe(Effect.provide(ServerSettings.layerTest())),
+);
+
+it.effect("persists a non-default Claude instance with its enabled state and config", () =>
+  Effect.gen(function* () {
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const instanceId = ProviderInstanceId.make("claudeAgentWork");
+
+    yield* persistClaudeConnectionAfterAuth({
+      instanceId,
+      enabled: true,
+      config,
+      refresh: Effect.succeed({ auth: { status: "authenticated" } }),
+      serverSettings,
+    });
+
+    expect((yield* serverSettings.getSettings).providerInstances[instanceId]).toMatchObject({
+      driver: "claudeAgent",
+      enabled: true,
+      config: { binaryPath: config.binaryPath, homePath: config.homePath },
+    });
   }).pipe(Effect.provide(ServerSettings.layerTest())),
 );
 

@@ -1,4 +1,10 @@
-import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  ClaudeSettings,
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  ProviderSetupError,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -95,11 +101,17 @@ export const persistClaudeConnectionAfterAuth = (input: {
                     .updateProviderInstance({
                       operation: "create",
                       instanceId: input.instanceId,
-                      instance: {
-                        driver: DRIVER_KIND,
-                        enabled: input.enabled,
-                        config: input.config,
-                      },
+                      // The unsaved default is `{ driver }`; its config and enabled flag come from
+                      // the driver. Saving them explicitly would make reconcile replace the live
+                      // instance, closing the sign-in flow that is reporting this success.
+                      instance:
+                        input.instanceId === defaultInstanceIdForDriver(DRIVER_KIND)
+                          ? { driver: DRIVER_KIND }
+                          : {
+                              driver: DRIVER_KIND,
+                              enabled: input.enabled,
+                              config: input.config,
+                            },
                     })
                     .pipe(Effect.asVoid),
             ),
@@ -495,7 +507,24 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         config,
         refresh: snapshot.refresh,
         serverSettings,
-      }).pipe(Effect.ignore),
+      }).pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning(
+            "Claude Code signed in, but the provider connection could not be saved",
+            cause,
+          ),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail:
+                "Claude Code signed in, but T3 Code could not save the connection. Sign in again to retry.",
+              cause,
+            }),
+        ),
+      ),
     });
 
     // Same rules as Codex: serialised on the config directory that holds the
