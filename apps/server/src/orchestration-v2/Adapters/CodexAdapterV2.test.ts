@@ -8589,7 +8589,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       readonly omitPhase?: boolean;
       readonly streamed?: boolean;
       readonly completionDelayMs?: number;
-      readonly retry?: boolean;
     }>,
   ) => {
     const nativeThreadId = `native-${scenario}-thread`;
@@ -8662,27 +8661,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               },
-              answer.retry
-                ? {
-                    type: "emit_inbound",
-                    label: `error/retry/${answer.id}`,
-                    frame: {
-                      method: "error",
-                      params: {
-                        threadId: nativeThreadId,
-                        turnId: nativeTurnId,
-                        willRetry: true,
-                        error: {
-                          message: "Reconnecting... waiting for network",
-                          additionalDetails: "Upstream rate limit exceeded",
-                          codexErrorInfo: {
-                            responseStreamDisconnected: { httpStatusCode: 429 },
-                          },
-                        },
-                      },
-                    },
-                  }
-                : completed,
+              completed,
             ];
           },
         ),
@@ -8701,78 +8680,191 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     });
   };
 
-  it.effect.each(["final", "draft-1", "draft-3"])(
-    "persists only the completed reply after stream retries (completed item: %s)",
-    (completedItemId) =>
+  // Codex 0.178 retries silently: no willRetry notice and no item/completed for the abandoned reply.
+  it.effect.each<{
+    readonly name: string;
+    readonly drafts: ReadonlyArray<string>;
+    readonly notice?: boolean;
+    readonly completed?: string;
+    readonly completedText?: string;
+    readonly status?: "completed" | "failed" | "interrupted";
+    readonly kept: ReadonlyArray<string>;
+  }>([
+    {
+      name: "retry notice, draft-1 completes",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      notice: true,
+      completed: "draft-1",
+      kept: ["The completed reply"],
+    },
+    {
+      name: "silent retry, final completes",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      completed: "final",
+      kept: ["The completed reply"],
+    },
+    {
+      name: "silent retries, turn failed",
+      drafts: ["Incomplete 1", "Incomplete 2"],
+      status: "failed",
+      kept: ["Incomplete 2"],
+    },
+    {
+      name: "retry streams only whitespace, turn interrupted",
+      drafts: ["Incomplete 1", "\n"],
+      status: "interrupted",
+      kept: ["Incomplete 1"],
+    },
+    {
+      name: "retry completes empty, turn interrupted",
+      drafts: ["Incomplete 1", ""],
+      completed: "draft-2",
+      completedText: "",
+      status: "interrupted",
+      kept: ["", "Incomplete 1"],
+    },
+  ])(
+    "persists only the latest reply attempt after stream retries ($name)",
+    ({
+      name,
+      drafts,
+      notice,
+      completed,
+      completedText = "The completed reply",
+      status = "completed",
+      kept,
+    }) =>
       Effect.gen(function* () {
-        const transcript = finalAnswerTranscript("codex-retried-final-answer", [
-          { id: "commentary", text: "Checking the sources", phase: "commentary" },
-          { id: "draft-1", text: "First incomplete reply", streamed: true, retry: true },
-          { id: "draft-2", text: "Second incomplete reply", streamed: true, retry: true },
-          { id: "draft-3", text: "Third incomplete reply", streamed: true, retry: true },
-          { id: completedItemId, text: "The completed reply" },
-        ]);
-        const ready = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const harness = yield* makeCodexReplayHarness(
-          transcript,
-          undefined,
-          undefined,
-          undefined,
-          (entry) =>
-            entry.label === "error/retry/draft-1"
-              ? Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(release)))
-              : Effect.void,
-        );
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("attempt-codex-retried-final-answer"),
-            text: "Reply with the requested recovery marker.",
-          }),
-        );
-        yield* Deferred.await(ready);
+        const draftStarted = yield* Deferred.make<void>();
+        const releaseRetry = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `retried-final-${name.replaceAll(/\W+/g, "-")}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "commentary",
+                    text: "Checking the sources",
+                    phase: "commentary",
+                    memoryCitation: null,
+                  },
+                });
+                for (const [index, delta] of drafts.entries()) {
+                  const id = `draft-${index + 1}`;
+                  yield* controller.emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "agentMessage",
+                      id,
+                      text: "",
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
+                  });
+                  if (delta !== "") {
+                    yield* controller.emitNotification("item/agentMessage/delta", {
+                      threadId,
+                      turnId,
+                      itemId: id,
+                      delta,
+                    });
+                  }
+                  if (index === 0) {
+                    yield* Deferred.succeed(draftStarted, undefined);
+                    yield* Deferred.await(releaseRetry);
+                  }
+                  if (notice) {
+                    yield* controller.emitNotification("error", {
+                      threadId,
+                      turnId,
+                      willRetry: true,
+                      error: {
+                        message: "Reconnecting... waiting for network",
+                        additionalDetails: "Upstream rate limit exceeded",
+                        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                      },
+                    });
+                  }
+                }
+                if (completed !== undefined) {
+                  yield* controller.emitItem({
+                    phase: "completed",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "agentMessage",
+                      id: completed,
+                      text: completedText,
+                      phase: "final_answer",
+                      memoryCitation: null,
+                    },
+                  });
+                }
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status,
+                  // Codex 0.178 lists only the completed reply in turn.items.
+                  items:
+                    completed === undefined
+                      ? []
+                      : [
+                          {
+                            type: "agentMessage",
+                            id: completed,
+                            text: completedText,
+                            phase: "final_answer",
+                            memoryCitation: null,
+                          },
+                        ],
+                  ...(status === "failed" && {
+                    error: { message: "stream disconnected before completion" },
+                  }),
+                });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Reply.");
+        yield* Deferred.await(draftStarted);
         yield* TestClock.adjust("50 millis");
-        yield* harness.until(() =>
-          harness.events.some(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "assistant_message" &&
-              event.turnItem.nativeItemRef?.nativeId === "draft-1" &&
-              event.turnItem.streaming,
-          ),
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.nativeItemRef?.nativeId === "draft-1" &&
+            e.turnItem.streaming,
         );
-        yield* Deferred.succeed(release, undefined);
-        yield* harness.awaitTerminal(1);
+        yield* Deferred.succeed(releaseRetry, undefined);
+        yield* turn.awaitTerminal();
         assert.deepEqual(
-          assistantMessages(harness.events).map((event) => event.message.text),
-          ["Checking the sources", "The completed reply"],
+          assistantMessages(harness.events()).map((e) => e.message.text),
+          ["Checking the sources", ...kept],
         );
-        const latest = new Map(
-          harness.events.flatMap((event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
-              ? [[event.turnItem.id, event.turnItem] as const]
-              : [],
-          ),
+        // A streamed draft shows through its turn item, so a superseded one must end withdrawn.
+        const superseded = drafts.flatMap((text, index) =>
+          text !== "" && !kept.includes(text) && completed !== `draft-${index + 1}`
+            ? [`draft-${index + 1}`]
+            : [],
         );
         assert.deepEqual(
-          [...latest.values()].filter((item) => item.text).map((item) => item.text),
-          ["Checking the sources", "The completed reply"],
+          harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "assistant_message" &&
+              superseded.includes(item.nativeItemRef?.nativeId ?? "")
+                ? [[item.nativeItemRef?.nativeId, item.status, item.text]]
+                : [],
+            ),
+          superseded.map((id) => [id, "cancelled", ""]),
         );
-        assert.isTrue([...latest.values()].every((item) => !item.streaming));
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            ServerSettings.layerTest().pipe(Layer.orDie),
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([false, true])(

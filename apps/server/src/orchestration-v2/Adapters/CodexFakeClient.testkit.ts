@@ -73,6 +73,12 @@ interface FakeCodexClientController {
     readonly threadId: string;
     readonly turnId: string;
     readonly status?: "completed" | "interrupted" | "failed";
+    readonly error?: {
+      readonly message: string;
+      readonly codexErrorInfo?: unknown;
+      readonly additionalDetails?: string | null;
+    } | null;
+    readonly items?: ReadonlyArray<Record<string, unknown>>;
   }) => Effect.Effect<void, CodexError.CodexAppServerError>;
   readonly requests: () => ReadonlyArray<RecordedCodexRequest>;
 }
@@ -197,10 +203,10 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
         threadId: input.threadId,
         turn: {
           id: input.turnId,
-          items: [],
-          itemsView: "notLoaded",
+          items: input.items ?? [],
+          itemsView: input.items === undefined ? "notLoaded" : "loaded",
           status: input.status ?? "completed",
-          error: null,
+          error: input.error ?? null,
           startedAt: 1_782_622_440,
           completedAt: 1_782_622_442,
           durationMs: 2_000,

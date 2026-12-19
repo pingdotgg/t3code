@@ -4602,6 +4602,142 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each([
+    "streamed retry",
+    "non-streaming fallback",
+    "stopped before the retry shows text",
+  ] as const)("withdraws the partial replies of attempts Claude abandoned: %s", (recovery) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Say gw-ok");
+      const droppedAttempt = (id: string) => [
+        F.streamDelta({ type: "message_start", message: { id } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "gw-ok " },
+        }),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.streamDelta({ type: "message_stop" }),
+      ];
+      const retryText = F.streamDelta({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "gw-ok done" },
+      });
+      const frames = {
+        "streamed retry": () => [
+          ...droppedAttempt("msg_16"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_17" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+          retryText,
+          F.assistantText("gw-ok done", { messageId: "msg_17" }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.streamDelta({ type: "message_stop" }),
+          F.result({ result: "gw-ok done" }),
+        ],
+        // msg_39 is cut before any text, so msg_38's partial must still be withdrawn.
+        "non-streaming fallback": () => [
+          ...droppedAttempt("msg_38"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_39" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Retrying" },
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.streamDelta({ type: "message_stop" }),
+          F.apiRetry({ attempt: 2, errorStatus: null, error: "unknown" }),
+          F.assistantText("gw-ok done", { messageId: "msg_41" }),
+          F.result({ result: "gw-ok done" }),
+        ],
+        "stopped before the retry shows text": () => [
+          ...droppedAttempt("msg_16"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_17" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Retrying" },
+          }),
+          // Whitespace alone is not replacement text.
+          F.streamDelta({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: " " },
+          }),
+          F.assistantText("", {
+            messageId: "msg_17",
+            content: [{ type: "thinking", thinking: "Retrying", signature: "sig" }],
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.result({ result: "", terminalReason: "aborted_streaming" }),
+        ],
+      }[recovery]();
+      const withdrawn = () =>
+        h.harness
+          .turnItems()
+          .filter((i) => i.type === "assistant_message" && i.status === "cancelled")
+          .map((i) => [i.nativeItemRef?.nativeId, i.type === "assistant_message" && i.text]);
+      const expectedWithdrawn = {
+        "streamed retry": ["msg_16"],
+        "non-streaming fallback": ["msg_38"],
+        "stopped before the retry shows text": [],
+      }[recovery].map((id) => [`${id}:text:0`, ""]);
+      const textAt = frames.indexOf(retryText);
+      if (textAt >= 0) {
+        yield* h.claude.emitAll(frames.slice(0, textAt));
+        yield* h.claude.emitAndWait(retryText);
+        yield* TestClock.adjust("50 millis");
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "msg_17:text:0",
+        );
+        // The partial is withdrawn before the retry's text shows, not at its snapshot.
+        assert.deepEqual(withdrawn(), expectedWithdrawn);
+      }
+      yield* h.claude.emitAll(frames.slice(textAt + 1));
+      const stopped = recovery === "stopped before the retry shows text";
+      assert.equal((yield* h.awaitTerminal(1)).status, stopped ? "interrupted" : "completed");
+      assert.deepEqual(withdrawn(), expectedWithdrawn);
+      const kept = h.harness
+        .turnItems()
+        .filter((i) => i.type === "assistant_message" && i.status !== "cancelled");
+      assert.deepEqual(
+        kept.map((i) => i.type === "assistant_message" && i.text),
+        stopped ? ["gw-ok ", " "] : ["gw-ok done"],
+      );
+      // A cut-off partial's status is not settled here; only its text must survive.
+      if (!stopped) assert.equal(kept[0]?.status, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps MCP app context on a prompt that starts with a path", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
@@ -10224,137 +10360,165 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { steered: false, queryExits: false },
         { steered: true, queryExits: false },
         { steered: true, queryExits: true },
-      ].map((scenario) => ({ terminalReason, ...scenario })),
+        // Text cut off with no SDK snapshot stays when the steered follow-up message starts.
+        { steered: true, queryExits: false, streamed: true },
+      ].map((scenario) => ({ terminalReason, streamed: false, ...scenario })),
     ),
-  )("handles $terminalReason (steered=$steered, exits=$queryExits)", (scenario) =>
-    Effect.gen(function* () {
-      const { terminalReason, steered, queryExits } = scenario;
-      const harness = yield* makeWakeHarness;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const attemptId = RunAttemptId.make("attempt-steering-abort");
-      const input = makeClaudeTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId,
-        text: "Audit the settings pages.",
-        attachments: [],
-      });
-      yield* harness.runtime.startTurn(input);
-      if (steered) {
-        yield* harness.runtime.steerTurn({
+  )(
+    "handles $terminalReason (steered=$steered, exits=$queryExits, streamed=$streamed)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { terminalReason, steered, queryExits, streamed } = scenario;
+        const harness = yield* makeWakeHarness;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attemptId = RunAttemptId.make("attempt-steering-abort");
+        const input = makeClaudeTestTurnInput({
           threadId: harness.threadId,
-          runId: input.runId,
           providerThread: harness.providerThread,
-          providerTurnId: idAllocator.derive.providerTurn({
-            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-            nativeTurnId: `turn:${attemptId}`,
-          }),
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: MessageId.make("message-steering-abort"),
-            text: "Include the hierarchy mock.",
-            attachments: [],
-          },
+          now: yield* DateTime.now,
+          attemptId,
+          text: "Audit the settings pages.",
+          attachments: [],
         });
-        assert.equal(harness.offeredMessages[1]?.priority, "next");
-      }
-      const partialText = "The audit covers the `integ";
-      if (!queryExits)
-        yield* Queue.offer(
-          harness.sdkMessages,
-          makeAssistantTextFrame({
-            uuid: "00000000-0000-4000-8000-000000000900",
-            text: partialText,
-          }),
-        );
-      yield* harness.offerAndWait(
-        makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000901",
-          result: "",
-          terminalReason,
-          usage: {
-            input_tokens: 600,
-            output_tokens: 40,
-            cache_creation_input_tokens: 500,
-            cache_read_input_tokens: 2000,
-          },
-        }),
-      );
-      if (queryExits) {
-        yield* Queue.shutdown(harness.sdkMessages);
-      } else if (steered) {
-        yield* Queue.offer(harness.sdkMessages, wakeAssistant);
-        yield* Queue.offer(
-          harness.sdkMessages,
+        yield* harness.runtime.startTurn(input);
+        if (steered) {
+          yield* harness.runtime.steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: `turn:${attemptId}`,
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-steering-abort"),
+              text: "Include the hierarchy mock.",
+              attachments: [],
+            },
+          });
+          assert.equal(harness.offeredMessages[1]?.priority, "next");
+        }
+        const partialText = "The audit covers the `integ";
+        if (streamed) {
+          const sessionId = WAKE_NATIVE_SESSION;
+          yield* Queue.offerAll(harness.sdkMessages, [
+            F.streamDelta({ type: "message_start", message: { id: "msg_cut_off" } }, { sessionId }),
+            F.streamDelta(
+              { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+              { sessionId },
+            ),
+            F.streamDelta(
+              {
+                type: "content_block_delta",
+                index: 0,
+                delta: { type: "text_delta", text: partialText },
+              },
+              { sessionId },
+            ),
+            F.streamDelta({ type: "content_block_stop", index: 0 }, { sessionId }),
+            F.streamDelta({ type: "message_stop" }, { sessionId }),
+          ]);
+        } else if (!queryExits)
+          yield* Queue.offer(
+            harness.sdkMessages,
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-000000000900",
+              text: partialText,
+            }),
+          );
+        yield* harness.offerAndWait(
           makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000000902",
-            result: "Audit finished after the steer.",
+            uuid: "00000000-0000-4000-8000-000000000901",
+            result: "",
+            terminalReason,
             usage: {
-              input_tokens: 3,
-              output_tokens: 6,
-              cache_creation_input_tokens: 2347,
-              cache_read_input_tokens: 9455,
+              input_tokens: 600,
+              output_tokens: 40,
+              cache_creation_input_tokens: 500,
+              cache_read_input_tokens: 2000,
             },
           }),
         );
-      }
-      const terminal = yield* Queue.take(harness.terminalReceipts);
-      assert.equal(terminal.status, queryExits ? "failed" : steered ? "completed" : "interrupted");
-      if (steered && !queryExits && terminalReason === "aborted_streaming") {
-        // The steer cut this reply off mid-stream; it must not read as a finished answer.
-        const partial = harness.events.findLast(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "assistant_message" &&
-            event.turnItem.text === partialText,
-        );
-        assert.equal(
-          partial?.type === "turn_item.updated" ? partial.turnItem.status : undefined,
-          "interrupted",
-        );
-      }
-      if (steered) {
-        if (!queryExits)
-          assert.isTrue(
-            harness.events.some(
-              (event) =>
-                event.type === "turn_item.updated" &&
-                event.turnItem.type === "assistant_message" &&
-                event.turnItem.text === WAKE_ASSISTANT_TEXT,
-            ),
+        if (queryExits) {
+          yield* Queue.shutdown(harness.sdkMessages);
+        } else if (steered) {
+          yield* Queue.offer(harness.sdkMessages, wakeAssistant);
+          yield* Queue.offer(
+            harness.sdkMessages,
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-000000000902",
+              result: "Audit finished after the steer.",
+              usage: {
+                input_tokens: 3,
+                output_tokens: 6,
+                cache_creation_input_tokens: 2347,
+                cache_read_input_tokens: 9455,
+              },
+            }),
           );
-        const completed = harness.events.findLast(
-          (event) => event.type === "provider_turn.updated",
+        }
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(
+          terminal.status,
+          queryExits ? "failed" : steered ? "completed" : "interrupted",
         );
-        assert.deepEqual(
-          completed?.type === "provider_turn.updated"
-            ? completed.providerTurn.turnTokenUsage
-            : undefined,
-          {
-            usageScope: "main_agent",
-            usageStatus: queryExits ? "partial" : "complete",
-            hasSubagents: false,
-            inputTokens: queryExits ? 3100 : 603 + 2847 + 11455,
-            outputTokens: queryExits ? 40 : 46,
-            cachedInputTokens: queryExits ? 2000 : 11455,
-            cacheCreationTokens: queryExits ? 500 : 2847,
-            ...(queryExits ? {} : { models: ["claude-sonnet-4-6"] }),
-          },
-        );
-      }
-      assert.lengthOf(harness.terminalEvents(), 1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        if (steered && !queryExits && terminalReason === "aborted_streaming") {
+          // The steer cut this reply off mid-stream; it must not read as a finished answer.
+          const partial = harness.events.findLast(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === partialText,
+          );
+          assert.isDefined(partial);
+          if (!streamed)
+            assert.equal(
+              partial?.type === "turn_item.updated" ? partial.turnItem.status : undefined,
+              "interrupted",
+            );
+        }
+        if (steered) {
+          if (!queryExits)
+            assert.isTrue(
+              harness.events.some(
+                (event) =>
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "assistant_message" &&
+                  event.turnItem.text === WAKE_ASSISTANT_TEXT,
+              ),
+            );
+          const completed = harness.events.findLast(
+            (event) => event.type === "provider_turn.updated",
+          );
+          assert.deepEqual(
+            completed?.type === "provider_turn.updated"
+              ? completed.providerTurn.turnTokenUsage
+              : undefined,
+            {
+              usageScope: "main_agent",
+              usageStatus: queryExits ? "partial" : "complete",
+              hasSubagents: false,
+              inputTokens: queryExits ? 3100 : 603 + 2847 + 11455,
+              outputTokens: queryExits ? 40 : 46,
+              cachedInputTokens: queryExits ? 2000 : 11455,
+              cacheCreationTokens: queryExits ? 500 : 2847,
+              ...(queryExits ? {} : { models: ["claude-sonnet-4-6"] }),
+            },
+          );
+        }
+        assert.lengthOf(harness.terminalEvents(), 1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("announces usage-limit pauses once per window and again on a new turn", () =>
