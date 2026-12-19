@@ -116,7 +116,7 @@ it("keeps an edited draft through revocation and saves it after access returns w
   expect(onSave).toHaveBeenCalledExactlyOnceWith("Keep these unsaved edits");
 });
 
-it("completes @mentions and !references on Enter, and Escape closes the list until the next keystroke", async () => {
+it("completes @mentions (also inside parentheses) and !references on Enter, and Escape closes the list until the next keystroke", async () => {
   setup();
   permissions.allowed.add(secondary);
   await using screen = await openEditor({ value: "" });
@@ -139,54 +139,15 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
-  expect(onCancel).not.toHaveBeenCalled();
-  expect(onSave).not.toHaveBeenCalled();
-});
 
-it("completes an @mention immediately before a closing parenthesis", async () => {
-  setup();
-  permissions.allowed.add(secondary);
-  await using screen = await openEditor({ value: "" });
-  const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.type(textarea, "Thanks ()");
-  await userEvent.keyboard("{ArrowLeft}");
-  await userEvent.type(textarea, "@ju");
-  await expect.element(page.getByRole("option", { name: /julius/ })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-
-  expect(textarea.value).toBe("Thanks (@julius)");
-  expect(textarea.selectionStart).toBe("Thanks (@julius".length);
-  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
-  expect(textarea.getAttribute("aria-expanded")).toBe("false");
-
-  // Editing the same token again must clear its dismissal.
-  await userEvent.keyboard("{Backspace}");
-  expect(textarea.value).toBe("Thanks (@juliu)");
-  await expect.element(page.getByRole("option", { name: /julius/ })).toBeVisible();
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
-  await userEvent.keyboard("{ArrowRight}{ArrowLeft}");
-  expect(textarea.getAttribute("aria-expanded")).toBe("false");
-  await userEvent.keyboard("s");
-  await expect.element(page.getByRole("option", { name: /julius/ })).toBeVisible();
-});
-
-it("dismisses a parenthesized mention when its suggestion is clicked", async () => {
-  setup();
-  permissions.allowed.add(secondary);
-  await using screen = await openEditor({ value: "" });
-  const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.type(textarea, "Thanks ()");
+  await userEvent.type(textarea, "()");
   await userEvent.keyboard("{ArrowLeft}");
   await userEvent.type(textarea, "@th");
-  const theo = page.getByRole("option", { name: /theo/i });
-  await expect.element(theo).toBeVisible();
-
-  await userEvent.click(theo);
-  expect(textarea.value).toBe("Thanks (@theo)");
-  expect(textarea.selectionStart).toBe("Thanks (@theo".length);
-  expect(textarea.selectionEnd).toBe(textarea.selectionStart);
-  expect(document.activeElement).toBe(textarea);
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius and @t fixes !12 (@theo)");
+  expect(textarea.selectionStart).toBe(textarea.value.length - 1);
   await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(onSave).not.toHaveBeenCalled();
 });

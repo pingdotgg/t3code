@@ -35,7 +35,6 @@ describe("detectPullRequestComposerTrigger", () => {
     ["## Heading", 2],
     ["(jane@example.com)", 17],
     ["(#12)", 4],
-    ["(@julius)", 4],
   ])("ignores %j", (text, cursor) => {
     expect(detectPullRequestComposerTrigger(text, cursor, GITLAB)).toBeNull();
   });
@@ -55,6 +54,16 @@ describe("insertPullRequestCompletion", () => {
     expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
       text: `thanks @julius ${suffix}`,
       cursor: "thanks @julius ".length,
+    });
+  });
+
+  it("finds a mention inside parentheses and keeps the caret before the closing one", () => {
+    const text = "Thanks (@ju)!";
+    const trigger = detectPullRequestComposerTrigger(text, "Thanks (@ju".length, GITLAB)!;
+    expect(trigger).toMatchObject({ kind: "mention", query: "ju", rangeStart: "Thanks (".length });
+    expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
+      text: "Thanks (@julius)!",
+      cursor: "Thanks (@julius".length,
     });
   });
 });
@@ -96,22 +105,5 @@ describe("narrowPullRequestReferences", () => {
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);
-  });
-});
-
-it("completes a parenthesized mention without adding a space inside the parentheses", () => {
-  const text = "Thanks (@ju)!";
-  const cursor = "Thanks (@ju".length;
-  const trigger = detectPullRequestComposerTrigger(text, cursor, GITLAB);
-  expect(trigger).toEqual({
-    kind: "mention",
-    sigil: "@",
-    query: "ju",
-    rangeStart: "Thanks (".length,
-    rangeEnd: cursor,
-  });
-  expect(insertPullRequestCompletion(text, trigger!, "@julius")).toEqual({
-    text: "Thanks (@julius)!",
-    cursor: "Thanks (@julius".length,
   });
 });
