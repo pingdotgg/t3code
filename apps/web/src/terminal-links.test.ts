@@ -564,6 +564,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["m2.i:2: Error: Syntax error in input(1).", "m2.i:2"],
+    ["ex.h:2: Error: Macro 'FOO' redefined,", "ex.h:2"],
+    ["ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.", "ex.i:3"],
+    ["ex.h:3: Warning 322: Redundant redeclaration of identifier 'f' as f(int) ignored,", "ex.h:3"],
+  ])("opens the file of the SWIG message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
