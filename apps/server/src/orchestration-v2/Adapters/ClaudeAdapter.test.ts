@@ -103,6 +103,7 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
+import { claudeTaskOutputRoot } from "./ClaudeTaskOutputTail.ts";
 import {
   ClaudeSdkFrames,
   claudeRunnerError,
@@ -7492,6 +7493,57 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           WAKE_TASK_ID,
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // TestClock cannot interleave with the tail's real filesystem reads.
+  it.live.skipIf(process.getuid === undefined)(
+    "streams a background command's output after its turn settles",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmpRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+        const root = claudeTaskOutputRoot(
+          { CLAUDE_CODE_TMPDIR: tmpRoot },
+          path,
+          null,
+          yield* HostProcess.Platform,
+        );
+        assert.isDefined(root);
+        const tasks = path.join(root!, "-workspace", NATIVE_SESSION, "tasks");
+        const file = path.join(tasks, `${WAKE_TASK_ID}.output`);
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "[1/3] fetch\n");
+
+        const h = yield* makeClaudeHarness({ environment: { CLAUDE_CODE_TMPDIR: tmpRoot } });
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: WAKE_TOOL_USE_ID,
+            name: "Bash",
+            input: { command: "vp run build", run_in_background: true },
+          }),
+          wakeTaskStarted,
+          F.toolResult(
+            {
+              toolUseId: WAKE_TOOL_USE_ID,
+              content: `Command running in background with ID: ${WAKE_TASK_ID}.`,
+            },
+            { toolUseResult: { stdout: "", stderr: "", backgroundTaskId: WAKE_TASK_ID } },
+          ),
+          turnOneResult,
+        ]);
+        yield* h.awaitTerminal(1);
+
+        yield* fileSystem.writeFileString(file, "[1/3] fetch\n[2/3] compile\n");
+        yield* h.harness.awaitMatchingEvent(() =>
+          h.harness
+            .eventsOf("command_output.delta")
+            .map((e) => e.chunk)
+            .join("")
+            .includes("[2/3] compile"),
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

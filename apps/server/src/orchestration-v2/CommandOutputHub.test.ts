@@ -9,6 +9,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { compileCommandProgressHint } from "@t3tools/shared/commandProgress";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -155,11 +156,11 @@ const writeCommandItem = (
     return item;
   });
 
-const subscribeFrames = (threadId: ThreadId) =>
+const subscribeFrames = (threadId: ThreadId, mode?: "progress" | "background") =>
   Effect.gen(function* () {
     const hub = yield* CommandOutputHub.CommandOutputHub;
     const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame | "ended">();
-    yield* hub.subscribe({ threadId, itemId: ITEM_ID }).pipe(
+    yield* hub.subscribe({ threadId, itemId: ITEM_ID, ...(mode ? { mode } : {}) }).pipe(
       Stream.runForEach((frame) => Queue.offer(frames, frame)),
       Effect.andThen(Queue.offer(frames, "ended")),
       Effect.forkScoped,
@@ -229,6 +230,85 @@ layer("CommandOutputHub", (it) => {
       }),
   );
 
+  it.effect(
+    "a backgrounded command's settled row keeps streaming its live tail and text-free progress",
+    () =>
+      Effect.gen(function* () {
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const threadId = yield* seedThread;
+        // Claude settles a backgrounded call's row as soon as it returns its task id.
+        yield* writeCommandItem(threadId, {
+          status: "completed",
+          exitCode: 0,
+          output: "Command running in background with ID: b1.",
+        });
+        yield* hub.finish({ threadId, itemId: ITEM_ID });
+        const output = yield* subscribeFrames(threadId, "background");
+        assert.deepInclude(yield* takeFrame(output), { text: "", running: true });
+        const frames = yield* subscribeFrames(threadId, "progress");
+        assert.deepEqual(yield* takeFrame(frames), {
+          kind: "progress",
+          text: "",
+          truncated: false,
+          running: true,
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[1/30] step\n" });
+        assert.deepEqual((yield* takeFrame(frames)).progress, {
+          lastLine: "[1/30] step",
+          quietMs: 0,
+        });
+
+        yield* TestClock.adjust("1 second");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[2/30] step\n" });
+        const confirmed = yield* takeFrame(frames);
+        assert.equal(confirmed.text, "");
+        assert.deepInclude(confirmed.progress, { current: 2, total: 30, recognizer: "generic" });
+        yield* TestClock.adjust("6 seconds");
+        yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "[5/30] step\n" });
+        assert.deepInclude((yield* takeFrame(frames)).progress, { etaSeconds: 50, rate: 0.5 });
+        const live = yield* takeFrame(output);
+        assert.isTrue(live.running);
+        assert.include(live.text, "[1/30] step");
+      }),
+  );
+
+  it.effect("an agent's progress hint reads a count no recognizer knows, but is not output", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      const frames = yield* subscribeFrames(threadId, "progress");
+      yield* takeFrame(frames);
+      const hint = compileCommandProgressHint({
+        template: "processed {done}",
+        total: 1900,
+        noun: "scans",
+      });
+      assert.isFalse("error" in hint);
+      if ("error" in hint) return;
+
+      yield* hub.setProgressHint({ threadId, itemId: ITEM_ID, hint });
+      yield* TestClock.adjust("1 second");
+      // A quiet time here would warn about a command that never printed.
+      assert.isUndefined((yield* takeFrame(frames)).progress?.quietMs);
+
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "processed 380\n" });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual((yield* takeFrame(frames)).progress, {
+        fraction: 0.2,
+        current: 380,
+        total: 1900,
+        unit: "items",
+        noun: "scans",
+        lastLine: "processed 380",
+        recognizer: "hint",
+        quietMs: 1000,
+      });
+    }),
+  );
+
   it.effect("a finished command sends only its bounded final output", () =>
     Effect.gen(function* () {
       const threadId = yield* seedThread;
@@ -248,18 +328,63 @@ layer("CommandOutputHub", (it) => {
   it.effect("providers that only report output in item snapshots still stream", () =>
     Effect.gen(function* () {
       const threadId = yield* seedThread;
-      yield* writeCommandItem(threadId, { status: "running", output: "step 1\n" });
+      const steps = (count: number) =>
+        Array.from({ length: count }, (_, index) => `[${index + 1}/30] step\n`).join("");
+      yield* writeCommandItem(threadId, { status: "running", output: steps(1) });
       const frames = yield* subscribeFrames(threadId);
-      assert.equal((yield* takeFrame(frames)).text, "step 1\n");
+      assert.equal((yield* takeFrame(frames)).text, steps(1));
       yield* TestClock.adjust("1 second");
-      yield* writeCommandItem(threadId, { status: "running", output: "step 1\nstep 2\n" });
+      yield* writeCommandItem(threadId, { status: "running", output: steps(2) });
       const update = yield* takeFrame(frames);
       assert.deepEqual(update, {
         kind: "replace",
-        text: "step 1\nstep 2\n",
+        text: steps(2),
         truncated: false,
         running: true,
       });
+
+      // A collapsed row's progress reads the same snapshots, which never arrive as appends; a
+      // generic count still confirms across two of them.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.equal((yield* takeFrame(progress)).progress?.lastLine, "[2/30] step");
+          yield* writeCommandItem(threadId, { status: "running", output: steps(3) });
+          yield* TestClock.adjust("1 second");
+          assert.include((yield* takeFrame(progress)).progress, { current: 3, total: 30 });
+        }),
+      );
+      assert.equal((yield* takeFrame(frames)).text, steps(3));
+
+      // Reopening on output already seen keeps how long the command has been quiet.
+      yield* TestClock.adjust("2 minutes");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.isAtLeast((yield* takeFrame(progress)).progress?.quietMs ?? 0, 120_000);
+        }),
+      );
+
+      // Output from other commands can evict this one's progress state; reopening still reads it.
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      for (let index = 0; index < 64; index += 1) {
+        yield* hub.append({
+          threadId,
+          itemId: TurnItemId.make(`turn-item:other-${index}`),
+          chunk: "x",
+        });
+      }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const progress = yield* subscribeFrames(threadId, "progress");
+          assert.equal((yield* takeFrame(progress)).progress?.lastLine, "[3/30] step");
+        }),
+      );
+
+      // Output keeps following snapshots once no progress viewer feeds them.
+      yield* writeCommandItem(threadId, { status: "running", output: steps(4) });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(frames)).text, steps(4));
     }),
   );
 

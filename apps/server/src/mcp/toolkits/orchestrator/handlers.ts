@@ -86,6 +86,7 @@ const handlers = {
           taskIds: input.taskIds,
           awaited: input.waiting ?? true,
           needsUserAction: input.needsUserAction === true,
+          ...(input.progressHint === undefined ? {} : { progressHint: input.progressHint }),
         })
         .pipe(
           Effect.mapError((cause) => {
@@ -93,7 +94,9 @@ const handlers = {
               code:
                 cause.reason === "unmatched"
                   ? "task_not_found"
-                  : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                  : cause.reason === "unsupported" ||
+                      cause.reason === "user_action_unsupported" ||
+                      cause.reason === "invalid_progress_hint"
                     ? "invalid_request"
                     : "orchestration_error",
               message: cause.message,

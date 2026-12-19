@@ -542,6 +542,10 @@
       "types": "./src/commandOutput.ts",
       "import": "./src/commandOutput.ts"
     },
+    "./commandProgress": {
+      "types": "./src/commandProgress.ts",
+      "import": "./src/commandProgress.ts"
+    },
     "./claudeCompaction": {
       "types": "./src/claudeCompaction.ts",
       "import": "./src/claudeCompaction.ts"

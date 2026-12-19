@@ -4467,18 +4467,67 @@ export const ORCHESTRATION_V2_WS_METHODS = {
 export const OrchestrationV2SubscribeCommandOutputInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
+  /**
+   * `progress` streams only parsed progress, for collapsed rows that never show the output.
+   * `background` streams the live tail past the row's settlement, for work still in the roster.
+   * Both run until the client unsubscribes, since background work outlives its row.
+   */
+  mode: Schema.optional(Schema.Literals(["output", "progress", "background"])),
 });
 export type OrchestrationV2SubscribeCommandOutputInput =
   typeof OrchestrationV2SubscribeCommandOutputInput.Type;
 
+/** Progress parsed from a running command's live output; never persisted. */
+export const OrchestrationV2CommandProgress = Schema.Struct({
+  /** 0..1. Present means a determinate bar. */
+  fraction: Schema.optional(Schema.Number),
+  current: Schema.optional(Schema.Number),
+  total: Schema.optional(Schema.Number),
+  unit: Schema.optional(Schema.Literals(["bytes", "items", "steps", "seconds"])),
+  /** What `items` count, such as "tests". */
+  noun: Schema.optional(Schema.String),
+  /** Current step name, such as "RUN pnpm install". */
+  phase: Schema.optional(Schema.String),
+  counts: Schema.optional(Schema.Struct({ failed: Schema.optional(Schema.Number) })),
+  /** Estimated seconds left, from how fast `fraction` has grown. */
+  etaSeconds: Schema.optional(Schema.Number),
+  /** `unit`s per second over the same stretch as `etaSeconds`; for `seconds`, media time per second. */
+  rate: Schema.optional(Schema.Number),
+  /** Last non-empty output line, plain text. */
+  lastLine: Schema.optional(Schema.String),
+  /** Milliseconds since the latest output when the frame was sent; relative, so clock skew cannot fake a stall. */
+  quietMs: Schema.optional(Schema.Number),
+  /** The recognizer that produced `fraction`, such as "pytest". */
+  recognizer: Schema.optional(Schema.String),
+});
+export type OrchestrationV2CommandProgress = typeof OrchestrationV2CommandProgress.Type;
+
+/** An agent's description of its background command's output, for output no recognizer reads. */
+export const OrchestrationV2CommandProgressHint = Schema.Struct({
+  template: Schema.String.annotate({
+    description:
+      "A line exactly as the command prints it, with `{done}` in place of the count and `{total}` in place of the total if the line shows one: `12/40 files` -> `{done}/{total} files`; `processed 12` -> `processed {done}` plus `total`.",
+  }),
+  total: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))).annotate({
+    description: "The total when the line prints only the count.",
+  }),
+  unit: Schema.optional(Schema.Literals(["bytes", "items", "steps", "seconds"])),
+  noun: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(40))).annotate({
+    description: 'What the items are, e.g. "scans".',
+  }),
+});
+export type OrchestrationV2CommandProgressHint = typeof OrchestrationV2CommandProgressHint.Type;
+
 /** Unpersisted stream for expanded rows: replace resets the bounded tail, append extends it, and running:false ends it.
- * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes. */
+ * Feed both through @t3tools/shared/terminalOutput appendTerminalOutput to preserve cursor and style escapes.
+ * Progress-mode subscriptions receive only `progress` frames, whose text is empty. */
 export const OrchestrationV2CommandOutputFrame = Schema.Struct({
-  kind: Schema.Literals(["replace", "append"]),
+  kind: Schema.Literals(["replace", "append", "progress"]),
   text: Schema.String,
   /** Earlier output was dropped to keep the tail bounded. */
   truncated: Schema.Boolean,
   running: Schema.Boolean,
+  progress: Schema.optional(OrchestrationV2CommandProgress),
 });
 export type OrchestrationV2CommandOutputFrame = typeof OrchestrationV2CommandOutputFrame.Type;
 

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -47,6 +48,29 @@ describe("tailClaudeTaskOutput", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("reads a file that appears and finishes while discovery waits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { root, tasks, file } = yield* makeTaskFile;
+        const stop = yield* Deferred.make<void>();
+        const chunks: Array<string> = [];
+        const tail = yield* tailClaudeTaskOutput({
+          root,
+          sessionId: SESSION_ID,
+          taskId: TASK_ID,
+          stop,
+          onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+        }).pipe(Effect.forkScoped);
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "done\n");
+        yield* Deferred.succeed(stop, undefined);
+        yield* Fiber.join(tail);
+        assert.equal(chunks.join(""), "done\n");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("skips ahead when the command writes faster than it is read", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -64,11 +88,12 @@ describe("tailClaudeTaskOutput", () => {
         }).pipe(Effect.forkScoped);
         assert.equal(yield* Queue.take(chunks), "start\n");
 
-        // The skip lands on the second byte of a two-byte é.
-        yield* fileSystem.writeFileString(file, `start\n${"é\n".repeat(1_000_000)}end.\n`);
+        // The skip lands on the second byte of a two-byte é, past a progress report the hub needs.
+        const report = "\u001b]9;4;1;42\u0007";
+        yield* fileSystem.writeFileString(file, `start\n${report}${"é\n".repeat(2_000_000)}end.\n`);
         const flooded = yield* Queue.take(chunks);
-        assert.isAtMost(flooded.length, 256 * 1024 + 1);
-        assert.equal(flooded.slice(0, 3), "\n\né");
+        assert.isAtMost(flooded.length, report.length + 256 * 1024 + 1);
+        assert.equal(flooded.slice(0, report.length + 3), `${report}\n\né`);
         assert.isTrue(flooded.endsWith("é\nend.\n"));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

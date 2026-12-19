@@ -18,7 +18,9 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   MessageId,
+  type OrchestrationV2CommandProgressHint,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderThread,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadError,
@@ -49,6 +51,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import { compileCommandProgressHint } from "@t3tools/shared/commandProgress";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -406,8 +409,11 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
       "unavailable",
       "failed",
       "unmatched",
+      "invalid_progress_hint",
     ]),
     unmatchedKind: Schema.optional(Schema.Literals(["finished", "never_listed"])),
+    /** What is wrong with the hint, for the agent to fix. */
+    detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -421,6 +427,8 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
         return "This thread has no live provider session.";
       case "failed":
         return "Failed to update the awaited background work.";
+      case "invalid_progress_hint":
+        return `${this.detail ?? "progressHint is invalid."} Nothing was marked; call again with a fixed hint or without it.`;
       case "unmatched":
         return "None of these IDs is running background work on this thread, so this request registers no wait for them. If the task already finished, read its output now. Otherwise pass the task ID of a background command or Monitor you started. Subagent, Agent tool, and Workflow runs already keep the thread working until they finish, and delegate_task IDs don't go here either.";
     }
@@ -603,8 +611,15 @@ export interface ThreadManagementServiceShape {
     readonly awaited: boolean;
     /** Only a person can end the awaited work; ignored when unmarking. */
     readonly needsUserAction?: boolean;
+    /** How to read progress from the matched commands' output; never persisted. */
+    readonly progressHint?: OrchestrationV2CommandProgressHint;
   }) => Effect.Effect<
-    { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
+    {
+      readonly matched: ReadonlyArray<string>;
+      readonly unmatched: ReadonlyArray<string>;
+      /** Matched tasks the hint could not reach, having no command output T3 reads. */
+      readonly progressHintSkipped?: ReadonlyArray<string>;
+    },
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
@@ -2074,6 +2089,15 @@ const make = Effect.gen(function* () {
         reason: "unavailable",
         ...(cause === undefined ? {} : { cause }),
       });
+    const hint =
+      input.progressHint === undefined ? undefined : compileCommandProgressHint(input.progressHint);
+    if (hint !== undefined && "error" in hint) {
+      return yield* new ThreadManagementBackgroundWaitError({
+        threadId: input.threadId,
+        reason: "invalid_progress_hint",
+        detail: hint.error,
+      });
+    }
     const records = yield* orchestrator
       .getThreadRecords(input.threadId, ["providerThreads"])
       .pipe(Effect.mapError(unavailable));
@@ -2130,7 +2154,46 @@ const make = Effect.gen(function* () {
       });
     }
     const matchedIds = new Set(matched);
-    return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+    let hintedIds = new Set<string>();
+    // Unmarking drops a hint too, so a wrong one has a way out.
+    if (hint !== undefined || !input.awaited) {
+      const targetIds = input.awaited ? matchedIds : new Set(input.taskIds);
+      const commands = (thread: OrchestrationV2ProviderThread) =>
+        (thread.pendingBackgroundTasks ?? []).filter(
+          // A Monitor's item is a tool row, which has no command output to read.
+          (task) =>
+            task.kind === "command" && targetIds.has(task.taskId) && task.itemId !== undefined,
+        );
+      let targets = commands(providerThread);
+      if (hint !== undefined && targets.length < targetIds.size) {
+        // The adapter matched its live roster; the projection read above can trail a new task.
+        // Best effort: the wait already took effect, so a failed read must not report an error.
+        const latest = yield* orchestrator
+          .getThreadRecords(input.threadId, ["providerThreads"])
+          .pipe(Effect.option);
+        const current = Option.getOrUndefined(latest)?.providerThreads.find(
+          (thread) => thread.id === providerThread.id,
+        );
+        if (current !== undefined) targets = commands(current);
+      }
+      yield* Effect.forEach(
+        targets,
+        (task) =>
+          commandOutput.setProgressHint({
+            threadId: task.sourceThreadId ?? input.threadId,
+            itemId: task.itemId!,
+            hint: input.awaited ? hint : undefined,
+          }),
+        { discard: true },
+      );
+      hintedIds = new Set(targets.map((task) => task.taskId));
+    }
+    const unmatched = input.taskIds.filter((taskId) => !matchedIds.has(taskId));
+    if (hint === undefined || !input.awaited) return { matched, unmatched };
+    const progressHintSkipped = matched.filter((taskId) => !hintedIds.has(taskId));
+    return progressHintSkipped.length === 0
+      ? { matched, unmatched }
+      : { matched, unmatched, progressHintSkipped };
   });
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
@@ -2448,6 +2511,7 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
 
 const layerCommandOutputPassThrough = Layer.mock(CommandOutputHub.CommandOutputHub)({
   withLiveOutput: Effect.succeed,
+  setProgressHint: () => Effect.void,
 });
 
 const layerLegacyV1ThreadImporterNoop = Layer.succeed(

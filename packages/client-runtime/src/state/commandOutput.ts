@@ -1,4 +1,7 @@
-import type { OrchestrationV2CommandOutputFrame } from "@t3tools/contracts";
+import type {
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2CommandProgress,
+} from "@t3tools/contracts";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -33,5 +36,28 @@ export function applyCommandOutputFrame(
       frame.text,
     ),
     running: frame.running,
+  };
+}
+
+/** A collapsed row's parsed progress. Times are on this client's clock. */
+export interface CommandProgressView {
+  readonly progress: OrchestrationV2CommandProgress | undefined;
+  readonly lastOutputAt: number | undefined;
+  /** When the estimate says the command ends; frames stop while it is quiet, so count down to it. */
+  readonly etaAt: number | undefined;
+}
+
+export function commandProgressView(
+  frame: OrchestrationV2CommandOutputFrame,
+  receivedAt: number,
+): CommandProgressView {
+  const quietMs = frame.progress?.quietMs;
+  const etaSeconds = frame.progress?.etaSeconds;
+  const lastOutputAt = quietMs === undefined ? undefined : receivedAt - quietMs;
+  return {
+    progress: frame.progress,
+    lastOutputAt,
+    // The server measures from the latest output, so a resubscribe after a quiet stretch keeps counting.
+    etaAt: etaSeconds === undefined ? undefined : (lastOutputAt ?? receivedAt) + etaSeconds * 1000,
   };
 }

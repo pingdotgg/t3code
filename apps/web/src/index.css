@@ -411,6 +411,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility progress-stripes {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--color-primary) 0 4px,
+    transparent 4px 8px
+  );
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,
