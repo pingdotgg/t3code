@@ -49,6 +49,16 @@ describe("markdownProseDirection", () => {
       "تحقق:\n~~~js\nconst total = items.map((item) => item.price); // ~~~ later\nconsole.log(total);\n~~~\nهل يعمل؟",
       "rtl",
     ],
+    [
+      "Arabic before a tilde fence on lines that end in a lone carriage return",
+      "هل يعمل هذا المثال؟\r~~~js\rconst total = items.map(x => x.price).filter(Boolean);\r~~~",
+      "rtl",
+    ],
+    [
+      "Arabic around a tilde fence on lines that end in a lone carriage return",
+      "API\r~~~js\rconst total = items.map(x => x.price).filter(Boolean);\r~~~\rهل يعمل هذا المثال؟",
+      "rtl",
+    ],
     ["Arabic inside a tilde fence", "API\n~~~\nهذا نص عربي واضح\n~~~", "ltr"],
     ["Arabic inside an unclosed tilde fence", "API\n~~~\nهذا نص عربي واضح", "ltr"],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
