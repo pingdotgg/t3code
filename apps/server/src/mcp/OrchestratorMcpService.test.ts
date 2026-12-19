@@ -42,6 +42,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -3689,6 +3690,420 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }
       }),
   );
+
+  describe("driverKind preference resolution", () => {
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const codexDriver = ProviderDriverKind.make("codex");
+    const claudeDriver = ProviderDriverKind.make("claudeAgent");
+    const antigravityAlpha = ProviderInstanceId.make("antigravity_alpha");
+    const antigravityGamma = ProviderInstanceId.make("antigravity_gamma");
+    const antigravityBeta = ProviderInstanceId.make("antigravity_beta");
+    const antigravityModel = "gemini-2.5-pro";
+
+    const antigravityProvider = (
+      instanceId: ProviderInstanceId,
+      displayName: string,
+      overrides: Partial<ServerProvider> = {},
+    ): ServerProvider => ({
+      ...providerSnapshot({
+        instanceId,
+        driver: antigravityDriver,
+        model: antigravityModel,
+      }),
+      displayName,
+      ...overrides,
+    });
+
+    const antigravitySettings = {
+      [codexInstanceId]: { driver: codexDriver, enabled: true },
+      [antigravityAlpha]: { driver: antigravityDriver, enabled: true },
+      [antigravityGamma]: { driver: antigravityDriver, enabled: true },
+      [antigravityBeta]: { driver: antigravityDriver, enabled: true },
+    } as const;
+
+    const alphabeticalProviders = (
+      poolOverrides: Partial<ServerProvider> = {},
+    ): ReadonlyArray<ServerProvider> => [
+      providerSnapshot({ instanceId: codexInstanceId, driver: codexDriver, model: "gpt-5.4" }),
+      antigravityProvider(antigravityAlpha, "alpha@example.com"),
+      antigravityProvider(antigravityGamma, "gamma@example.com"),
+      antigravityProvider(antigravityBeta, "beta@example.com", poolOverrides),
+    ];
+
+    const antigravityAdapterIds = [
+      codexInstanceId,
+      antigravityAlpha,
+      antigravityGamma,
+      antigravityBeta,
+    ] as const;
+
+    const delegateDriver = (input: {
+      readonly callerScope?: McpInvocationScope;
+      readonly parentModelSelection?: ModelSelection;
+      readonly providers?: ReadonlyArray<ServerProvider>;
+      readonly settings?: TestServerSettingsInput;
+      readonly project?: Project;
+      readonly disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
+      readonly committedInstanceId?: ProviderInstanceId;
+      readonly clientRequestId: string;
+    }) =>
+      Effect.gen(function* () {
+        const callerScope = input.callerScope ?? scope;
+        const parentModelSelection = input.parentModelSelection ?? {
+          instanceId: codexInstanceId,
+          model: "gpt-5.4",
+        };
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        let delegated = false;
+        const makeDelegatedSubagent = (selectedInstanceId: ProviderInstanceId) =>
+          makeSubagent({
+            id: taskId,
+            threadId: parentThreadId,
+            runId: parentRunId,
+            parentNodeId,
+            driver: antigravityDriver,
+            providerInstanceId: selectedInstanceId,
+            childThreadId,
+            prompt: "Review the diff.",
+            model: antigravityModel,
+            status: "running",
+          });
+        let delegatedTask = makeDelegatedSubagent(antigravityBeta);
+
+        return yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.delegateTask(callerScope, {
+            task: "Review the diff.",
+            target: { driverKind: antigravityDriver },
+            mode: "async",
+            clientRequestId: input.clientRequestId,
+          });
+          assert.equal(result.status, "running");
+          const capabilities = yield* service.capabilities(callerScope);
+          const commands = yield* Ref.get(dispatched);
+          assert.equal(commands.length, 1);
+          const request = commands[0] as {
+            readonly modelSelection: { readonly instanceId: ProviderInstanceId };
+          };
+          return {
+            selectedInstanceId: request.modelSelection.instanceId,
+            capabilities,
+          };
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: {
+                providerInstances: antigravitySettings,
+                ...input.settings,
+              },
+              providers: input.providers ?? alphabeticalProviders(),
+              adapterInstanceIds: antigravityAdapterIds,
+              ...(input.project === undefined
+                ? {}
+                : {
+                    wrapProjects: (real) =>
+                      ProjectService.ProjectService.of({
+                        ...real,
+                        getById: (id) =>
+                          id === input.project?.id
+                            ? Effect.succeedSome(input.project)
+                            : Effect.succeedNone,
+                      }),
+                  }),
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(input.committedInstanceId !== undefined),
+                  getThreadShell: (threadId) =>
+                    input.committedInstanceId !== undefined &&
+                    IdAllocator.isDelegatedTaskThread(threadId)
+                      ? Effect.succeed({
+                          ...liveThreadShell(threadId),
+                          modelSelection: {
+                            instanceId: input.committedInstanceId,
+                            model: antigravityModel,
+                          },
+                        })
+                      : real.getThreadShell(threadId),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  isProviderInstanceEnabledForProject: ({ instanceId }) =>
+                    Effect.succeed(!(input.disabledInstanceIds?.has(instanceId) ?? false)),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId
+                        ? makeThreadProjection(parentThreadId, {
+                            thread: {
+                              projectId,
+                              title: "MCP parent",
+                              createdBy: "user",
+                              creationSource: "web",
+                              modelSelection: parentModelSelection,
+                              runtimeMode: "full-access",
+                              interactionMode: "default",
+                            },
+                            runs: [
+                              makeRun({
+                                id: parentRunId,
+                                threadId: parentThreadId,
+                                ordinal: 1,
+                                status: "running",
+                                rootNodeId: parentNodeId,
+                                providerInstanceId: parentModelSelection.instanceId,
+                                modelSelection: parentModelSelection,
+                              }),
+                            ],
+                            subagents: delegated ? [delegatedTask] : [],
+                          })
+                        : childProjection,
+                    ),
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          const request = command as {
+                            readonly modelSelection: { readonly instanceId: ProviderInstanceId };
+                          };
+                          delegatedTask = makeDelegatedSubagent(request.modelSelection.instanceId);
+                          delegated = true;
+                        }),
+                      ),
+                      Effect.as({
+                        sequence: 1,
+                        storedEvents: [subagentUpdatedEvent(1, delegatedTask)],
+                      }),
+                    ),
+                }),
+            }),
+          ),
+        );
+      });
+
+    it.effect(
+      "prefers defaultModelSelection over alphabetical snapshot order for cross-driver delegation",
+      () =>
+        Effect.gen(function* () {
+          const { selectedInstanceId, capabilities } = yield* delegateDriver({
+            settings: {
+              defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+            },
+            clientRequestId: "delegate-driver-default-pref",
+          });
+          assert.equal(selectedInstanceId, antigravityBeta);
+          assert.deepEqual(
+            capabilities.providers
+              .filter((provider) => provider.driverKind === antigravityDriver)
+              .map((provider) => provider.providerInstanceId),
+            [antigravityBeta, antigravityAlpha, antigravityGamma],
+          );
+        }),
+    );
+
+    it.effect(
+      "replays an accepted retry on its committed instance after it turns unhealthy and the default changes",
+      () =>
+        Effect.gen(function* () {
+          const { selectedInstanceId } = yield* delegateDriver({
+            providers: alphabeticalProviders({
+              status: "error",
+              message: "Antigravity quota exhausted.",
+            }),
+            settings: {
+              defaultModelSelection: { instanceId: antigravityGamma, model: antigravityModel },
+            },
+            committedInstanceId: antigravityBeta,
+            clientRequestId: "delegate-driver-committed-retry",
+          });
+          assert.equal(selectedInstanceId, antigravityBeta);
+        }),
+    );
+
+    it.effect("keeps same-driver parent inheritance ahead of defaultModelSelection", () =>
+      Effect.gen(function* () {
+        const antigravityScope: McpInvocationScope = {
+          ...scope,
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-antigravity-parent",
+            providerInstanceId: antigravityAlpha,
+          },
+        };
+        const { selectedInstanceId } = yield* delegateDriver({
+          callerScope: antigravityScope,
+          parentModelSelection: { instanceId: antigravityAlpha, model: antigravityModel },
+          settings: {
+            defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+          },
+          clientRequestId: "delegate-driver-same-driver-inherit",
+        });
+        assert.equal(selectedInstanceId, antigravityAlpha);
+      }),
+    );
+
+    it.effect(
+      "applies project defaultModelSelection override ahead of server default in delegation and capabilities",
+      () =>
+        Effect.gen(function* () {
+          const { selectedInstanceId, capabilities } = yield* delegateDriver({
+            settings: {
+              defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+              projectSettingsOverrides: {
+                [projectId]: {
+                  defaultModelSelection: { instanceId: antigravityGamma, model: antigravityModel },
+                },
+              },
+            },
+            project: makeProject({
+              id: projectId,
+              workspaceRoot: "/tmp/driverkind-pref-project",
+            }),
+            clientRequestId: "delegate-driver-project-override",
+          });
+          assert.equal(selectedInstanceId, antigravityGamma);
+          assert.deepEqual(
+            capabilities.providers
+              .filter((provider) => provider.driverKind === antigravityDriver)
+              .map((provider) => provider.providerInstanceId),
+            [antigravityGamma, antigravityAlpha, antigravityBeta],
+          );
+        }),
+    );
+
+    it.effect.each(["unhealthy", "project-disabled"] as const)(
+      "falls through from %s defaultModelSelection to fallbackModelSelection ahead of alphabetical order",
+      (mode) =>
+        Effect.gen(function* () {
+          const { selectedInstanceId, capabilities } = yield* delegateDriver({
+            providers: alphabeticalProviders(
+              mode === "unhealthy"
+                ? { status: "error", message: "Antigravity quota exhausted." }
+                : {},
+            ),
+            settings: {
+              defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+              fallbackModelSelection: { instanceId: antigravityGamma, model: antigravityModel },
+              ...(mode === "project-disabled"
+                ? {
+                    projectSettingsOverrides: {
+                      [projectId]: {
+                        providerInstances: { [antigravityBeta]: { enabled: false } },
+                      },
+                    },
+                  }
+                : {}),
+            },
+            ...(mode === "project-disabled"
+              ? { disabledInstanceIds: new Set([antigravityBeta]) }
+              : {}),
+            clientRequestId: `delegate-driver-fallback-${mode}`,
+          });
+          assert.equal(selectedInstanceId, antigravityGamma);
+          const antigravityCapabilities = capabilities.providers.filter(
+            (provider) => provider.driverKind === antigravityDriver,
+          );
+          assert.deepEqual(
+            antigravityCapabilities.map((provider) => provider.providerInstanceId),
+            [antigravityGamma, antigravityAlpha, antigravityBeta],
+          );
+          const poolEntry = antigravityCapabilities.find(
+            (provider) => provider.providerInstanceId === antigravityBeta,
+          );
+          assert.equal(poolEntry?.canRunChildTask, false);
+          assert.deepEqual(poolEntry?.constraints, [
+            mode === "unhealthy"
+              ? "Antigravity quota exhausted."
+              : "Provider instance is disabled.",
+          ]);
+        }),
+    );
+
+    it.effect(
+      "preserves driver slot positions across interleaved drivers and applies server preferences for client-scoped capabilities",
+      () =>
+        Effect.gen(function* () {
+          const codexAlpha = ProviderInstanceId.make("codex_alpha");
+          const codexBeta = ProviderInstanceId.make("codex_beta");
+          const claudeAlpha = ProviderInstanceId.make("claude_alpha");
+          const clientScope: McpInvocationScope = {
+            environmentId: EnvironmentId.make("environment:mcp-client-capabilities"),
+            requestNamespace: "client:mcp-capabilities",
+            thread: undefined,
+            client: {
+              sessionId: "client-capabilities",
+              label: "Claude Code",
+              access: "full-access",
+            },
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+          const providers: ReadonlyArray<ServerProvider> = [
+            antigravityProvider(antigravityAlpha, "alpha@example.com"),
+            providerSnapshot({ instanceId: codexAlpha, driver: codexDriver, model: "gpt-5.4" }),
+            antigravityProvider(antigravityGamma, "gamma@example.com"),
+            providerSnapshot({
+              instanceId: claudeAlpha,
+              driver: claudeDriver,
+              model: "claude-opus-4-6",
+            }),
+            antigravityProvider(antigravityBeta, "beta@example.com"),
+            providerSnapshot({ instanceId: codexBeta, driver: codexDriver, model: "gpt-5.4" }),
+          ];
+
+          const capabilities = yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            return yield* service.capabilities(clientScope);
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorMcp({
+                settings: {
+                  providerInstances: {
+                    ...antigravitySettings,
+                    [codexAlpha]: { driver: codexDriver, enabled: true },
+                    [codexBeta]: { driver: codexDriver, enabled: true },
+                    [claudeAlpha]: { driver: claudeDriver, enabled: true },
+                  },
+                  defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+                  fallbackModelSelection: {
+                    instanceId: antigravityGamma,
+                    model: antigravityModel,
+                  },
+                },
+                providers,
+                adapterInstanceIds: [
+                  antigravityAlpha,
+                  codexAlpha,
+                  antigravityGamma,
+                  claudeAlpha,
+                  antigravityBeta,
+                  codexBeta,
+                ],
+              }),
+            ),
+          );
+          assert.deepEqual(
+            capabilities.providers.map((provider) => provider.providerInstanceId),
+            [
+              antigravityBeta,
+              codexAlpha,
+              antigravityGamma,
+              claudeAlpha,
+              antigravityAlpha,
+              codexBeta,
+            ],
+          );
+          assert.deepEqual(
+            capabilities.providers.map((provider) => provider.driverKind),
+            [
+              antigravityDriver,
+              codexDriver,
+              antigravityDriver,
+              claudeDriver,
+              antigravityDriver,
+              codexDriver,
+            ],
+          );
+        }),
+    );
+  });
 
   describe("scheduled tasks at modes above the caller's", () => {
     const projectId = ProjectId.make("project:scheduled");

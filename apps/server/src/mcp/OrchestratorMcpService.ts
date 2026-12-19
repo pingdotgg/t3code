@@ -102,6 +102,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -577,6 +578,62 @@ function providerConstraints(
     constraints.push("Provider is not authenticated.");
   }
   return constraints;
+}
+
+interface ProviderInstancePreferences {
+  readonly defaultInstanceId: ServerProvider["instanceId"] | null;
+  readonly fallbackInstanceId: ServerProvider["instanceId"] | null;
+}
+
+function providerPreferenceRank(
+  instanceId: ServerProvider["instanceId"],
+  preferences: ProviderInstancePreferences,
+): 0 | 1 | 2 {
+  if (instanceId === preferences.defaultInstanceId) return 0;
+  if (instanceId === preferences.fallbackInstanceId) return 1;
+  return 2;
+}
+
+function orderCapabilityProvidersByPreference<
+  T extends {
+    readonly driverKind: ProviderDriverKind;
+    readonly providerInstanceId: ServerProvider["instanceId"];
+    readonly canRunChildTask: boolean;
+  },
+>(entries: ReadonlyArray<T>, preferences: ProviderInstancePreferences): Array<T> {
+  if (preferences.defaultInstanceId === null && preferences.fallbackInstanceId === null) {
+    return [...entries];
+  }
+  const groupsByDriver = new Map<
+    ProviderDriverKind,
+    { readonly indices: Array<number>; readonly items: Array<T> }
+  >();
+  for (const [index, entry] of entries.entries()) {
+    if (!entry.canRunChildTask) continue;
+    const group = groupsByDriver.get(entry.driverKind);
+    if (group === undefined) {
+      groupsByDriver.set(entry.driverKind, { indices: [index], items: [entry] });
+    } else {
+      group.indices.push(index);
+      group.items.push(entry);
+    }
+  }
+  const result = [...entries];
+  for (const { indices, items } of groupsByDriver.values()) {
+    if (items.length <= 1) continue;
+    const sorted = items.toSorted(
+      (left, right) =>
+        providerPreferenceRank(left.providerInstanceId, preferences) -
+        providerPreferenceRank(right.providerInstanceId, preferences),
+    );
+    for (const [offset, entry] of sorted.entries()) {
+      const slotIndex = indices[offset];
+      if (slotIndex !== undefined) {
+        result[slotIndex] = entry;
+      }
+    }
+  }
+  return result;
 }
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
@@ -1636,6 +1693,30 @@ const make = Effect.gen(function* () {
       );
     return selection;
   });
+
+  const resolveProviderPreferences = Effect.fn("OrchestratorMcpService.resolveProviderPreferences")(
+    function* (
+      settings: Effect.Success<typeof serverSettings.getSettings>,
+      projectId: ProjectId | undefined,
+    ): Effect.fn.Return<ProviderInstancePreferences> {
+      if (projectId === undefined) {
+        return {
+          defaultInstanceId: settings.defaultModelSelection?.instanceId ?? null,
+          fallbackInstanceId: settings.fallbackModelSelection?.instanceId ?? null,
+        };
+      }
+      const project = yield* projects.getById(projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return {
+        defaultInstanceId:
+          resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection
+            ?.instanceId ?? null,
+        fallbackInstanceId: settings.fallbackModelSelection?.instanceId ?? null,
+      };
+    },
+  );
   const secretRequests = yield* SecretRequests.SecretRequests;
 
   const requireCapability = (scope: McpInvocationScope) =>
@@ -2008,9 +2089,27 @@ const make = Effect.gen(function* () {
       const inheritedCandidate = healthyCandidates.find(
         (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
       );
+      const remainingCandidates = healthyCandidates.filter(
+        (candidate) => candidate !== inheritedCandidate,
+      );
+      let preferredRemaining = remainingCandidates;
+      if (remainingCandidates.length > 1) {
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+        );
+        const preferences = yield* resolveProviderPreferences(
+          settings,
+          input.parent.thread.projectId,
+        );
+        preferredRemaining = remainingCandidates.toSorted(
+          (left, right) =>
+            providerPreferenceRank(left.instanceId, preferences) -
+            providerPreferenceRank(right.instanceId, preferences),
+        );
+      }
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
-        ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
+        ...preferredRemaining,
       ];
       for (const candidate of orderedCandidates) {
         const enabledForProject =
@@ -3252,9 +3351,56 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
+      const preferences = yield* resolveProviderPreferences(settings, parent?.thread.projectId);
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const capabilityProviders = providers.map((provider) => {
+        // Snapshots list instances any project enables; delegate_task checks the caller's project.
+        const constraints = providerConstraints(
+          enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+          orchestrationCapableInstanceIds.has(provider.instanceId),
+        );
+        const isFavorite = (model: ServerProviderModel) =>
+          (settings.favorites ?? []).some(
+            (favorite) =>
+              favorite.provider === provider.instanceId &&
+              resolveModelFavoriteSlug([provider], favorite) === model.slug,
+          );
+        const { listed, omitted } = listCapabilityModels({
+          provider,
+          preferences: settings.providerModelPreferences?.[provider.instanceId],
+          searchTerms,
+          isPinned: (model) =>
+            model.isCustom ||
+            (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+            isFavorite(model),
+        });
+        return {
+          providerInstanceId: provider.instanceId,
+          driverKind: provider.driver,
+          displayName: provider.displayName ?? null,
+          models: listed.map((model) => {
+            const options = model.capabilities?.optionDescriptors ?? [];
+            return {
+              id: model.slug,
+              ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                ? {}
+                : { label: model.name }),
+              ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+              ...(isFavorite(model) ? { favorite: true as const } : {}),
+            };
+          }),
+          ...(omitted === 0 ? {} : { omittedModels: omitted }),
+          ...(provider.supportedRuntimeModes === undefined ||
+          provider.supportedRuntimeModes.length === 0
+            ? {}
+            : { runtimeModes: [...provider.supportedRuntimeModes] }),
+          canRunChildTask: constraints.length === 0,
+          canRunCrossProviderChildTask: constraints.length === 0,
+          constraints: [...constraints],
+        };
+      });
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3269,52 +3415,7 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
-          // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
-          const isFavorite = (model: ServerProviderModel) =>
-            (settings.favorites ?? []).some(
-              (favorite) =>
-                favorite.provider === provider.instanceId &&
-                resolveModelFavoriteSlug([provider], favorite) === model.slug,
-            );
-          const { listed, omitted } = listCapabilityModels({
-            provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
-            searchTerms,
-            isPinned: (model) =>
-              model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
-          });
-          return {
-            providerInstanceId: provider.instanceId,
-            driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-                ...(isFavorite(model) ? { favorite: true as const } : {}),
-              };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
-            ...(provider.supportedRuntimeModes === undefined ||
-            provider.supportedRuntimeModes.length === 0
-              ? {}
-              : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
-          };
-        }),
+        providers: orderCapabilityProvidersByPreference(capabilityProviders, preferences),
         features: {
           appOwnedSubagents: true,
           asyncPolling: true,
@@ -3377,23 +3478,35 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
-      const runtimeMode = yield* resolveRuntimeMode(
-        parent.thread.runtimeMode,
-        input.runtimeMode,
-        target,
-      );
-      const interactionMode = yield* resolveInteractionMode(
-        parent.thread.interactionMode,
-        input.interactionMode,
-      );
+      const committedChild = isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+            .pipe(Effect.mapError(threadManagementFailure))
+        : null;
+      const { modelSelection, runtimeMode, interactionMode } =
+        committedChild ??
+        (yield* parentWorkspaceCwd(parent).pipe(
+          Effect.flatMap((cwd) =>
+            resolveTargetRechecking({
+              parent,
+              target: input.target,
+              providers,
+              cwd,
+              skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+              skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+            }),
+          ),
+          Effect.flatMap((target) =>
+            Effect.all({
+              modelSelection: Effect.succeed(target.modelSelection),
+              runtimeMode: resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode, target),
+              interactionMode: resolveInteractionMode(
+                parent.thread.interactionMode,
+                input.interactionMode,
+              ),
+            }),
+          ),
+        ));
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -3495,7 +3608,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
-              modelSelection: target.modelSelection,
+              modelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
