@@ -8,6 +8,14 @@ export const openCodeClient = defineProviderClient({
   label: "OpenCode",
   acpRegistryAgentIds: ["opencode", "opencode-v2"],
   settingsSchema: OpenCodeSettings,
+  sharedModelScope: (auth, config, model) =>
+    auth.status === "authenticated" &&
+    (!auth.type || auth.type === "opencode") &&
+    model.includes("/") &&
+    !config.serverUrl &&
+    !config.serverPassword
+      ? "local"
+      : undefined,
   icon: {
     viewBox: "0 0 32 40",
     fill: { light: "#211E1E", dark: "#F1ECEC" },

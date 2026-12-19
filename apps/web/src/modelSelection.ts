@@ -32,8 +32,10 @@ import {
 import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
+  type ScopedModelTarget,
   deriveProviderInstanceEntries,
   NO_PROVIDER_MODEL_SELECTION,
+  matchingProviderInstance,
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
@@ -323,6 +325,29 @@ export function resolveEffectiveDefaultModelSelection(
   return model === null || model === selection.model ? selection : { ...selection, model };
 }
 
+/** Compare the model and all options in the destination's instance namespace. */
+export function sameScopedModelSelection(
+  selection: ModelSelection | null,
+  from: ScopedModelTarget,
+  other: ModelSelection | null,
+  to: ScopedModelTarget,
+): boolean {
+  // Text generators and providers still loading may have no snapshot.
+  if (
+    !selection ||
+    !other ||
+    !from.providers.some((provider) => provider.instanceId === selection.instanceId) ||
+    !to.providers.some((provider) => provider.instanceId === other.instanceId)
+  ) {
+    return Equal.equals(selection, other);
+  }
+  const local = matchingProviderInstance(selection, from, to);
+  return (
+    local?.instanceId === other.instanceId &&
+    Equal.equals({ ...selection, instanceId: local.instanceId }, other)
+  );
+}
+
 export function defaultModelSelectionsAreMixed(
   clientSettings: ClientSettings,
   targets: ReadonlyArray<{
@@ -330,6 +355,7 @@ export function defaultModelSelectionsAreMixed(
     settings: ServerSettings;
     providers: ReadonlyArray<ServerProvider>;
   }>,
+  shownIndex = 0,
 ): boolean {
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
@@ -338,6 +364,8 @@ export function defaultModelSelectionsAreMixed(
         ? resolveProjectDefaultProviderModelSelection(providers, settings, projectId)
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
+      providers,
+      settings,
       stored,
       effective: selection
         ? resolveEffectiveDefaultModelSelection(
@@ -352,7 +380,16 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  return selections.some((selection) => !Equal.equals(selection, selections[0]));
+  // Account matching is directional, so compare from the shown target like the picker and saves do.
+  const first = selections[shownIndex];
+  return (
+    first !== undefined &&
+    selections.some(
+      (other) =>
+        !sameScopedModelSelection(first.stored, first, other.stored, other) ||
+        !sameScopedModelSelection(first.effective, first, other.effective, other),
+    )
+  );
 }
 
 export function getCustomModelOptionsByInstance(

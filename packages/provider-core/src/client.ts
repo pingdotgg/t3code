@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind, ServerProviderAuth } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {
@@ -39,6 +39,12 @@ export interface ProviderClientDefinition {
   /** Model-name family prefixes the provider's own icon already shows, e.g. "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>;
   readonly settingsSchema: ProviderSettingsSchema;
+  /** Stable workspace or catalog for shared model settings. Omit to require an exact instance ID. */
+  readonly sharedModelScope?: (
+    auth: ServerProviderAuth,
+    config: Readonly<Record<string, unknown>>,
+    model: string,
+  ) => string | undefined;
   readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
   readonly hasDefaultInstance?: boolean;
   readonly badgeLabel?: string;

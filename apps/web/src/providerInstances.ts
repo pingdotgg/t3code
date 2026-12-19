@@ -1,4 +1,6 @@
 import { pipe } from "effect/Function";
+import { isObject } from "effect/Predicate";
+import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -42,6 +44,91 @@ export interface ProviderInstanceEntry {
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
+}
+
+export interface ScopedModelTarget {
+  readonly providers: readonly ServerProvider[];
+  readonly settings: Pick<ServerSettings, "providerInstances">;
+}
+
+// Registry hydration creates default instances even without a settings entry.
+function isImplicitDefault(provider: ServerProvider, target: ScopedModelTarget) {
+  const client = getProviderClient(provider.driver);
+  return (
+    client !== undefined &&
+    client.hasDefaultInstance !== false &&
+    provider.instanceId === defaultInstanceIdForDriver(provider.driver) &&
+    !target.settings.providerInstances[provider.instanceId]
+  );
+}
+
+function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, model: string) {
+  const instance = target.settings.providerInstances[provider.instanceId];
+  const { auth } = provider;
+  if (auth.endpoint || auth.status === "unauthenticated") return undefined;
+  if (auth.workspaceId) {
+    if (auth.status !== "authenticated" || !auth.email?.trim() || !auth.type) return undefined;
+  } else {
+    if (!instance && !isImplicitDefault(provider, target)) return undefined;
+    if (instance?.environment?.length || auth.profileId) return undefined;
+  }
+  if (instance && instance.driver !== provider.driver) return undefined;
+  const config = instance?.config ?? {};
+  if (!isObject(config)) return undefined;
+  return getProviderClient(provider.driver)?.sharedModelScope?.(auth, config, model);
+}
+
+/** Match a setting, never a session or credentials. */
+export function matchingProviderInstance(
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+  from: ScopedModelTarget,
+  to: ScopedModelTarget,
+): ServerProvider | undefined {
+  const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
+  if (!source) return undefined;
+  const { auth } = source;
+  const email = auth.email?.trim().toLowerCase();
+  const sameAccount = (provider: ServerProvider) =>
+    (!auth.workspaceId || provider.auth.type === auth.type) &&
+    provider.auth.workspaceId === auth.workspaceId &&
+    provider.auth.email?.trim().toLowerCase() === email;
+  const scope = sharedModelScope(source, from, selection.model);
+  const exact = to.providers.find((provider) => provider.instanceId === source.instanceId);
+  if (exact) {
+    if (exact.driver !== source.driver) return undefined;
+    // Only providers that identify both accounts can disprove an exact ID match.
+    const differentAccount =
+      scope !== undefined &&
+      !sameAccount(exact) &&
+      sharedModelScope(exact, to, selection.model) !== undefined;
+    const placeholder =
+      source.enabled && !auth.workspaceId && !exact.enabled && isImplicitDefault(exact, to);
+    if (!differentAccount && !placeholder) return exact;
+  }
+  if (!scope) return undefined;
+  const candidatesFor = (target: ScopedModelTarget) =>
+    target.providers.filter(
+      (provider) =>
+        provider.driver === source.driver &&
+        sameAccount(provider) &&
+        sharedModelScope(provider, target, selection.model) === scope,
+    );
+  const candidates = candidatesFor(to);
+  if (candidates.length !== 1) return undefined;
+  const local = candidates[0]!;
+  if (auth.workspaceId) return local;
+
+  // Catalog-only providers can share a model choice, not an account. Do not infer
+  // an instance from a custom alias or break ties by which catalog loaded first.
+  if (candidatesFor(from).length !== 1) return undefined;
+  const listed = (provider: ServerProvider) =>
+    provider.enabled &&
+    provider.installed &&
+    provider.status === "ready" &&
+    provider.availability !== "unavailable" &&
+    !provider.modelsRetained &&
+    provider.models.some((model) => !model.isCustom && model.slug === selection.model);
+  return listed(source) && listed(local) ? local : undefined;
 }
 
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */

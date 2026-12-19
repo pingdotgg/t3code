@@ -10,10 +10,12 @@ import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
+  sameScopedModelSelection,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
+  matchingProviderInstance,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import {
@@ -21,6 +23,24 @@ import {
   useEnvironments,
 } from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
+import type { ScopedModelKey } from "./scopedSettings";
+
+export function useScopedModelMixed(key: ScopedModelKey): boolean {
+  const { target, targets } = useSettingsScope();
+  const byEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  return (
+    target !== null &&
+    targets.some(
+      (other) =>
+        !sameScopedModelSelection(
+          target.settings[key],
+          { settings: target.settings, providers: byEnvironment.get(target.environmentId) ?? [] },
+          other.settings[key],
+          { settings: other.settings, providers: byEnvironment.get(other.environmentId) ?? [] },
+        ),
+    )
+  );
+}
 
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
@@ -29,11 +49,16 @@ export function useScopedModelDisabledReason(
   requireCheckoutInvestigation = false,
 ) {
   const gt = useGT();
-  const { targets } = useSettingsScope();
+  const { target, targets } = useSettingsScope();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const from = {
+    settings,
+    providers:
+      (target && providersByEnvironment.get(target.environmentId)) ??
+      entries.map((entry) => entry.snapshot),
+  };
   return (instanceId: ProviderInstanceId, model: string): string | null => {
-    const sourceEntry = entries.find((entry) => entry.instanceId === instanceId);
     const shownGenerator = textGeneratorForSelection(settings, instanceId);
     for (const candidate of targets) {
       const environment = environments.find(
@@ -56,6 +81,11 @@ export function useScopedModelDisabledReason(
       }
       const providers = providersByEnvironment.get(candidate.environmentId);
       if (!environment?.serverConfig || !providers) continue;
+      const local = matchingProviderInstance({ instanceId, model }, from, {
+        settings: candidate.settings,
+        providers,
+      });
+      if (!local || !entries.some((entry) => entry.instanceId === instanceId)) return unavailable;
       const eligibleProviders = requireCheckoutInvestigation
         ? providers.filter(isProviderCheckoutInvestigationCapable)
         : providers;
@@ -63,18 +93,17 @@ export function useScopedModelDisabledReason(
         deriveProviderInstanceEntries(eligibleProviders),
         candidate.settings,
         candidate.projectId,
-      ).find((option) => option.instanceId === instanceId);
+      ).find((option) => option.instanceId === local.instanceId);
       const optionsForInstance = textGeneration
         ? getTextGenerationModelOptionsByInstance
         : getCustomModelOptionsByInstance;
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
         eligibleProviders,
-      ).get(instanceId);
+      ).get(local.instanceId);
       if (
         !entry?.enabled ||
         !entry.isAvailable ||
-        entry.driverKind !== sourceEntry?.driverKind ||
         !options?.some((option) => option.slug === model && !option.isUnavailable)
       ) {
         return unavailable;

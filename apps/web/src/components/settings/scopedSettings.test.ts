@@ -3,10 +3,13 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -14,6 +17,7 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { defaultModelSelectionsAreMixed } from "../../modelSelection";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
@@ -902,6 +906,168 @@ describe("partial object patches at project scope", () => {
         },
       },
     });
+  });
+});
+
+describe("model selections across environments", () => {
+  const local: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: {
+      status: "authenticated",
+      type: "chatgpt",
+      email: "work@example.com",
+      workspaceId: "team",
+    },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+  const remote = {
+    ...local,
+    instanceId: ProviderInstanceId.make("codex_server"),
+    auth: { ...local.auth, email: "Work@example.com" },
+  };
+  const otherWorkspace = { ...local, auth: { ...local.auth, workspaceId: "other" } };
+  const selection = {
+    instanceId: local.instanceId,
+    model: "gpt-5.5",
+    options: [{ id: "reasoningEffort", value: "medium" }],
+  };
+  const onServer = { ...selection, instanceId: remote.instanceId };
+  const accountSettings = (account: ServerProvider) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [account.instanceId]: { driver: account.driver } },
+  });
+  const localSettings = accountSettings(local);
+  const remoteSettings = accountSettings(remote);
+  const configured = [
+    environment("Laptop", { settings: localSettings }),
+    environment("Server", { settings: remoteSettings }),
+  ];
+  const options = (providers: readonly ServerProvider[]) => ({
+    modelSource: {
+      settings: localSettings,
+      providers: [local],
+      providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
+    },
+  });
+
+  it("saves the matching account even when the same ID belongs to another workspace", () => {
+    const patch = { defaultModelSelection: selection, textGenerationModelSelection: selection };
+    const plan = planScopedSettingsPatch(all, configured, patch, options([otherWorkspace, remote]));
+    expect(plan.serverWrites.map((write) => write.patch)).toEqual([
+      patch,
+      { defaultModelSelection: onServer, textGenerationModelSelection: onServer },
+    ]);
+  });
+
+  it("compares workspaces and model options consistently from either environment", () => {
+    const mixed = (choice: typeof selection, shown: number) =>
+      defaultModelSelectionsAreMixed(
+        DEFAULT_CLIENT_SETTINGS,
+        [
+          {
+            projectId: null,
+            providers: [local],
+            settings: { ...localSettings, defaultModelSelection: selection },
+          },
+          {
+            projectId: null,
+            providers: [otherWorkspace, remote],
+            settings: { ...remoteSettings, defaultModelSelection: choice },
+          },
+        ],
+        shown,
+      );
+    for (const shown of [0, 1]) {
+      expect(mixed(onServer, shown)).toBe(false);
+      expect(mixed(selection, shown)).toBe(true);
+      expect(
+        mixed({ ...onServer, options: [{ id: "reasoningEffort", value: "high" }] }, shown),
+      ).toBe(true);
+    }
+  });
+
+  it("does not send a queued model choice after the destination account disappears", async () => {
+    const write = createScopedSettingsWriter((id) =>
+      id === laptop.environmentId ? localSettings : remoteSettings,
+    );
+    const blocked = Promise.withResolvers<{ _tag: "Success" }>();
+    const first = write(
+      configured,
+      (current) => planScopedSettingsPatch(named, current, { defaultAutoPull: true }),
+      () => blocked.promise,
+      vi.fn(),
+    );
+    const providers = [remote];
+    const patch = { defaultModelSelection: selection };
+    const sent: EnvironmentId[] = [];
+    const result = await write(
+      configured,
+      (current) => planScopedSettingsPatch(all, current, patch, options(providers)),
+      async ({ environmentId }) => {
+        sent.push(environmentId);
+        // Server loses the account after Laptop saves, before its own queue advances.
+        providers.length = 0;
+        blocked.resolve({ _tag: "Success" });
+        return { _tag: "Success" };
+      },
+      vi.fn(),
+    );
+    await first;
+    expect(sent).toEqual([laptop.environmentId]);
+    expect(result.savedEnvironments).toMatchObject([{ environmentId: laptop.environmentId }]);
+    expect(result.failedEnvironments).toMatchObject([
+      {
+        environmentId: server.environmentId,
+        message: expect.stringContaining("unavailable on Server"),
+      },
+    ]);
+  });
+
+  it("maps each project member even when the representative is not the first member", () => {
+    const plan = planScopedSettingsPatch(
+      project,
+      configured,
+      { defaultModelSelection: selection },
+      options([remote]),
+    );
+    expect(plan.serverWrites.map((write) => write.patch.projectSettingsOverrides)).toEqual([
+      { [projectId]: { defaultModelSelection: onServer } },
+      { [laptopProjectId]: { defaultModelSelection: selection } },
+    ]);
+  });
+
+  it("does not copy a foreign id when the account is missing, different or ambiguous", () => {
+    const other = { ...remote, instanceId: ProviderInstanceId.make("other") };
+    const invalid: ServerProvider[][] = [
+      [],
+      [otherWorkspace],
+      [{ ...local, auth: { ...local.auth, email: "another@example.com" } }],
+      [remote, other],
+      [{ ...remote, auth: { status: "authenticated" } }],
+      [{ ...remote, auth: { ...remote.auth, status: "unknown" } }],
+      [{ ...remote, auth: { ...remote.auth, workspaceId: "other" } }],
+      [{ ...remote, auth: { ...remote.auth, email: "other@example.com" } }],
+      [{ ...remote, auth: { ...remote.auth, type: "apiKey" } }],
+      [{ ...remote, driver: ProviderDriverKind.make("claudeAgent") }],
+    ];
+    for (const providers of invalid) {
+      const plan = planScopedSettingsPatch(
+        all,
+        configured,
+        { defaultModelSelection: selection },
+        options(providers),
+      );
+      expect(plan.serverWrites).toEqual([]);
+      expect(plan.unavailableReason).toContain("Server");
+    }
   });
 });
 

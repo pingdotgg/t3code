@@ -19,7 +19,7 @@ import {
 import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readEnvironment } from "../../state/environments";
+import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
@@ -114,14 +114,12 @@ function useRunScopedPlan() {
                 }),
               ),
             )
-          : await persistServer(request).catch((error: unknown) => {
-              settle(request.environmentId);
-              throw error;
-            });
+          : await persistServer(request);
         settle(request.environmentId, result._tag === "Success" ? result.value : undefined);
         return result;
       },
       persistClientSettingsPatch,
+      settle,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
       if (failedEnvironments.length === 0) return;
       onFailed?.();
@@ -150,15 +148,31 @@ function useRunScopedPlan() {
 
 export function useUpdateScopedSettings() {
   const m = useMessages();
-  const { scope, environments, deviceOnly } = useSettingsScope();
+  const { scope, environments, deviceOnly, target } = useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
-  return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
+  return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) => {
+    const modelSource =
+      target && scope.environmentIds.length > 1
+        ? {
+            settings: target.settings,
+            providers: readEnvironmentProviders(target.environmentId) ?? [],
+            providersFor: readEnvironmentProviders,
+          }
+        : undefined;
     run(
       environments,
-      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }, m),
+      (current) =>
+        planScopedSettingsPatch(
+          scope,
+          current,
+          patch,
+          { deviceOnly, ...(modelSource ? { modelSource } : {}) },
+          m,
+        ),
       options?.onFailed,
     );
+  };
 }
 
 export function useClearScopedSettings() {

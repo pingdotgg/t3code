@@ -8,6 +8,13 @@ export const piClient = defineProviderClient({
   label: "Pi",
   acpRegistryAgentIds: ["pi-acp"],
   settingsSchema: PiSettings,
+  sharedModelScope: (auth, config, model) =>
+    auth.status === "authenticated" &&
+    auth.type === "pi" &&
+    !config.launchArgs &&
+    model.includes("/")
+      ? "local"
+      : undefined,
   icon: {
     viewBox: "165.29 165.29 469.43 469.43",
     fill: { light: "#0F0F0F", dark: "#F5F5F5" },

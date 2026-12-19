@@ -9,6 +9,10 @@ export const cursorClient = defineProviderClient({
   modelFamilies: ["Grok "],
   acpRegistryAgentIds: ["cursor", "grok-build"],
   settingsSchema: CursorSettings,
+  sharedModelScope: (auth) =>
+    auth.status === "authenticated" && auth.type === "browser" && auth.email?.trim()
+      ? "browser"
+      : undefined,
   environmentFields: [
     {
       name: "CURSOR_API_KEY",

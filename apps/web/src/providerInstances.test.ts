@@ -5,6 +5,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  matchingProviderInstance,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
@@ -48,6 +49,81 @@ const model = (slug: string, isCustom = false, isDefault = false) => ({
   isCustom,
   ...(isDefault ? { isDefault: true } : {}),
   capabilities: {},
+});
+
+describe("matchingProviderInstance", () => {
+  it("counts a project-enabled Pi default as a catalog but skips a disabled placeholder", () => {
+    const driver = ProviderDriverKind.make("pi");
+    const slug = "anthropic/sonnet";
+    const active = (instanceId: string): ServerProvider => ({
+      ...provider({ provider: driver, instanceId, models: [model(slug)] }),
+      auth: { status: "authenticated", type: "pi" },
+    });
+    const implicit = active("pi");
+    const named = active("pi_remote");
+    const placeholder: ServerProvider = {
+      ...provider({ provider: driver, instanceId: "pi", enabled: false, status: "warning" }),
+      installed: false,
+      auth: { status: "unknown" },
+    };
+    const project = { providers: [implicit], settings: { providerInstances: {} } };
+    const remote = {
+      providers: [placeholder, named],
+      settings: { providerInstances: { [named.instanceId]: { driver, enabled: true } } },
+    };
+    const selection = { instanceId: named.instanceId, model: slug };
+    expect(matchingProviderInstance(selection, remote, project)).toBe(implicit);
+    expect(
+      matchingProviderInstance({ instanceId: implicit.instanceId, model: slug }, project, remote),
+    ).toBe(named);
+    const ambiguous = { ...remote, providers: [implicit, named] };
+    expect(matchingProviderInstance(selection, ambiguous, project)).toBeUndefined();
+  });
+
+  it("only shares a registry model with the same agent, even when other agents list its slug", () => {
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const target = (instanceId: string, agentId: string, source = "registry") => {
+      const entry = {
+        ...provider({ provider: driver, instanceId, models: [model("default")] }),
+        auth: { status: "unknown" as const },
+      };
+      return {
+        providers: [entry],
+        settings: { providerInstances: { [instanceId]: { driver, config: { agentId, source } } } },
+      };
+    };
+    const from = target("laptop", "mistral-vibe");
+    const selection = { instanceId: ProviderInstanceId.make("laptop"), model: "default" };
+    const match = (to: ReturnType<typeof target>) => matchingProviderInstance(selection, from, to);
+    const server = target("server", "mistral-vibe");
+    expect(match(server)).toBe(server.providers[0]);
+    expect(match(target("server", "another-agent"))).toBeUndefined();
+    expect(match(target("server", "mistral-vibe", "local"))).toBeUndefined();
+  });
+
+  it.each([
+    ["codex", "chatgpt", undefined],
+    ["claudeAgent", "apiKey", "org"],
+  ] as const)(
+    "requires exact IDs for %s / %s without a verified subscription",
+    (driver, type, workspaceId) => {
+      const account = (instanceId: string): ServerProvider => ({
+        ...provider({ provider: ProviderDriverKind.make(driver), instanceId }),
+        auth: { status: "authenticated", type, email: "work@example.com", workspaceId },
+      });
+      const source = account("laptop");
+      const exact = { ...source, auth: { ...source.auth, workspaceId: "other" } };
+      const settings = { providerInstances: {} };
+      const match = (other: ServerProvider) =>
+        matchingProviderInstance(
+          { instanceId: source.instanceId, model: "test" },
+          { settings, providers: [source] },
+          { settings, providers: [other] },
+        );
+      expect(match(account("server"))).toBeUndefined();
+      expect(match(exact)).toBe(exact);
+    },
+  );
 });
 
 describe("isProviderInstancePickerReady", () => {
