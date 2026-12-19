@@ -74,7 +74,7 @@ describe("HtmlRender", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const htmlRender = yield* HtmlRender.HtmlRender;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3 html images " });
       const png = path.join(directory, "shot.png");
       const ampersandPng = path.join(directory, "a&b.png");
       const copyPng = path.join(directory, "a&copy.png");
@@ -82,6 +82,8 @@ describe("HtmlRender", () => {
       const svg = path.join(directory, "logo.svg");
       const encodedPng = path.join(directory, "sh%6Ft.png");
       const literalPercent = path.join(directory, "100%25.png");
+      // An unquoted CSS url() cannot hold a space, so CSS gets the path as a URL.
+      const cssUrl = (file: string) => encodeURI(file);
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
@@ -102,12 +104,12 @@ describe("HtmlRender", () => {
       const prepared = yield* htmlRender.prepare(
         [
           "<!doctype html><html><head><title>Shots</title></head><body>",
-          `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${svg})"></div><div style="background:url(${svg}#mark)"></div>`,
-          `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
+          `${commented}<img src="${path.join(directory, "sh&#111;t.png")}"><img src="${encodedPng}"><img src="${svg}#svgView(viewBox(0,0,64,64))"><div style="background:url(${cssUrl(svg)})"></div><div style="background:url(${cssUrl(svg)}#mark)"></div>`,
+          `<img src="${literalEntityPng}"><div style="background:url(${cssUrl(literalEntityPng)})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
-          `<style>.shot{background:url(${literalEntityPng})}</style>`,
-          `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
+          `<style>.shot{background:url(${cssUrl(literalEntityPng)})}</style>`,
+          `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${cssUrl(png)})}</style>`,
+          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${cssUrl(png)})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
