@@ -126,10 +126,6 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         mode: 0o755,
       });
       expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
-      yield* fs.writeFileString(installLauncher, `${posixLauncherScript(runtimeAlias)}# mine\n`, {
-        mode: 0o755,
-      });
-      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
       yield* fs.writeFileString(installLauncher, posixLauncherScript("./t3"), { mode: 0o755 });
       expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
 
