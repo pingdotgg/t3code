@@ -51,7 +51,11 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { readLocalApi } from "../localApi";
-import { readEnvironmentScope, readEnvironmentScopeDenied } from "../state/session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  sessionHasScope,
+} from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -1509,7 +1513,6 @@ describe("sidebar multi-select mode and bulk actions", () => {
     stack: DisposableStack,
     threads: EnvironmentThreadShell[],
     options: {
-      confirmResult?: boolean;
       contextMenuResult?: string | null;
     } = {},
   ) {
@@ -1533,7 +1536,7 @@ describe("sidebar multi-select mode and bulk actions", () => {
       return AsyncResult.success(undefined);
     });
     const noopSpy = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
-    const confirmSpy = vi.fn().mockResolvedValue(options.confirmResult ?? true);
+    const confirmSpy = vi.fn<() => Promise<boolean>>();
     const showContextMenuSpy = vi.fn().mockResolvedValue(options.contextMenuResult ?? null);
 
     vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
@@ -1548,6 +1551,7 @@ describe("sidebar multi-select mode and bulk actions", () => {
       ]),
     );
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(sessionHasScope).mockReturnValue(true);
     vi.mocked(readEnvironmentScope).mockReturnValue(true);
     vi.mocked(readEnvironmentScopeDenied).mockReturnValue(false);
     vi.mocked(readThreadShell).mockImplementation((ref) => {
@@ -1593,6 +1597,7 @@ describe("sidebar multi-select mode and bulk actions", () => {
       vi.mocked(useQuietThreadShells).mockReset();
       vi.mocked(useServerConfigs).mockReset();
       vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(sessionHasScope).mockReset();
       vi.mocked(readEnvironmentScope).mockReset();
       vi.mocked(readEnvironmentScopeDenied).mockReset();
       vi.mocked(readThreadShell).mockReset();
@@ -1629,6 +1634,11 @@ describe("sidebar multi-select mode and bulk actions", () => {
     await expect.element(enterBtn).toBeVisible();
     await userEvent.click(enterBtn);
 
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}a{/${modifier}}`);
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(3);
+    await userEvent.click(screen.getByRole("button", { name: "Deselect all", exact: true }));
+
     const doneBtn = screen.getByRole("button", { name: "Done selecting", exact: true });
     await expect.element(doneBtn).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByTestId("sidebar-selection-bar")).toBeVisible();
@@ -1650,9 +1660,6 @@ describe("sidebar multi-select mode and bulk actions", () => {
       .toEqual([keys[0], keys[1], keys[2]]);
 
     const bar = screen.getByTestId("sidebar-selection-bar");
-    await expect
-      .element(bar.getByRole("button", { name: "Deselect all", exact: true }))
-      .toBeVisible();
     await userEvent.click(bar.getByRole("button", { name: "Deselect all", exact: true }));
     await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
     expect(useThreadSelectionStore.getState().selectionMode).toBe(true);
@@ -1667,7 +1674,7 @@ describe("sidebar multi-select mode and bulk actions", () => {
       .toBeNull();
   });
 
-  it("archives selected idle threads from the selection bar while skipping running threads", async () => {
+  it("archives only idle threads and preserves a new selection made while waiting", async () => {
     using stack = new DisposableStack();
     const proj = project("multi");
     const idle0 = threadShell(proj.id, 0);
@@ -1700,6 +1707,8 @@ describe("sidebar multi-select mode and bulk actions", () => {
 
     const archiveButton = bar.getByRole("button", { name: "Archive (2)", exact: true });
     await expect.element(archiveButton).toBeEnabled();
+    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
+    archiveSpy.mockReturnValueOnce(pending.promise);
     await userEvent.click(archiveButton);
 
     await expect.poll(() => archiveSpy.mock.calls.length).toBe(2);
@@ -1707,9 +1716,14 @@ describe("sidebar multi-select mode and bulk actions", () => {
       (call) => (call[0] as { input: { threadId: ThreadId } }).input.threadId,
     );
     expect(archivedIds).toEqual([idle0.id, idle2.id]);
-    expect(archivedIds).not.toContain(running1.id);
-    await expect.poll(() => useThreadSelectionStore.getState().selectionMode).toBe(false);
-    expect(useThreadSelectionStore.getState().selectedThreadKeys.has(keys[1]!)).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Done selecting", exact: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Select threads", exact: true }));
+    await userEvent.click(screen.getByText("Thread 1", { exact: true }));
+    pending.resolve(AsyncResult.success(undefined));
+    await expect
+      .element(bar.getByRole("button", { name: "Select all", exact: true }))
+      .toBeEnabled();
+    expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual([keys[1]]);
   });
 
   it("exposes archive and delete in the multi-select context menu and confirms once before bulk deletion", async () => {
@@ -1719,7 +1733,7 @@ describe("sidebar multi-select mode and bulk actions", () => {
     const { keys, deleteSpy, confirmSpy, showContextMenuSpy } = setupMultiSelectEnvironment(
       stack,
       threads,
-      { confirmResult: true, contextMenuResult: "delete" },
+      { contextMenuResult: "delete" },
     );
 
     await using screen = await render(
@@ -1734,6 +1748,8 @@ describe("sidebar multi-select mode and bulk actions", () => {
     await expect.poll(() => useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
 
     const row0 = screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[0]!}"]`)!;
+    const confirmation = Promise.withResolvers<boolean>();
+    confirmSpy.mockReturnValueOnce(confirmation.promise);
     row0.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
     );
@@ -1745,6 +1761,9 @@ describe("sidebar multi-select mode and bulk actions", () => {
     expect(menuIds).toContain("delete");
 
     await expect.poll(() => confirmSpy.mock.calls.length).toBe(1);
+    const cancel = screen.getByRole("button", { name: "Cancel selection", exact: true });
+    await expect.element(cancel).toBeDisabled();
+    confirmation.resolve(true);
     await expect.poll(() => deleteSpy.mock.calls.length).toBe(2);
     expect(deleteSpy.mock.calls.map((c) => c[0]?.input.threadId)).toEqual([
       threads[0]!.id,

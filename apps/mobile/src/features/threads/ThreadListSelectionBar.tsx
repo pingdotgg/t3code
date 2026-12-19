@@ -580,7 +580,7 @@ function ThreadListSelectionBar(props: {
             disabled={busy || props.visibleCount === 0}
             hitSlop={4}
             onPress={props.onToggleSelectAll}
-            className="min-h-10 items-center justify-center rounded-full px-2.5 active:bg-subtle"
+            className="min-h-10 max-w-[50%] shrink items-center justify-center rounded-full px-2.5 active:bg-subtle"
             style={{ opacity: busy || props.visibleCount === 0 ? 0.45 : 1 }}
           >
             <AppText

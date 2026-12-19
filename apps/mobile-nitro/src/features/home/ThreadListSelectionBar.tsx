@@ -18,7 +18,7 @@ import { alert } from "../../ui/uikit.ts";
 import * as Actions from "./threadListActions.ts";
 
 /** Two-row floating selection bar height + bottom gap + breathing room. */
-const SELECTION_BAR_HEIGHT = 128;
+const SELECTION_BAR_HEIGHT = 138;
 const NOOP_SELECT = () => {};
 
 export function ThreadListSelectionBar(props: {
@@ -302,8 +302,8 @@ export function ThreadListSelectionBar(props: {
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View
             layout={{
-              width: 36,
-              height: 36,
+              width: 44,
+              height: 44,
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -331,7 +331,9 @@ export function ThreadListSelectionBar(props: {
           </Text>
           <View
             layout={{
-              minHeight: 36,
+              minHeight: 44,
+              flexShrink: 1,
+              maxWidth: "50%",
               paddingLeft: 8,
               paddingRight: 8,
               justifyContent: "center",
@@ -362,7 +364,7 @@ export function ThreadListSelectionBar(props: {
           <View
             layout={{
               flex: 1,
-              minHeight: 42,
+              minHeight: 44,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
@@ -372,7 +374,7 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{
               background: primaryMeta.disabled ? theme.subtleStrong : theme.primary,
-              cornerRadius: 21,
+              cornerRadius: 22,
             }}
           >
             <Icon
@@ -403,7 +405,7 @@ export function ThreadListSelectionBar(props: {
           <View
             layout={{
               flex: 1,
-              minHeight: 42,
+              minHeight: 44,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
@@ -413,7 +415,7 @@ export function ThreadListSelectionBar(props: {
             }}
             style={{
               background: secondaryEnabled ? theme.secondaryButton : theme.subtleStrong,
-              cornerRadius: 21,
+              cornerRadius: 22,
             }}
           >
             <Icon
@@ -451,15 +453,15 @@ export function ThreadListSelectionBar(props: {
 
           <View
             layout={{
-              width: 42,
-              height: 42,
+              width: 44,
+              height: 44,
               alignItems: "center",
               justifyContent: "center",
             }}
             style={{
               background:
                 !busy && moreItems.length > 0 ? theme.secondaryButton : theme.subtleStrong,
-              cornerRadius: 21,
+              cornerRadius: 22,
             }}
           >
             <Icon

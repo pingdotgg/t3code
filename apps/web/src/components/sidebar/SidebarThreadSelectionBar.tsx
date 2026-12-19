@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -25,8 +27,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { readEnvironmentScope } from "../../state/session";
-import { threadTriagePermitted } from "../../state/use-orchestration-command";
+import { environmentIdsKey } from "../../state/environmentAtomList";
+import { environmentSessionStatesAtom, sessionHasScope } from "../../state/session";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { resolveWebBulkThreadPlan } from "../Sidebar.logic";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
@@ -88,18 +90,23 @@ export function SidebarThreadSelectionBar(props: {
     return thread ? [thread] : [];
   });
 
+  const environmentIds = [...new Set(visibleSelectedThreads.map((thread) => thread.environmentId))];
+  const sessions = useAtomValue(environmentSessionStatesAtom(environmentIdsKey(environmentIds)));
+
   if (!selectionMode && visibleSelectedThreads.length === 0) {
     return null;
   }
 
+  const sessionByEnvironment = new Map(environmentIds.map((id, index) => [id, sessions[index]!]));
   const serverConfigEnvironmentIds = new Set(props.serverConfigs.keys());
   const plan = resolveWebBulkThreadPlan({
     threads: visibleSelectedThreads,
     now: props.snoozeNow,
     serverConfigEnvironmentIds,
     canOperateEnvironment: (environmentId) =>
-      readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-    isTriageAllowed: (environmentId) => threadTriagePermitted(environmentId),
+      sessionHasScope(sessionByEnvironment.get(environmentId)!, AuthOrchestrationOperateScope),
+    isTriageAllowed: (environmentId) =>
+      !sessionDeniesScope(sessionByEnvironment.get(environmentId)!, AuthOrchestrationOperateScope),
   });
 
   const selectedCount = visibleSelectedThreads.length;
@@ -121,8 +128,9 @@ export function SidebarThreadSelectionBar(props: {
             other: part`${{ count: selectedCount }} selected`,
           },
         )}`;
-  const selectAllLabel = allVisibleSelected ? gt`Deselect all` : gt`Select all`;
 
+  const selectAllLabel = gt`Select all`;
+  const deselectAllLabel = gt`Deselect all`;
   const primaryIsUnsettle = plan.settle.length === 0 && plan.unsettle.length > 0;
   const settleLabel = isSubset(plan.settle.length)
     ? gt`Settle (${{ count: plan.settle.length }})`
@@ -193,13 +201,14 @@ export function SidebarThreadSelectionBar(props: {
       role="region"
       aria-label={gt`Selected threads`}
       data-testid="sidebar-selection-bar"
-      className="shrink-0 border-t border-sidebar-border/80 bg-sidebar px-(--sidebar-content-inset) py-2"
+      className="@container shrink-0 select-none border-t border-sidebar-border/80 bg-sidebar px-(--sidebar-content-inset) py-2"
     >
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <SharedTooltipTrigger
           label={gt`Cancel selection`}
           render={
             <Button
+              touchTarget="padded"
               type="button"
               size="icon-xs"
               variant="ghost-muted"
@@ -211,49 +220,65 @@ export function SidebarThreadSelectionBar(props: {
         >
           <XIcon />
         </SharedTooltipTrigger>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-sidebar-foreground tabular-nums">
+        <span
+          role="status"
+          className="min-w-0 flex-[1_0_5rem] text-xs font-medium text-sidebar-foreground tabular-nums"
+        >
           {countLabel}
         </span>
         <Button
+          touchTarget="padded"
           type="button"
-          size="xs"
+          size="xs-multiline"
+          className="max-w-full"
           variant="ghost"
           disabled={busy || props.orderedThreadKeys.length === 0}
           onClick={props.onToggleSelectAll}
         >
-          {selectAllLabel}
+          <span className="grid">
+            <span className="col-start-1 row-start-1">
+              {allVisibleSelected ? deselectAllLabel : selectAllLabel}
+            </span>
+            <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+              {allVisibleSelected ? selectAllLabel : deselectAllLabel}
+            </span>
+          </span>
         </Button>
       </div>
-      <div className="mt-1.5 flex items-center gap-1">
+      <div className="mt-1.5 grid grid-cols-[1fr_1fr_auto_auto] items-center gap-1 @max-[14rem]:grid-cols-[minmax(0,1fr)_auto] @max-[14rem]:grid-flow-col @max-[14rem]:grid-rows-2">
         <Button
+          touchTarget="padded"
           type="button"
-          size="xs"
+          size="xs-multiline"
           variant="outline"
-          className="min-w-0 flex-auto"
+          className="min-w-0 h-full"
           disabled={primaryDisabled}
           onClick={() =>
             primaryIsUnsettle ? props.onUnsettle(plan.unsettle) : props.onSettle(plan.settle)
           }
         >
           {primaryIsUnsettle ? <Undo2Icon /> : <CheckIcon />}
-          <span className="truncate">{primaryIsUnsettle ? unsettleLabel : settleLabel}</span>
+          <span className="min-w-0 wrap-anywhere">
+            {primaryIsUnsettle ? unsettleLabel : settleLabel}
+          </span>
         </Button>
         <SharedTooltipTrigger
           disabled={false}
           side="bottom"
           label={archiveTooltip}
           render={
-            <span className="flex min-w-0 flex-auto">
+            <span className="flex h-full min-w-0">
               <Button
+                touchTarget="padded"
                 type="button"
-                size="xs"
+                size="xs-multiline"
                 variant="outline"
                 className="w-full min-w-0"
                 disabled={archiveDisabled}
                 onClick={() => props.onArchive(plan.archive)}
               >
                 <ArchiveIcon />
-                <span className="truncate">{archiveLabel}</span>
+                <span className="min-w-0 wrap-anywhere">{archiveLabel}</span>
               </Button>
             </span>
           }
@@ -263,6 +288,7 @@ export function SidebarThreadSelectionBar(props: {
           label={deleteLabel}
           render={
             <Button
+              touchTarget="padded"
               type="button"
               size="icon-xs"
               variant="destructive-outline"
@@ -291,6 +317,7 @@ export function SidebarThreadSelectionBar(props: {
           <MenuTrigger
             render={
               <Button
+                touchTarget="padded"
                 type="button"
                 size="icon-xs"
                 variant="outline"

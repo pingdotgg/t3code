@@ -2,6 +2,11 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.67] - 2026-12-19
+
+- Fixed Select all from the sidebar header and footer. Bulk actions now follow permission changes, prevent duplicate archive or delete confirmations, and preserve newer selections when a previous archive finishes.
+- Kept action labels readable in narrow sidebars and at larger text sizes. Improved mobile tap targets, selection count announcements on the web, and reduced-motion support for button presses.
+
 ## [0.1.16-pr.16076.66] - 2026-12-17
 
 - Added visible multi-thread selection mode and full bulk action support to the web and desktop sidebar (`SidebarThreadHeader`, `SidebarThreadRow`, `SidebarThreadSelectionBar`, `Sidebar`, and `threadSelectionStore`): users can enter selection mode from the header toggle or thread/project-folder right-click menu (**Select threads**), click or `Shift`-click rows (`Mod+A` to select all visible threads, `Esc` or **Done selecting** to exit), and act across selected threads from either the footer selection bar or the expanded multi-select right-click menu (**Settle**, **Un-settle**, **Archive** with automatic skipping of running threads and 5-second bulk undo, **Delete** with a single confirmation prompt, **Snooze** presets or custom schedule, **Wake**, **Pin**, **Unpin**, **Mark unread**, **Regenerate titles**, and **Thread groups**).

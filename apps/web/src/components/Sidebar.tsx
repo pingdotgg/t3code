@@ -2985,10 +2985,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
-  const handleToggleSelectionMode = () => {
+  const handleSelectionKeyDown = useStableCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      !selectionMode ||
+      isBotMode ||
+      isSearchingThreads ||
+      !(event.target instanceof Node && event.currentTarget.contains(event.target))
+    )
+      return;
+    if (event.defaultPrevented || isEditableFocused()) return;
+    const isMac = isMacPlatform(navigator.platform);
+    const isMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!isMod || event.altKey || event.shiftKey || event.key.toLowerCase() !== "a") {
+      return;
+    }
+    if (orderedThreadKeysRef.current.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    selectAll(orderedThreadKeysRef.current);
+  });
+
+  const handleToggleSelectionMode = useStableCallback(() => {
     if (useThreadSelectionStore.getState().selectionMode) clearSelection();
     else enterSelectionMode();
-  };
+  });
 
   const handleCancelSelection = () => {
     if (bulkActionBusyRef.current) return;
@@ -3129,81 +3149,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     void setThreadGroups(ungrouped(targets));
   };
 
-  const archiveSelectedThreads = async (targets: readonly EnvironmentThreadShell[]) => {
+  const withBulkActionLock = async (action: () => Promise<void>) => {
     if (bulkActionBusyRef.current) return;
-    const candidateKeys = targets.map(threadShellKey);
-    const liveTargets = candidateKeys.flatMap((key) => {
-      const thread = threadByKeyRef.current.get(key);
-      return thread && threadRuntimeCanArchive(thread.runtime) ? [thread] : [];
-    });
-    if (liveTargets.length === 0 || !checkThreadOperations(liveTargets, false, messages)) return;
-    if (confirmThreadArchive) {
-      const api = readLocalApi();
-      if (!api) return;
-      const confirmTitle =
-        liveTargets.length === 1
-          ? gt`Archive thread "${{ title: liveTargets[0]!.title }}"?`
-          : gt`${plural(
-              { count: liveTargets.length },
-              {
-                one: part`Archive ${{ count: liveTargets.length }} thread?`,
-                other: part`Archive ${{ count: liveTargets.length }} threads?`,
-              },
-            )}`;
-      const confirmed = await settlePromise(() => api.dialogs.confirm(confirmTitle));
-      if (confirmed._tag === "Failure" || !confirmed.value) return;
-    }
-    const freshTargets = candidateKeys.flatMap((key) => {
-      const thread = threadByKeyRef.current.get(key);
-      return thread && threadRuntimeCanArchive(thread.runtime) ? [thread] : [];
-    });
-    if (freshTargets.length === 0 || !checkThreadOperations(freshTargets, false, messages)) return;
     bulkActionBusyRef.current = true;
     setBulkActionBusy(true);
-    const selectedBefore = [...useThreadSelectionStore.getState().selectedThreadKeys];
-    const { archivedThreadKeys, firstArchiveFailure, firstNavigationFailure } =
-      await archiveSelectedThreadEntries({
-        entries: freshTargets.map((thread) => ({
-          threadKey: threadShellKey(thread),
-          threadRef: scopeThreadRef(thread.environmentId, thread.id),
-        })),
-        archive: async ({ threadRef }) => {
-          let archived = false;
-          const result = await archiveThread(threadRef, {
-            onArchived: () => {
-              archived = true;
-            },
-          });
-          return { archived, result };
-        },
-      }).finally(() => {
-        bulkActionBusyRef.current = false;
-        setBulkActionBusy(false);
-      });
-    const failureToReport = firstArchiveFailure ?? firstNavigationFailure;
-    if (failureToReport !== null) {
-      const error = squashAtomCommandFailure(failureToReport);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title:
-            firstArchiveFailure === null
-              ? freshTargets.length === 1
-                ? gt`Thread archived, but navigation failed`
-                : gt`Threads archived, but navigation failed`
-              : gt`Failed to archive threads`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    }
-    if (firstArchiveFailure === null) {
-      clearSelection();
-      return;
-    }
+    await action().finally(() => {
+      bulkActionBusyRef.current = false;
+      setBulkActionBusy(false);
+    });
+  };
+
+  const reconcileSelection = (
+    selectedBefore: ReadonlySet<string>,
+    completed: ReadonlySet<string>,
+  ) => {
     removeFromSelection(
-      getThreadKeysToDeselectAfterDelete(selectedBefore, archivedThreadKeys, (threadKey) => {
-        const threadRef = parseScopedThreadKey(threadKey);
-        return threadRef !== null && readThreadShell(threadRef) !== null;
+      getThreadKeysToDeselectAfterDelete([...selectedBefore], completed, (key) => {
+        const ref = parseScopedThreadKey(key);
+        return ref !== null && readThreadShell(ref) !== null;
       }),
     );
     if (useThreadSelectionStore.getState().selectedThreadKeys.size === 0) {
@@ -3211,77 +3174,156 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
-  const deleteSelectedThreads = async (targets: readonly EnvironmentThreadShell[]) => {
-    if (bulkActionBusyRef.current) return;
-    const threadKeys = targets.map(threadShellKey);
-    if (threadKeys.length === 0 || !checkThreadOperations(targets, false, messages)) return;
-    if (confirmThreadDelete) {
-      const api = readLocalApi();
-      if (!api) return;
-      const count = threadKeys.length;
-      const confirmed = await settlePromise(() =>
-        api.dialogs.confirm(
-          [
-            gt`${plural(
-              { count },
-              {
-                one: part`Delete ${{ count }} thread?`,
-                other: part`Delete ${{ count }} threads?`,
-              },
-            )}`,
-            gt`This permanently clears conversation history for these threads.`,
-          ].join("\n"),
-          { variant: "destructive" },
-        ),
-      );
-      if (confirmed._tag === "Failure" || !confirmed.value) return;
-    }
-    const freshTargets = threadKeys.flatMap((threadKey) => {
-      const thread = threadByKeyRef.current.get(threadKey);
-      return thread ? [thread] : [];
-    });
-    if (freshTargets.length === 0 || !checkThreadOperations(freshTargets, false, messages)) return;
-    bulkActionBusyRef.current = true;
-    setBulkActionBusy(true);
-    const selectedBefore = [...useThreadSelectionStore.getState().selectedThreadKeys];
-    const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
-      entries: freshTargets.map((thread) => ({ threadKey: threadShellKey(thread) })),
-      delete: async ({ threadKey }, deletedSoFar) => {
-        const thread = threadByKeyRef.current.get(threadKey);
-        if (!thread) return null;
-        return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
-          deletedThreadKeys: deletedSoFar,
+  const archiveSelectedThreads = (targets: readonly EnvironmentThreadShell[]) =>
+    withBulkActionLock(async () => {
+      const selectedBefore = useThreadSelectionStore.getState().selectedThreadKeys;
+      const eligible = (candidates: readonly EnvironmentThreadShell[]) =>
+        candidates.flatMap((candidate) => {
+          const thread = threadByKeyRef.current.get(threadShellKey(candidate));
+          return thread && threadRuntimeCanArchive(thread.runtime) ? [thread] : [];
         });
-      },
-    }).finally(() => {
-      bulkActionBusyRef.current = false;
-      setBulkActionBusy(false);
+      const liveTargets = eligible(targets);
+      if (liveTargets.length === 0 || !checkThreadOperations(liveTargets, false, messages)) return;
+      if (confirmThreadArchive) {
+        const api = readLocalApi();
+        if (!api) return;
+        const confirmTitle =
+          liveTargets.length === 1
+            ? gt`Archive thread "${{ title: liveTargets[0]!.title }}"?`
+            : gt`${plural(
+                { count: liveTargets.length },
+                {
+                  one: part`Archive ${{ count: liveTargets.length }} thread?`,
+                  other: part`Archive ${{ count: liveTargets.length }} threads?`,
+                },
+              )}`;
+        const confirmed = await settlePromise(() => api.dialogs.confirm(confirmTitle));
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+      }
+      const freshTargets = eligible(liveTargets);
+      if (freshTargets.length === 0 || !checkThreadOperations(freshTargets, false, messages))
+        return;
+      const { archivedThreadKeys, firstArchiveFailure, firstNavigationFailure } =
+        await archiveSelectedThreadEntries({
+          entries: freshTargets.map((thread) => ({
+            threadKey: threadShellKey(thread),
+            threadRef: scopeThreadRef(thread.environmentId, thread.id),
+          })),
+          archive: async ({ threadRef }) => {
+            let archived = false;
+            const result = await archiveThread(threadRef, {
+              onArchived: () => {
+                archived = true;
+              },
+            });
+            return { archived, result };
+          },
+        });
+      const failureToReport = firstArchiveFailure ?? firstNavigationFailure;
+      if (failureToReport !== null) {
+        const error = squashAtomCommandFailure(failureToReport);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title:
+              firstArchiveFailure === null
+                ? freshTargets.length === 1
+                  ? gt`Thread archived, but navigation failed`
+                  : gt`Threads archived, but navigation failed`
+                : gt`Failed to archive threads`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+          }),
+        );
+      }
+      if (
+        archivedThreadKeys.size === freshTargets.length &&
+        useThreadSelectionStore.getState().selectedThreadKeys === selectedBefore
+      ) {
+        clearSelection();
+        return;
+      }
+      reconcileSelection(selectedBefore, archivedThreadKeys);
     });
-    if (firstFailure !== null) {
-      const firstError = squashAtomCommandFailure(firstFailure);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to delete threads`,
-          description: thrownErrorMessage(firstError, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    }
-    removeFromSelection(
-      getThreadKeysToDeselectAfterDelete(selectedBefore, deletedThreadKeys, (threadKey) => {
-        const threadRef = parseScopedThreadKey(threadKey);
-        return threadRef !== null && readThreadShell(threadRef) !== null;
-      }),
-    );
-    if (useThreadSelectionStore.getState().selectedThreadKeys.size === 0) {
-      clearSelection();
-    }
+
+  const deleteSelectedThreads = (targets: readonly EnvironmentThreadShell[]) =>
+    withBulkActionLock(async () => {
+      const selectedBefore = useThreadSelectionStore.getState().selectedThreadKeys;
+      const threadKeys = targets.map(threadShellKey);
+      if (threadKeys.length === 0 || !checkThreadOperations(targets, false, messages)) return;
+      if (confirmThreadDelete) {
+        const api = readLocalApi();
+        if (!api) return;
+        const count = threadKeys.length;
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            [
+              gt`${plural(
+                { count },
+                {
+                  one: part`Delete ${{ count }} thread?`,
+                  other: part`Delete ${{ count }} threads?`,
+                },
+              )}`,
+              gt`This permanently clears conversation history for these threads.`,
+            ].join("\n"),
+            { variant: "destructive" },
+          ),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+      }
+      const freshTargets = threadKeys.flatMap((threadKey) => {
+        const thread = threadByKeyRef.current.get(threadKey);
+        return thread ? [thread] : [];
+      });
+      if (freshTargets.length === 0 || !checkThreadOperations(freshTargets, false, messages))
+        return;
+      const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
+        entries: freshTargets.map((thread) => ({ threadKey: threadShellKey(thread) })),
+        delete: async ({ threadKey }, deletedSoFar) => {
+          const thread = threadByKeyRef.current.get(threadKey);
+          if (!thread) return null;
+          return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
+            deletedThreadKeys: deletedSoFar,
+          });
+        },
+      });
+      if (firstFailure !== null) {
+        const firstError = squashAtomCommandFailure(firstFailure);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to delete threads`,
+            description: thrownErrorMessage(firstError, messages) ?? gt`An error occurred.`,
+          }),
+        );
+      }
+      reconcileSelection(selectedBefore, deletedThreadKeys);
+    });
+
+  const selectionActions = {
+    onCancel: useStableCallback(handleCancelSelection),
+    onToggleSelectAll: useStableCallback(handleToggleSelectAll),
+    onSettle: useStableCallback(settleSelectedThreads),
+    onUnsettle: useStableCallback(unsettleSelectedThreads),
+    onSnooze: useStableCallback(snoozeThreads),
+    onSnoozeCustom: useStableCallback(snoozeSelectedThreadsCustom),
+    onUnsnooze: useStableCallback(unsnoozeSelectedThreads),
+    onPin: useStableCallback(pinSelectedThreads),
+    onUnpin: useStableCallback(unpinSelectedThreads),
+    onMarkUnread: useStableCallback(markSelectedThreadsUnread),
+    onRegenerateTitles: useStableCallback(regenerateSelectedThreadTitles),
+    onJoinGroup: useStableCallback(joinSelectedThreadsGroup),
+    onOpenGroupDialog: useStableCallback(openGroupDialogForSelectedThreads),
+    onUngroup: useStableCallback(ungroupSelectedThreads),
+    onArchive: useStableCallback(archiveSelectedThreads),
+    onDelete: useStableCallback(deleteSelectedThreads),
   };
 
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
       if (!api) return;
+      if (bulkActionBusyRef.current) return;
       const selectedKeySet = useThreadSelectionStore.getState().selectedThreadKeys;
       const visibleSelectedThreads = orderedThreadKeysRef.current.flatMap((threadKey) => {
         if (!selectedKeySet.has(threadKey)) return [];
@@ -3886,7 +3928,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
-    <SidebarFolderDrop>
+    <SidebarFolderDrop onKeyDown={handleSelectionKeyDown}>
       <SidebarChromeHeader isElectron={isElectron} />
       {isBotMode ? (
         <SidebarContent ref={sidebarContentRef} className="min-h-full">
@@ -4109,26 +4151,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
                     // controls.
                     role="presentation"
-                    onKeyDown={(event) => {
-                      if (!useThreadSelectionStore.getState().selectionMode) return;
-                      if (event.defaultPrevented || isEditableFocused()) return;
-                      const isMac = isMacPlatform(navigator.platform);
-                      const isMod = isMac
-                        ? event.metaKey && !event.ctrlKey
-                        : event.ctrlKey && !event.metaKey;
-                      if (
-                        !isMod ||
-                        event.altKey ||
-                        event.shiftKey ||
-                        event.key.toLowerCase() !== "a"
-                      ) {
-                        return;
-                      }
-                      if (orderedThreadKeysRef.current.length === 0) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      selectAll(orderedThreadKeysRef.current);
-                    }}
                     className={cn(
                       "relative flex flex-col gap-px",
                       sidebarListItems.length > 0 && "flex-1",
@@ -4645,22 +4667,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           snoozeNow={snoozeNow}
           busy={bulkActionBusy}
           confirmThreadDelete={confirmThreadDelete}
-          onCancel={handleCancelSelection}
-          onToggleSelectAll={handleToggleSelectAll}
-          onSettle={settleSelectedThreads}
-          onUnsettle={unsettleSelectedThreads}
-          onSnooze={snoozeThreads}
-          onSnoozeCustom={snoozeSelectedThreadsCustom}
-          onUnsnooze={unsnoozeSelectedThreads}
-          onPin={pinSelectedThreads}
-          onUnpin={unpinSelectedThreads}
-          onMarkUnread={markSelectedThreadsUnread}
-          onRegenerateTitles={regenerateSelectedThreadTitles}
-          onJoinGroup={joinSelectedThreadsGroup}
-          onOpenGroupDialog={openGroupDialogForSelectedThreads}
-          onUngroup={ungroupSelectedThreads}
-          onArchive={archiveSelectedThreads}
-          onDelete={deleteSelectedThreads}
+          {...selectionActions}
         />
       ) : null}
       <SidebarChromeFooter isElectron={isElectron} />
