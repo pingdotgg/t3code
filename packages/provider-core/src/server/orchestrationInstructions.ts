@@ -155,6 +155,11 @@ const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
 const T3_RUNTIME_INSTRUCTIONS =
   /^\s*<runtime_info>In case you're asked: you are running in T3 Code/;
 
+/** Whether text opens like T3's prompt envelope, before its end has been seen. */
+export function startsWithT3PromptInstructions(text: string): boolean {
+  return /^<t3_code(?:_orchestration)?_instructions>/.test(text);
+}
+
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
   if (T3_RUNTIME_INSTRUCTIONS.test(text)) return "";
