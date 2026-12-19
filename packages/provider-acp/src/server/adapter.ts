@@ -5282,6 +5282,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
           const taskStatus = update.status;
+          const model = update.model?.trim() || existing?.task.model || null;
+          const selection = existing?.task.modelSelection;
           const task: OrchestrationV2Subagent = withSubagentParked(
             {
               ...(existing?.task ?? {
@@ -5301,7 +5303,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 result: null,
                 startedAt: now,
               }),
-              model: update.model?.trim() || existing?.task.model || null,
+              model,
+              modelSelection:
+                model === existing?.task.model || model === selection?.model
+                  ? selection
+                  : undefined,
               status: taskStatus,
               result: update.result ?? existing?.task.result ?? null,
               completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
