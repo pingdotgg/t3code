@@ -7,6 +7,8 @@ import {
   UsageLimitSourceId,
   WS_METHODS,
   diffServerSettingsWire,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
   type ServerConfig as ServerConfigType,
 } from "@t3tools/contracts";
 import {
@@ -894,6 +896,119 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (c) => c.environment.label === "Recovered After Auth Error",
           (c) => expect(c.environmentThemes).toEqual(firstThemes),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "reuses cached ServerConfig via knownConfigDigest on reconnect, keeps live settingsPatched working, and tolerates old servers",
+    () => {
+      const host = Rpc.box("rpc-known-digest-host");
+      const initialSettings = { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true };
+      let emulateOldServer = false;
+      let nextServerTime = T0;
+      let currentProviders: ServerConfigType["providers"] = [TEST_PROVIDER];
+
+      return Story.make({
+        name: "rpc-known-config-digest",
+        hosts: [host],
+        connection: DELTA_OPTS,
+      })(
+        Story.Host.configure(host, "seed initial config", (h) => {
+          h.serverConfig = {
+            ...h.serverConfig,
+            keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+            providers: currentProviders,
+            settings: initialSettings,
+            serverTime: nextServerTime,
+          };
+        }),
+        Rpc.serveConfig(host, ({ config, input }) => {
+          const current: ServerConfigType = {
+            ...config,
+            providers: currentProviders,
+            serverTime: nextServerTime,
+          };
+          if (
+            !emulateOldServer &&
+            typeof input.knownConfigDigest === "string" &&
+            input.knownConfigDigest === serverConfigSnapshotDigest(current)
+          ) {
+            return serverConfigSnapshotUnchangedEvent(current);
+          }
+          return Rpc.compactSnapshot(current, {
+            providers: current.providers,
+            settings: current.settings,
+          });
+        }),
+
+        Story.Client.registerBearer(host, { bearerToken: "digest-token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        Rpc.openDurableConfig(host, DELTA_OPTS),
+        Rpc.expectDurableConfig(
+          host,
+          "loads initial settings",
+          (c) => c.settings.defaultAutoPull === true,
+          (c) => expect(c.settings.defaultAutoPull).toBe(true),
+        ),
+        Story.advance("1 second"),
+
+        Story.Host.configure(host, "bump provider checkedAt and serverTime", () => {
+          nextServerTime = T1;
+          currentProviders = [{ ...TEST_PROVIDER, checkedAt: T1 }];
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "reconnect sends knownConfigDigest",
+          (reqs) => {
+            expect(reqs[0]!.payload).toMatchObject({
+              knownConfigDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+            });
+          },
+        ),
+        Rpc.expectSession(
+          host,
+          "expands snapshotUnchanged with fresh stamps",
+          ({ initialConfig }) => {
+            expect(initialConfig.serverTime).toBe(T1);
+            expect(initialConfig.providers[0]?.checkedAt).toBe(T1);
+            expect(initialConfig.settings.defaultAutoPull).toBe(true);
+          },
+        ),
+        Rpc.sendConfig(host, {
+          chunks: [
+            {
+              version: 1,
+              type: "settingsPatched",
+              payload: diffServerSettingsWire(initialSettings, {
+                ...initialSettings,
+                sidebarAutoSettleOnMerge: false,
+              }),
+            },
+          ],
+        }),
+        Rpc.expectDurableConfig(
+          host,
+          "applies live settingsPatched after snapshotUnchanged",
+          (c) => c.settings.sidebarAutoSettleOnMerge === false,
+          (c) => expect(c.settings.sidebarAutoSettleOnMerge).toBe(false),
+        ),
+
+        Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {
+          emulateOldServer = true;
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 3 }),
+        Rpc.expectSession(host, "accepts full snapshot from older server", ({ initialConfig }) => {
+          expect(initialConfig.settings.defaultAutoPull).toBe(true);
+        }),
       );
     },
   );
