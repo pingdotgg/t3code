@@ -342,4 +342,34 @@ describe("usage pricing", () => {
       );
     }
   });
+
+  it("prices Z.AI, Moonshot and MiniMax bare names at the maker's rate when resellers disagree", () => {
+    const resellers = {
+      "kyma/glm-5.3": rate(1.178e-6),
+      "together_ai/zai-org/GLM-5.3": rate(1.26e-6),
+      "kyma/kimi-k3.1-pro": rate(2.7e-6),
+      "azure_ai/kimi-k3.1-pro": rate(2.3e-6),
+      "kyma/minimax-m3.1-flash": rate(2.025e-7),
+      "refuseless/minimax-m3.1-flash": rate(5e-8),
+    };
+    const makers = {
+      "zai/glm-5.3": rate(1.4e-6),
+      "moonshot/kimi-k3.1-pro": rate(2e-6),
+      "minimax/MiniMax-M3.1-Flash": rate(1.5e-7),
+    };
+
+    for (const document of [
+      { ...resellers, ...makers },
+      { ...makers, ...resellers },
+    ]) {
+      const table = parseRateTable(document);
+      expect(lookupRate(table, "glm-5.3")).toEqual(lookupRate(table, "zai/glm-5.3"));
+      expect(lookupRate(table, "kimi-k3.1-pro")).toEqual(
+        lookupRate(table, "moonshot/kimi-k3.1-pro"),
+      );
+      expect(lookupRate(table, "minimax-m3.1-flash")).toEqual(
+        lookupRate(table, "minimax/MiniMax-M3.1-Flash"),
+      );
+    }
+  });
 });
