@@ -3353,6 +3353,8 @@ export default function ChatView(props: ChatViewProps) {
   // Find searches the timeline's rows, which the messages-only view does not draw.
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true && !botCleanView;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
+  // The messages-only feed scrolls by itself and draws its own jump to the newest message.
+  const scrollToEndShown = showScrollToBottom && !isThreadFindActive && !botCleanView;
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
       openThreadFind(activeThreadKey, view);
@@ -4400,7 +4402,7 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              {scrollToEndShown && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
@@ -4554,7 +4556,7 @@ export default function ChatView(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                scrollToEndShown={showScrollToBottom && !isThreadFindActive}
+                                scrollToEndShown={scrollToEndShown}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

@@ -3220,20 +3220,18 @@ html[data-floating-bot-window="true"] body {
   }
 
   /*
-   * In a pane of the main window the feed scrolls across the whole pane, its scrollbar at the
-   * pane's edge, and its bubbles keep to the chat's column, as wide as the composer below.
+   * In a pane of the main window the feed scrolls across the whole pane with the timeline's
+   * scrollbar at the pane's edge, kept out of the fade by `virtualized-scroll-fade`. Both gutters
+   * stay reserved, so the centered bubble column does not shift when the scrollbar appears.
    */
   .floating-bot-feed[data-pane] {
     --floating-bot-feed-overscan: 0px;
+    --virtualized-scroll-fade-mask: var(--floating-bot-feed-mask);
     margin: 0;
     padding: 0;
     scrollbar-gutter: stable both-edges;
-
-    & > .floating-bot-feed-glide-clip > * {
-      box-sizing: content-box;
-      max-width: var(--chat-content-max-width);
-      margin-inline: auto;
-    }
+    scrollbar-width: auto;
+    scrollbar-color: auto;
   }
 
   /*
