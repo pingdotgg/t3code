@@ -2,6 +2,10 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.74] - 2026-12-19
+
+- Suppressed Claude Code's passive `Advisor is deprecated` informational banner in `ClaudeAdapter.ts` while preserving blocking notices (`prevent_continuation === true`), non-Advisor warnings, `noticeTexts` result-fallback deduplication, historical `advisor_message` usage accounting (`claudeUsage.ts`), and SDK `advisor_tool_result` handling.
+
 ## [0.1.17-pr.16076.73] - 2026-12-19
 
 - Hardened Thread Continuity (Retomadas) across `M1-R`, `P1`–`P5`, and Round 1 security-gate findings `R1`–`R9` and `R11` (keeping default `mode: "shadow"`):
