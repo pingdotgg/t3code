@@ -5544,6 +5544,17 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             index: 0,
             delta: { type: "thinking_delta", thinking: "Retrying" },
           }),
+          // Whitespace alone is not replacement text.
+          F.streamDelta({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: " " },
+          }),
           F.assistantText("", {
             messageId: "msg_17",
             content: [{ type: "thinking", thinking: "Retrying", signature: "sig" }],
@@ -5583,7 +5594,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         .filter((i) => i.type === "assistant_message" && i.status !== "cancelled");
       assert.deepEqual(
         kept.map((i) => i.type === "assistant_message" && i.text),
-        [stopped ? "gw-ok " : "gw-ok done"],
+        stopped ? ["gw-ok ", " "] : ["gw-ok done"],
       );
       // A cut-off partial's status is not settled here; only its text must survive.
       if (!stopped) assert.equal(kept[0]?.status, "completed");

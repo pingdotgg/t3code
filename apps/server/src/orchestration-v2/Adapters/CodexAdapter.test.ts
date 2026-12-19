@@ -4535,6 +4535,12 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       kept: ["Incomplete 2"],
     },
     {
+      name: "retry streams only whitespace, turn interrupted",
+      drafts: ["Incomplete 1", "\n"],
+      status: "interrupted",
+      kept: ["Incomplete 1"],
+    },
+    {
       name: "retry completes empty, turn interrupted",
       drafts: ["Incomplete 1", ""],
       completed: "draft-2",

@@ -12959,7 +12959,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (
                 context.assistant.abandonedMessageIds.size > 0 &&
                 reasoning.messageId !== null &&
-                event.delta.text.length > 0
+                event.delta.text.trim().length > 0
               ) {
                 yield* withdrawAbandonedText(context, reasoning.messageId);
               }
@@ -13013,7 +13013,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // only a snapshot with text replaces the abandoned text, not a thinking or tool block.
             if (
               message.message.model !== "<synthetic>" &&
-              message.message.content.some((block) => block.type === "text" && block.text !== "")
+              message.message.content.some(
+                (block) => block.type === "text" && block.text.trim() !== "",
+              )
             ) {
               yield* withdrawAbandonedText(context, message.message.id);
             }
