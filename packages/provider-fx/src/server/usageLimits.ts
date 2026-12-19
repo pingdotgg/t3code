@@ -251,7 +251,7 @@ const isUnsupportedUsageCliError = (code: number, stdout: string, stderr: string
       /unknown (?:command|option|flag)|invalid .*period|usage:\s*fx/i.test(stderr)));
 
 const parseTokenPassWindows = (
-  tokenPass: Schema.Schema.Type<typeof FxTokenPass>,
+  tokenPass: typeof FxTokenPass.Type,
 ): Array<ServerProviderUsageWindow> => {
   const windows: Array<ServerProviderUsageWindow> = [];
   const granted = parseAmount(tokenPass.granted);
