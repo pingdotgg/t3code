@@ -147,6 +147,15 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
+    Effect.succeed({
+      refs: [],
+      isRepo: true,
+      hasPrimaryRemote: false,
+      nextCursor: null,
+      totalCount: 0,
+    }),
+  );
   using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
     Effect.succeed({ commands: [] }),
   );
@@ -807,6 +816,39 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   expect(clipboardData.getData("text/plain")).toBe(answer);
 });
 
+it("accepts a suggested prompt when clicking the Tab hint", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("thread-desktop-suggestion", 1);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId: thread.runs[0]!.id, text: "Run the checks" }).pipe(
+      Stream.concat(Stream.never),
+    ),
+  );
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await page.getByRole("button", { name: "Use suggested prompt" }).click();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("Run the checks");
+});
+
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
@@ -1233,4 +1275,48 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("/fork in an embedded side chat forks from its last completed response", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-fork", 1);
+  const sideChat = { ...threadWithHistory("side-fork", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  await userEvent.click(sideEditor);
+  await insertText("/fork");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    expect(
+      dispatchedCommands().find((command) => command.type === "thread.fork"),
+      "side chat /fork dispatches thread.fork",
+    ).toEqual(
+      expect.objectContaining({
+        sourceThreadId: sideChat.id,
+        sourcePoint: { type: "run", runId: sideChat.runs[0]!.id },
+      }),
+    );
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
+    .toBeVisible();
+  expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });

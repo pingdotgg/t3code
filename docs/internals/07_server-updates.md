@@ -24,10 +24,21 @@ restarts never depend on npm cache eviction or a moving tag.
    published snapshot on retry. Files outside SQLite (such as attachments) are outside rollback.
 3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
+   Migrations scale with the database, so the trial reports `migrating` while they run and the
+   launcher restarts its deadline on each report. Launchers that predate the report ignore it.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version. Keep that snapshot through service restarts in case
-   the old version cannot open the restore. Mark it `.retained` only after recording the outcome.
+   snapshot before booting the old version. Another process (a CLI command, a duplicate server, a
+   `sqlite3` session) can have the database open, and copying over files it holds corrupts the
+   restore. Copy in place under SQLite's exclusive lock. SQLite grants it only when no other
+   connection holds state for the database, and a connection that opens or first reads later
+   waits. That needs a copy into the same file: macOS `cp -c` replaces the file, so there a
+   connection opened earlier keeps the old one. If a process keeps the database open, restore
+   into a new file and rename it into place, so that process keeps the old files. Copy in place
+   without the lock only when nothing shows another process: SQLite cannot lock the file at all
+   (a full disk, not a database), or on Windows, where the lock is untested. Keep that snapshot
+   through service restarts in case the old version cannot open the restore. Mark it `.retained`
+   only after recording the outcome.
    The next valid update request reclaims it even if a reinstall cleared the update record.
 
 ## Client acknowledgement
