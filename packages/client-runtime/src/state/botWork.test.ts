@@ -322,7 +322,7 @@ describe("botQuestionMessageStep", () => {
       botQuestionMessageStep({
         question: question(21),
         rows: silentRun,
-        history: { ...more, gaps: [{ seamItemId: "seam", afterOrdinal: 1 }] },
+        history: { ...more, gaps: [{ seamItemId: "seam", ordinal: 9, afterOrdinal: 0 }] },
       }),
     ).toEqual({ _tag: "load", gapSeamItemId: "seam" });
     expect(
@@ -330,13 +330,42 @@ describe("botQuestionMessageStep", () => {
     ).toEqual({ _tag: "missing" });
   });
 
-  it("loads a gap that follows the last row before the ask, since it may hold the run that asked", () => {
-    expect(
+  it("first loads a gap that opens right after the last row before the ask or ends in its run", () => {
+    const step = (
+      minute: number,
+      list: typeof rows,
+      gap: { seamItemId: string; ordinal: number; afterOrdinal: number },
+    ) =>
       botQuestionMessageStep({
-        question: question(15),
-        rows: [...rows.slice(0, 2), prompt("start-3", "run-3", 20)],
-        history: { hasMoreHistory: false, gaps: [{ seamItemId: "start-3", afterOrdinal: 9 }] },
+        question: question(minute),
+        rows: list,
+        history: { hasMoreHistory: false, gaps: [gap] },
+      });
+    // The run that asked may lie in the gap.
+    expect(
+      step(15, [...rows.slice(0, 2), prompt("start-3", "run-3", 20)], {
+        seamItemId: "start-3",
+        ordinal: 20,
+        afterOrdinal: 9,
       }),
     ).toEqual({ _tag: "load", gapSeamItemId: "start-3" });
+    // The gap holds the start of the run that asked, with its message nearest the ask.
+    const tool = (minute: number) =>
+      row(`tool-${minute}`, "run-2", minute, { type: "command_execution" });
+    expect(
+      step(25, [rows[0]!, tool(22), tool(24), sent("late", "run-2", 40, "Later.")], {
+        seamItemId: "tool-22",
+        ordinal: 22,
+        afterOrdinal: 0,
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "tool-22" });
+    // A later run's rows stand between the ask and the gap, so the gap holds none of its run.
+    expect(
+      step(9, [...rows.slice(0, 4), prompt("start-5", "run-5", 50)], {
+        seamItemId: "start-5",
+        ordinal: 50,
+        afterOrdinal: 11,
+      }),
+    ).toMatchObject({ _tag: "found", item: { id: "early" } });
   });
 });

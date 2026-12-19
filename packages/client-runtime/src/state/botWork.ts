@@ -296,7 +296,11 @@ export function botQuestionMessageStep(input: {
   readonly history: {
     readonly hasMoreHistory: boolean;
     readonly gaps?:
-      | ReadonlyArray<{ readonly seamItemId: string; readonly afterOrdinal: number }>
+      | ReadonlyArray<{
+          readonly seamItemId: string;
+          readonly ordinal: number;
+          readonly afterOrdinal: number;
+        }>
       | undefined;
   };
 }): BotQuestionMessageStep {
@@ -308,9 +312,11 @@ export function botQuestionMessageStep(input: {
       ? undefined
       : rows.find(({ item }) => item.nativeItemRef?.nativeId === toolUseId && isSentMessage(item))
           ?.item;
-  const asking = rows.findLast(
+  const askingIndex = rows.findLastIndex(
     ({ item }) => item.runId !== null && itemTime(item) <= askedAt,
-  )?.item;
+  );
+  const asking = rows[askingIndex]?.item;
+  const afterAsking = rows[askingIndex + 1]?.item;
   const reached =
     !input.history.hasMoreHistory ||
     Number.isNaN(askedAt) ||
@@ -320,8 +326,16 @@ export function botQuestionMessageStep(input: {
     );
   if (named === undefined && !reached) return { _tag: "load" };
   const gaps = input.history.gaps ?? [];
+  // Only two gaps can change the choice: one right after the asking row may hold the asking run,
+  // and one that ends inside the asking run holds its start.
   const hiding =
-    asking === undefined ? undefined : gaps.find((gap) => gap.afterOrdinal >= asking.ordinal);
+    asking === undefined
+      ? undefined
+      : gaps.find((gap) =>
+          gap.afterOrdinal >= asking.ordinal
+            ? afterAsking === undefined || gap.afterOrdinal < afterAsking.ordinal
+            : rows.find(({ item }) => item.ordinal >= gap.ordinal)?.item.runId === asking.runId,
+        );
   const nearest = hiding
     ? undefined
     : rows
