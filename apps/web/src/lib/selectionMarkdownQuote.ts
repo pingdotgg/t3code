@@ -1,4 +1,7 @@
-import { isClosingFence, parseOpeningFence } from "~/composer-rich-text-doc";
+import {
+  isClosingFence,
+  parseOpeningFence,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 export function formatMarkdownBlockquote(markdown: string): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
