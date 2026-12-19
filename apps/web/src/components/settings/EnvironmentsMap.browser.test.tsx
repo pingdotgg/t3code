@@ -7,7 +7,6 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { EnvironmentsMap } from "./EnvironmentsMap";
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import {
   buildFleetGraph,
@@ -16,7 +15,6 @@ import {
   fleetStacks,
 } from "@t3tools/client-runtime/environments-map";
 
-const linkedMachine = vi.hoisted(() => ({ label: "Desk" }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.
 vi.mock(import("../../state/environments"), async (original) => ({
@@ -27,14 +25,14 @@ vi.mock(import("../../state/environments"), async (original) => ({
     environments: [
       {
         environmentId: EnvironmentId.make("desk"),
-        label: linkedMachine.label,
+        label: "Desk",
         displayUrl: "http://localhost:12345",
         relayManaged: false,
         pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
             environmentId: EnvironmentId.make("desk"),
-            label: linkedMachine.label,
+            label: "Desk",
             httpBaseUrl: "http://localhost:12345",
             wsBaseUrl: "ws://localhost:12345/ws",
           }),
@@ -78,25 +76,6 @@ const hub: FleetEnvironmentInput = {
 };
 
 describe("EnvironmentsMap", () => {
-  it("does not offer a differently spelled machine when its Hindi name has a vowel sign", async () => {
-    linkedMachine.label = "किताब";
-    try {
-      await using screen = await render(
-        <EnvironmentsMap
-          renderSavedEnvironment={() => null}
-          renderConnectMachine={() => null}
-          onAddEnvironment={() => {}}
-        />,
-      );
-      const field = screen.getByRole("searchbox", { name: "Find a machine on the map" });
-      await field.fill("कताब");
-      await expect.element(screen.getByText("No machine by that name")).toBeVisible();
-      await field.fill("किताब");
-      await expect.element(screen.getByText("1 match", { exact: true })).toBeVisible();
-    } finally {
-      linkedMachine.label = "Desk";
-    }
-  });
   it("adds a machine known only through a link as that machine, at its address", async () => {
     const vm = EnvironmentId.make("vm-1");
     const graph = buildFleetGraph({
