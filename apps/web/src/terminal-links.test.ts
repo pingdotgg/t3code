@@ -33,6 +33,11 @@ describe("extractTerminalLinks", () => {
       ),
     ).toEqual(["./release tools/deploy:3"]);
     expect(
+      extractTerminalLinks("release tools/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["release tools/deploy:3"]);
+    expect(
       extractTerminalLinks("[web] ./scripts/deploy: line 3: missing_tool: command not found").map(
         (link) => link.text,
       ),
