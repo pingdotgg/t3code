@@ -124,7 +124,8 @@ function kindForMode(mode: number): IndexEntryStat["kind"] {
 export function restatIndex(
   parsed: ParsedIndex,
   stats: ReadonlyArray<IndexEntryStat | undefined>,
-  options: { readonly verify: boolean },
+  // False where files carry no executable bit (Windows): Git's recorded mode is kept as is.
+  options: { readonly verify: boolean; readonly executableBit: boolean },
 ): Uint8Array | null {
   const bytes = new Uint8Array(parsed.bytes);
   const view = new DataView(bytes.buffer);
@@ -138,7 +139,9 @@ export function restatIndex(
       if (kind !== "directory") return null;
       continue;
     }
-    if (stat.kind !== kind) return null;
+    const regular = (value: IndexEntryStat["kind"]) =>
+      !options.executableBit && value === "executable" ? "file" : value;
+    if (regular(stat.kind) !== regular(kind)) return null;
     if (kind !== "directory") {
       const file = `${stat.dev}:${stat.ino}`;
       if (files.has(file)) return null;

@@ -73,9 +73,12 @@ const setup = Effect.gen(function* () {
     return delegate.spawn(command);
   });
   const clone = yield* testCloner;
-  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  const provide = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    options?: { readonly cloner: (typeof CheckoutCloner.CheckoutCloner)["Service"] },
+  ) =>
     effect.pipe(
-      Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
+      Effect.provideService(CheckoutCloner.CheckoutCloner, options ? options.cloner : clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
@@ -106,6 +109,7 @@ const setup = Effect.gen(function* () {
   return {
     root,
     repo,
+    provide,
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
@@ -249,6 +253,10 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       yield* fixture.build(yield* fixture.create("stock", "main", false));
       yield* fixture.create("next");
       assert.isTrue(fixture.checkedOutWithGit("next"));
+      // Warming from a nested subdirectory must still check root-level `.gitattributes` filters.
+      yield* fixture.build(NodePath.join(fixture.repo, "src"));
+      yield* fixture.create("nested");
+      assert.isTrue(fixture.checkedOutWithGit("nested"));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -306,5 +314,58 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(snapshot(created), snapshot(stock));
       assert.equal(sh(created, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  // Without a working copy-on-write clone (none on Windows, ext4 refuses reflinks) the cached
+  // checkout itself is moved into the worktree.
+  it.effect.each([
+    { label: "no cloner", cloner: undefined },
+    {
+      label: "a failing cloner",
+      cloner: (source: string, destination: string) =>
+        Effect.fail(new CheckoutCloner.CheckoutCloneError({ source, destination, errno: 95 })),
+    },
+  ])("moves the cached checkout into the worktree with $label", ({ cloner }) =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const stock = yield* fixture.create("stock", "main", false);
+      yield* fixture.build(stock);
+
+      // Run under the fixture's environment too: global Git config would change the fingerprint.
+      const driver = yield* fixture.provide(makeGitVcsDriverCore(), { cloner });
+      const { worktree } = yield* fixture.provide(
+        driver.createWorktree(
+          {
+            cwd: fixture.repo,
+            refName: "main",
+            newRefName: "moved",
+            path: NodePath.join(fixture.root, "moved"),
+          },
+          { fastCheckout: true },
+        ),
+        { cloner },
+      );
+      assert.isFalse(fixture.checkedOutWithGit("moved"));
+      assert.deepStrictEqual(snapshot(worktree.path), snapshot(stock));
+      assert.equal(sh(worktree.path, ["status", "--porcelain"]), "");
+      assert.equal(sh(worktree.path, ["rev-parse", "--abbrev-ref", "HEAD"]), "moved");
+      assert.isTrue(indexMatchesFiles(worktree.path));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "builds the checkout cache from a repository root so the first worktree hits the cache",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const stock = yield* fixture.create("stock", "main", false);
+        yield* fixture.build(fixture.repo);
+
+        const first = yield* fixture.create("first-warm-hit");
+        assert.isFalse(fixture.checkedOutWithGit("first-warm-hit"));
+        assert.deepStrictEqual(snapshot(first), snapshot(stock));
+        assert.equal(sh(first, ["status", "--porcelain"]), "");
+        assert.isTrue(indexMatchesFiles(first));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

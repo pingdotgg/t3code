@@ -74,7 +74,7 @@ const statAll = (root: string, paths: ReadonlyArray<string>) =>
     }
   });
 
-// The feature is macOS-only; the fixtures need symlinks.
+// The fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("restatIndex", () => {
   it.effect("makes Git trust copied files without reading them", () =>
     Effect.gen(function* () {
@@ -91,7 +91,10 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
         BOM_FILENAME,
       ]);
 
-      const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true });
+      const restated = restatIndex(parsed!, statAll(copy, paths), {
+        verify: true,
+        executableBit: true,
+      });
       assert.isNotNull(restated);
       const copyIndex = NodePath.join(root, "copy.index");
       NodeFS.writeFileSync(copyIndex, restated!);
@@ -113,8 +116,34 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
-      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true }));
-      assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
+      assert.isNull(
+        restatIndex(parsed, statAll(copy, paths), { verify: true, executableBit: true }),
+      );
+      assert.isNotNull(
+        restatIndex(parsed, statAll(copy, paths), { verify: false, executableBit: true }),
+      );
+    }),
+  );
+
+  it.effect("keeps an executable entry on a host whose files have no executable bit", () =>
+    Effect.gen(function* () {
+      const { repo, source, sourceIndex, copy } = yield* makeCopiedCheckout;
+      git(repo, [`--work-tree=${source}`, "update-index", "--chmod=+x", "run.sh"], {
+        GIT_INDEX_FILE: sourceIndex,
+      });
+      const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
+      const paths = parsed.entries.map((entry) => entry.path);
+      // Node reports a regular Windows file as mode 0o100666.
+      const stats = paths.map((entryPath) => {
+        const stat = NodeFS.lstatSync(NodePath.join(copy, entryPath), { bigint: true });
+        return indexEntryStat(stat.isFile() ? { ...stat, mode: 0o100666n } : stat);
+      });
+      assert.isNull(restatIndex(parsed, stats, { verify: true, executableBit: true }));
+      const restated = restatIndex(parsed, stats, { verify: true, executableBit: false });
+      assert.isNotNull(restated);
+      const index = parseIndex(restated!)!;
+      const runSh = index.entries.find((entry) => entry.path === "run.sh")!;
+      assert.equal(new DataView(restated!.buffer).getUint32(runSh.offset + 24), 0o100755);
     }),
   );
 });

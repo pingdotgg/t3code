@@ -1146,14 +1146,46 @@ export const make = Effect.gen(function* () {
       worktreesDirectory: settings.worktreesDirectory,
       fastCheckout: settings.fastWorktreeCheckout,
     })),
-    Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
+    Effect.orElseSucceed(() => ({ worktreesDirectory: "", fastCheckout: false })),
   );
-  // Turning fast checkout off deletes its cache right away, not at the next worktree.
+  const seenStatusRepos = new Set<string>();
+  const warmedRepos = new Set<string>();
+  const rememberAndWarmRepo = Effect.fn("GitManager.rememberAndWarmRepo")(
+    function* (cwd: string) {
+      if (seenStatusRepos.size >= 32 && !seenStatusRepos.has(cwd)) {
+        const oldest = seenStatusRepos.values().next().value;
+        if (oldest !== undefined) {
+          seenStatusRepos.delete(oldest);
+          warmedRepos.delete(oldest);
+        }
+      }
+      seenStatusRepos.add(cwd);
+      if (warmedRepos.has(cwd)) return;
+      const { fastCheckout } = yield* readWorktreeCreationSettings;
+      if (!fastCheckout) return;
+      warmedRepos.add(cwd);
+      yield* gitCore.warmWorktreeCheckoutCache(cwd);
+    },
+    (effect) => Effect.ignore(effect),
+  );
+  // Turning fast checkout off deletes its cache right away; turning it on warms known repos.
   yield* serverSettingsService.streamChanges.pipe(
     Stream.map((settings) => settings.fastWorktreeCheckout),
     Stream.changes,
-    Stream.filter((enabled) => !enabled),
-    Stream.runForEach(() => gitCore.clearWorktreeCheckoutCache),
+    Stream.runForEach((enabled) => {
+      if (!enabled) {
+        warmedRepos.clear();
+        return gitCore.clearWorktreeCheckoutCache;
+      }
+      return Effect.forEach(
+        [...seenStatusRepos],
+        (cwd) => {
+          warmedRepos.add(cwd);
+          return gitCore.warmWorktreeCheckoutCache(cwd);
+        },
+        { discard: true },
+      );
+    }),
     Effect.forkScoped,
   );
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
@@ -3766,12 +3798,16 @@ export const make = Effect.gen(function* () {
   const localStatus: GitManager["Service"]["localStatus"] = Effect.fn("localStatus")(
     function* (input, options) {
       const cacheKey = yield* normalizeStatusCacheKey(input.cwd);
-      return yield* Cache.get(
+      const result = yield* Cache.get(
         options?.includeBranchChanges === false
           ? localStatusWithoutBranchChangesCache
           : localStatusResultCache,
         cacheKey,
       );
+      if (result.isRepo) {
+        yield* rememberAndWarmRepo(cacheKey);
+      }
+      return result;
     },
   );
   const remoteStatus: GitManager["Service"]["remoteStatus"] = Effect.fn("remoteStatus")(

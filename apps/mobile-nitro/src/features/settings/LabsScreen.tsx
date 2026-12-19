@@ -234,7 +234,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+              "Create new worktrees from a pre-warmed checkout cached in the T3 home folder (copy-on-write on APFS/Btrfs/XFS, instant move elsewhere) instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
             ),
           )}
         >

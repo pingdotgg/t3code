@@ -540,8 +540,10 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
-    /** Deletes the macOS worktree checkout cache in the background. */
+    /** Deletes the worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
+    /** Pre-warms a repository's worktree checkout cache entry in the background. */
+    readonly warmWorktreeCheckoutCache: (cwd: string) => Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */
     readonly fetchRefIntoBranch: (
       input: GitFetchRefInput & { readonly branch: string },

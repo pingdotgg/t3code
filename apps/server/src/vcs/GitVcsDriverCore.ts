@@ -10182,9 +10182,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: "unbounded" },
     );
     const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
-    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
-    const fastCheckout =
-      checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
+    // The cache clones or moves a full checkout, so a sparse worktree uses Git's own checkout.
+    const fastCheckout = options?.fastCheckout === true && sparsePatterns === null;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
     // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
     // so the cleanup below never deletes a branch this call did not create.
@@ -11473,7 +11472,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }),
     updateWorktreeSubmodules,
-    clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
+    clearWorktreeCheckoutCache: checkoutCache.clear,
+    warmWorktreeCheckoutCache: Effect.fnUntraced(function* (cwd: string) {
+      const generation = yield* checkoutCache.currentGeneration;
+      yield* Effect.gen(function* () {
+        const repository = yield* resolveRepositoryPaths(cwd).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (!repository?.worktreeRoot) return;
+        const configuredCheckoutWorkers = yield* readConfigValue(
+          repository.worktreeRoot,
+          "checkout.workers",
+        ).pipe(Effect.orElseSucceed(() => null));
+        const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
+        yield* checkoutCache.schedule(repository.worktreeRoot, generation, checkoutWorkers);
+      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(serviceScope), Effect.asVoid);
+    }),
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
     }),
