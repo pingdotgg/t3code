@@ -6,9 +6,7 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Alert } from "react-native";
-
-import { prompt as showTextInputDialog } from "../../../components/ui/Dialog";
+import * as Dialog from "../../../components/ui/Dialog";
 import type { MenuProps } from "../../../components/ui/Menu.types";
 import { uuidv4 } from "../../../lib/uuid";
 import type { Preferences } from "../../../persistence/mobile-preferences";
@@ -60,7 +58,7 @@ export function SavedViewsMenu<Scope extends object>({
       await onApply(view);
       setSelectedId(view.id);
     } catch {
-      Alert.alert(
+      Dialog.alert(
         gt(
           "{list, select, pullRequest {Could not apply PR view} other {Could not apply issue view}}",
           {
@@ -82,7 +80,7 @@ export function SavedViewsMenu<Scope extends object>({
         })
       )._tag === "Success";
     if (!saved) {
-      Alert.alert(
+      Dialog.alert(
         gt(
           "{list, select, pullRequest {Could not save PR views} other {Could not save issue views}}",
           {
@@ -97,7 +95,7 @@ export function SavedViewsMenu<Scope extends object>({
   }
 
   function editName(view?: View) {
-    showTextInputDialog({
+    Dialog.prompt({
       title: view
         ? gt("{list, select, pullRequest {Rename PR view} other {Rename issue view}}", { list })
         : gt("{list, select, pullRequest {Save PR view} other {Save issue view}}", { list }),
@@ -106,7 +104,7 @@ export function SavedViewsMenu<Scope extends object>({
       onConfirm: (value) => {
         const error = savedViewNameError(value, views, view?.id, messages);
         if (error) {
-          Alert.alert(gt("Could not save view"), error);
+          Dialog.alert(gt("Could not save view"), error);
           return;
         }
         const id = view?.id ?? uuidv4();
