@@ -75,8 +75,10 @@ export function exhaustedUsageWindow(
       );
     case "fx":
       return exhausted.find((window) => {
-        // Exhausted Token Pass falls back to AI Gateway team credits on fx login and standard keys.
-        if (window.id === "gateway_token_pass") return false;
+        // Exhausted Token Pass (session or monthly) falls back to AI Gateway team credits on fx login and standard keys.
+        if (window.id === "gateway_token_pass" || window.id.startsWith("gateway_token_pass_")) {
+          return false;
+        }
         if (window.id.startsWith("gateway_")) return model.startsWith("gateway:");
         // Only the main Codex limit blocks Codex chat models; feature-specific limits (e.g. Code Review, Cloud Tasks) do not.
         if (window.id === "codex_codex_primary" || window.id === "codex_codex_secondary") {

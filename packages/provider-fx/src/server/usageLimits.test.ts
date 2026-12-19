@@ -11,12 +11,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { FxSettings } from "../settings.ts";
-import {
-  combineFxUsageResults,
-  parseFxCreditsOutput,
-  parseFxUsageOutput,
-  readFxUsageLimits,
-} from "./usageLimits.ts";
+import { combineFxUsageResults, parseFxUsageOutput, readFxUsageLimits } from "./usageLimits.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -371,68 +366,162 @@ describe("parseFxUsageOutput", () => {
       }).probeFailed,
     );
   });
-});
-
-describe("parseFxCreditsOutput", () => {
-  it("maps Token Pass remaining credit, clamps overdrawn and >$150, and handles absent/null/malformed", () => {
-    const partial = parseFxCreditsOutput({
-      code: 0,
+  it("maps Token Pass dynamic grant and 5-hour session window from fx usage, including Hobby not_available reports", () => {
+    const hobbyNotAvailable = parseFxUsageOutput({
+      backend: "gateway",
+      code: 1,
       stdout: JSON.stringify({
-        kind: "credits",
-        token_pass: { remaining: "75", resets_at: "2026-12-03T08:00:00Z" },
+        kind: "usage",
+        schema_version: 2,
+        source: "ai_gateway",
+        status: "failed",
+        reason: "not_available",
+        token_pass: {
+          granted: "5",
+          remaining: "3.75",
+          resets_at: "2027-01-01T00:00:00Z",
+          window: {
+            limit: "1",
+            used: "0.25",
+            used_percent: 25,
+            started_at: "2026-12-18T12:40:00Z",
+            resets_at: "2026-12-18T17:40:00Z",
+          },
+        },
       }),
     });
-    assert.deepEqual(partial.windows, [
+    assert.isUndefined(hobbyNotAvailable.probeFailed);
+    assert.deepEqual(hobbyNotAvailable.windows, [
       {
-        id: "gateway_token_pass",
+        id: "gateway_token_pass_session",
+        kind: "session",
+        label: "Token Pass · Session",
+        usedPercent: 25,
+        resetsAt: "2026-12-18T17:40:00.000Z",
+        windowDurationMins: 300,
+      },
+      {
+        id: "gateway_token_pass_monthly",
         kind: "monthly",
-        label: "Token Pass",
-        usedPercent: 50,
-        resetsAt: "2026-12-03T08:00:00.000Z",
+        label: "Token Pass · Monthly",
+        usedPercent: 25,
+        resetsAt: "2027-01-01T00:00:00.000Z",
       },
     ]);
 
-    const overdrawn = parseFxCreditsOutput({
+    const plusPlan = parseFxUsageOutput({
+      backend: "gateway",
       code: 0,
       stdout: JSON.stringify({
-        kind: "credits",
-        token_pass: { remaining: "-5.5", resets_at: null },
+        kind: "usage",
+        status: "ready",
+        token_pass: {
+          granted: "20",
+          remaining: "20",
+          resets_at: "2027-01-01T00:00:00.000Z",
+          window: null,
+        },
       }),
     });
-    assert.equal(overdrawn.windows[0]?.usedPercent, 100);
+    assert.deepEqual(plusPlan.windows, [
+      {
+        id: "gateway_token_pass_monthly",
+        kind: "monthly",
+        label: "Token Pass · Monthly",
+        usedPercent: 0,
+        resetsAt: "2027-01-01T00:00:00.000Z",
+      },
+    ]);
 
-    const bonus = parseFxCreditsOutput({
+    const usedUpMonthly = parseFxUsageOutput({
+      backend: "gateway",
       code: 0,
       stdout: JSON.stringify({
-        kind: "credits",
-        token_pass: { remaining: 200 },
+        kind: "usage",
+        status: "ready",
+        token_pass: {
+          granted: "5",
+          remaining: "0",
+          resets_at: "2027-01-01T00:00:00.000Z",
+          window: {
+            limit: "1",
+            used: "0.5",
+            used_percent: 50,
+            resets_at: "2026-12-18T17:40:00.000Z",
+          },
+        },
       }),
     });
-    assert.equal(bonus.windows[0]?.usedPercent, 0);
+    assert.deepEqual(usedUpMonthly.windows, [
+      {
+        id: "gateway_token_pass_monthly",
+        kind: "monthly",
+        label: "Token Pass · Monthly",
+        usedPercent: 100,
+        resetsAt: "2027-01-01T00:00:00.000Z",
+      },
+    ]);
 
-    const noPass = parseFxCreditsOutput({
-      code: 0,
-      stdout: JSON.stringify({ kind: "credits", token_pass: null }),
+    const transientFailureWithTokenPass = parseFxUsageOutput({
+      backend: "gateway",
+      code: 1,
+      stdout: JSON.stringify({
+        kind: "usage",
+        status: "failed",
+        reason: "network",
+        token_pass: {
+          granted: "2.42",
+          remaining: "2.42",
+          window: { used_percent: 40, resets_at: null },
+        },
+      }),
     });
-    assert.deepEqual(noPass.windows, []);
-    assert.isUndefined(noPass.probeFailed);
+    assert.isTrue(transientFailureWithTokenPass.probeFailed);
+    assert.deepEqual(transientFailureWithTokenPass.windows, [
+      {
+        id: "gateway_token_pass_session",
+        kind: "session",
+        label: "Token Pass · Session",
+        usedPercent: 40,
+        windowDurationMins: 300,
+      },
+      {
+        id: "gateway_token_pass_monthly",
+        kind: "monthly",
+        label: "Token Pass · Monthly",
+        usedPercent: 0,
+      },
+    ]);
 
-    const nullRemaining = parseFxCreditsOutput({
-      code: 0,
-      stdout: JSON.stringify({ kind: "credits", token_pass: { remaining: null } }),
+    const hobbyNoPass = parseFxUsageOutput({
+      backend: "gateway",
+      code: 1,
+      stdout: JSON.stringify({
+        kind: "usage",
+        status: "failed",
+        reason: "not_available",
+        token_pass: null,
+      }),
     });
-    assert.isTrue(nullRemaining.probeFailed);
+    assert.isUndefined(hobbyNoPass.probeFailed);
+    assert.deepEqual(hobbyNoPass.windows, []);
 
-    const errorReply = parseFxCreditsOutput({
+    const missingGranted = parseFxUsageOutput({
+      backend: "gateway",
       code: 0,
-      stdout: JSON.stringify({ kind: "credits", error: "Unauthorized" }),
+      stdout: JSON.stringify({
+        kind: "usage",
+        status: "ready",
+        token_pass: { remaining: "5", resets_at: "2027-01-01T00:00:00.000Z" },
+      }),
     });
-    assert.isTrue(errorReply.probeFailed);
+    assert.isUndefined(missingGranted.probeFailed);
+    assert.deepEqual(missingGranted.windows, []);
   });
 });
 
 describe("combineFxUsageResults", () => {
-  it("sets team fingerprint only when Token Pass is the sole limit, never for per-member Gateway budgets", () => {
+  it("sets team fingerprint only when Token Pass windows are the sole limits, never for per-member Gateway budgets", () => {
     const tokenPassOnly = combineFxUsageResults({
       checkedAt: CHECKED_AT,
       signedInBackends: ["gateway"],
@@ -443,9 +532,15 @@ describe("combineFxUsageResults", () => {
           backend: "gateway",
           windows: [
             {
-              id: "gateway_token_pass",
+              id: "gateway_token_pass_session",
+              kind: "session",
+              label: "Token Pass · Session",
+              usedPercent: 25,
+            },
+            {
+              id: "gateway_token_pass_monthly",
               kind: "monthly",
-              label: "Token Pass",
+              label: "Token Pass · Monthly",
               usedPercent: 30,
             },
           ],
@@ -549,10 +644,18 @@ describe("readFxUsageLimits", () => {
             status: "ready",
             fetched_at_ms: FETCHED_AT_MS,
             budget: { limit: 100, spent: 20, period: "monthly" },
-          }),
-          "gateway credits --json": JSON.stringify({
-            kind: "credits",
-            token_pass: { remaining: "120", resets_at: "2026-12-03T08:00:00Z" },
+            token_pass: {
+              granted: "20",
+              remaining: "15",
+              resets_at: "2026-12-03T08:00:00Z",
+              window: {
+                limit: "1",
+                used: "0.4",
+                used_percent: 40,
+                started_at: "2026-11-30T10:00:00Z",
+                resets_at: "2026-11-30T15:00:00Z",
+              },
+            },
           }),
           "codex status --json": JSON.stringify({
             kind: "status",
@@ -604,10 +707,12 @@ describe("readFxUsageLimits", () => {
         [
           ["codex_codex_primary", 15],
           ["gateway_budget", 20],
-          ["gateway_token_pass", 20],
+          ["gateway_token_pass_session", 40],
+          ["gateway_token_pass_monthly", 25],
         ],
       );
       assert.isFalse(seen.some((entry) => entry.startsWith("grok usage")));
+      assert.isFalse(seen.some((entry) => entry.includes("credits")));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

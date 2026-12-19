@@ -23,8 +23,7 @@ import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./c
 const FX_USAGE_BACKENDS = ["gateway", "codex", "grok"] as const;
 export type FxUsageBackendId = (typeof FX_USAGE_BACKENDS)[number];
 
-/** Vercel Token Pass refills to $150 per billing period; `fx credits --json` reports dollars left. */
-const TOKEN_PASS_MONTHLY_LIMIT_USD = 150;
+const TOKEN_PASS_SESSION_WINDOW_MINS = 5 * 60;
 /**
  * On a cold AI Gateway cache, `fx usage --json` fetches uncached daily reports
  * before writing JSON; for Codex it also fetches profile and breakdown data
@@ -39,6 +38,21 @@ const FxBudget = Schema.Struct({
   limit: Schema.Finite,
   spent: Schema.Finite,
   period: Schema.Literals(["daily", "weekly", "monthly", "none"]),
+});
+
+const FxTokenPassWindow = Schema.Struct({
+  limit: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+  used: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+  used_percent: Schema.optional(Schema.NullOr(Schema.Finite)),
+  started_at: Schema.optional(Schema.NullOr(Schema.String)),
+  resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const FxTokenPass = Schema.Struct({
+  granted: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+  remaining: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+  resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+  window: Schema.optional(Schema.NullOr(FxTokenPassWindow)),
 });
 
 const FxCodexWindow = Schema.Struct({
@@ -89,27 +103,12 @@ const FxUsageResponse = Schema.fromJsonString(
     reason: Schema.optional(Schema.NullOr(Schema.String)),
     fetched_at_ms: Schema.optional(Schema.NullOr(Schema.Finite)),
     budget: Schema.optional(Schema.NullOr(FxBudget)),
+    token_pass: Schema.optional(Schema.NullOr(FxTokenPass)),
     codex: Schema.optional(Schema.NullOr(FxCodexUsage)),
     grok: Schema.optional(Schema.NullOr(FxGrokUsage)),
   }),
 );
 const decodeFxUsageResponse = Schema.decodeUnknownOption(FxUsageResponse);
-
-const FxCreditsResponse = Schema.fromJsonString(
-  Schema.Struct({
-    kind: Schema.optional(Schema.String),
-    error: Schema.optional(Schema.Unknown),
-    token_pass: Schema.optional(
-      Schema.NullOr(
-        Schema.Struct({
-          remaining: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
-          resets_at: Schema.optional(Schema.NullOr(Schema.String)),
-        }),
-      ),
-    ),
-  }),
-);
-const decodeFxCreditsResponse = Schema.decodeUnknownOption(FxCreditsResponse);
 
 const FxStatusAuth = Schema.fromJsonString(
   Schema.Struct({
@@ -251,6 +250,58 @@ const isUnsupportedUsageCliError = (code: number, stdout: string, stderr: string
     (stdout.includes('"InvalidUsageArgs"') ||
       /unknown (?:command|option|flag)|invalid .*period|usage:\s*fx/i.test(stderr)));
 
+const parseTokenPassWindows = (
+  tokenPass: Schema.Schema.Type<typeof FxTokenPass>,
+): Array<ServerProviderUsageWindow> => {
+  const windows: Array<ServerProviderUsageWindow> = [];
+  const granted = parseAmount(tokenPass.granted);
+  const remaining = parseAmount(tokenPass.remaining);
+  // Matches fx's `token_pass.Usage.showsWindow`: hide the 5-hour cap once the monthly credit is spent.
+  const monthlyUsedUp = remaining !== undefined && remaining <= 0;
+
+  if (tokenPass.window && !monthlyUsedUp) {
+    const limit = parseAmount(tokenPass.window.limit);
+    const used = parseAmount(tokenPass.window.used);
+    const usedPercent =
+      limit !== undefined && limit > 0 && used !== undefined
+        ? clampPercent((used / limit) * 100)
+        : tokenPass.window.used_percent !== null && tokenPass.window.used_percent !== undefined
+          ? clampPercent(tokenPass.window.used_percent)
+          : undefined;
+    if (usedPercent !== undefined) {
+      const startedAt = formatIsoString(tokenPass.window.started_at);
+      const resetsAt = formatIsoString(tokenPass.window.resets_at);
+      const startedAtMs = startedAt === undefined ? Number.NaN : Date.parse(startedAt);
+      const resetsAtMs = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
+      const windowDurationMins =
+        Number.isFinite(startedAtMs) && Number.isFinite(resetsAtMs) && resetsAtMs > startedAtMs
+          ? Math.round((resetsAtMs - startedAtMs) / 60_000)
+          : TOKEN_PASS_SESSION_WINDOW_MINS;
+      windows.push({
+        id: "gateway_token_pass_session",
+        kind: "session",
+        label: "Token Pass · Session",
+        usedPercent,
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+        ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+      });
+    }
+  }
+
+  if (granted !== undefined && granted > 0 && remaining !== undefined) {
+    const resetsAt = formatIsoString(tokenPass.resets_at);
+    windows.push({
+      id: "gateway_token_pass_monthly",
+      kind: "monthly",
+      label: "Token Pass · Monthly",
+      usedPercent: clampPercent(((granted - remaining) / granted) * 100),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+    });
+  }
+
+  return windows;
+};
+
 export function parseFxUsageOutput(input: {
   readonly backend: FxUsageBackendId;
   readonly code: number;
@@ -268,8 +319,23 @@ export function parseFxUsageOutput(input: {
   if (decoded.status === "unavailable") {
     return { backend: input.backend, windows: [] };
   }
+
+  // fx 0.0.21+ fetches `/coding-agent/v1/credits` before usage reports, so `token_pass` can be
+  // populated even when a Hobby team's report fails with `status: "failed", reason: "not_available"`.
+  const tokenPassWindows =
+    input.backend === "gateway" && decoded.token_pass
+      ? parseTokenPassWindows(decoded.token_pass)
+      : [];
+
   if (decoded.status === "failed" || input.code !== 0) {
-    return { backend: input.backend, windows: [], probeFailed: true };
+    if (
+      input.backend === "gateway" &&
+      decoded.status === "failed" &&
+      decoded.reason === "not_available"
+    ) {
+      return { backend: input.backend, windows: tokenPassWindows };
+    }
+    return { backend: input.backend, windows: tokenPassWindows, probeFailed: true };
   }
 
   const windows: ServerProviderUsageWindow[] = [];
@@ -290,6 +356,7 @@ export function parseFxUsageOutput(input: {
       });
     }
   }
+  windows.push(...tokenPassWindows);
 
   if (input.backend === "codex" && decoded.codex?.limits) {
     for (const limit of decoded.codex.limits) {
@@ -363,44 +430,6 @@ export function parseFxUsageOutput(input: {
   };
 }
 
-export function parseFxCreditsOutput(input: {
-  readonly code: number;
-  readonly stdout: string;
-}): FxBackendUsageResult {
-  if (input.code === 2) {
-    return { backend: "gateway", windows: [] };
-  }
-  if (input.code !== 0) {
-    return { backend: "gateway", windows: [], probeFailed: true };
-  }
-  const decoded = Option.getOrUndefined(decodeFxCreditsResponse(input.stdout));
-  if (decoded === undefined || decoded.error !== undefined) {
-    return { backend: "gateway", windows: [], probeFailed: true };
-  }
-  if (decoded.token_pass === undefined || decoded.token_pass === null) {
-    return { backend: "gateway", windows: [] };
-  }
-  const remaining = parseAmount(decoded.token_pass.remaining);
-  if (remaining === undefined) {
-    return { backend: "gateway", windows: [], probeFailed: true };
-  }
-  const resetsAt = formatIsoString(decoded.token_pass.resets_at);
-  return {
-    backend: "gateway",
-    windows: [
-      {
-        id: "gateway_token_pass",
-        kind: "monthly",
-        label: "Token Pass",
-        usedPercent: clampPercent(
-          ((TOKEN_PASS_MONTHLY_LIMIT_USD - remaining) / TOKEN_PASS_MONTHLY_LIMIT_USD) * 100,
-        ),
-        ...(resetsAt === undefined ? {} : { resetsAt }),
-      },
-    ],
-  };
-}
-
 export function combineFxUsageResults(input: {
   readonly checkedAt: string;
   readonly signedInBackends: ReadonlyArray<FxUsageBackendId>;
@@ -429,16 +458,20 @@ export function combineFxUsageResults(input: {
     input.results.some((result) => result.probeFailed === true);
 
   // Only Token Pass is team-wide; AI Gateway budgets are per member, and Codex/Grok are per account.
-  // Pool by Vercel team only when Token Pass is the sole reported limit so different members'
-  // budgets or personal plans are never merged across connected environments.
-  const onlyTeamTokenPass = windows.length === 1 && windows[0]?.id === "gateway_token_pass";
+  // Pool by Vercel team only when Token Pass windows are the sole reported limits so different
+  // members' budgets or personal plans are never merged across connected environments.
+  const onlyTeamTokenPass =
+    windows.length > 0 &&
+    windows.every(
+      (window) => window.id === "gateway_token_pass" || window.id.startsWith("gateway_token_pass_"),
+    );
   const credentialFingerprint =
     onlyTeamTokenPass && input.gatewayTeam !== undefined
       ? `vercel-team:${input.gatewayTeam}`
       : undefined;
 
   // Return healthy windows without `unavailable` so `collectLimitAccounts` keeps them visible
-  // even if an auxiliary probe (such as `fx credits` or another backend) failed.
+  // even if an auxiliary probe (such as another backend) failed.
   if (windows.length > 0) {
     return {
       usageLimits: {
@@ -470,10 +503,7 @@ export function combineFxUsageResults(input: {
   };
 }
 
-/**
- * Probes `fx usage --period today --json` (and `fx credits --json` for AI Gateway)
- * for one signed-in built-in backend.
- */
+/** Probes `fx usage --period today --json` for one signed-in built-in backend. */
 const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
   settings: FxSettings,
   env: NodeJS.ProcessEnv,
@@ -484,34 +514,14 @@ const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
   ChildProcessSpawner.ChildProcessSpawner
 > {
   const timeoutMs = resolveProviderProbeTimeoutMs("fx", USAGE_PROBE_TIMEOUT_MS, env);
-  const runUsageCommand = (
-    args: ReadonlyArray<string>,
-    parse: (output: {
-      readonly code: number;
-      readonly stdout: string;
-      readonly stderr: string;
-    }) => FxBackendUsageResult,
-  ) =>
-    runFxCli(settings, args, env).pipe(
-      Effect.timeoutOption(timeoutMs),
-      Effect.result,
-      Effect.map((result): FxBackendUsageResult => {
-        if (Result.isFailure(result) || Option.isNone(result.success)) {
-          return { backend, windows: [], probeFailed: true };
-        }
-        return parse(result.success.value);
-      }),
-    );
-
-  const usageEffect = runUsageCommand(["usage", "--period", "today", "--json"], (output) =>
-    parseFxUsageOutput({ backend, ...output }),
+  const result = yield* runFxCli(settings, ["usage", "--period", "today", "--json"], env).pipe(
+    Effect.timeoutOption(timeoutMs),
+    Effect.result,
   );
-  if (backend !== "gateway") {
-    return [yield* usageEffect];
+  if (Result.isFailure(result) || Option.isNone(result.success)) {
+    return [{ backend, windows: [], probeFailed: true }];
   }
-
-  const creditsEffect = runUsageCommand(["credits", "--json"], parseFxCreditsOutput);
-  return yield* Effect.all([usageEffect, creditsEffect], { concurrency: "unbounded" });
+  return [parseFxUsageOutput({ backend, ...result.success.value })];
 });
 
 /** Standalone Usage -> Limits probe without re-listing fx model catalogs. */

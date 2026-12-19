@@ -132,7 +132,15 @@ describe("new thread model fallback", () => {
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     [
       "fx",
-      ["gateway_token_pass"],
+      ["gateway_token_pass_session"],
+      "gateway:anthropic/claude-opus-5-5",
+      false,
+      undefined,
+      undefined,
+    ],
+    [
+      "fx",
+      ["gateway_token_pass_monthly"],
       "gateway:anthropic/claude-opus-5-5",
       false,
       undefined,

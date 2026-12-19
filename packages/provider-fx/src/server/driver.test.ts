@@ -145,12 +145,6 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
                 code: 0,
               };
             }
-            if (args === "credits --json" && backend === "gateway") {
-              return {
-                stdout: JSON.stringify({ kind: "credits", token_pass: null }),
-                code: 0,
-              };
-            }
             return { stdout: "", code: 1 };
           };
           const { stdout, code } = makeStdout();
@@ -213,7 +207,7 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
 
   it.effect("defers partial-failure usage recovery to the next health check without looping", () =>
     Effect.gen(function* () {
-      let creditsFail = true;
+      let codexFail = true;
       let usageCalls = 0;
       const partialPublished = yield* Deferred.make<ReadonlyArray<string>>();
       const recoveredPublished = yield* Deferred.make<ReadonlyArray<string>>();
@@ -226,7 +220,7 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
             ? (backendValue ?? "")
             : Redacted.value(backendValue);
         const makeStdout = (): { readonly stdout: string; readonly code: number } => {
-          if (args === "--version") return { stdout: "fx 0.0.18\n", code: 0 };
+          if (args === "--version") return { stdout: "fx 0.0.21\n", code: 0 };
           if (args === "status --json" && (backend === "" || backend === "gateway")) {
             return {
               stdout: JSON.stringify({
@@ -238,12 +232,27 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
               code: 0,
             };
           }
+          if (args === "status --json" && backend === "codex") {
+            return {
+              stdout: JSON.stringify({
+                kind: "status",
+                auth: "chatgpt subscription",
+              }),
+              code: 0,
+            };
+          }
           if (args === "status --json") {
             return { stdout: JSON.stringify({ kind: "status", auth: "missing" }), code: 0 };
           }
           if (args === "models --json" && backend === "gateway") {
             return {
               stdout: JSON.stringify({ kind: "models", ids: ["anthropic/claude-opus-5.5"] }),
+              code: 0,
+            };
+          }
+          if (args === "models --json" && backend === "codex") {
+            return {
+              stdout: JSON.stringify({ kind: "models", ids: ["gpt-5.5"] }),
               code: 0,
             };
           }
@@ -258,12 +267,21 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
               code: 0,
             };
           }
-          if (args === "credits --json" && backend === "gateway") {
-            if (creditsFail) return { stdout: "", code: 1 };
+          if (args === "usage --period today --json" && backend === "codex") {
+            if (codexFail) return { stdout: "", code: 1 };
             return {
               stdout: JSON.stringify({
-                kind: "credits",
-                token_pass: { remaining: 75 },
+                kind: "usage",
+                status: "ready",
+                codex: {
+                  plan: "Pro",
+                  limits: [
+                    {
+                      name: "Codex",
+                      primary: { used_percent: 15, window_seconds: 18_000, resets_at_ms: null },
+                    },
+                  ],
+                },
               }),
               code: 0,
             };
@@ -321,23 +339,23 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
       const initialSnapshot = yield* instance.snapshot.getSnapshot;
       yield* recordPublished(initialSnapshot.usageLimits?.windows.map((window) => window.id) ?? []);
 
-      // Startup health check triggers one background usage refresh; credits fails while budget succeeds.
+      // Startup health check triggers one background usage refresh; Codex fails while Gateway succeeds.
       const partialIds = yield* Deferred.await(partialPublished);
       assert.deepEqual(partialIds, ["gateway_budget"]);
       assert.equal(usageCalls, 1);
 
-      // Next health check promotes `retryOnNextHealthCheck` and recovers the Token Pass window.
-      creditsFail = false;
+      // Next health check promotes `retryOnNextHealthCheck` and recovers the Codex window.
+      codexFail = false;
       yield* instance.snapshot.refresh;
       const recoveredIds = yield* Deferred.await(recoveredPublished);
-      assert.deepEqual(recoveredIds, ["gateway_budget", "gateway_token_pass"]);
+      assert.deepEqual(recoveredIds, ["gateway_budget", "codex_codex_primary"]);
       assert.equal(usageCalls, 2);
 
       // A subsequent healthy health check preserves cached limits without re-running `fx usage`.
       const healthySnapshot = yield* instance.snapshot.refresh;
       assert.deepEqual(
         healthySnapshot.usageLimits?.windows.map((window) => window.id),
-        ["gateway_budget", "gateway_token_pass"],
+        ["gateway_budget", "codex_codex_primary"],
       );
       assert.equal(usageCalls, 2);
     }),
