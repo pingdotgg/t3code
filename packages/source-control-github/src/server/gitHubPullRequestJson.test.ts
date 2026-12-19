@@ -565,6 +565,28 @@ describe("pull request detail decoding", () => {
     }
   });
 
+  it("tells a check waiting for a runner apart from one that has started", () => {
+    const running = {
+      workflowName: "CI",
+      status: "IN_PROGRESS",
+      conclusion: null,
+      startedAt: "2026-12-18T10:00:00Z",
+      completedAt: "0001-01-01T00:00:00Z",
+    };
+    const waiting = ["QUEUED", "WAITING", "REQUESTED", "PENDING"].map((status) => ({
+      ...running,
+      name: status.toLowerCase(),
+      status,
+      startedAt: "0001-01-01T00:00:00Z",
+    }));
+    const detail = detailOf([{ ...running, name: "running" }, ...waiting].map(inWorkflow));
+    const statusOf = (name: string) => detail.checks.find((check) => check.name === name)?.status;
+
+    for (const { name } of waiting) {
+      expect(statusOf(name), name).not.toBe(statusOf("running"));
+    }
+  });
+
   it("drops a cancelled check whose workflow run was superseded by a newer run on the head", () => {
     const superseded = {
       workflowName: "CI",
