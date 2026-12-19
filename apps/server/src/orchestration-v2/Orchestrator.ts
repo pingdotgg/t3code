@@ -20211,12 +20211,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
-          if (
-            thread.limitRecovery?.runId === input.limitRecovery.runId &&
-            thread.limitRecovery.resetAt === input.limitRecovery.resetAt
-          )
-            return;
+          const previous = thread.limitRecovery;
           let command = { type: "thread.metadata.update", ...input } as const;
+          if (previous?.resetAt === input.limitRecovery.resetAt) {
+            if (previous.runId === input.limitRecovery.runId) return;
+            // A child reply starts another run of the same work. Carry the opt-out
+            // to that run without changing snooze or a different provider's limit.
+            if (!previous.autoResume && input.limitRecovery.autoResume) {
+              const { runs } = yield* projectionStore
+                .getThreadRecords(input.threadId, ["runs"], {
+                  runIds: [previous.runId, input.limitRecovery.runId],
+                })
+                .pipe(mapDispatchError(command));
+              const prior = runs.find((run) => run.id === previous.runId);
+              const wake = runs.find((run) => run.id === input.limitRecovery.runId);
+              if (
+                prior &&
+                wake?.workStartedAt &&
+                wake.providerInstanceId === prior.providerInstanceId &&
+                DateTime.Equivalence(wake.workStartedAt, orchestrationV2RunWorkStartedAt(prior))
+              ) {
+                command = {
+                  ...command,
+                  limitRecovery: { ...input.limitRecovery, autoResume: false },
+                };
+              }
+            }
+          }
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
             .pipe(mapDispatchError(command));
