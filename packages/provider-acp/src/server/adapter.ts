@@ -5425,10 +5425,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               const previous = subagent.task.modelSelection;
-              const learnedSelection =
-                modelSelection !== undefined &&
-                (!previous || !modelSelectionsEqual(previous, modelSelection));
-              if (model !== undefined && (model !== subagent.task.model || learnedSelection)) {
+              const selectionChanged =
+                previous && modelSelection
+                  ? !modelSelectionsEqual(previous, modelSelection)
+                  : previous !== modelSelection;
+              if (model !== undefined && (model !== subagent.task.model || selectionChanged)) {
                 subagent.task = {
                   ...subagent.task,
                   model,
