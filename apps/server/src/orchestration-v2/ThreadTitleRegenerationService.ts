@@ -98,7 +98,8 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
+        // Every thread gets an initial title, so only its failures are worth a shell field.
+        ...(input.kind.type === "regenerate" || input.outcome.status === "failed"
           ? {
               outcome: {
                 status: input.outcome.status,
