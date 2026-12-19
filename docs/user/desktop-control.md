@@ -14,14 +14,14 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 ## Ask from the pill
 
-Hold Control and press Shift twice, anywhere on your Mac, to open Tandem's pill, then type what you want and press Return. You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
+Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
 - **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
 - **Talk instead of typing:** press the microphone. Listening stays on until you press it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
 - **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says Done. When you ask a question, or it needs something from you, a short answer is typed out under the pill. It stays until your next request or until you close the pill.
 
-The pill stays open until you close it, showing what the agent is doing. Drag it anywhere; it keeps that spot and follows your pointer to whichever screen it's on. Double-click it to put it back above the window you're working in. The agent can move it too, for example when it covers something it needs.
+The pill stays open until you close it, showing what the agent is doing. Drag it anywhere (dropping it near the top snaps to left, centre, or right along the top rail); double-click it to put it back at top centre. The agent can move it too, and clicks pass right through it when needed.
 
 ## Click by description (optional)
 
@@ -29,8 +29,8 @@ With a click finder set up, agents can click things by name, such as "the Send b
 
 ## What to know
 
-- **The agent has its own cursor.** While it works, your pointer is hidden and parked. When the agent finishes, your pointer comes back where you left it, or wherever you moved it in the meantime. Windows the agent clicks come to the front.
-- **Stop it any time.** Press Escape twice, press Stop on the pill, or press Control-Option-Escape. The agent's turn ends and it can't use the desktop again until you send it a message.
-- **Drawings stay until they're cleared.** They're indigo unless you ask for a colour, such as "circle it in red". Clear them from Tandem's icon in the menu bar, ask the agent, or turn Tandem off in Settings.
+- **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.
+- **Stop it any time.** Press Escape twice, press Stop on the pill, or press **Command-Shift-Period** (or Control-Option-Escape). The agent's turn ends and it can't use the desktop again until you send it a message. When the agent pauses with a countdown pill, press **Tab** to let it proceed immediately.
+- **Drawings stay per display until cleared.** Platters use Liquid Glass and can be dragged; hover any drawing and click its × to dismiss it on screen, clear from Tandem's menu bar icon, ask the agent, or turn Tandem off in Settings.
 - **Screenshots go to your model provider.** Each time the agent looks, it sends a picture of one display, including its own cursor and drawings, to the provider the thread uses.
 - **Only your own threads can use it,** from any device you drive them from.

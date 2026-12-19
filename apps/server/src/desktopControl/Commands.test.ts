@@ -270,6 +270,116 @@ describe("parseCommands", () => {
     }
   });
 
+  it("parses Skydive parity commands: in-place clicks, relative/preset moves, pixel scroll, raster ink, semantic/alpha colours", () => {
+    const result = parseCommands(
+      [
+        "click",
+        "right-click",
+        "move +20 -15 fast",
+        "move 100 200 @2600",
+        "speed deliberate",
+        "angle -15",
+        "confirm cancel",
+        "scroll down 120px 40 50",
+        "press right-shift+a",
+        "box 10 20 80 40 primary fill #4655e880",
+        "platter 10 20 200 100 tint none radius 16",
+        'label 10 20 "[[sf:checkmark.circle]] Done" accent style title1 emphasized',
+        "pen red size 6 @1800 10 20 60 80 +",
+        "pen up 90 100",
+        "marker yellow 10 20 80 20",
+        "eraser size 24 10 20 80 20",
+      ].join("\n"),
+      bounds,
+    );
+    expect(result.ok && result.lines.map((line) => line.command)).toEqual([
+      { kind: "click", at: undefined, button: "left", count: 1 },
+      { kind: "click", at: undefined, button: "right", count: 1 },
+      { kind: "move", at: { x: 20, y: -15 }, preset: "fast", relativeX: true, relativeY: true },
+      { kind: "move", at: { x: 100, y: 200 }, speed: 2600 },
+      { kind: "speed", preset: "deliberate" },
+      { kind: "angle", degrees: -15 },
+      { kind: "confirm", cancel: true, seconds: 0, at: { x: 0, y: 0 }, label: "" },
+      { kind: "scroll", direction: "down", amount: 120, at: { x: 40, y: 50 }, pixels: true },
+      { kind: "press", keyCode: 0, flags: 0x20000 },
+      {
+        kind: "ink",
+        ink: {
+          shape: "rect",
+          at: { x: 10, y: 20 },
+          width: 80,
+          height: 40,
+          color: "primary",
+          fill: "#4655e880",
+        },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "platter",
+          at: { x: 10, y: 20 },
+          width: 200,
+          height: 100,
+          background: "none",
+          corner: 16,
+        },
+      },
+      {
+        kind: "ink",
+        ink: {
+          shape: "label",
+          at: { x: 10, y: 20 },
+          text: "[[sf:checkmark.circle]] Done",
+          color: "accent",
+          textStyle: "title1",
+          bold: true,
+        },
+      },
+      {
+        kind: "raster",
+        tool: "pen",
+        phase: "continue",
+        points: [
+          { x: 10, y: 20 },
+          { x: 60, y: 80 },
+        ],
+        color: "#ff3b30",
+        size: 6,
+        speed: 1800,
+      },
+      { kind: "raster", tool: "pen", phase: "up", points: [{ x: 90, y: 100 }] },
+      {
+        kind: "raster",
+        tool: "marker",
+        phase: "stroke",
+        points: [
+          { x: 10, y: 20 },
+          { x: 80, y: 20 },
+        ],
+        color: "#ffcc00",
+      },
+      {
+        kind: "raster",
+        tool: "eraser",
+        phase: "stroke",
+        points: [
+          { x: 10, y: 20 },
+          { x: 80, y: 20 },
+        ],
+        size: 24,
+      },
+    ]);
+    for (const bad of [
+      "speed turbo",
+      "angle 400",
+      "eraser red 10 20",
+      "pen @0 10 20",
+      'label 10 20 "hi" style bogus',
+    ]) {
+      expect(parseCommands(bad, bounds).ok, bad).toBe(false);
+    }
+  });
+
   it("rejects the whole batch at the first bad line, by its line number", () => {
     expect(parseCommands("click 1 1\n\nclick 1000 5\nclick 2 2", bounds)).toEqual({
       ok: false,

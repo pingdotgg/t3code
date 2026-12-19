@@ -47,8 +47,10 @@ import {
   type DesktopCommand,
   type Ink,
   type MouseButton,
+  type MoveSpeedPreset,
   parseCommands,
   type Point,
+  type RasterTool,
 } from "./Commands.ts";
 
 /** Claude downscales images past this long edge, so larger frames only cost bytes. */
@@ -64,12 +66,14 @@ const HelperMark = Schema.Struct({
   height: Schema.optional(Schema.Number),
   text: Schema.optional(Schema.String),
   color: Schema.optional(Schema.String),
+  fill: Schema.optional(Schema.String),
   background: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   start: Schema.optional(Schema.Number),
   end: Schema.optional(Schema.Number),
   stroke: Schema.optional(Schema.Number),
   size: Schema.optional(Schema.Number),
+  textStyle: Schema.optional(Schema.String),
   font: Schema.optional(Schema.String),
   bold: Schema.optional(Schema.Boolean),
   wrap: Schema.optional(Schema.Number),
@@ -86,8 +90,8 @@ export type PillEvent =
   | { readonly kind: "opened" }
   | { readonly kind: "prompt"; readonly text: string }
   | { readonly kind: "closed" };
-/** Why a batch ended early: a stop, or the user steering the agent with a new request. */
-const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer"]);
+/** Why a batch ended early: a stop, steering, or the user taking back the pointer. */
+const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer", "user-input"]);
 type BatchStop = typeof BatchStop.Type;
 
 const HelperInfo = Schema.Struct({
@@ -106,6 +110,8 @@ const HelperInfo = Schema.Struct({
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
   ink: Schema.Array(HelperMark),
+  heldModifiers: Schema.optional(Schema.Array(Schema.String)),
+  monotonicSeconds: Schema.optional(Schema.Number),
 });
 export type HelperInfo = typeof HelperInfo.Type;
 type HelperDisplay = HelperInfo["displays"][number];
@@ -124,16 +130,28 @@ export type HelperActOutput = typeof HelperActOutput.Type;
 
 /** One step as the helper runs it: everything in global display points. */
 export type HelperStep =
-  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" | "click" | "move" | "confirm" }>
+  | Exclude<
+      DesktopCommand,
+      { readonly kind: "ink" | "raster" | "scroll" | "click" | "move" | "confirm" }
+    >
   | {
       readonly kind: "click";
-      readonly at: Point;
+      readonly at: Point | undefined;
       readonly button: MouseButton;
       readonly count: 1 | 2;
     }
-  | { readonly kind: "move"; readonly at: Point; readonly ms?: number }
+  | {
+      readonly kind: "move";
+      readonly at: Point;
+      readonly ms?: number;
+      readonly preset?: MoveSpeedPreset;
+      readonly speed?: number;
+      readonly relativeX?: boolean;
+      readonly relativeY?: boolean;
+    }
   | {
       readonly kind: "confirm";
+      readonly cancel?: boolean;
       readonly seconds: number;
       readonly at: Point;
       readonly label: string;
@@ -143,6 +161,16 @@ export type HelperStep =
       readonly at: Point | undefined;
       readonly dx: number;
       readonly dy: number;
+      readonly pixels?: boolean;
+    }
+  | {
+      readonly kind: "raster";
+      readonly tool: RasterTool;
+      readonly phase: "stroke" | "continue" | "up";
+      readonly points: ReadonlyArray<Point>;
+      readonly color?: string;
+      readonly size?: number;
+      readonly speed?: number;
     }
   | {
       readonly kind: "ink";
@@ -153,12 +181,14 @@ export type HelperStep =
       readonly height?: number;
       readonly text?: string;
       readonly color?: string;
+      readonly fill?: string;
       readonly background?: string;
       readonly name?: string;
       readonly start?: number;
       readonly end?: number;
       readonly stroke?: number;
       readonly size?: number;
+      readonly textStyle?: string;
       readonly font?: string;
       readonly bold?: boolean;
       readonly wrap?: number;
@@ -414,12 +444,17 @@ const DETAILS: Readonly<Record<string, string>> = {
 
 const usesInput = (command: DesktopCommand) =>
   command.kind !== "ink" &&
+  command.kind !== "raster" &&
   command.kind !== "clear" &&
   command.kind !== "pill" &&
-  command.kind !== "confirm";
+  command.kind !== "confirm" &&
+  command.kind !== "speed" &&
+  command.kind !== "angle";
 
 const describedOf = (command: DesktopCommand) =>
-  (command.kind === "click" || command.kind === "move") && "description" in command.at
+  (command.kind === "click" || command.kind === "move") &&
+  command.at !== undefined &&
+  "description" in command.at
     ? command.at.description
     : undefined;
 
@@ -440,6 +475,8 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 /** A pill request stopped the batch; it is the thread's next message. */
 const STEERED =
   "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
+const USER_INTERRUPTED =
+  "Blocked or interrupted by user input. Earlier commands may already have taken effect; check a fresh screenshot before continuing.";
 
 /** The pill's last word for a run that ended. */
 const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
@@ -616,19 +653,25 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       `macOS has not given ${permissionHolder} Screen Recording access. Ask the user to allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart it.`,
     );
 
-  const pickDisplay = (info: HelperInfo, index: number | undefined) => {
-    const chosen = info.displays[index ?? 0];
-    return chosen === undefined
-      ? Effect.fail(
-          unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`),
-        )
-      : Effect.succeed(chosen);
-  };
-
   const displayOf = (displays: ReadonlyArray<HelperDisplay>, p: Point) =>
     displays.findIndex(
       (d) => p.x >= d.x && p.y >= d.y && p.x < d.x + d.width && p.y < d.y + d.height,
     );
+
+  const pickDisplay = (info: HelperInfo, index: number | undefined) => {
+    const resolved =
+      index ??
+      (() => {
+        const underPointer = displayOf(info.displays, info.pointer);
+        return underPointer === -1 ? 0 : underPointer;
+      })();
+    const chosen = info.displays[resolved];
+    return chosen === undefined
+      ? Effect.fail(
+          unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`),
+        )
+      : Effect.succeed({ index: resolved, display: chosen });
+  };
 
   // Marks are stored in global points; the agent reads them in the pixels of the display they're on.
   const inkInPixels = (info: HelperInfo): ReadonlyArray<DesktopInk> =>
@@ -652,10 +695,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(mark.height === undefined ? {} : { height: Math.round(mark.height * scale) }),
           ...(mark.text === undefined ? {} : { text: mark.text }),
           ...(mark.color === undefined ? {} : { color: mark.color }),
+          ...(mark.fill === undefined ? {} : { fill: mark.fill }),
           ...(mark.background === undefined ? {} : { background: mark.background }),
           ...(mark.name === undefined ? {} : { name: mark.name }),
           ...(mark.start === undefined ? {} : { start: mark.start }),
           ...(mark.end === undefined ? {} : { end: mark.end }),
+          ...(mark.textStyle === undefined ? {} : { textStyle: mark.textStyle }),
           ...(mark.font === undefined ? {} : { font: mark.font }),
           ...(mark.bold === undefined ? {} : { bold: mark.bold }),
           ...Object.fromEntries(
@@ -797,7 +842,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* admit(caller);
     const info = yield* ready;
     if (!info.screenRecording) return yield* noScreenRecording();
-    const display = yield* pickDisplay(info, input.display);
+    const { index: displayIndex, display } = yield* pickDisplay(info, input.display);
     yield* touch(display);
     const size = imageSize(display);
     const shot = yield* frameOf(display);
@@ -805,7 +850,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
     return {
-      display: input.display ?? 0,
+      display: displayIndex,
       displays: info.displays.map((d, index) => ({
         index,
         width: imageSize(d).width,
@@ -815,6 +860,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       frontApp: info.front?.name ?? null,
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
       ink: inkInPixels(info),
+      ...(info.heldModifiers === undefined ? {} : { heldModifiers: info.heldModifiers }),
+      ...(info.monotonicSeconds === undefined ? {} : { monotonicSeconds: info.monotonicSeconds }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: shot.data,
@@ -830,7 +877,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   ) {
     yield* admit(caller);
     const info = yield* ready;
-    const display = yield* pickDisplay(info, input.display);
+    const { display } = yield* pickDisplay(info, input.display);
     const size = imageSize(display);
     const parsed = parseCommands(input.commands, size);
     if (!parsed.ok) {
@@ -860,8 +907,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       const options = Object.fromEntries(
         Object.entries({
           color: ink.color,
+          fill: ink.fill,
           background: ink.background,
           name: ink.name,
+          textStyle: ink.textStyle,
           font: ink.font,
           bold: ink.bold,
           stroke: sized(ink.stroke),
@@ -910,8 +959,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const stepOf = (command: DesktopCommand, found: Point | undefined): HelperStep => {
       switch (command.kind) {
         case "click":
-        case "move":
-          return { ...command, at: found ?? toGlobal(command.at as Point) };
+          return {
+            ...command,
+            at: found ?? (command.at === undefined ? undefined : toGlobal(command.at as Point)),
+          };
+        case "move": {
+          if (found !== undefined) return { ...command, at: found };
+          const raw = command.at as Point;
+          return {
+            ...command,
+            at: {
+              x: command.relativeX ? raw.x / size.scale : display.x + (raw.x + 0.5) / size.scale,
+              y: command.relativeY ? raw.y / size.scale : display.y + (raw.y + 0.5) / size.scale,
+            },
+          };
+        }
         case "drag":
           return { ...command, from: toGlobal(command.from), to: toGlobal(command.to) };
         case "pill":
@@ -924,12 +986,19 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             at: command.at && toGlobal(command.at),
             dx: vertical ? 0 : sign * command.amount,
             dy: vertical ? sign * command.amount : 0,
+            ...(command.pixels ? { pixels: true } : {}),
           };
         }
         case "confirm":
-          return { ...command, at: toGlobal(command.at) };
+          return command.cancel ? command : { ...command, at: toGlobal(command.at) };
         case "ink":
           return inkStep(command.ink);
+        case "raster":
+          return {
+            ...command,
+            points: command.points.map(toGlobal),
+            ...(command.size === undefined ? {} : { size: toPoints(command.size) }),
+          };
         default:
           return command;
       }
@@ -1009,7 +1078,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           stopped:
             stopped === "steer"
               ? STEERED
-              : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
+              : stopped === "user-input"
+                ? USER_INTERRUPTED
+                : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
         };
   });
 
