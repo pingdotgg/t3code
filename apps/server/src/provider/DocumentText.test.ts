@@ -71,12 +71,12 @@ describe("DocumentText", () => {
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
-      const path = NodePath.join(config.attachmentsDir, "tolerance.docx");
+      const path = NodePath.join(config.attachmentsDir, "symbols.docx");
       const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
       const { local, central, end } = buildZip({
         "word/document.xml":
           `<d:document xmlns:d="${ns}" xmlns:s="${ns}" xmlns:x="urn:other"><d:body><d:p><d:r>` +
-          '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t>' +
+          '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t><d:sym s:font="Symbol" s:char="F0E2"/>' +
           '<d:sym s:font="Wingdings" s:char="F061"/><d:sym s:font="Symbol" s:char="F081"/>' +
           '<x:sym s:font="Symbol" s:char="F062"/><d:sym x:font="Symbol" s:char="F062"/>' +
           '</d:r><d:r><d:rPr><d:vanish/></d:rPr><d:sym s:font="Symbol" s:char="F062"/></d:r></d:p></d:body></d:document>',
@@ -84,7 +84,7 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const stale = path + "-v26.txt";
       NodeFS.writeFileSync(stale, "= 52");
-      const expected = "α = 5±2";
+      const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
       expect(sidecar).toBe(path + "-v27.txt");

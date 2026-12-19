@@ -1051,7 +1051,7 @@ function formatMathmlFence(node: XmlNode) {
 }
 
 // Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
-// Font-private glyph pieces have no portable character; leave their slots blank.
+// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
 // https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
 const WORD_SYMBOL_ROWS = [
   " !∀#∃%&∋()∗+,−./",
@@ -1065,8 +1065,8 @@ const WORD_SYMBOL_ROWS = [
   "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
   "°±″≥×∝∂•÷≠≡≈…  ↵",
   "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
-  "∠∇   ∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-  "◊〈   ∑",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
   " 〉∫⌠ ⌡",
 ];
 
