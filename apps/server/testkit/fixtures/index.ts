@@ -220,6 +220,8 @@ import { fxEarlyStopInput } from "./fx_early_stop/input.ts";
 import { assertFxEarlyStopOutput } from "./fx_early_stop/fx_output.ts";
 import { fxSubagentInput } from "./fx_subagent/input.ts";
 import { assertFxSubagentOutput } from "./fx_subagent/fx_output.ts";
+import { fxSubagentMessageInput } from "./fx_subagent_message/input.ts";
+import { assertFxSubagentMessageOutput } from "./fx_subagent_message/fx_output.ts";
 import { fxSubagentStopInput } from "./fx_subagent_stop/input.ts";
 import { assertFxSubagentStopOutput } from "./fx_subagent_stop/fx_output.ts";
 import { assertTurnInterruptMidToolClaudeOutput } from "./turn_interrupt_mid_tool/claude_output.ts";
@@ -1775,6 +1777,18 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./fx_subagent/fx_transcript.ndjson", import.meta.url),
         modelSelection: FX_MODEL_SELECTION,
         assertOutput: assertFxSubagentOutput,
+      },
+    ],
+  },
+  {
+    name: "fx_subagent_message",
+    buildInput: fxSubagentMessageInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("fx"),
+        transcriptFile: new URL("./fx_subagent_message/fx_transcript.ndjson", import.meta.url),
+        modelSelection: FX_MODEL_SELECTION,
+        assertOutput: assertFxSubagentMessageOutput,
       },
     ],
   },
