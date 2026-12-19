@@ -55,6 +55,9 @@ export function deriveThreadWorkLogSizing(input: {
 
 const AUXILIARY_PANE_MIN_WIDTH = 260;
 const FILE_INSPECTOR_MIN_VIEWPORT_WIDTH = 820;
+const ANDROID_WIDE_INSPECTOR_MIN_WIDTH = 1000;
+const ANDROID_FOLD_INSPECTOR_MIN_WIDTH = 320;
+const ANDROID_FOLD_MAIN_MIN_WIDTH = 280;
 // The inspector keeps its own width, so the sidebar steps aside only when the page would get
 // narrower than this: landscape 11" and 13" iPads keep three columns, portrait ones don't.
 export const INSPECTOR_MIN_MAIN_WIDTH = 320;
@@ -88,11 +91,19 @@ export interface WorkspacePaneLayout {
   readonly supportsAuxiliaryPane: boolean;
   readonly auxiliaryPaneVisible: boolean;
   readonly auxiliaryPaneWidth: number | null;
+  readonly auxiliaryPaneGap?: number;
+}
+
+export interface AndroidInspectorWindow {
+  readonly width: number;
+  readonly leadingWidth: number;
+  readonly hinge: VerticalHinge | null;
 }
 
 export interface FileInspectorPaneLayout {
   readonly supported: boolean;
   readonly width: number | null;
+  readonly gap?: number;
 }
 
 export function deriveLayout(input: {
@@ -222,6 +233,7 @@ export function deriveWorkspacePaneLayout(input: {
   readonly primarySidebarPreferredVisible: boolean;
   readonly auxiliaryPanePreferredVisible: boolean;
   readonly auxiliaryPanePreferredWidth?: number;
+  readonly androidInspectorWindow?: AndroidInspectorWindow;
   /** The native inspector column's width; UIKit lays it out, not this layout. */
   readonly nativeInspectorWidth?: number;
 }): WorkspacePaneLayout {
@@ -237,6 +249,7 @@ export function deriveWorkspacePaneLayout(input: {
     layout: input.layout,
     viewportWidth,
     preferredWidth: input.auxiliaryPanePreferredWidth,
+    androidWindow: input.androidInspectorWindow,
   });
   const auxiliaryPaneVisible = fileInspector.supported && input.auxiliaryPanePreferredVisible;
   const inspectorWidth = input.nativeWorkspace
@@ -252,7 +265,8 @@ export function deriveWorkspacePaneLayout(input: {
       (input.nativeWorkspace ? (input.horizontalSafeArea ?? 0) : 0) -
       input.layout.listPaneWidth -
       (input.layout.listPaneGap ?? 0) -
-      inspectorWidth <
+      inspectorWidth -
+      (fileInspector.gap ?? 0) <
       INSPECTOR_MIN_MAIN_WIDTH;
   const primarySidebarVisible =
     preferredPrimarySidebarVisible && !primarySidebarSuppressedByAuxiliary;
@@ -266,6 +280,7 @@ export function deriveWorkspacePaneLayout(input: {
     supportsAuxiliaryPane: fileInspector.supported,
     auxiliaryPaneVisible,
     auxiliaryPaneWidth: fileInspector.width,
+    auxiliaryPaneGap: auxiliaryPaneVisible ? fileInspector.gap : undefined,
   };
 }
 
@@ -290,8 +305,35 @@ export function deriveFileInspectorPaneLayout(input: {
   readonly layout: Layout;
   readonly viewportWidth: number;
   readonly preferredWidth?: number;
+  readonly androidWindow?: AndroidInspectorWindow;
 }): FileInspectorPaneLayout {
   const viewportWidth = Math.max(0, input.viewportWidth);
+  const window = input.androidWindow;
+  if (input.layout.usesSplitView && window) {
+    const { hinge, leadingWidth } = window;
+    const splitAt = hinge?.x ?? window.width / 2;
+    const gap = hinge?.width ?? 0;
+    if (gap > 0) {
+      const width = window.width - splitAt - gap;
+      const supported =
+        width >= ANDROID_FOLD_INSPECTOR_MIN_WIDTH &&
+        splitAt - leadingWidth >= ANDROID_FOLD_MAIN_MIN_WIDTH;
+      return { supported, width: supported ? width : null, gap: supported ? gap : undefined };
+    }
+    if (window.width < ANDROID_WIDE_INSPECTOR_MIN_WIDTH) {
+      const mainReserve = Math.min(INSPECTOR_MIN_MAIN_WIDTH, splitAt - leadingWidth);
+      const defaultWidth = window.width - splitAt;
+      const width = clamp(
+        Number.isFinite(input.preferredWidth)
+          ? (input.preferredWidth ?? defaultWidth)
+          : defaultWidth,
+        ANDROID_FOLD_INSPECTOR_MIN_WIDTH,
+        Math.max(ANDROID_FOLD_INSPECTOR_MIN_WIDTH, viewportWidth - mainReserve),
+      );
+      const supported = viewportWidth - width >= ANDROID_FOLD_MAIN_MIN_WIDTH;
+      return { supported, width: supported ? width : null };
+    }
+  }
   const supported =
     input.layout.usesSplitView && viewportWidth >= FILE_INSPECTOR_MIN_VIEWPORT_WIDTH;
 
@@ -310,7 +352,7 @@ export function deriveFileInspectorPaneLayout(input: {
  * Sized against the whole workspace, like the iOS inspector: the sidebar steps aside when the
  * page would get too narrow, so the sidebar never caps how wide the inspector can grow.
  */
-export function constrainAuxiliaryPaneWidth(input: {
+function constrainAuxiliaryPaneWidth(input: {
   readonly preferredWidth: number;
   readonly viewportWidth: number;
 }): number {
