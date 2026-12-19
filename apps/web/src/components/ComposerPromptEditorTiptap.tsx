@@ -195,6 +195,15 @@ import {
   type ComposerAttachmentInsertion,
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
+import { THREAD_GROUP_CONTEXT_KIND } from "@t3tools/shared/composerContextReferences";
+import {
+  ComposerThreadGroupExtension,
+  setComposerThreadGroupResolver,
+  syncComposerThreadGroups,
+} from "./composerThreadGroups";
+import { ComposerThreadGroupChip } from "./ThreadGroupContextChip";
+import { useThreadGroups } from "~/state/entities";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -825,12 +834,19 @@ function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: 
         editor.commands.deleteRange({ from: pos, to: pos + node.nodeSize });
       }}
     >
-      <ComposerContextReferenceChip
-        onRemove={deleteNode}
-        kind={(node.attrs.kind as string) ?? ""}
-        contextId={(node.attrs.contextId as string) ?? ""}
-        label={(node.attrs.label as string) ?? ""}
-      />
+      {node.attrs.kind === THREAD_GROUP_CONTEXT_KIND ? (
+        <ComposerThreadGroupChip
+          name={(node.attrs.label as string) ?? ""}
+          source={(node.attrs.source as string) ?? ""}
+        />
+      ) : (
+        <ComposerContextReferenceChip
+          onRemove={deleteNode}
+          kind={(node.attrs.kind as string) ?? ""}
+          contextId={(node.attrs.contextId as string) ?? ""}
+          label={(node.attrs.label as string) ?? ""}
+        />
+      )}
     </NodeViewWrapper>
   );
 }
@@ -1272,6 +1288,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerModelExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
+    ComposerThreadGroupExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
     ...(richText
@@ -2185,6 +2202,21 @@ function ComposerPromptEditorTiptapInner(
     }
   }, [disabled, editor]);
 
+  const groupsByThread = useThreadGroups(
+    [...contextRecords.values()].flatMap((entry) =>
+      entry.kind === "thread" ? [entry.record] : [],
+    ),
+  );
+  const threadGroupOf = (contextId: string) => {
+    const entry = contextRecords.get(contextId);
+    return entry?.kind === "thread" ? groupsByThread.get(threadKey(entry.record)) : null;
+  };
+  // Runs before the controlled-value effect below, so a drop's merge joins the drop's undo step.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the Tiptap thread-group plugin this render's context records and thread groups
+  useLayoutEffect(() => {
+    if (editor) setComposerThreadGroupResolver(editor, threadGroupOf);
+  }, [editor, threadGroupOf]);
+
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
@@ -2436,6 +2468,18 @@ function ComposerPromptEditorTiptapInner(
     skillLabelFor,
     isKnownModel,
     value,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles group chips in the Tiptap document with drafts swapped in without a transaction, records that arrive after their chips, and thread group changes
+  useLayoutEffect(() => {
+    if (!editor || literalText) return;
+    syncComposerThreadGroups(editor, threadGroupOf);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A draft swap replaces the editor state without a transaction, so the merge plugin never sees it.
+    draftKey,
+    editor,
+    literalText,
+    threadGroupOf,
   ]);
 
   // KeepAlive threads stay mounted out of sight; save and close any open citation comment before
