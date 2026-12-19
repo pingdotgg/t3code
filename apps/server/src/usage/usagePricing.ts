@@ -283,18 +283,45 @@ export function sameRateTable(a: RateTable, b: RateTable): boolean {
   return true;
 }
 
-// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
-function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
-  const fast = a.fast ?? b.fast;
-  const ultrafast = a.ultrafast ?? b.ultrafast;
+// Alias merging compares effective cache read prices so an omitted rate matches an explicit input-rate entry while keeping savings unknown.
+function mergeTokenRates(a: TokenRates, b: TokenRates): TokenRates | null {
   if (
-    !sameTokenRates(a, b) ||
-    !sameTokenRates(fast, b.fast ?? fast) ||
-    !sameTokenRates(ultrafast, b.ultrafast ?? ultrafast)
+    a.inputCostPerToken !== b.inputCostPerToken ||
+    a.outputCostPerToken !== b.outputCostPerToken ||
+    (a.cacheReadCostPerToken ?? a.inputCostPerToken) !==
+      (b.cacheReadCostPerToken ?? b.inputCostPerToken) ||
+    a.cacheCreationCostPerToken !== b.cacheCreationCostPerToken ||
+    a.cacheCreation1hCostPerToken !== b.cacheCreation1hCostPerToken
   ) {
     return null;
   }
-  return { ...a, fast, ultrafast };
+  return {
+    inputCostPerToken: a.inputCostPerToken,
+    outputCostPerToken: a.outputCostPerToken,
+    cacheReadCostPerToken:
+      a.cacheReadCostPerToken === null || b.cacheReadCostPerToken === null
+        ? null
+        : a.cacheReadCostPerToken,
+    cacheCreationCostPerToken: a.cacheCreationCostPerToken,
+    cacheCreation1hCostPerToken: a.cacheCreation1hCostPerToken,
+  };
+}
+
+// Resellers often omit speed and context tiers, so a missing tier fills from the other entry instead of conflicting.
+function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
+  const base = mergeTokenRates(a, b);
+  if (base === null) return null;
+  const fast =
+    a.fast === null ? b.fast : b.fast === null ? a.fast : mergeTokenRates(a.fast, b.fast);
+  if (a.fast !== null && b.fast !== null && fast === null) return null;
+  const ultrafast =
+    a.ultrafast === null
+      ? b.ultrafast
+      : b.ultrafast === null
+        ? a.ultrafast
+        : mergeTokenRates(a.ultrafast, b.ultrafast);
+  if (a.ultrafast !== null && b.ultrafast !== null && ultrafast === null) return null;
+  return { ...base, fast, ultrafast };
 }
 
 function mergeContextTiers(
