@@ -1,5 +1,5 @@
 // Exercise the raw Node HTTP boundary before Effect attaches serving handlers.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -240,7 +240,7 @@ describe("rejectRequestsUntilServing", () => {
       "text/html",
     );
     const startupHtml = startup.body;
-    expect(startupHtml).toContain("Upgrading database (2 of 7)");
+    expect(startupHtml).toContain("Step 2 of 7");
     expect(startupHtml).not.toContain("<script>");
     expect(startup.headers["cache-control"]).toBe("no-store");
     expect(startup.headers["content-security-policy"]).toContain("default-src 'none'");
@@ -251,7 +251,7 @@ describe("rejectRequestsUntilServing", () => {
     const finished = await fetchResponse(port, "/.well-known/t3/environment");
     expect(JSON.parse(finished.body)).toEqual({ status: "starting", migration: null });
     const finishingPage = await fetchResponse(port, "/", false, "text/html");
-    expect(finishingPage.body).not.toContain("Upgrading database");
+    expect(finishingPage.body).not.toContain("Finishing update");
 
     const earlyUpgrade = await fetchResponse(port, "/rpc", true);
     expect(earlyUpgrade.statusCode).toBe(503);

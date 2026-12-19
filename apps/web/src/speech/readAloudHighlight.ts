@@ -7,6 +7,7 @@ import {
   spokenWordAt,
   type ReadAloudCue,
 } from "@t3tools/shared/read-aloud";
+import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { readAloudController } from "./readAloud";
 
 const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
@@ -14,9 +15,9 @@ const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
-/** Text a listener never hears: controls, icons, labels the UI adds, footnote marks, and math markup. */
+/** Text a listener never hears: controls, icons, labels the UI adds, footnote links, and math markup. */
 const UNSPOKEN_SELECTOR =
-  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex, [data-footnote-ref]";
+  "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex, [data-footnote-ref], [data-footnote-backref], .sr-only";
 /** A file chip. Read aloud says the ones marked spoken, as the name and lines in their label. */
 const FILE_CHIP_SELECTOR = ".chat-markdown-file-link";
 const FILE_LABEL_SELECTOR = "[data-slot=context-chip-label]";
@@ -101,6 +102,9 @@ export function returnToReadAloud() {
   }
 }
 
+/** Not `instanceof Text`: a popped-out thread's document makes text nodes of its own window. */
+const isText = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
+
 const supported = () =>
   typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
 
@@ -139,7 +143,7 @@ function tint(element: HTMLElement, level: "block" | "word") {
 /** Adds `range` to `highlight` around the formulas in it, which get the block tint instead. */
 function addAroundMath(highlight: Highlight, range: Range) {
   const ancestor = range.commonAncestorContainer;
-  const container = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const container = isElementOfAnyWindow(ancestor) ? ancestor : ancestor.parentElement;
   let rest = range.cloneRange();
   for (const formula of container?.querySelectorAll<HTMLElement>(MATH_SELECTOR) ?? []) {
     if (!range.intersectsNode(formula)) continue;
@@ -191,7 +195,8 @@ function paint() {
     userScrolledAt = null;
   }
   const root = roots.get(highlight.id);
-  const block = root?.isConnected ? blockElement(root, highlight) : null;
+  const found = root?.isConnected ? blockElement(root, highlight) : null;
+  const block = found?.element;
   // A word spoken for a formula has no cue: the formula is tinted as one word.
   const formula =
     root?.isConnected && !highlight.word.cue
@@ -208,7 +213,7 @@ function paint() {
     }
     return measureAway();
   }
-  const text = spokenText(block);
+  const text = found?.text ?? spokenText(block);
   const first = locate(text, highlight.block.first);
   const last = locate(text, highlight.block.last);
   const word = highlight.word.cue && locate(text, highlight.word.cue);
@@ -222,6 +227,9 @@ function paint() {
   if (!blockRange) {
     blockRange = document.createRange();
     blockRange.selectNodeContents(block);
+    // A list item's own words end where a block nested in it starts.
+    const nested = found?.text && block.querySelector(SPEECH_BLOCK_SELECTOR);
+    if (nested) blockRange.setEndBefore(nested);
   }
   addAroundMath(highlights.block, blockRange);
   const wordRange = word ? range(text, word.start, word.end) : null;
@@ -237,7 +245,7 @@ function paint() {
   measureAway();
 }
 
-/** The element that renders the block: by its markdown range, narrowed by text, else by text. */
+/** The block's element, by markdown range then by text; a tight item's own words come with it. */
 function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
   const { block } = highlight;
   let best: { element: HTMLElement; start: number } | null = null;
@@ -248,16 +256,14 @@ function blockElement(root: HTMLElement, highlight: ReadAloudHighlight) {
     if (start <= block.start && end >= block.end && (!best || start >= best.start))
       best = { element, start };
   }
-  if (!best) return blockElementByText(root, highlight);
-  // Only a loose list item wraps its own words in paragraphs; a tight one shows them bare, on its
-  // first line, and a block on a later line, such as a quote, has its own element.
+  // Only a tight list item shows its own words bare, on its first line, before the blocks nested in
+  // it; a loose one wraps them in paragraphs, and a quote or sublist has its own element.
   const markdown = readAloudController.getReadingMarkdown(highlight.id);
-  if (
-    !best.element.querySelector(":scope > p") &&
-    !markdown?.slice(best.start, block.start).includes("\n")
-  )
-    return best.element;
-  return blockElementByText(root, highlight, best.element) ?? best.element;
+  if (best && !markdown?.slice(best.start, block.start).includes("\n")) {
+    const text = spokenText(best.element, true);
+    if (text.value.trim()) return { element: best.element, text };
+  }
+  return { element: blockElementByText(root, highlight, best?.element) ?? best?.element };
 }
 
 /**
@@ -323,7 +329,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, sc
 export function readAloudSourceAt(id: string, markdown: string, node: Node, offset: number) {
   const root = roots.get(id);
   if (!root?.isConnected || !root.contains(node)) return null;
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   const block = element?.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
   const own =
     block && root.contains(block) && block.dataset.speechStart !== undefined
@@ -346,14 +352,15 @@ function wordAtPoint(id: string, event: MouseEvent) {
   const target = event.target;
   if (
     !readAloudController.isReading(id) ||
-    !(target instanceof Element) ||
+    !isElementOfAnyWindow(target) ||
     target.closest(INTERACTIVE_SELECTOR) ||
     target.closest(UNSPOKEN_SELECTOR)
   )
     return null;
-  const caret = caretAt(event.clientX, event.clientY);
   const root = roots.get(id);
-  if (!caret || !(caret.node instanceof Text) || !root?.contains(caret.node)) return null;
+  // A popped-out thread renders in another window's document, which owns its own coordinates.
+  const caret = root && caretAt(root.ownerDocument, event.clientX, event.clientY);
+  if (!caret || !isText(caret.node) || !root?.contains(caret.node)) return null;
   const { start, end } = spokenWordAt(caret.node.data, caret.offset);
   if (start === end) return null;
   const word = document.createRange();
@@ -369,7 +376,7 @@ function wordAtPoint(id: string, event: MouseEvent) {
     : null;
 }
 
-function caretAt(x: number, y: number) {
+function caretAt(document: Document, x: number, y: number) {
   if ("caretPositionFromPoint" in document) {
     const position = document.caretPositionFromPoint(x, y);
     return position && { node: position.offsetNode, offset: position.offset };
@@ -412,11 +419,11 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
     event.metaKey ||
     event.shiftKey ||
     !readAloudController.isReading(id) ||
-    window.getSelection()?.isCollapsed === false
+    (event.view ?? window).getSelection()?.isCollapsed === false
   )
     return null;
   const target = event.target;
-  if (!(target instanceof Element) || target.closest(INTERACTIVE_SELECTOR)) return null;
+  if (!isElementOfAnyWindow(target) || target.closest(INTERACTIVE_SELECTOR)) return null;
   const word = wordAtPoint(id, event);
   if (word) {
     const from = readAloudSourceAt(id, markdown, word.startContainer, word.startOffset);
@@ -455,13 +462,15 @@ function spokenParts(node: Text, block: HTMLElement) {
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 
-function spokenText(block: HTMLElement): SpokenText {
+function spokenText(block: HTMLElement, own = false): SpokenText {
   const nodes: Array<SpokenText["nodes"][number]> = [];
   let value = "";
   let previous: Element | null = null;
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!(node instanceof Text)) continue;
+    if (!isText(node)) continue;
+    // `own` reads a list item's own words, which end where a block nested in it starts.
+    if (own && node.parentElement?.closest(SPEECH_BLOCK_SELECTOR) !== block) break;
     for (const [index, part] of spokenParts(node, block).entries()) {
       // Table cells and blocks render apart but hold no whitespace between them, which would run
       // "Edit" and "edit" together into one word no spoken word matches.
