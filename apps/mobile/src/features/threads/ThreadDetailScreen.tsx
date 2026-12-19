@@ -129,6 +129,8 @@ import Animated, {
   FadeOut,
   measure,
   ReduceMotion,
+  runOnJS,
+  runOnUI,
   useAnimatedReaction,
   useAnimatedRef,
   useAnimatedStyle,
@@ -242,7 +244,8 @@ import {
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
-import { useComposerBottomInset } from "../../components/ComposerSurface";
+import { COMPOSER_EASES_HEIGHT, useComposerBottomInset } from "../../components/ComposerSurface";
+import { FeedLift } from "../../components/FeedLift";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -250,6 +253,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { resolveFeedLift } from "./feedLift";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1268,9 +1272,63 @@ function ThreadDetailBody(
       : !keyboardStateSuspect;
   const estimatedOverlayHeight = composerOverlapHeight;
   const contentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
+  // Android animates the editor's height, and the list's scroll trails any inset change by a few
+  // frames. So the inset ignores the growth and the feed is translated by it instead, on the UI
+  // thread in the composer's frame (`resolveFeedLift`). Scrolled away from the end the lift fades
+  // out, so nothing is cut off at the top of a long thread.
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const composerRowRef = useAnimatedRef<Animated.View>();
   const composerRowHeight = useSharedValue(0);
+  const feedDistanceFromEnd = useSharedValue(0);
+  const feedContentSlack = useSharedValue(0);
+  const feedTopRoom = useSharedValue(Number.POSITIVE_INFINITY);
+  const composerGrowth = useSharedValue(0);
+  const composerResizing = useSharedValue(false);
+  const composerResizingOnJs = useRef(false);
+  const composerResizeSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const updateInsetBase = () => {
+    "worklet";
+    if (composerResizing.get()) return;
+    const measured = measure(composerOverlayRef);
+    if (measured === null) return;
+    const base = measured.height - composerGrowth.get();
+    if (Math.abs(base - contentInsetEndAdjustment.get()) > 0.5) contentInsetEndAdjustment.set(base);
+  };
+  const handleComposerResizingChange = (resizing: boolean) => {
+    if (composerResizeSettle.current !== null) clearTimeout(composerResizeSettle.current);
+    if (resizing) {
+      composerResizeSettle.current = null;
+      composerResizingOnJs.current = true;
+      return;
+    }
+    // Layout events from the animation's last frames can still be in flight.
+    composerResizeSettle.current = setTimeout(() => {
+      composerResizeSettle.current = null;
+      composerResizingOnJs.current = false;
+      runOnUI(updateInsetBase)();
+      const state = listRef.current?.getState();
+      if (state) setIsAtEnd(state.isAtEnd || state.isFollowingEnd);
+    }, COMPOSER_HEIGHT_SETTLE_MS);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the settle timer, which lives outside React, when the screen unmounts
+  useEffect(
+    () => () => {
+      if (composerResizeSettle.current !== null) clearTimeout(composerResizeSettle.current);
+    },
+    [],
+  );
+  useAnimatedReaction(
+    () => composerResizing.get(),
+    (resizing, previous) => {
+      if (resizing !== previous) runOnJS(handleComposerResizingChange)(resizing);
+    },
+    [],
+  );
+  const handleIsAtEndChange = (atEnd: boolean) => {
+    // The inset moving under the list is not the reader leaving the end.
+    if (!atEnd && composerResizingOnJs.current) return;
+    setIsAtEnd(atEnd);
+  };
   // Android lays the screen out below its opaque header and reports a zero
   // header height, so the window height overstates the room by the header.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
@@ -1300,6 +1358,11 @@ function ThreadDetailBody(
   // animated height on the UI thread instead; it leads the measured layout by a frame.
   const measureComposerOverlay = () => {
     "worklet";
+    // Android eases the editor and lifts the feed by its growth instead (`updateInsetBase`).
+    if (COMPOSER_EASES_HEIGHT) {
+      updateInsetBase();
+      return;
+    }
     const overlay = measure(composerOverlayRef);
     if (overlay === null) return;
     const row = measure(composerRowRef);
@@ -1427,6 +1490,19 @@ function ThreadDetailBody(
     },
     [questionInFlow, userInputCoverageApplies],
   );
+  // A short thread leaves room above the composer; the editor's growth only lifts the feed beyond it.
+  const feedLiftStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY: resolveFeedLift(
+          composerGrowth.value,
+          feedDistanceFromEnd.value,
+          feedContentSlack.value - combinedContentInsetEndAdjustment.value,
+          feedTopRoom.value,
+        ),
+      },
+    ],
+  }));
   const composerPopoverLift = useDerivedValue(() =>
     withTiming(
       !composerSlotHidden && composerPopoverHeight.value > 0 ? composerPopoverHeight.value + 8 : 0,
@@ -1843,7 +1919,10 @@ function ThreadDetailBody(
     layoutVariant,
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
-    onIsAtEndChange: setIsAtEnd,
+    onIsAtEndChange: handleIsAtEndChange,
+    onDistanceFromEndChange: (distance: number) => feedDistanceFromEnd.set(distance),
+    onContentSlackChange: (slack: number) => feedContentSlack.set(slack),
+    onTopRoomChange: (room: number) => feedTopRoom.set(room),
     skills: selectedProviderSkills,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
@@ -1895,18 +1974,20 @@ function ThreadDetailBody(
             )}
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
-                </McpServerIconsProvider>
-              </ColumnWidth>
+              <FeedLift style={feedLiftStyle}>
+                <ColumnWidth width={columnWidth}>
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </McpServerIconsProvider>
+                </ColumnWidth>
+              </FeedLift>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
         </View>
@@ -1985,6 +2066,7 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <Animated.View
                 ref={composerOverlayRef}
+                collapsable={COMPOSER_EASES_HEIGHT ? false : undefined}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
               >
@@ -2357,6 +2439,8 @@ function ThreadDetailBody(
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}
+                        resizingState={composerResizing}
+                        growthState={composerGrowth}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />
                     </>

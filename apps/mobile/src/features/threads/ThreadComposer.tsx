@@ -101,7 +101,7 @@ import {
   ComposerSurface,
   INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
-  useCompactComposerEditor,
+  useThreadComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
@@ -229,6 +229,10 @@ export interface ThreadComposerProps {
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
+  /** Set on the UI thread while the editor's height animation is still moving. */
+  readonly resizingState?: SharedValue<boolean>;
+  /** The editor's height above its one-line minimum, updated every animation frame. */
+  readonly growthState?: SharedValue<number>;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
@@ -617,10 +621,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
+  const compactEditor = useThreadComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
-    Platform.OS === "ios" && isFocused,
+    isFocused,
+  );
+  const { resizingState, growthState } = props;
+  const { isResizing, growth } = compactEditor;
+  const slotHidden = props.hidden;
+  useAnimatedReaction(
+    () => isResizing.value,
+    (resizing) => {
+      if (resizingState) resizingState.set(resizing);
+    },
+    [resizingState],
+  );
+  // A hidden composer takes no room, so the screen must not compensate for its draft's growth.
+  useAnimatedReaction(
+    () => (slotHidden ? 0 : growth.value),
+    (current) => {
+      if (growthState) growthState.set(current);
+    },
+    [growthState, slotHidden],
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
