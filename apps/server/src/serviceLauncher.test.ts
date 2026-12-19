@@ -148,6 +148,8 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
       const childSource = `
 const fs = require("node:fs");
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+// A target's preflight refuses remote updates under a launcher that does not name its version.
+if (typeof context.launcherVersion !== "string") throw new Error("launcher did not name its version");
 if (context.update?.status === "pending") {
   if (context.childVersion !== context.update.targetVersion) throw new Error("wrong trial version");
   if (fs.readFileSync(${JSON.stringify(path.dirname(backupPath))} + "/" + context.update.id + "/database", "utf8") !== "before trial") {

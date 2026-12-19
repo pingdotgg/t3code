@@ -39,6 +39,9 @@ export type ServicePreflightResult =
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
+  /** The context of the launcher that would run this update as a trial; absent for a local
+      install, which brings its own launcher. */
+  readonly remoteLauncher?: { readonly launcherVersion?: string | undefined } | undefined;
   readonly version?: string;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
@@ -54,6 +57,21 @@ export function runServicePreflight(input: {
         `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh\`.`,
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
+      ].join(" "),
+    };
+  }
+
+  // Launchers from before 0.1.17 restore a failed trial's database over files another process
+  // may hold, then delete the backup. Launchers that report their version keep it.
+  if (input.remoteLauncher !== undefined && input.remoteLauncher.launcherVersion === undefined) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `This server's background service runs an older service launcher, and it would run the update to t3@${version}.`,
+        "If an update fails, launchers from before t3@0.1.17 can damage the database while rolling it back, then delete its backup.",
+        "Nothing was stopped or changed.",
+        "On the server machine, in a terminal outside T3 Code, run `t3 update --yes`. It updates the launcher too, so later updates from the app keep a backup.",
       ].join(" "),
     };
   }

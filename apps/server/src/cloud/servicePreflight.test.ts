@@ -45,6 +45,22 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
   },
 );
 
+// regression: #60293 a 0.1.16 launcher ran a remote update, rolled it back in place and deleted the backup
+it.each([
+  ["a launcher that does not name its version", {}, "blocked"],
+  ["a launcher that names its version", { launcherVersion: "9.8.7" }, "ready"],
+] as const)("a remote update under %s is %s", (_, remoteLauncher, status) => {
+  const result = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+    remoteLauncher,
+    version: "9.8.7",
+  });
+
+  expect(result.status).toBe(status);
+  if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+});
+
 it.layer(NodeServices.layer)("service preflight database", (it) => {
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {

@@ -11,6 +11,13 @@ Remote updates replace only the server child, not the launcher, so every existin
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
+For the same reason, a launcher fix never reaches a running service through a remote update.
+Launchers name their own version in the child's context, and the staged target's preflight refuses
+a remote update under a launcher that does not: those from before 0.1.17 roll a failed trial back
+unsafely and delete the backup. A local `t3 update` passes the same arguments but brings its own
+launcher, so preflight treats only a request with the launcher's context and no agent thread id as
+remote.
+
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
