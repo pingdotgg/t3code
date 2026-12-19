@@ -169,20 +169,47 @@ export function parseRateTable(document: unknown): RateTable {
   const table = new Map<string, ModelRate>();
   if (typeof document !== "object" || document === null) return table;
 
+  const aliasTargets = new Map<string, string>();
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
-    const standard = readTokenRates(entry, "");
-    if (standard === null) continue;
-
     const key = normalizeRateKey(name);
     if (key.length === 0) continue;
+    const standard = readTokenRates(entry, "");
+    if (standard === null) {
+      const target = entry["alias_of"];
+      if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
+      continue;
+    }
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
     });
   }
+  addBareNames(table);
 
+  // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
+  const aliases = new Map<string, ModelRate>();
+  for (const [key, target] of aliasTargets) {
+    if (table.has(key)) continue;
+    let next: string | undefined = target;
+    // Bounded so a cyclic alias_of chain cannot loop forever.
+    for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
+      const rate = table.get(next);
+      if (rate !== undefined) {
+        aliases.set(key, rate);
+        break;
+      }
+      next = aliasTargets.get(next);
+    }
+  }
+  for (const [key, rate] of aliases) table.set(key, rate);
+  addBareNames(table);
+
+  return table;
+}
+
+function addBareNames(table: Map<string, ModelRate>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
@@ -199,8 +226,6 @@ export function parseRateTable(document: unknown): RateTable {
   for (const [alias, { rate }] of aliasCandidates) {
     if (rate !== null) table.set(alias, rate);
   }
-
-  return table;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
