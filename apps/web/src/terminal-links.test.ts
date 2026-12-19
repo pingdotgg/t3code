@@ -660,6 +660,13 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("does not read a line from prose that ends in `in file`", () => {
+    const line = "Found literal --line 5 in file src/a.ts";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "src/a.ts", start: line.length - "src/a.ts".length, end: line.length },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });

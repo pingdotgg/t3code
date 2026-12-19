@@ -321,10 +321,11 @@ function isBabelPrefix(before: string): boolean {
   const name = before.slice(open + "[plugin:".length, before.length - 2);
   return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
 }
-// The line that BibTeX (`---line 3 of file refs.bib`), Octave (`error: parse error near line 3 of file /w/a.m`)
-// and Git (`fatal: bad config line 3 in file .git/config`) put before the file.
-const LINE_BEFORE_FILE_PATTERN =
-  /(?:--line|^error: parse error near line|^(?:fatal|error): bad config line) (\d+) (?:of|in) file $/u;
+// The line that BibTeX (`---line 3 of file refs.bib`) and Octave (`error: parse error near line 3 of file /w/a.m`)
+// put before the file.
+const LINE_BEFORE_FILE_PATTERN = /(?:--|^error: parse error near )line (\d+) of file $/u;
+// The line that Git puts before a config file it cannot parse (`fatal: bad config line 3 in file .git/config`).
+const GIT_CONFIG_LINE_BEFORE_FILE_PATTERN = /^(?:fatal|error): bad config line (\d+) in file $/u;
 // The line that Graphviz puts after `Error: <path>`.
 const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
@@ -663,7 +664,10 @@ function collectMatches(
               (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (/ (?:of|in) file $/u.test(before) ? LINE_BEFORE_FILE_PATTERN.exec(before) : null) ??
+              (before.endsWith(" of file ") ? LINE_BEFORE_FILE_PATTERN.exec(before) : null) ??
+              (before.endsWith(" in file ")
+                ? GIT_CONFIG_LINE_BEFORE_FILE_PATTERN.exec(before)
+                : null) ??
               (!continues && before === "Error: "
                 ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
