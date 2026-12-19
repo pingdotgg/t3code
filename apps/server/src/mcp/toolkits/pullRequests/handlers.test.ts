@@ -262,15 +262,15 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     }),
     gitManagerTestLayer({
       pullRequestDetail: ({ reference }) =>
-        options.pullRequests?.detail?.({ ...reference, allowStale: false }) ??
-        Effect.die("pullRequests.detail is not mocked"),
+        options.pullRequests?.detailWithoutLabels?.({ ...reference, allowStale: false }) ??
+        Effect.die("pullRequests.detailWithoutLabels is not mocked"),
       pullRequestRead: ({ reference, diff }) =>
         Effect.gen(function* () {
           const detail = yield* (
-            options.pullRequests?.detail?.({
+            options.pullRequests?.detailWithoutLabels?.({
               ...reference,
               allowStale: false,
-            }) ?? Effect.die("pullRequests.detail is not mocked")
+            }) ?? Effect.die("pullRequests.detailWithoutLabels is not mocked")
           );
           const activity = yield* (
             options.pullRequests?.activity?.(reference, "conversation") ??
@@ -897,7 +897,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            detailWithoutLabels: (ref) =>
+              Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
             artifacts: ({ page, headSha }) => {
               expect(headSha).toBe(detail.headSha);
               pages.push(page);
@@ -992,7 +993,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             name: "repo",
           }),
           pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            detailWithoutLabels: (ref) =>
+              Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
             activity: () => Effect.succeed(activity),
           },
         });
@@ -1036,7 +1038,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           project: { ...makeProject(), repositoryIdentity: null },
           thread: makeThread([dismissed, linked]),
           pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            detailWithoutLabels: (ref) =>
+              Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
             activity: () => Effect.succeed(activity),
           },
         });
@@ -1073,7 +1076,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             },
           ]),
           pullRequests: {
-            detail: (ref) => Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
+            detailWithoutLabels: (ref) =>
+              Effect.sync(() => projectAsked.push(ref)).pipe(Effect.as(detail)),
             activity: () => Effect.succeed(activity),
           },
         });
@@ -1102,7 +1106,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            detail: () => Effect.succeed(detail),
+            detailWithoutLabels: () => Effect.succeed(detail),
             activity: () =>
               Effect.sync(() => ({
                 ...activity,
@@ -1178,7 +1182,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 Effect.succeed(
                   makeSummary({ state: "open", headBranch: GitRefName.make(headBranch) }),
                 ),
-              detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+              detailWithoutLabels: (ref) =>
+                Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
               activity: () => Effect.succeed(activity),
             },
           });

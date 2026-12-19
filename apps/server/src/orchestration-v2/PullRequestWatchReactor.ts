@@ -296,7 +296,7 @@ export class PullRequestWatchSource extends Context.Service<
   PullRequestWatchSource,
   Pick<
     PullRequestService.PullRequestService["Service"],
-    | "detail"
+    | "detailWithoutLabels"
     | "activity"
     | "threadComments"
     | "checks"
@@ -715,7 +715,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
     const [detailRead, activityRead] = yield* Effect.all(
       [
-        Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
+        Effect.exit(pullRequests.detailWithoutLabels({ ...reference, allowStale: false })),
         Effect.exit(
           plan.activity
             ? pullRequests.activity(reference, pending?.next ?? "conversation").pipe(Effect.asSome)

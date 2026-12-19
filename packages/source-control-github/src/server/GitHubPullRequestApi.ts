@@ -2982,13 +2982,15 @@ export const make = Effect.gen(function* () {
     listLabelCandidates: Effect.fn("GitHubPullRequestApi.listLabelCandidates")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
       const operation = "listLabelCandidates";
-      return client
-        .LabelCandidates({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, operation, allowReserve: true }),
-          Effect.map(toLabelCandidates),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      return client.LabelCandidates({ owner, name, number: input.number }).pipe(
+        graphql({ ...input, operation, allowReserve: true }),
+        Effect.flatMap((result) =>
+          Effect.mapError(Effect.fromResult(toLabelCandidates(result)), (cause) =>
+            readError(input.cwd, operation, cause),
+          ),
+        ),
+        Effect.flatMap(found({ ...input, operation })),
+      );
     }),
 
     listRepositoryLabels: Effect.fn("GitHubPullRequestApi.listRepositoryLabels")(function (input) {

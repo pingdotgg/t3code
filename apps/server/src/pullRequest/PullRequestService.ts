@@ -186,6 +186,11 @@ const routingCredential = Context.Reference<{
   readonly viewer: string;
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
+export type PullRequestDetailWithoutLabels = Omit<PullRequestDetail, "labels">;
+
+/** Held with the host's word on its labels, so one read serves callers that need them and callers that don't. */
+type HeldPullRequestDetail = PullRequestDetail & { readonly labelsIncomplete: boolean };
+
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -265,7 +270,12 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** Fails when the host did not establish every applied label, so `labels` is the whole set. */
     readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    /** The same read for callers that ignore labels; an incomplete label set does not fail it. */
+    readonly detailWithoutLabels: (
+      input: PullRequestRef,
+    ) => Effect.Effect<PullRequestDetailWithoutLabels, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -2363,7 +2373,7 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
-  const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
+  const detailUncached = (input: PullRequestRef) =>
     requireProject(input).pipe(
       // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
       // own copy can be nearly as old again, kept warm by the checks reads that share it.
@@ -2389,7 +2399,8 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): HeldPullRequestDetail => ({
+            labelsIncomplete: changeRequest.labelsIncomplete === true,
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -3533,7 +3544,7 @@ const make = Effect.gen(function* () {
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
   const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<HeldPullRequestDetail>(DETAIL_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
@@ -4145,7 +4156,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  const detail: PullRequestService["Service"]["detail"] = (input) => {
+  const heldDetail = (input: PullRequestRef) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
@@ -4165,6 +4176,19 @@ const make = Effect.gen(function* () {
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
       : lastGoodDetail.serveHeld(key, read);
   };
+  const detail: PullRequestService["Service"]["detail"] = (input) =>
+    Effect.flatMap(heldDetail(input), ({ labelsIncomplete, ...value }) =>
+      labelsIncomplete
+        ? Effect.fail(
+            new PullRequestOperationError({
+              operation: "detail",
+              detail: "The host did not return every label on this pull request.",
+            }),
+          )
+        : Effect.succeed(value),
+    );
+  const detailWithoutLabels: PullRequestService["Service"]["detailWithoutLabels"] = (input) =>
+    Effect.map(heldDetail(input), ({ labels: _, labelsIncomplete: __, ...value }) => value);
 
   const makeActivityCache = (mode?: "conversation") =>
     Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
@@ -5198,6 +5222,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
+    detailWithoutLabels: credentialCached(detailWithoutLabels),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry

@@ -1277,7 +1277,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       let hostReads = 0;
       const { manager } = yield* makeManager({
         pullRequests: {
-          detail: () =>
+          detailWithoutLabels: () =>
             Effect.map(Clock.currentTimeMillis, (observedAt) => {
               if (held === undefined) {
                 hostReads += 1;
@@ -1348,7 +1348,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       };
       const { manager } = yield* makeManager({
         pullRequests: {
-          detail: () =>
+          detailWithoutLabels: () =>
             Effect.sync(() => {
               detailRead = true;
               return makePullRequestDetail({ state: "merged" });

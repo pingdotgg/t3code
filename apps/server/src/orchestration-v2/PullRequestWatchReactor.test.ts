@@ -91,7 +91,7 @@ const layerWatchSource = (
   overrides: Partial<PullRequestWatchReactor.PullRequestWatchSource["Service"]> = {},
 ) =>
   Layer.succeed(PullRequestWatchReactor.PullRequestWatchSource, {
-    detail: () => Effect.die("unused PullRequestWatchSource.detail"),
+    detailWithoutLabels: () => Effect.die("unused PullRequestWatchSource.detailWithoutLabels"),
     activity: () =>
       Effect.succeed({
         comments: [],
@@ -496,7 +496,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              detail: () =>
+              detailWithoutLabels: () =>
                 Effect.succeed({
                   ...watchedPullRequestDetail({
                     projectId,
@@ -581,7 +581,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         layerWatchSource({
-          detail: () =>
+          detailWithoutLabels: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
                 projectId,
@@ -698,7 +698,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         NodeServices.layer,
         NodeCrypto.layer,
         layerWatchSource({
-          detail: () =>
+          detailWithoutLabels: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
                 projectId,
@@ -978,7 +978,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           NodeServices.layer,
           NodeCrypto.layer,
           layerWatchSource({
-            detail: () =>
+            detailWithoutLabels: () =>
               Queue.offer(detailReads, undefined).pipe(
                 Effect.as({
                   ...watchedPullRequestDetail({
@@ -1199,7 +1199,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              detail: () => Effect.succeed(detail),
+              detailWithoutLabels: () => Effect.succeed(detail),
               activity: (ref, read) => {
                 if (overflow && ref.projectId === projectId) {
                   cursors.push(typeof read === "object" ? read.commentsAfter : null);

@@ -40,7 +40,6 @@ import {
   type ProjectId,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
-  type PullRequestDetail,
   type PullRequestDiffResult,
   type PullRequestRef,
   SourceControlProviderError,
@@ -259,7 +258,10 @@ export class GitManager extends Context.Service<
     readonly pullRequestDetail: (input: {
       readonly cwd: string;
       readonly reference: PullRequestRef;
-    }) => Effect.Effect<PullRequestDetail, PullRequestService.PullRequestError>;
+    }) => Effect.Effect<
+      PullRequestService.PullRequestDetailWithoutLabels,
+      PullRequestService.PullRequestError
+    >;
     /** `pullRequestDetail` with the conversation, and the diff when given a cursor, read after it. */
     readonly pullRequestRead: (input: {
       readonly cwd: string;
@@ -267,7 +269,7 @@ export class GitManager extends Context.Service<
       readonly diff: { readonly cursor: string | undefined } | undefined;
     }) => Effect.Effect<
       {
-        readonly detail: PullRequestDetail;
+        readonly detail: PullRequestService.PullRequestDetailWithoutLabels;
         readonly activity: ProviderChangeRequestActivity;
         readonly diff: Option.Option<PullRequestDiffResult>;
       },
@@ -4254,7 +4256,7 @@ export const make = Effect.gen(function* () {
   )(function* ({ cwd, reference }) {
     const startedAt = yield* Clock.currentTimeMillis;
     // Agents pin merges to this headSha, so it must not come from a stale snapshot.
-    const read = pullRequests.detail({ ...reference, allowStale: false });
+    const read = pullRequests.detailWithoutLabels({ ...reference, allowStale: false });
     const detail = yield* read;
     if (
       detail.state !== "open" ||

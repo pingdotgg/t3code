@@ -14,7 +14,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import {
   PullRequestOperationError,
-  type PullRequestDetail,
   type PullRequestRef,
   type PullRequestReviewGuide,
   type PullRequestReviewGuideResult,
@@ -134,7 +133,7 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const { key } = yield* keyFor(input);
     const [guide, detail, current] = yield* Effect.all(
-      [readStored(key), pullRequests.detail(input), Ref.get(runs)],
+      [readStored(key), pullRequests.detailWithoutLabels(input), Ref.get(runs)],
       { concurrency: "unbounded" },
     );
     return {
@@ -147,7 +146,7 @@ const make = Effect.gen(function* () {
   const checkoutHead = Effect.fn("PullRequestReviewGuideService.checkoutHead")(function* (
     workspaceRoot: string,
     locator: RepositoryIdentity["locator"],
-    detail: PullRequestDetail,
+    detail: PullRequestService.PullRequestDetailWithoutLabels,
     headSha: string,
     stack: PullRequestStack | null,
     runId: string,
@@ -400,7 +399,7 @@ const make = Effect.gen(function* () {
     key: ThreadPullRequestKey,
     workspaceRoot: string,
     locator: RepositoryIdentity["locator"],
-    detail: PullRequestDetail,
+    detail: PullRequestService.PullRequestDetailWithoutLabels,
     headSha: string,
     runId: string,
     owns: Effect.Effect<boolean>,
@@ -492,9 +491,12 @@ const make = Effect.gen(function* () {
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
-      concurrency: "unbounded",
-    });
+    const [detail, stored] = yield* Effect.all(
+      [pullRequests.detailWithoutLabels(input), readStored(key)],
+      {
+        concurrency: "unbounded",
+      },
+    );
     const currentHeadSha = detail.headSha ?? null;
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({
@@ -509,7 +511,7 @@ const make = Effect.gen(function* () {
     };
     // Claim atomically and re-read the head so stale clicks cannot replace a newer head's run.
     const claimed = yield* ownership.withPermits(1)(
-      pullRequests.detail(input).pipe(
+      pullRequests.detailWithoutLabels(input).pipe(
         Effect.flatMap((latest) =>
           (latest.headSha ?? null) !== currentHeadSha
             ? Effect.fail(

@@ -30,7 +30,7 @@ function settledReviewSummary(activity: PullRequestActivity): string {
 }
 
 export function reviewGuideInputFromPullRequest(
-  detail: PullRequestDetail,
+  detail: Pick<PullRequestDetail, "number" | "title" | "body" | "baseBranch">,
   activity: PullRequestActivity,
   baseCommit: string,
 ): Omit<ReviewGuideGenerationInput, "cwd" | "projectCwd" | "modelSelection"> {
