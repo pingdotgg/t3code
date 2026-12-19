@@ -30,6 +30,7 @@ import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
+  liveWorkEntryLabel,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
@@ -2799,6 +2800,56 @@ describe("linked timeline resources", () => {
     expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
       label: "Waiting on 2 subagents",
     });
+  });
+
+  it("does not call a finished command running while the run waits on a native subagent", () => {
+    const rows = deriveMessagesTimelineRows({
+      ...common,
+      isWorking: true,
+      runningRunId: runId,
+      timelineEntries: [
+        {
+          id: "reviewer",
+          kind: "event",
+          createdAt: "2026-09-08T10:00:01Z",
+          projectedItem: {
+            item: {
+              id: "reviewer",
+              type: "subagent",
+              runId,
+              status: "running",
+              origin: "provider_native",
+              subagentId: "reviewer",
+              prompt: "Review the change",
+              childThreadId: null,
+            },
+          } as OrchestrationV2ProjectedTurnItem,
+        },
+        {
+          id: "pwd",
+          kind: "work",
+          createdAt: "2026-09-08T10:00:02Z",
+          entry: {
+            id: "pwd",
+            runId,
+            createdAt: "2026-09-08T10:00:02Z",
+            label: "Ran pwd",
+            command: "/bin/zsh -lc pwd",
+            tone: "tool",
+            itemType: "command_execution",
+            toolLifecycleStatus: "completed",
+          },
+        },
+      ],
+    });
+    const liveLabels = rows.flatMap((row) =>
+      row.kind === "work-live"
+        ? [liveWorkEntryLabel(row.entry, undefined, row.active)]
+        : row.kind === "thinking" && row.label
+          ? [row.label]
+          : [],
+    );
+    expect(liveLabels).not.toContain("Running pwd");
   });
 
   it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
