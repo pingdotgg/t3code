@@ -68,6 +68,9 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
   );
   return (
     draft?.draftId === target.draftId &&
+    // Grouped checkouts share a draft, and home moves it to the project it picked.
+    draft.environmentId === project.environmentId &&
+    draft.projectId === project.id &&
     draft.promotedTo == null &&
     readThreadShell(scopeThreadRef(draft.environmentId, draft.threadId)) === null &&
     !hasPendingKeys(target.draftId) &&
