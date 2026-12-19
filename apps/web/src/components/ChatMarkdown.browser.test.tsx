@@ -856,18 +856,33 @@ describe("ChatMarkdown workspace file opens", () => {
     setup();
     const parentThread = { ...threadRef, threadId: ThreadId.make("parent-thread") };
     const sideThread = { ...threadRef, threadId: ThreadId.make("side-thread") };
-    threadWorktrees.set(parentThread.threadId, "/repo-parent");
+    threadWorktrees.set(parentThread.threadId, "/scratch/side");
     threadWorktrees.set(sideThread.threadId, "/scratch/side");
     using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    await using screen = await renderText(
+      "[example](/scratch/side/example.txt:10)\n\n![shot](shot.png)",
+      {
+        cwd: "/scratch/side",
+        threadRef: sideThread,
+      },
+    );
+    // Move the parent after mounting so memoized media rows must resolve the host root on click.
+    threadWorktrees.set(parentThread.threadId, "/repo-parent");
     using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
-    await using screen = await renderText("[example](/scratch/side/example.txt:10)", {
-      cwd: "/scratch/side",
-      threadRef: sideThread,
-    });
     await act(async () => screen.container.querySelector("a")!.click());
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+
+    contextMenuChoice.value = "open-file";
+    await act(async () =>
+      screen.container
+        .querySelector('[data-markdown-copy="![shot](shot.png)"]')!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
   });
 
   // regression: a reply cites a file its delegate wrote with a leading `./`

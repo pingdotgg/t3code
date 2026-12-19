@@ -400,6 +400,24 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     selfInvocation,
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
+    models: Effect.succeed([
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "thought_level",
+              label: "Thinking",
+              type: "select",
+              role: "reasoning",
+              options: [{ id: "high", label: "High" }],
+            },
+          ],
+        },
+      },
+    ]),
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
     ...(options.onSessionEvent ? { onSessionEvent: options.onSessionEvent } : {}),
@@ -2683,6 +2701,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(lastSub?.status, "idle");
         assert.equal(lastSub?.result, "Updated README.md and verified all tests pass.");
         assert.equal(lastSub?.model, "gemini-4-neon-high");
+        assert.deepEqual(lastSub?.modelSelection, {
+          instanceId: ProviderInstanceId.make("antigravity-test"),
+          model: "gemini-4-neon",
+          options: [{ id: "thought_level", value: "high" }],
+        });
         assert.isTrue(
           agy.harness
             .eventsOf("subagent.updated")
