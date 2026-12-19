@@ -47,19 +47,20 @@ function parseClass(chars: string, start: number) {
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
   const ranges: string[] = [];
+  // Each `[:` reads up to the next `]`, as in Git. Reusing that position keeps parsing linear.
+  let close = -1;
   for (let first = true; index < chars.length; first = false) {
     let char = chars[index]!;
     if (char === "]" && !first)
       return { token: { type: "class", negated, ranges } as const, end: index };
     if (char === "[" && chars[index + 1] === ":") {
-      let end = index + 2;
-      while (end < chars.length && chars[end] !== "]") end += 1;
-      if (end < chars.length && chars[end - 1] === ":") {
-        const name = chars.slice(index + 2, end - 1);
-        const named = namedClasses.get(name);
+      if (close < index + 2) close = chars.indexOf("]", index + 2);
+      if (close === -1) return undefined;
+      if (close > index + 2 && chars[close - 1] === ":") {
+        const named = namedClasses.get(chars.slice(index + 2, close - 1));
         if (!named) return undefined;
         ranges.push(...named);
-        index = end + 1;
+        index = close + 1;
         continue;
       }
     }
