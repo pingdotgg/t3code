@@ -23,6 +23,8 @@ on:
       - "!packages/terminal-ghostty/**"
       - "!packages/*/src/server/**"
       - "!packages/*/src/server.ts"
+      # packages/contracts/src/assets.ts imports EnvironmentThemeId from server.ts.
+      - packages/contracts/src/server.ts
       - "!packages/*/src/testing.ts"
       - "!**/*.test.*"
       - "!**/*.spec.*"
