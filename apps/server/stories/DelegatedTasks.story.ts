@@ -378,7 +378,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");
     const child = Thread.ref("terminal-retry-child");
-    const childError = "Failed to initialize session: No space left on device";
+    const childError = "Failed to initialize session: connection refused";
     let failNextRead = false;
     const retryStory = Story.make({
       name: "delegated-terminal-retry",

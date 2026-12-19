@@ -53,6 +53,7 @@ import {
   normalizeDevinToolCall,
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
+import { hasStorageFullCause } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -3311,6 +3312,34 @@ describe("AcpAdapter", () => {
           ),
         }),
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not replace a saved ACP session whose load reports a full database", () =>
+    Effect.gen(function* () {
+      let newCalls = 0;
+      const full = () =>
+        Effect.fail(
+          acpRequestError({
+            code: -32603,
+            message: "SQLITE_FULL: database or disk is full",
+            method: "session/load",
+          }),
+        );
+      const freshSession = () => {
+        newCalls += 1;
+        return Effect.succeed(acpStartResult("fresh-session"));
+      };
+      const error = yield* openAcpHarness({
+        initialNativeThreadId: "saved-session",
+        runtime: (index) => ({
+          sessionId: "fresh-session",
+          onStart: () => (index === 0 ? full() : freshSession()),
+          onNewSession: freshSession,
+        }),
+      }).pipe(Effect.flip);
+      assert.isTrue(hasStorageFullCause(error));
+      assert.equal(newCalls, 0);
     }).pipe(Effect.provide(layerTest)),
   );
 

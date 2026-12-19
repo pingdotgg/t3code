@@ -10,6 +10,9 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  missingWorkspacePath,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +24,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
+  providerProcessExitGuidance,
   ContextHandoffBudgetError,
   ContextHandoffBackgroundWorkError,
 } from "./failure.ts";
@@ -152,6 +156,86 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+});
+
+const STORAGE_FULL_MESSAGE =
+  "The provider's disk or database is full. Free space on the machine running the T3 Code server, then retry the turn. If disk space is available, check the provider's database size limit.";
+const storageFull = {
+  class: "provider_error",
+  message: STORAGE_FULL_MESSAGE,
+  code: "provider_storage_full",
+  retryable: false,
+} as const;
+
+it("reports a full disk or database without echoing provider output or retrying", () => {
+  for (const text of [
+    "ENOSPC: mkdtemp '/private/provider-temp' token=private-token",
+    "write /private/transcript: no space left on device",
+    "SQLITE_FULL: database is full",
+  ]) {
+    for (const cause of [
+      new Error(text),
+      { _tag: "AcpRequestError", code: -32603, errorMessage: text },
+      { _tag: "AcpProcessExitedError", code: 2, stderr: text },
+      { _tag: "CodexAppServerProcessExitedError", code: 1, stderr: text },
+    ]) {
+      const wrapped = Cause.fail({ _tag: "ProviderAdapterOpenSessionError", cause });
+      assert.equal(knownProviderFailureMessage(wrapped), STORAGE_FULL_MESSAGE);
+      assert.deepEqual(makeProviderFailure({ cause: wrapped, retryable: true }), storageFull);
+    }
+    assert.equal(providerProcessExitGuidance(text), STORAGE_FULL_MESSAGE);
+  }
+  assert.deepEqual(
+    makeProviderFailure({ code: "ENOSPC", class: "usage_limit", resetAt: "2030-01-01" }),
+    storageFull,
+  );
+  // A full database still counts when the same output also reports an inotify watch limit.
+  assert.deepEqual(
+    makeProviderFailure({
+      cause: {
+        _tag: "AcpProcessExitedError",
+        code: 2,
+        stderr:
+          "ENOSPC: System limit for number of file watchers reached\nSQLITE_FULL: database is full",
+      },
+    }),
+    storageFull,
+  );
+});
+
+it("keeps a missing workspace whose path contains enospc recoverable", () => {
+  const message = missingWorkspaceMessage("/projects/fix-enospc");
+  const failure = makeProviderFailure({
+    cause: { _tag: "ProviderWorkspaceMissingError", message },
+    code: WORKSPACE_MISSING_ERROR_CODE,
+    message,
+  });
+  assert.equal(failure.code, WORKSPACE_MISSING_ERROR_CODE);
+  assert.equal(missingWorkspacePath(failure.message), "/projects/fix-enospc");
+});
+
+it("keeps watcher limits and unrelated exits apart from a full disk", () => {
+  for (const text of [
+    "429 individual quota reached",
+    "disk I/O error",
+    "ENOSPC: System limit for number of file watchers reached, watch '/private/project'",
+  ]) {
+    const failure = makeProviderFailure({
+      cause: { _tag: "AcpProcessExitedError", code: 2, stderr: text },
+    });
+    assert.equal(
+      failure.message,
+      "The provider process exited with code 2. Check the server logs for the provider's output, then retry the turn.",
+    );
+    assert.isNull(failure.code);
+  }
+  const watcherFailure = makeProviderFailure({
+    message: "ENOSPC: watch '/private/project'",
+    cause: { code: "ENOSPC", syscall: "watch" },
+    retryable: true,
+  });
+  assert.equal(watcherFailure.code, "ENOSPC");
+  assert.equal(watcherFailure.retryable, true);
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

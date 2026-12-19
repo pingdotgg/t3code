@@ -32,6 +32,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { isStorageFullOutput } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
@@ -109,7 +110,7 @@ export interface OpenCodeServerConnection {
 }
 
 const OPENCODE_RUNTIME_ERROR_TAG = "OpenCodeRuntimeError";
-const OpenCodeStartupFailureReason = Schema.Literal("databaseLocked");
+const OpenCodeStartupFailureReason = Schema.Literals(["databaseLocked", "storageFull"]);
 export type OpenCodeStartupFailureReason = typeof OpenCodeStartupFailureReason.Type;
 
 export class OpenCodeRuntimeError extends Schema.TaggedError<OpenCodeRuntimeError>()(
@@ -122,8 +123,9 @@ export class OpenCodeRuntimeError extends Schema.TaggedError<OpenCodeRuntimeErro
   },
 ) {}
 
-// Classify stderr database locks at exit so callers need not parse diagnostics.
+// Classify stderr at exit so callers need not parse diagnostics.
 function classifyStartupExit(stderr: string): OpenCodeStartupFailureReason | undefined {
+  if (isStorageFullOutput(stderr)) return "storageFull";
   return /SQLITE_BUSY|database is locked/i.test(stderr) ? "databaseLocked" : undefined;
 }
 
