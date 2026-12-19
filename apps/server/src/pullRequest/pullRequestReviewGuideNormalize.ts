@@ -162,20 +162,18 @@ export function normalizeReviewGuide(
 
   const placed = new Set(shaped.flatMap((stop) => stop.excerpts.map((excerpt) => excerpt.path)));
   const stops = shaped.map((stop) => {
-    const files: Array<(typeof stop.files)[number]> = [];
+    const files = new Map<string, (typeof stop.files)[number]>();
     for (const file of stop.files) {
-      if (!placed.has(file.path)) {
+      const kept = files.get(file.path);
+      if (kept !== undefined) {
+        // A repeat keeps the first row's place but can supply its missing note.
+        if (kept.note === undefined && file.note !== undefined) files.set(file.path, file);
+      } else if (!placed.has(file.path)) {
         placed.add(file.path);
-        files.push(file);
-        continue;
-      }
-      // A repeat within this stop keeps the first row's place but can supply its missing note.
-      const index = files.findIndex((kept) => kept.path === file.path);
-      if (index !== -1 && files[index]!.note === undefined && file.note !== undefined) {
-        files[index] = file;
+        files.set(file.path, file);
       }
     }
-    return { ...stop, files };
+    return { ...stop, files: [...files.values()] };
   });
   const unplaced = change.files.filter((path) => !placed.has(path));
   if (unplaced.length > 0) {
