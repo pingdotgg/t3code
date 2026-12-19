@@ -6,6 +6,7 @@ import {
   botAgentGroup,
   botTodoRunsFile,
   isBotLaunchedThread,
+  BotWorkTab,
   parseBotTodoGroups,
   parseBotTodoRuns,
   type BotAgentGroup,
@@ -74,8 +75,10 @@ import { ScrollArea } from "./ui/scroll-area";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 import { Toggle } from "./ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
 const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
+const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:tab";
 const CLOSED_LIST_LIMIT = 20;
 
 // A narrow window lays the sidebar over the chat, so there it opens only when asked and only
@@ -176,6 +179,7 @@ function BotWorkBoard({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [tab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "todos", BotWorkTab);
   const botRef = scopeThreadRef(target.environmentId, target.threadId);
   const botShell = useQuietThreadShell(botRef);
   const shells = useQuietThreadShells();
@@ -283,25 +287,50 @@ function BotWorkBoard({
 
   return (
     <>
-      <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 pr-1.5 pl-3">
-        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
-          {gt`Agents and to-dos`}
-        </h2>
-        {todoFile.isPending ? <Spinner size="xs" tone="muted" /> : null}
-        <SharedTooltipTrigger
-          label={gt`Read the to-do list again`}
-          side="bottom"
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Read the to-do list again`}
-              onClick={todoFile.refresh}
-            />
-          }
+      <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 px-1.5">
+        <ToggleGroup
+          className="mr-auto"
+          aria-label={gt`Agents and to-dos`}
+          value={[tab]}
+          onValueChange={(next) => {
+            const value = next[0];
+            if (value === "todos" || value === "coding") setTab(value);
+          }}
         >
-          <RefreshCwIcon />
-        </SharedTooltipTrigger>
+          <ToggleGroupItem value="todos">
+            {gt({ context: "tab, the bot's to-do list" })`To-dos`}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="coding">
+            {gt({ context: "tab, the threads and tasks the bot started" })`Coding`}
+            {needsYou.length > 0 ? (
+              <span
+                className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"
+                aria-label={gt`${{ count: needsYou.length }} waiting on you`}
+              >
+                {needsYou.length}
+              </span>
+            ) : null}
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {tab === "todos" ? (
+          <>
+            {todoFile.isPending ? <Spinner size="xs" tone="muted" /> : null}
+            <SharedTooltipTrigger
+              label={gt`Read the to-do list again`}
+              side="bottom"
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Read the to-do list again`}
+                  onClick={todoFile.refresh}
+                />
+              }
+            >
+              <RefreshCwIcon />
+            </SharedTooltipTrigger>
+          </>
+        ) : null}
         {onClose === null ? null : (
           <Button
             size="icon-xs"
@@ -313,76 +342,107 @@ function BotWorkBoard({
           </Button>
         )}
       </header>
-      <ScrollArea scrollFade className="min-h-0 flex-1">
-        <div className="flex flex-col gap-1 p-1.5">
-          {needsYou.length > 0 ? (
-            <Section title={gt`Waiting on you`} count={needsYou.length}>
-              {needsYou.map(renderAgent)}
-            </Section>
-          ) : null}
-          {running.length > 0 ? (
-            <Section
-              title={gt({ context: "agents that are working now" })`Running`}
-              count={running.length}
-            >
-              {running.map(renderAgent)}
-            </Section>
-          ) : null}
-          {mergeWaiting.length > 0 ? (
-            <Section title={gt`Waiting for merge`} count={mergeWaiting.length}>
-              {mergeWaiting.map(renderAgent)}
-            </Section>
-          ) : null}
-          {todos !== null && todos.waiting.length > 0 ? (
-            <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
-              {todos.waiting.map((todo) => renderTodo(todo, true))}
-            </Section>
-          ) : null}
-          {todos !== null && todos.active.length > 0 ? (
-            <Section title={gt`To-dos in progress`} count={todos.active.length}>
-              {todos.active.map((todo) => renderTodo(todo, true))}
-            </Section>
-          ) : null}
-          {finished.length > 0 ? (
-            <CappedSection title={gt`Finished agents`} items={finished} render={renderAgent} />
-          ) : null}
-          {todos !== null && todos.closed.length > 0 ? (
-            <CappedSection
-              title={gt`Closed to-dos`}
-              items={todos.closed}
-              render={(todo) => renderTodo(todo, false)}
-            />
-          ) : null}
-          {botShell === null ? null : botGroupId === null ? (
-            <Note>
-              <T>
-                Threads the bot starts are listed here once it has a thread group. Turn on Thread
-                groups to get one.
-              </T>
-            </Note>
-          ) : agents.length === 0 ? (
-            <Note>
-              <T>The bot has started no agents yet.</T>
-            </Note>
-          ) : null}
-          {todos !== null ? null : file === null ? (
-            todoFile.error === null ? null : (
-              <Note>
-                <T>Could not read the to-do list.</T>
-              </Note>
-            )
-          ) : (
-            <Note>
-              {file.exists === false ? (
-                <T>The bot folder has no to-do list.</T>
-              ) : (
-                <T>The to-do list has a format this version cannot read.</T>
-              )}
-            </Note>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <div
+          className={cn(
+            "flex h-full w-[200%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
+            tab === "coding" && "-translate-x-1/2",
           )}
+        >
+          <BoardTab shown={tab === "todos"}>
+            {todos !== null && todos.waiting.length > 0 ? (
+              <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
+                {todos.waiting.map((todo) => renderTodo(todo, true))}
+              </Section>
+            ) : null}
+            {todos !== null && todos.active.length > 0 ? (
+              <Section title={gt`To-dos in progress`} count={todos.active.length}>
+                {todos.active.map((todo) => renderTodo(todo, true))}
+              </Section>
+            ) : null}
+            {todos !== null && todos.closed.length > 0 ? (
+              <CappedSection
+                title={gt`Closed to-dos`}
+                items={todos.closed}
+                render={(todo) => renderTodo(todo, false)}
+              />
+            ) : null}
+            {todos !== null ? (
+              todos.waiting.length + todos.active.length + todos.closed.length === 0 ? (
+                <Note>
+                  <T>The to-do list is empty.</T>
+                </Note>
+              ) : null
+            ) : file === null ? (
+              todoFile.error === null ? null : (
+                <Note>
+                  <T>Could not read the to-do list.</T>
+                </Note>
+              )
+            ) : (
+              <Note>
+                {file.exists === false ? (
+                  <T>The bot folder has no to-do list.</T>
+                ) : (
+                  <T>The to-do list has a format this version cannot read.</T>
+                )}
+              </Note>
+            )}
+          </BoardTab>
+          <BoardTab shown={tab === "coding"}>
+            {needsYou.length > 0 ? (
+              <Section title={gt`Waiting on you`} count={needsYou.length}>
+                {needsYou.map(renderAgent)}
+              </Section>
+            ) : null}
+            {running.length > 0 ? (
+              <Section
+                title={gt({ context: "agents that are working now" })`Running`}
+                count={running.length}
+              >
+                {running.map(renderAgent)}
+              </Section>
+            ) : null}
+            {mergeWaiting.length > 0 ? (
+              <Section title={gt`Waiting for merge`} count={mergeWaiting.length}>
+                {mergeWaiting.map(renderAgent)}
+              </Section>
+            ) : null}
+            {finished.length > 0 ? (
+              <CappedSection
+                title={gt`Finished agents`}
+                items={finished}
+                render={renderAgent}
+                defaultExpanded
+              />
+            ) : null}
+            {botShell === null ? null : botGroupId === null ? (
+              <Note>
+                <T>
+                  Threads the bot starts are listed here once it has a thread group. Turn on Thread
+                  groups to get one.
+                </T>
+              </Note>
+            ) : agents.length === 0 ? (
+              <Note>
+                <T>The bot has started no agents yet.</T>
+              </Note>
+            ) : null}
+          </BoardTab>
         </div>
-      </ScrollArea>
+      </div>
     </>
+  );
+}
+
+/** One tab's list. Both stay mounted, so each keeps its scroll and its open sections. */
+function BoardTab({ shown, children }: { readonly shown: boolean; readonly children: ReactNode }) {
+  return (
+    <div inert={!shown} className="h-full w-1/2">
+      <ScrollArea scrollFade>
+        <div className="flex flex-col gap-1 p-1.5">{children}</div>
+      </ScrollArea>
+    </div>
   );
 }
 
@@ -417,21 +477,23 @@ function Section({
   );
 }
 
-/** A list that only grows, closed until asked for and shown a page at a time. */
+/** A list that only grows, shown a page at a time and closed until asked for unless told. */
 function CappedSection<A>({
   title,
   items,
   render,
+  defaultExpanded = false,
 }: {
   readonly title: string;
   readonly items: ReadonlyArray<A>;
   readonly render: (item: A) => ReactNode;
+  readonly defaultExpanded?: boolean;
 }) {
   const gt = useGT();
   const [limit, setLimit] = useState(CLOSED_LIST_LIMIT);
   const hidden = items.length - limit;
   return (
-    <Section title={title} count={items.length} defaultExpanded={false}>
+    <Section title={title} count={items.length} defaultExpanded={defaultExpanded}>
       {items.slice(0, limit).map(render)}
       {hidden > 0 ? (
         <li className="flex justify-center py-1">

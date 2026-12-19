@@ -97,6 +97,10 @@ export function parseBotTodoRuns(contents: string): ReadonlyArray<BotTodoRun> {
   });
 }
 
+/** The bot's work panel shows its to-do list or the agents it started, one tab at a time. */
+export const BotWorkTab = Schema.Literals(["todos", "coding"]);
+export type BotWorkTab = typeof BotWorkTab.Type;
+
 export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished";
 
 /** Where an agent's thread is listed, from its row status and its pull request. */

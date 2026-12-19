@@ -1,3 +1,4 @@
+import { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import {
   ThreadSwipePreferences,
   type ThreadListTab,
@@ -71,6 +72,7 @@ export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isEnvironmentId = Schema.is(EnvironmentId);
+const isBotWorkTab = Schema.is(BotWorkTab);
 
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
@@ -229,6 +231,8 @@ export interface Preferences {
   readonly botEnvironmentId?: EnvironmentId;
   /** Unset means on: the bot's conversation shows its messages without the steps of its runs. */
   readonly botCleanView?: boolean;
+  /** Unset means the To-dos tab of the bot sheet's work drawer. */
+  readonly botWorkTab?: BotWorkTab;
   /** Per thread key, where a feed that remembers its position was left before its end. */
   readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
@@ -348,6 +352,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     showAgentStartedThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
     botCleanView?: boolean;
+    botWorkTab?: BotWorkTab;
     threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -608,6 +613,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.botCleanView === "boolean") {
     preferences.botCleanView = parsed.botCleanView;
+  }
+  if (isBotWorkTab(parsed.botWorkTab)) {
+    preferences.botWorkTab = parsed.botWorkTab;
   }
   if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
     preferences.threadFeedPositions = Object.fromEntries(
