@@ -891,7 +891,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         random,
         fileSystem,
         path,
-        host: undefined as never,
+        host: yield* ProviderHost.ProviderHost,
         selfInvocation: undefined as never,
         makeRuntime: ({ profileMcpLogFile }) =>
           Effect.gen(function* () {
@@ -928,7 +928,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       yield* Fiber.join(steer);
 
       assert.deepEqual(sent, ["A: the original prompt", "B: a steer about A"]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 
   // regression: #57798 agy takes concurrent prompts in any order, so dispatch alone was too early
@@ -969,7 +969,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         random,
         fileSystem,
         path,
-        host: undefined as never,
+        host: yield* ProviderHost.ProviderHost,
         selfInvocation: undefined as never,
         makeRuntime: () => Effect.succeed(inner),
         withProcess: (_stop, task) => task,
@@ -1002,7 +1002,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       yield* Fiber.join(first);
 
       assert.deepEqual(log, ["A", "agy works on A", "B"]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
   it.effect("drops a steer still waiting for its turn when Stop comes", () =>
     Effect.gen(function* () {
@@ -1035,7 +1035,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
         random,
         fileSystem,
         path,
-        host: undefined as never,
+        host: yield* ProviderHost.ProviderHost,
         selfInvocation: undefined as never,
         makeRuntime: () => Effect.succeed(inner),
         withProcess: (_stop, task) => task,
@@ -1063,7 +1063,7 @@ describe("AntigravityAdapter profile MCP wait", () => {
       assert.isTrue(yield* Deferred.isDone(steerDispatched));
       assert.deepEqual(yield* Fiber.join(first), { stopReason: "cancelled" });
       assert.deepEqual(sent, ["A"]);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });
 

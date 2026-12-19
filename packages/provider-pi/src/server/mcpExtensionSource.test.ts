@@ -1199,6 +1199,7 @@ describe("Pi MCP tool profiles", () => {
     });
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
     await bridge.handlers.get("session_start")!({ systemPrompt: "" }, gatewayContext);
+    await bridge.handlers.get("model_select")!({ systemPrompt: "" }, gatewayContext);
     const prefixed = expected.map((name) => `mcp__mncode__${name}`);
     assert.deepEqual(
       bridge.tools.filter((tool) => tool.name.startsWith("mcp__mncode__")).map((tool) => tool.name),

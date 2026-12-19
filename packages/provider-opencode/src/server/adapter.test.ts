@@ -3063,8 +3063,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             },
           }),
         },
-      } as unknown as ReturnType<
-        OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]
+      } as unknown as Effect.Success<
+        ReturnType<OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]>
       >;
       const runtime = {
         connectToOpenCodeServer: (input: { readonly loadsProjectConfig?: boolean }) =>
@@ -3072,7 +3072,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             loads.push(input.loadsProjectConfig);
             return { url: "test://opencode", version: "test", exitCode: null, external: true };
           }),
-        createOpenCodeSdkClient: () => fakeClient,
+        createOpenCodeSdkClient: () => Effect.succeed(fakeClient),
       } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
       const instanceId = ProviderInstanceId.make("opencode");
       const adapter = yield* makeOpenCodeAdapter({

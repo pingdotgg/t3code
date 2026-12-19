@@ -3,6 +3,29 @@
   "organization": "Example Corp",
   "supportUrl": "https://it.example/t3",
   "settings": {
+    "agentProfiles": { "value": {}, "locked": true },
+    "agentRules": { "value": { "strictMode": false, "overrides": {} }, "locked": true },
+    "agentSafety": {
+      "value": {
+        "maxDepth": 3,
+        "maxLiveDelegatesPerStretch": 8,
+        "maxTotalDelegatesPerStretch": 32,
+        "maxRunsPerStretch": 50,
+        "maxUnattendedRunsPerStretch": 10,
+        "scheduledTaskFailureLimit": 10,
+        "scheduledTaskAgentMinIntervalMs": 900000,
+        "scheduledTaskMaxEnabled": 20,
+        "stuckDetectorShadowMode": true
+      },
+      "locked": true
+    },
+    "autoAssignScratchThreads": { "value": true, "locked": true },
+    "inferenceServers": { "value": {}, "locked": true },
+    "mcpPolicy": { "value": { "mode": "dry-run", "rules": [] }, "locked": true },
+    "providerQuotaPools": { "value": {}, "locked": true },
+    "textGenerationFallback": { "value": "local", "locked": true },
+    "textGenerationModelSelectionExplicit": { "value": false, "locked": true },
+    "training": { "value": { "defaultPauseLocalInference": true }, "locked": true },
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
@@ -169,7 +192,8 @@
         "kiro",
         "pi",
         "muse",
-        "acpRegistry"
+        "acpRegistry",
+        "noname"
       ],
       "instances": {
         "claudeAgent": {
