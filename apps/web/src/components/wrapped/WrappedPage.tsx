@@ -172,13 +172,49 @@ function formatPullDuration(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-/* The three states differ only in opacity, so a screen reader gets the state in words. */
+function deviceRank(env: EnvironmentWrappedStatus): number {
+  if (env.summary !== null && !env.isPending) return 4;
+  if (env.summary !== null) return 3;
+  if (env.isConnected) return 2;
+  return 1;
+}
+
+function deduplicateDevices(
+  environments: readonly EnvironmentWrappedStatus[],
+  discoveredRelayEnvironments: readonly RelayClientEnvironmentRecord[],
+): {
+  readonly environments: readonly EnvironmentWrappedStatus[];
+  readonly discovered: readonly RelayClientEnvironmentRecord[];
+} {
+  const byLabel = new Map<string, EnvironmentWrappedStatus>();
+  for (const env of environments) {
+    const key = env.label.trim().toLowerCase();
+    const existing = byLabel.get(key);
+    if (!existing || deviceRank(env) > deviceRank(existing)) {
+      byLabel.set(key, env);
+    }
+  }
+  const seenRelay = new Set<string>();
+  const discovered: RelayClientEnvironmentRecord[] = [];
+  for (const env of discoveredRelayEnvironments) {
+    const key = env.label.trim().toLowerCase();
+    if (byLabel.has(key) || seenRelay.has(key)) continue;
+    seenRelay.add(key);
+    discovered.push(env);
+  }
+  return {
+    environments: Array.from(byLabel.values()),
+    discovered,
+  };
+}
+
+/* The three states differ in luminance and pill opacity, so a screen reader gets the state in words. */
 function DeviceName({
   env,
   className,
 }: {
   readonly env: EnvironmentWrappedStatus;
-  readonly className: string;
+  readonly className?: string;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -195,20 +231,20 @@ function DeviceName({
   return (
     <div
       className={cn(
-        "leading-none font-medium tracking-[-0.015em]",
-        className,
+        "inline-flex items-center rounded-full border px-3 py-1.5 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap",
         isDone
-          ? "text-[#F4EFE6]/85"
+          ? "border-[#F4EFE6]/12 bg-[#F4EFE6]/[0.06] text-[#F4EFE6]/90"
           : isLoading
-            ? "animate-pulse text-[#F4EFE6]/65"
-            : "text-[#F4EFE6]/35",
+            ? "animate-pulse border-[#818CF8]/25 bg-[#818CF8]/[0.08] text-[#F4EFE6]/70"
+            : "border-[#F4EFE6]/8 bg-[#F4EFE6]/[0.03] text-[#F4EFE6]/40",
+        className,
       )}
     >
       <span aria-hidden="true">
         {name}
         {routeLabel ? <span className="text-[#F4EFE6]/45"> · {routeLabel}</span> : null}
         {pullTime ? (
-          <span className="font-mono text-[0.82em] text-[#818CF8]/85 tabular-nums">
+          <span className="font-mono text-[0.88em] text-[#818CF8]/90 tabular-nums">
             {" "}
             · {pullTime}
           </span>
@@ -227,7 +263,7 @@ function DiscoveredRelayDevice({
 }: {
   readonly env: RelayClientEnvironmentRecord;
   readonly isConnecting: boolean;
-  readonly className: string;
+  readonly className?: string;
   readonly onConnect: (env: RelayClientEnvironmentRecord) => void;
 }) {
   return (
@@ -236,7 +272,7 @@ function DiscoveredRelayDevice({
       disabled={isConnecting}
       onClick={() => onConnect(env)}
       className={cn(
-        "cursor-pointer leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/60 transition-colors hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
+        "inline-flex cursor-pointer items-center rounded-full border border-[#818CF8]/25 bg-[#818CF8]/[0.08] px-3 py-1.5 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap text-[#F4EFE6]/75 transition-colors hover:border-[#818CF8]/45 hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
         className,
       )}
     >
@@ -278,15 +314,19 @@ function WrappedLaunchScreen({
   readonly onOpenConnections: () => void;
   readonly onClose: () => void;
 }) {
-  const totalCount = environments.length;
-  const connectedCount = environments.filter((env) => env.isConnected).length;
+  const { environments: uniqueEnvironments, discovered: uniqueDiscovered } = deduplicateDevices(
+    environments,
+    discoveredRelayEnvironments,
+  );
+  const totalCount = uniqueEnvironments.length;
+  const connectedCount = uniqueEnvironments.filter((env) => env.isConnected).length;
   const offlineCount = Math.max(0, totalCount - connectedCount);
 
   return (
     <GraphicWrappedShell isPulling={isPulling} showHeader={false}>
       {/* Upper zone sitting directly on the 66.5% horizon — matches Gabriel's CoverBeat */}
       <div
-        className="absolute inset-x-0 flex items-end justify-between gap-8 px-[clamp(24px,4.4vw,88px)]"
+        className="absolute inset-x-0 flex items-end px-[clamp(24px,4.4vw,88px)]"
         style={{ bottom: "33.5%" }}
       >
         <div className="min-w-0">
@@ -313,31 +353,9 @@ function WrappedLaunchScreen({
             </svg>
           </div>
         </div>
-
-        {/* Desktop device list anchored cleanly above the horizon on the right */}
-        {environments.length > 0 || discoveredRelayEnvironments.length > 0 ? (
-          <div className="hidden max-w-md flex-col items-end gap-1.5 pb-4 sm:flex">
-            {environments.map((env) => (
-              <DeviceName
-                key={env.environmentId}
-                env={env}
-                className="text-[clamp(14px,1.2vw,18px)]"
-              />
-            ))}
-            {discoveredRelayEnvironments.map((env) => (
-              <DiscoveredRelayDevice
-                key={env.environmentId}
-                env={env}
-                isConnecting={connectingRelayIds.has(env.environmentId)}
-                className="text-[clamp(14px,1.2vw,18px)]"
-                onConnect={onConnectRelay}
-              />
-            ))}
-          </div>
-        ) : null}
       </div>
 
-      {/* Reflection zone below the 66.5% horizon: reflected T3 + mobile devices + Start Wrapped CTA */}
+      {/* Reflection zone below the 66.5% horizon: reflected T3 + unified bottom bar (devices left, actions right) */}
       <div
         className="absolute inset-x-0 bottom-0 flex flex-col justify-between gap-4 px-[clamp(24px,4.4vw,88px)] pb-[clamp(24px,4vh,44px)]"
         style={{ top: "66.5%" }}
@@ -363,52 +381,57 @@ function WrappedLaunchScreen({
           </div>
         </div>
 
-        {/* Mobile device list */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
-          {environments.map((env) => (
-            <DeviceName key={env.environmentId} env={env} className="text-sm" />
-          ))}
-          {discoveredRelayEnvironments.map((env) => (
-            <DiscoveredRelayDevice
-              key={env.environmentId}
-              env={env}
-              isConnecting={connectingRelayIds.has(env.environmentId)}
-              className="text-sm"
-              onConnect={onConnectRelay}
-            />
-          ))}
-        </div>
+        {/* Bottom row: deduplicated device pills on the left, actions on the right */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+          {uniqueEnvironments.length > 0 || uniqueDiscovered.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {uniqueEnvironments.map((env) => (
+                <DeviceName key={env.environmentId} env={env} />
+              ))}
+              {uniqueDiscovered.map((env) => (
+                <DiscoveredRelayDevice
+                  key={env.environmentId}
+                  env={env}
+                  isConnecting={connectingRelayIds.has(env.environmentId)}
+                  onConnect={onConnectRelay}
+                />
+              ))}
+            </div>
+          ) : (
+            <div />
+          )}
 
-        {/* Action bar */}
-        {/* Three buttons do not fit one phone-width row, so there the main action takes its own row. */}
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
-          {/* Pulled out by the buttons' own padding so their labels line up with the main action's edges. */}
-          <div className="flex items-center justify-between gap-2 max-sm:-mx-3.5 sm:justify-start">
-            <Button size="lg" variant="ghost" onClick={onClose}>
-              <T>Back</T>
-            </Button>
-            {offlineCount > 0 && readyCount > 0 ? (
-              <Button size="lg" variant="ghost" onClick={onRetry}>
+          {/* Action bar */}
+          {/* Three buttons do not fit one phone-width row, so there the main action takes its own row. */}
+          <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
+            {/* Pulled out by the buttons' own padding so their labels line up with the main action's edges. */}
+            <div className="flex items-center justify-between gap-2 max-sm:-mx-3.5 sm:justify-start">
+              <Button size="lg" variant="ghost" onClick={onClose}>
+                <T>Back</T>
+              </Button>
+              {offlineCount > 0 && readyCount > 0 ? (
+                <Button size="lg" variant="ghost" onClick={onRetry}>
+                  <T>Reconnect</T>
+                </Button>
+              ) : null}
+              <Button size="lg" variant="ghost" onClick={onOpenConnections}>
+                <T>Connect devices</T>
+              </Button>
+            </div>
+            {allFailedOrDenied || (offlineCount > 0 && readyCount === 0 && !isPulling) ? (
+              <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
                 <T>Reconnect</T>
               </Button>
-            ) : null}
-            <Button size="lg" variant="ghost" onClick={onOpenConnections}>
-              <T>Connect devices</T>
-            </Button>
+            ) : totalCount === 0 && discoveredRelayEnvironments.length > 0 && !isPulling ? (
+              <Button size="lg" className="w-full sm:w-auto" onClick={onConnectAllRelay}>
+                <T>Connect all</T>
+              </Button>
+            ) : (
+              <Button size="lg" className="w-full sm:w-auto" disabled={!canStart} onClick={onStart}>
+                {isPulling && !canStart ? <T>Pulling data…</T> : <T>Start Wrapped</T>}
+              </Button>
+            )}
           </div>
-          {allFailedOrDenied || (offlineCount > 0 && readyCount === 0 && !isPulling) ? (
-            <Button size="lg" variant="outline" className="w-full sm:w-auto" onClick={onRetry}>
-              <T>Reconnect</T>
-            </Button>
-          ) : totalCount === 0 && discoveredRelayEnvironments.length > 0 && !isPulling ? (
-            <Button size="lg" className="w-full sm:w-auto" onClick={onConnectAllRelay}>
-              <T>Connect all</T>
-            </Button>
-          ) : (
-            <Button size="lg" className="w-full sm:w-auto" disabled={!canStart} onClick={onStart}>
-              {isPulling && !canStart ? <T>Pulling data…</T> : <T>Start Wrapped</T>}
-            </Button>
-          )}
         </div>
       </div>
     </GraphicWrappedShell>
