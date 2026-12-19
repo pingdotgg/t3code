@@ -16,6 +16,7 @@ import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -36,13 +37,14 @@ export type ImageGalleryItem = {
 
 /** A pinch-to-zoom image fitted to the screen below the navigation bar. */
 export function FittedImage(props: { readonly url: string | null }) {
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
         flex: 1,
         paddingTop: insets.top + 8,
-        paddingBottom: insets.bottom + 8,
+        paddingBottom: bottomInset + 8,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
@@ -453,7 +455,8 @@ function GalleryPreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
   const [page, setPage] = useState(clampedInitial);
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
@@ -508,7 +511,7 @@ function GalleryPreview(props: {
         layout={{
           flex: 1,
           paddingTop: insets.top + 8,
-          paddingBottom: insets.bottom + 8,
+          paddingBottom: bottomInset + 8,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         }}
