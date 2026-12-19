@@ -43,3 +43,8 @@ File reads and searches never wait for approval. Devin runs commands in T3 Code 
 ## Checkpoints
 
 Checkpoint rollback restores workspace files as usual. Because ACP agents cannot rewind their own conversation, the next turn starts a fresh session with the kept conversation history.
+
+## Current local model names
+
+If an agent reports old names for stable local model routes, configure an optional [model catalog](./local-model-catalog.md).
+T3 refreshes display names without changing the models that the provider can use.

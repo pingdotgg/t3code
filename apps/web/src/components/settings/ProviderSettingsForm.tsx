@@ -339,7 +339,14 @@ export function deriveProviderSettingsFields(
         "sandboxReviewPolicy",
       ].includes(key);
       if (reviewField && value !== undefined && !isLocalAcp) return [];
-      if (isLocalAcp && key !== "source" && key !== "commandPath" && !reviewField) return [];
+      if (
+        isLocalAcp &&
+        key !== "source" &&
+        key !== "commandPath" &&
+        !reviewField &&
+        !key.startsWith("modelCatalog")
+      )
+        return [];
 
       const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
       const annotatedDescription = readFieldAnnotationString(fieldSchema, "description");

@@ -1,3 +1,4 @@
+import { withModelCatalog } from "@t3tools/provider-core/server/snapshotProbe";
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { PiSettings } from "../settings.ts";
@@ -159,7 +160,9 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
+    const baseManagedSnapshot = yield* makeManagedServerProvider<
+      ProviderSnapshotSettings<PiSettings>
+    >({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
@@ -192,6 +195,8 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           }),
       ),
     );
+
+    const snapshot = yield* withModelCatalog(baseManagedSnapshot, effectiveConfig, processEnv);
 
     return {
       instanceId,
