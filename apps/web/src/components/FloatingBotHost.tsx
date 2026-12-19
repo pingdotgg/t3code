@@ -113,7 +113,8 @@ const BOX_OUTLINE_INSET_PX = 6;
 const BOX_OUTLINE_RADIUS_PX = 30;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // Each handle is 10px thick: 8px outside the islands' box, so it spans the outline 6px out, and
-// 2px over the box's edge.
+// 2px over the box's edge. The east one starts at the outline instead, so the feed's scrollbar
+// between the box and the outline stays reachable.
 const RESIZE_HANDLES: ReadonlyArray<{
   readonly edge: FloatingBotResizeEdge;
   readonly className: string;
@@ -121,7 +122,7 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { edge: "n", className: "inset-x-2.5 -top-2 h-2.5 cursor-ns-resize" },
   { edge: "s", className: "inset-x-2.5 -bottom-2 h-2.5 cursor-ns-resize" },
   { edge: "w", className: "inset-y-2.5 -left-2 w-2.5 cursor-ew-resize" },
-  { edge: "e", className: "inset-y-2.5 -right-2 w-2.5 cursor-ew-resize" },
+  { edge: "e", className: "inset-y-2.5 -right-3.75 w-2.5 cursor-ew-resize" },
   { edge: "nw", className: "-top-2 -left-2 size-4.5 cursor-nwse-resize" },
   { edge: "ne", className: "-top-2 -right-2 size-4.5 cursor-nesw-resize" },
   { edge: "sw", className: "-bottom-2 -left-2 size-4.5 cursor-nesw-resize" },

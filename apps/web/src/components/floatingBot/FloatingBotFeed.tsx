@@ -1104,7 +1104,7 @@ function FloatingBotAssistantBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl text-foreground",
+        "floating-bot-glass-island group relative self-start max-w-[min(94%,calc(100%-1.5rem))] rounded-2xl text-foreground",
         pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
       )}
     >
