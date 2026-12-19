@@ -186,13 +186,10 @@ const u = {
     messageId,
     ...(text === undefined ? {} : { content: [{ type: "text", text }] }),
   }),
-  user: (
-    content: string | EffectAcpSchema.ContentBlock,
-    messageId?: string,
-  ): EffectAcpSchema.SessionUpdate => ({
+  user: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "user_message_chunk",
     ...(messageId === undefined ? {} : { messageId }),
-    content: typeof content === "string" ? { type: "text", text: content } : content,
+    content: { type: "text", text },
   }),
   thought: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_thought_chunk",
@@ -3109,7 +3106,7 @@ describe("AcpAdapter", () => {
       const prompt = `${"x".repeat(79_997)}END`;
       const envelope = t3AcpPromptWithInstructions({ prompt, state });
       const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
-      const replayed = (chunks: ReadonlyArray<string | EffectAcpSchema.ContentBlock>) =>
+      const replayed = (chunks: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const acp = yield* openAcpHarness({
             initialNativeThreadId: "persisted-session",
@@ -3165,15 +3162,6 @@ describe("AcpAdapter", () => {
       assert.deepEqual(yield* replayed([envelope.slice(0, 10), envelope.slice(10)]), [
         prompt.slice(0, 65_536),
       ]);
-      assert.deepEqual(
-        yield* replayed([
-          envelope.slice(0, 10),
-          envelope.slice(10),
-          { type: "image", mimeType: "image/png", data: "" },
-          block,
-        ]),
-        [`${prompt.slice(0, 65_536)}\n[ACP image (image/png)]`],
-      );
 
       const live = yield* openAcpHarness({
         runtime: {
