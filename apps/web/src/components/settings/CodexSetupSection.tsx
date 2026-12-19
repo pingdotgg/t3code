@@ -18,10 +18,11 @@ import type {
 } from "@t3tools/contracts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -47,6 +48,7 @@ import {
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { announce } from "~/lib/announce";
 
 const noop = () => undefined;
 
@@ -192,6 +194,15 @@ function ManagedCodexSetup({
   const [awaitingProvider, setAwaitingProvider] = useState<"sign-in" | "handoff" | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // A failed copy is about one link, so it is kept apart from the setup error and by that link.
+  const [failedCopyUrl, setFailedCopyUrl] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
+    onCopy: () => {
+      setFailedCopyUrl(null);
+      announce(gt`Copied`);
+    },
+    onError: (_error, copiedUrl) => setFailedCopyUrl(copiedUrl),
+  });
   // The setup or sign-in this client started. Its follow-up steps (sign in
   // once the install lands, open the page once the flow waits) belong to it
   // alone, so Cancel, a new attempt, or unmounting abort them.
@@ -344,7 +355,12 @@ function ManagedCodexSetup({
           return;
         }
         receivingCallback.current = authorizationUrl;
-        const callbackUrl = await receive(authorizationUrl);
+        const listening = receive(authorizationUrl);
+        // A listener that closed without the redirect catches nothing, so the next attempt starts one.
+        void listening.catch(() => {
+          if (receivingCallback.current === authorizationUrl) receivingCallback.current = null;
+        });
+        const callbackUrl = await listening;
         if (receivingCallback.current !== authorizationUrl) return;
         receivingCallback.current = null;
         await run(() =>
@@ -570,6 +586,25 @@ function ManagedCodexSetup({
             : gt`Signing in...`}
     </Button>
   );
+  const copyLinkUrl =
+    url && auth?.phase === "waiting" && handoffQuery.data?.phase !== "finished" ? url : null;
+  const copyLinkControl = copyLinkUrl ? (
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={() => {
+        copyToClipboard(copyLinkUrl, copyLinkUrl);
+        // Only this card's desktop listener catches the redirect; without it the user pastes the final URL.
+        if (clientCallback && window.desktopBridge && receivingCallback.current !== copyLinkUrl)
+          setCallbackHelpOpen(true);
+      }}
+    >
+      {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+      <T>Copy link</T>
+    </Button>
+  ) : null;
+  const copyError =
+    copyLinkUrl && failedCopyUrl === copyLinkUrl ? gt`Could not copy the sign-in link.` : null;
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
@@ -695,6 +730,7 @@ function ManagedCodexSetup({
             {authActive ? (
               <>
                 {waitingControl}
+                {copyLinkControl}
                 {!finishingSignIn && (
                   <Button
                     size="sm"
@@ -816,6 +852,11 @@ function ManagedCodexSetup({
         </p>
       ) : null}
       {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
+      {copyError ? (
+        <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
+          {copyError}
+        </p>
+      ) : null}
       {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
         <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
           {error ??
