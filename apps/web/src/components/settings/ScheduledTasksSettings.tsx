@@ -171,6 +171,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { TimeInput } from "../ui/time-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
@@ -278,6 +279,16 @@ const TASK_TEMPLATES = [
   description: string;
   draft: Partial<DraftState>;
 }[];
+
+// A half-filled run time stays as "date T" or "T time", which the draft check reports as missing.
+function splitRunAt(runAt: string) {
+  const [date = "", time = ""] = runAt.split("T");
+  return { date, time };
+}
+
+function joinRunAt(date: string, time: string) {
+  return date || time ? `${date}T${time}` : "";
+}
 
 function WebhookFiltersField({
   filters,
@@ -2475,13 +2486,28 @@ function ScheduledTaskEditorForm({
                   <T context="a date and time">Run on</T>
                 </Label>
                 <Input
-                  type="datetime-local"
+                  type="date"
                   id="scheduled-task-run-at"
                   nativeInput
-                  className="w-56"
-                  value={draft.runAt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runAt: event.target.value }))
+                  className="w-40"
+                  value={splitRunAt(draft.runAt).date}
+                  onChange={(event) => {
+                    const date = event.target.value;
+                    setDraft((current) => ({
+                      ...current,
+                      runAt: joinRunAt(date, splitRunAt(current.runAt).time),
+                    }));
+                  }}
+                />
+                <TimeInput
+                  aria-label={gt({ context: "time of day" })`Time`}
+                  className="w-32"
+                  value={splitRunAt(draft.runAt).time}
+                  onValueChange={(time) =>
+                    setDraft((current) => ({
+                      ...current,
+                      runAt: joinRunAt(splitRunAt(current.runAt).date, time),
+                    }))
                   }
                 />
               </div>
@@ -2491,17 +2517,15 @@ function ScheduledTaskEditorForm({
                   <Label htmlFor="scheduled-task-time">
                     <T>Run at</T>
                   </Label>
-                  <Input
-                    type="time"
+                  <TimeInput
                     id="scheduled-task-time"
                     aria-describedby={
                       runAtZone === undefined ? undefined : "scheduled-task-time-zone"
                     }
-                    nativeInput
                     className="w-32"
                     value={draft.timeOfDay}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                    onValueChange={(timeOfDay) =>
+                      setDraft((current) => ({ ...current, timeOfDay }))
                     }
                   />
                   {runAtZone === undefined ? null : (
