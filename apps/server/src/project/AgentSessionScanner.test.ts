@@ -1285,6 +1285,74 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports a rewound Claude session along its active branch", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const record = (
+          uuid: string,
+          parentUuid: string | null,
+          message?: { readonly role: string; readonly content: unknown },
+        ) =>
+          encodeTranscriptRecord({
+            type: message?.role ?? "system",
+            uuid,
+            parentUuid,
+            cwd: workspace,
+            sessionId: "claude-rewound",
+            timestamp: "2026-08-24T11:00:00.000Z",
+            ...(message ? { message } : {}),
+          });
+        const reply = (text: string) => ({
+          role: "assistant",
+          content: [{ type: "text", text }],
+        });
+        // Rewinding the long "pear" branch links the next prompt to its parent; the abandoned
+        // replies outnumber the history window, so they also must not count as omitted.
+        const pearReplies = Array.from({ length: 200 }, (_, index) =>
+          record(`a2-${index}`, index === 0 ? "u2" : `a2-${index - 1}`, reply(`pear ${index}`)),
+        );
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-selected", "claude-rewound.jsonl"),
+          contents: [
+            record("u1", null, { role: "user", content: "Say apple" }),
+            record("a1", "u1", reply("apple")),
+            record("s1", "a1"),
+            record("u2", "s1", { role: "user", content: "Say pear" }),
+            ...pearReplies,
+            record("u3", "s1", { role: "user", content: "Say plum" }),
+            record("a3", "u3", reply("plum")),
+            // A prompt sent mid-turn that no reply has followed yet.
+            encodeTranscriptRecord({
+              type: "attachment",
+              uuid: "q3",
+              parentUuid: "a3",
+              attachment: { type: "queued_command", prompt: "Also lint", commandMode: "prompt" },
+            }),
+          ].join("\n"),
+          mtimeMs: nowMs - 60 * 1000,
+        });
+
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+
+        expect(threads[0]?.messages.map((message) => message.text)).toEqual([
+          "Say apple",
+          "Say plum",
+          "plum",
+          "Also lint",
+        ]);
+        expect(threads[0]?.omittedMessageCount).toBe(1);
+      }),
+    );
+
     it.effect("keeps the provider instance that owns a custom session home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
