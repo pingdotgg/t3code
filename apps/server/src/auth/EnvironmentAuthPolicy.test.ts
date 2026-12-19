@@ -47,6 +47,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
+    it.effect("advertises one-time tokens for loopback desktop servers, which accept them", () =>
+      Effect.gen(function* () {
+        const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
+        const descriptor = yield* policy.getDescriptor();
+
+        expect(descriptor.policy).toBe("desktop-managed-local");
+        expect(descriptor.bootstrapMethods).toEqual(["desktop-bootstrap", "one-time-token"]);
+      }).pipe(
+        Effect.provide(
+          layerEnvironmentAuthPolicy({
+            mode: "desktop",
+            host: "127.0.0.1",
+          }),
+        ),
+      ),
+    );
+
     it.effect("uses loopback-browser policy for loopback web hosts", () =>
       Effect.gen(function* () {
         const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;

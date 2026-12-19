@@ -33,11 +33,7 @@ export const make = Effect.gen(function* () {
   const policy = resolveServerAuthPolicy(config);
 
   const bootstrapMethods: ServerAuthDescriptor["bootstrapMethods"] =
-    policy === "desktop-managed-local"
-      ? ["desktop-bootstrap"]
-      : config.mode === "desktop" && policy === "remote-reachable"
-        ? ["desktop-bootstrap", "one-time-token"]
-        : ["one-time-token"];
+    config.mode === "desktop" ? ["desktop-bootstrap", "one-time-token"] : ["one-time-token"];
 
   const descriptor: ServerAuthDescriptor = {
     policy,
