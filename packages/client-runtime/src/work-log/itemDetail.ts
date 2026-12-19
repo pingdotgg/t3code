@@ -291,7 +291,13 @@ export function toolCallLines(input: {
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+          inlineJson:
+            value === null ||
+            typeof value === "boolean" ||
+            typeof value === "number" ||
+            (key === "include" &&
+              Array.isArray(value) &&
+              value.every((item) => typeof item === "string")),
         },
       ];
     });
