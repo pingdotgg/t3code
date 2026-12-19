@@ -11465,15 +11465,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const reportAgentSelectionChanges = Effect.fnUntraced(function* (threadId: ThreadId) {
           const selection = yield* Ref.get(activeSelection);
           if (selection === null) return;
-          const liveModel =
-            flavor.applyModelSelection === undefined &&
-            flavor.resolveModelId === undefined &&
-            selection.model.length > 0
-              ? findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue
+          // Only a model the agent offers was proposed; unadvertised "default"/"auto" stay agent-controlled.
+          const modelOption =
+            flavor.applyModelSelection === undefined && flavor.resolveModelId === undefined
+              ? findModelConfigOption(yield* runtime.getConfigOptions)
               : undefined;
           const modelChange =
-            liveModel !== undefined && liveModel.length > 0 && liveModel !== selection.model
-              ? { from: selection.model, to: liveModel }
+            modelOption !== undefined &&
+            modelOption.currentValue.length > 0 &&
+            modelOption.currentValue !== selection.model &&
+            flattenSelectChoices(modelOption.options).some(
+              (choice) => choice.value === selection.model,
+            )
+              ? { from: selection.model, to: modelOption.currentValue }
               : undefined;
           const configured = yield* Ref.get(configuredModes);
           const live = yield* readModes;
