@@ -31,6 +31,12 @@ export function repeatsAttachmentPrompt(
   );
 }
 
+// What models write instead of the empty reply the instruction asks for: a bare placeholder
+// such as "(Empty)" or "N/A", or a sentence saying there is no suggestion or follow-up.
+const NO_SUGGESTION_PLACEHOLDER =
+  /^[\s([<{"'*_`]*(?:empty|none|nothing|n\/a|null)[\s.)\]>}"'*_`]*$/i;
+const DECLINES_TO_SUGGEST = /\bno (?:clear )?(?:suggestion|follow-?up)s?\b/i;
+
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
   turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength"> & {
@@ -44,6 +50,8 @@ export function offerablePromptSuggestion(
   // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis instead.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
+    NO_SUGGESTION_PLACEHOLDER.test(text) ||
+    DECLINES_TO_SUGGEST.test(text) ||
     isDelegatedAppThread(turn.appThread) ||
     text.startsWith("Delegated task") ||
     /^Update on pull request #\d+(?: \(|[,:])/i.test(text) ||
