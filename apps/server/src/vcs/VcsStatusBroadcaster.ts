@@ -753,6 +753,7 @@ export const make = Effect.gen(function* () {
     yield* workflow.invalidateRemoteStatus(cwd);
     const previousRemote = (yield* getCachedStatus(cwd))?.remote;
     const { statusDetails, ...remoteOptions } = options ?? {};
+    readPollInputs &&= branch !== null || branches.get(cwd)?.isRepo !== false;
     const poll = readPollInputs
       ? yield* workflow.readStatusPoll(cwd, branch, remoteOptions.refreshUpstream !== false)
       : null;
