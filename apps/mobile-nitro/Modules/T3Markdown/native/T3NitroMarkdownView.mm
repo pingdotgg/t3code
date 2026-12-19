@@ -9,6 +9,7 @@
 #import "ENRMFeatureFlags.h"
 #import "ENRMImageAttachment.h"
 #import "ENRMLinkContextMenus.h"
+#import "ENRMLinkPillText.h"
 #import "ENRMLinkRegexConfig.h"
 #import "ENRMMarkdownParser.h"
 #import "ENRMMarkdownTextView.h"
@@ -1377,22 +1378,25 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   return _linkMenus;
 }
 
-static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSUInteger *offset)
+static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSRange *selection)
 {
   for (UIView *view in views) {
     if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
-      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, offset);
+      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, selection);
       continue;
     }
     UITextView *leaf = [view isKindOfClass:[EnrichedMarkdownInternalText class]]
                            ? ((EnrichedMarkdownInternalText *)view).textView : nil;
-    NSString *part = leaf.text;
-    if ([view conformsToProtocol:@protocol(ENRMRenderedTextProviding)]) {
+    NSString *part = nil;
+    if (leaf) {
+      if (leaf == selected) *selection = leaf.selectedRange;
+      part = ENRMAttributedStringByExpandingLinkPills(leaf.attributedText, leaf == selected ? selection : NULL).string;
+    } else if ([view conformsToProtocol:@protocol(ENRMRenderedTextProviding)]) {
       part = ((id<ENRMRenderedTextProviding>)view).renderedText;
     }
     if (!part.length) continue;
     if (text.length) [text appendString:@"\n"];
-    if (selected && leaf == selected) *offset = text.length;
+    if (selected && leaf == selected) selection->location += text.length;
     [text appendString:part];
   }
 }
@@ -1435,9 +1439,9 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       UITextView *leaf = selected;
       if (!owner.onCite || !leaf || !NSEqualRanges(leaf.selectedRange, range)) return;
       NSMutableString *text = [NSMutableString string];
-      NSUInteger offset = NSNotFound;
-      T3AppendCitationText(owner->_segmentViews, text, leaf, &offset);
-      if (offset != NSNotFound) owner.onCite(text, offset + range.location, offset + NSMaxRange(range));
+      NSRange selection = NSMakeRange(NSNotFound, 0);
+      T3AppendCitationText(owner->_segmentViews, text, leaf, &selection);
+      if (selection.length > 0) owner.onCite(text, selection.location, NSMaxRange(selection));
     }];
     actions = @[ cite ];
   }
