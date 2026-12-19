@@ -462,7 +462,11 @@ export function SidebarThreadGroup(props: {
                 data-sidebar-action-for={id}
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt`Group actions for ${{ name: group.name }}`}
+                aria-label={
+                  section === "working"
+                    ? gt`Group actions for ${{ name: group.name }} in Working`
+                    : gt`Group actions for ${{ name: group.name }}`
+                }
               />
             }
           >

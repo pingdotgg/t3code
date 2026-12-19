@@ -538,6 +538,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarMoveRunningGroupedThreads
+      ? [gt`Move running grouped threads to Working`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -748,6 +751,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarMoveRunningGroupedThreads: DEFAULT_UNIFIED_SETTINGS.sidebarMoveRunningGroupedThreads,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1006,6 +1010,28 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("working-grouped-threads")}
+          description={gt`Pinned groups stay together in Pinned.`}
+          resetAction={
+            settings.sidebarMoveRunningGroupedThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset grouped thread placement to default`}
+                onClick={() => updateSettings({ sidebarMoveRunningGroupedThreads: false })}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarMoveRunningGroupedThreads}
+              disabled={!settings.sidebarWorkingShelfEnabled || settings.boringSidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarMoveRunningGroupedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Move running grouped threads to Working`}
             />
           }
         />

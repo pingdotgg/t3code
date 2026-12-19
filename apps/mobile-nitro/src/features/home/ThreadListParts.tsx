@@ -230,7 +230,11 @@ export function ThreadGroupHeader(props: {
         <MenuOverlay
           items={overflowMenuItems}
           onSelect={handleMenuAction}
-          accessibilityTitle={m(msg`Group actions for ${{ name: heading.group.name }}`)}
+          accessibilityTitle={
+            heading.section === "working"
+              ? m(msg`Group actions for ${{ name: heading.group.name }} in Working`)
+              : m(msg`Group actions for ${{ name: heading.group.name }}`)
+          }
         />
       </View>
     </View>

@@ -53,16 +53,17 @@ export function adjacentGroupMembers<T extends Grouped>(
   return result;
 }
 
-// A pin brings the other active members into Pinned. Each shelf keeps its own members.
-export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
+// A pin anchors the group even when running members would otherwise move to Working.
+// Snoozed and settled members stay in their own sections.
+export function placePinnedGroups<T extends Grouped>(pinned: T[], ...sections: T[][]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
   if (pinnedGroups.size === 0) return;
-  const stay: T[] = [];
-  for (const thread of active.splice(0)) {
-    (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
+  for (const section of sections) {
+    for (const thread of section.splice(0)) {
+      (thread.group && pinnedGroups.has(thread.group.id) ? pinned : section).push(thread);
+    }
   }
-  active.push(...stay);
 }
 
 type GroupMember = Pick<

@@ -146,6 +146,15 @@ export function GeneralScreen() {
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
+        <ToggleRow
+          title={m(msg("Move running grouped threads to Working"))}
+          description={m(msg("Pinned groups stay together in Pinned."))}
+          value={preferences.moveRunningGroupedThreads}
+          disabled={!preferences.workingShelfEnabled || preferences.boringSidebarEnabled}
+          onChange={(moveRunningGroupedThreads) =>
+            void savePreferences({ moveRunningGroupedThreads })
+          }
+        />
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow

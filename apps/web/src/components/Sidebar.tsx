@@ -437,6 +437,7 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
+  readonly moveRunningGroupedThreads: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
   // Snooze wakes and the Working shelf's exit grace depend on the clock, so the
@@ -553,6 +554,7 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const moveRunningGroupedThreads = useClientSettings((s) => s.sidebarMoveRunningGroupedThreads);
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -598,6 +600,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
+    moveRunningGroupedThreads,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
@@ -756,6 +759,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scopedProjectKeys,
     delegatedUnderParent,
     workingShelfEnabled,
+    moveRunningGroupedThreads: input.moveRunningGroupedThreads,
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -768,8 +772,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
               const orderKey = optimisticDrop.assignedKeys.get(threadKey);
               return optimisticDrop.section === "pinned" &&
                 orderKey !== undefined &&
-                thread.pinnedAt == null &&
-                !(workingShelfEnabled && isThreadWorking(thread))
+                thread.pinnedAt == null
                 ? {
                     section: "pinned",
                     thread: {
@@ -790,11 +793,15 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
               ? { ...projected, group: optimisticDrop.group.to }
               : projected;
             const section: SidebarSection =
-              optimisticDrop.section !== "settled" &&
-              workingShelfEnabled &&
-              isThreadWorking(grouped)
-                ? "working"
-                : optimisticDrop.section;
+              optimisticDrop.section === "pinned"
+                ? "pinned"
+                : optimisticDrop.section === "settled"
+                  ? "settled"
+                  : workingShelfEnabled &&
+                      (!grouped.group || input.moveRunningGroupedThreads) &&
+                      isThreadWorking(grouped)
+                    ? "working"
+                    : "active";
             return {
               section,
               thread: optimisticDrop.clearsSnooze
