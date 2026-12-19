@@ -2987,25 +2987,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const updateReview: PullRequestService["Service"]["updateReview"] = (input) =>
-    requireProject(input).pipe(
-      Effect.flatMap((project): Effect.Effect<PullRequestComment, PullRequestError> => {
-        const rewrite = project.api.updateReview;
-        const refuse = (detail: string) =>
-          Effect.fail(new PullRequestOperationError({ operation: "updateReview", detail }));
-        if (input.body.trim().length === 0) return refuse("A review summary cannot be empty.");
-        return rewrite === undefined
-          ? refuse("This host cannot edit a submitted review.")
-          : rewrite({
-              cwd: project.project.workspaceRoot,
-              repository: project.repository,
-              host: project.host,
-              number: input.number,
-              reviewId: input.reviewId,
-              body: input.body,
-            }).pipe(Effect.mapError(toPullRequestError("updateReview")));
-      }),
-    );
+  const updateReview = Effect.fn("PullRequestService.updateReview")(function* (
+    input: PullRequestReviewUpdateInput,
+  ) {
+    if (input.body.trim().length === 0) {
+      return yield* new PullRequestOperationError({
+        operation: "updateReview",
+        detail: "A review summary cannot be empty.",
+      });
+    }
+    const project = yield* requireProject(input);
+    const rewrite = project.api.updateReview;
+    if (rewrite === undefined) {
+      return yield* new PullRequestOperationError({
+        operation: "updateReview",
+        detail: "This host cannot edit a submitted review.",
+      });
+    }
+    return yield* rewrite({
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: input.number,
+      reviewId: input.reviewId,
+      body: input.body,
+    }).pipe(Effect.mapError(toPullRequestError("updateReview")));
+  });
 
   const submitReview: PullRequestService["Service"]["submitReview"] = (input) =>
     requireProject(input).pipe(

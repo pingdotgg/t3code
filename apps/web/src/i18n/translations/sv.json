@@ -4171,6 +4171,34 @@
       }
     ]
   ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Redigerade en pull request-granskning",
+        "declined": "Avböjde att redigera en pull request-granskning",
+        "failed": "Kunde inte redigera en pull request-granskning",
+        "inProgress": "Redigerar en pull request-granskning",
+        "other": "Redigerar en pull request-granskning",
+        "stopped": "Slutade redigera en pull request-granskning"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Redigerade en granskning på ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Avböjde att redigera en granskning på ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Kunde inte redigera en granskning på ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Redigerar en granskning på ", ["changeRequest"], " #", ["number"]],
+        "other": ["Redigerar en granskning på ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Slutade redigera en granskning på ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "ea1c80c93d70dc13": [
     [
       "status",
@@ -5789,6 +5817,7 @@
   "dc360738243c759c": "Uppdatera en pull request",
   "1650099f658e2d29": "Svara på en pull request",
   "39521aab44a1af98": "Granska en pull request",
+  "240cd95479c682b2": "Redigera en pull request-granskning",
   "38fde2d59c82c5f1": "Merga en pull request",
   "22f467e9b33118ac": "Läs CI-loggar",
   "19a158e0e79f75a5": "Kör om CI",

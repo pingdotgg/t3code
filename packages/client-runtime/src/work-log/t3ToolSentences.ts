@@ -221,6 +221,43 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Edit\nEditing\nEdited\na pull request review",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Editing a pull request review",
+            completed: "Edited a pull request review",
+            failed: "Failed to edit a pull request review",
+            declined: "Declined to edit a pull request review",
+            stopped: "Stopped editing a pull request review",
+            other: "Editing a pull request review",
+          },
+        )}`,
+      changeRequest: ({
+        status,
+        changeRequest,
+        number,
+      }: {
+        status: string;
+        changeRequest: string;
+        number: string;
+      }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Editing a review on ${{ changeRequest }} #${{ number }}`,
+            completed: part`Edited a review on ${{ changeRequest }} #${{ number }}`,
+            failed: part`Failed to edit a review on ${{ changeRequest }} #${{ number }}`,
+            declined: part`Declined to edit a review on ${{ changeRequest }} #${{ number }}`,
+            stopped: part`Stopped editing a review on ${{ changeRequest }} #${{ number }}`,
+            other: part`Editing a review on ${{ changeRequest }} #${{ number }}`,
+          },
+        )}`,
+    },
+  ],
+  [
     "Stop watching\nUnwatching\nStopped watching\na pull request",
     {
       detail: ({ status }: { status: string }) =>

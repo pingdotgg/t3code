@@ -8681,6 +8681,34 @@
       }
     ]
   ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Editou uma revisão de pull request",
+        "declined": "Recusou-se a editar uma revisão de pull request",
+        "failed": "Falha ao editar uma revisão de pull request",
+        "inProgress": "Editando uma revisão de pull request",
+        "other": "Editando uma revisão de pull request",
+        "stopped": "Parou de editar uma revisão de pull request"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Editou uma revisão em ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Recusou-se a editar uma revisão em ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Falha ao editar uma revisão em ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Editando uma revisão em ", ["changeRequest"], " #", ["number"]],
+        "other": ["Editando uma revisão em ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Parou de editar uma revisão em ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
   "ea1c80c93d70dc13": [
     [
       "status",
@@ -10322,6 +10350,7 @@
   "dc360738243c759c": "Atualizar um pull request",
   "1650099f658e2d29": "Responder em um pull request",
   "39521aab44a1af98": "Revisar um pull request",
+  "240cd95479c682b2": "Editar uma revisão de pull request",
   "38fde2d59c82c5f1": "Mesclar um pull request",
   "22f467e9b33118ac": "Ler logs de CI",
   "19a158e0e79f75a5": "Executar CI novamente",

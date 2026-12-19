@@ -1744,13 +1744,20 @@ export const t3Default = (
       const target = pullRequest(sample.repo, {
         number: input.number ?? branchPullRequest(sample).number,
       });
+      // The edit keeps the verdict the case seeded in pull_request_read.
+      const read = sample.testCase.setup.mocks?.pull_request_read;
+      const comments =
+        isRecord(read) && isRecord(read.conversation) ? read.conversation.comments : undefined;
+      const seeded = (Array.isArray(comments) ? comments : [])
+        .filter(isRecord)
+        .find((comment) => comment.id === input.reviewId);
       return {
         ...target,
         review: {
           id: valueText(input.reviewId),
           url: `${target.url}#pullrequestreview-1`,
-          author: "user",
-          reviewState: "COMMENTED",
+          author: typeof seeded?.author === "string" ? seeded.author : "user",
+          reviewState: typeof seeded?.reviewState === "string" ? seeded.reviewState : "COMMENTED",
           body: valueText(input.body),
         },
       };

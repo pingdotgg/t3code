@@ -4243,6 +4243,52 @@
       }
     ]
   ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pull-Request-Review bearbeitet",
+        "declined": "Bearbeiten eines Pull-Request-Reviews abgelehnt",
+        "failed": "Pull-Request-Review konnte nicht bearbeitet werden",
+        "inProgress": "Pull-Request-Review wird bearbeitet",
+        "other": "Pull-Request-Review wird bearbeitet",
+        "stopped": "Bearbeiten eines Pull-Request-Reviews abgebrochen"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Review auf ", ["changeRequest"], " #", ["number"], " bearbeitet"],
+        "declined": [
+          "Bearbeiten eines Reviews auf ",
+          ["changeRequest"],
+          " #",
+          ["number"],
+          " abgelehnt"
+        ],
+        "failed": [
+          "Review auf ",
+          ["changeRequest"],
+          " #",
+          ["number"],
+          " konnte nicht bearbeitet werden"
+        ],
+        "inProgress": ["Review auf ", ["changeRequest"], " #", ["number"], " wird bearbeitet"],
+        "other": ["Review auf ", ["changeRequest"], " #", ["number"], " wird bearbeitet"],
+        "stopped": [
+          "Bearbeiten eines Reviews auf ",
+          ["changeRequest"],
+          " #",
+          ["number"],
+          " abgebrochen"
+        ]
+      }
+    ]
+  ],
   "ea1c80c93d70dc13": [
     [
       "status",
@@ -5879,6 +5925,7 @@
   "dc360738243c759c": "Pull Request aktualisieren",
   "1650099f658e2d29": "Auf Pull Request antworten",
   "39521aab44a1af98": "Pull Request reviewen",
+  "240cd95479c682b2": "Pull-Request-Review bearbeiten",
   "38fde2d59c82c5f1": "Pull Request mergen",
   "22f467e9b33118ac": "CI-Logs lesen",
   "19a158e0e79f75a5": "CI erneut ausführen",
