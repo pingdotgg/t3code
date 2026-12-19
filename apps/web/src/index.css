@@ -3223,12 +3223,6 @@ html[data-floating-bot-window="true"] body {
     margin: 0;
     padding: 0;
     scrollbar-gutter: stable both-edges;
-
-    & > .floating-bot-feed-glide-clip > * {
-      box-sizing: content-box;
-      max-width: var(--chat-content-max-width);
-      margin-inline: auto;
-    }
   }
 
   /*
