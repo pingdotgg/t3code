@@ -72,6 +72,8 @@ describe("applyCatalogDefault", () => {
       ModelCatalog.applyCatalogDefault(models.slice(0, 1), catalog),
       models.slice(0, 1),
     );
+    const customOnly = [models[0]!, model({ slug: "model-new", isCustom: true })];
+    assert.deepStrictEqual(ModelCatalog.applyCatalogDefault(customOnly, catalog), customOnly);
   });
 
   it("resolves the catalog default to a qualified discovered model", () => {

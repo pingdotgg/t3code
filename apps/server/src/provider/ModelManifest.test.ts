@@ -7,6 +7,9 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { ProviderDriverKind, type ServerProviderModel } from "@t3tools/contracts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -136,6 +139,77 @@ const layerService = (input: {
   );
 
 describe("ModelManifest service", () => {
+  const fallback = "model-old";
+  const preferred = "model-new";
+  const remoteCatalog: ModelManifest.ModelManifestData = {
+    version: 1,
+    updatedAt: REMOTE_UPDATED_AT,
+    currentModels: { antigravity: [fallback, preferred] },
+    providers: {
+      antigravity: {
+        defaults: { chat: preferred },
+        profiles: {},
+        models: [
+          { slug: fallback, name: "Fallback", status: "current" },
+          { slug: preferred, name: "Preferred", status: "current" },
+        ],
+      },
+    },
+  };
+
+  for (const availability of ["native", "absent", "custom-only"] as const) {
+    it.effect(`resolves chat after refresh when the preferred model is ${availability}`, () =>
+      Effect.gen(function* () {
+        const service = yield* ModelManifest.make;
+        const refreshed = yield* service.refresh;
+        assert.strictEqual(refreshed.updatedAt, REMOTE_UPDATED_AT);
+        const catalog = ModelManifest.resolveProviderCatalog(
+          refreshed,
+          ProviderDriverKind.make("antigravity"),
+        );
+        if (!catalog) throw new Error("Missing Antigravity catalog");
+        assert.strictEqual(catalog.defaultChatModel, preferred);
+        const runtime: ServerProviderModel[] = [
+          {
+            slug: fallback,
+            name: "Fallback",
+            isCustom: false,
+            capabilities: null,
+            isDefault: true,
+            aliases: ["provider-default"],
+          },
+        ];
+        if (availability !== "absent") {
+          runtime.push({
+            slug: preferred,
+            name: "Preferred",
+            isCustom: availability === "custom-only",
+            capabilities: null,
+          });
+        }
+        const models = ModelCatalog.applyCatalogDefault(runtime, catalog);
+        const expected = availability === "native" ? preferred : fallback;
+        assert.isTrue(catalog.models.some((entry) => entry.slug === expected));
+        assert.deepStrictEqual(
+          models.filter((model) => model.isDefault).map((model) => model.slug),
+          [expected],
+        );
+        assert.deepStrictEqual(
+          models.filter((model) => model.aliases?.includes("provider-default")).map((m) => m.slug),
+          [expected],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: `model-manifest-preferred-${availability}`,
+            response: () => Response.json(remoteCatalog),
+          }),
+        ),
+      ),
+    );
+  }
+
   it.effect("prefers a fetched manifest over the bundle and caches it to disk", () =>
     Effect.gen(function* () {
       const service = yield* ModelManifest.make;
