@@ -264,6 +264,14 @@ describe("CLIProxyAPI built-in management API", () => {
           body: {
             five_hour: { utilization: 10, resets_at: null },
             seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
+            extra_usage: {
+              is_enabled: true,
+              monthly_limit: 50_000,
+              used_credits: 4_631,
+              utilization: 9.262,
+              currency: "USD",
+              decimal_places: 2,
+            },
             limits: [
               {
                 kind: "weekly_scoped",
@@ -283,7 +291,14 @@ describe("CLIProxyAPI built-in management API", () => {
         ["five_hour", 10],
         ["seven_day", 50],
         ["seven_day_fable", 80],
+        ["monthly_spend", expect.closeTo(9.262, 10)],
       ]);
+      expect(result[0]?.usageLimits.windows.at(-1)?.spend).toEqual({
+        usedMinor: 4_631,
+        limitMinor: 50_000,
+        currency: "USD",
+        exponent: 2,
+      });
     }),
   );
 

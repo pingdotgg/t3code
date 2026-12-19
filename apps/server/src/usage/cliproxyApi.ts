@@ -86,6 +86,8 @@ const ClaudeUsage = Schema.Struct({
         monthly_limit: Schema.NullOr(Schema.Number),
         used_credits: Schema.NullOr(Schema.Number),
         utilization: Schema.NullOr(Schema.Number),
+        currency: Schema.optional(Schema.Unknown),
+        decimal_places: Schema.optional(Schema.Unknown),
       }),
     ),
   ),
@@ -395,7 +397,15 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
           seven_day: usage.seven_day ?? null,
           model_scoped,
           spend: usage.spend,
-          extra_usage: usage.extra_usage ?? null,
+          extra_usage: usage.extra_usage
+            ? {
+                ...usage.extra_usage,
+                currency:
+                  typeof usage.extra_usage.currency === "string"
+                    ? usage.extra_usage.currency
+                    : null,
+              }
+            : null,
         };
         return {
           ...listedIdentity(account),
