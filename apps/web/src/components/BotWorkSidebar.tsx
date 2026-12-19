@@ -59,6 +59,7 @@ import {
   CircleHelpIcon,
   CircleIcon,
   CirclePauseIcon,
+  ChartNoAxesColumnIcon,
   CircleXIcon,
   PanelRightIcon,
   RefreshCwIcon,
@@ -223,7 +224,7 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
     <aside
       aria-label={gt`Agents, questions, and to-dos`}
       className={cn(
-        "flex min-h-0 w-80 max-w-full shrink-0 flex-col border-l border-border bg-background",
+        "flex min-h-0 w-92 max-w-full shrink-0 flex-col border-l border-border bg-background",
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
@@ -410,6 +411,7 @@ function BotWorkBoard({
       >
         <ToggleGroup
           className="mr-auto"
+          size="sm"
           aria-label={gt`Agents, questions, and to-dos`}
           value={[tab]}
           onValueChange={(next) => {
@@ -429,9 +431,18 @@ function BotWorkBoard({
             {gt({ context: "tab, the bot's to-do list" })`To-dos`}
           </ToggleGroupItem>
           {tokensSupported ? (
-            <ToggleGroupItem value="tokens">
-              {gt({ context: "tab, the tokens the bot room used" })`Tokens`}
-            </ToggleGroupItem>
+            <SharedTooltipTrigger
+              label={gt({ context: "tab, the tokens the bot room used" })`Tokens`}
+              side="bottom"
+              render={
+                <ToggleGroupItem
+                  value="tokens"
+                  aria-label={gt({ context: "tab, the tokens the bot room used" })`Tokens`}
+                />
+              }
+            >
+              <ChartNoAxesColumnIcon />
+            </SharedTooltipTrigger>
           ) : null}
         </ToggleGroup>
         {tab === "questions" ? (
