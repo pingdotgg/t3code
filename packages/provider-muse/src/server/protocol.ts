@@ -58,6 +58,7 @@ export const MuseItem = Schema.Struct({
   outcome: Schema.optional(Schema.String),
   trigger: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
+  runStatus: Schema.optional(Schema.String),
 });
 export type MuseItem = typeof MuseItem.Type;
 

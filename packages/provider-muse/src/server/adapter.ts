@@ -769,6 +769,25 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           turnItem = { ...base, type: "assistant_message", messageId, text, streaming };
         } else if (item.kind === "reasoning") {
           turnItem = { ...base, type: "reasoning", text, streaming };
+        } else if (item.kind === "hookRun") {
+          // Wait for the outcome so a silent success never leaves a running row behind.
+          if (status === "running") return;
+          const output = [
+            item.reason || item.failureReason,
+            item.visibleOutput || item.text || item.summary?.join("\n") || item.result?.summary,
+          ]
+            .filter(Boolean)
+            .join("\n");
+          const outcome = item.runStatus ?? item.status;
+          if (status === "completed" && outcome === "completed" && !output.trim()) return;
+          turnItem = {
+            ...base,
+            type: "dynamic_tool",
+            toolName: item.kind,
+            title: item.fallbackText || item.kind,
+            input: "",
+            output: output || outcome,
+          };
         } else if (item.kind === "compaction") {
           turnItem = {
             ...base,
