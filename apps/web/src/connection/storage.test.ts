@@ -6,6 +6,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -13,6 +14,7 @@ import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ConnectionStorage from "./storage";
+import { makeThreadProjectionFixture } from "../test-fixtures";
 
 const emptyCatalog = {
   schemaVersion: 1,
@@ -141,6 +143,69 @@ describe("IndexedDB connection recovery", () => {
 
       expect(first.close).not.toHaveBeenCalled();
       expect(second.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("saves a thread only after the incoming thread load has read", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("window", {});
+      const stored = new Map<string, string>();
+      const modes: Array<string> = [];
+      const request = (run: (request: EventTarget & { result?: unknown }) => void) => {
+        const target = Object.assign(new EventTarget(), { result: undefined, error: null });
+        queueMicrotask(() => run(target));
+        return target;
+      };
+      const db = Object.assign(new EventTarget(), {
+        close: vi.fn(),
+        transaction: (_store: string, mode: string) => {
+          modes.push(mode);
+          const tx = Object.assign(new EventTarget(), {
+            error: null,
+            objectStore: () => ({
+              get: (key: string) =>
+                request((req) => {
+                  req.result = stored.get(key);
+                  req.dispatchEvent(new Event("success"));
+                }),
+              put: (value: string, key: string) =>
+                request(() => {
+                  stored.set(key, value);
+                  tx.dispatchEvent(new Event("complete"));
+                }),
+            }),
+          });
+          return tx;
+        },
+      });
+      vi.stubGlobal("indexedDB", {
+        open: () => request((req) => (req.result = db) && req.dispatchEvent(new Event("success"))),
+      });
+      const snapshot = (id: ThreadId) => {
+        const projection = makeThreadProjectionFixture();
+        return {
+          snapshotSequence: 1,
+          projection: { ...projection, thread: { ...projection.thread, id } },
+        };
+      };
+
+      yield* Effect.gen(function* () {
+        const cache = yield* Persistence.EnvironmentCacheStore;
+        const environmentId = EnvironmentId.make("env-1");
+        const outgoing = ThreadId.make("thread-a");
+        const incoming = ThreadId.make("thread-b");
+        yield* cache.saveThread(environmentId, snapshot(incoming));
+
+        modes.length = 0;
+        const save = yield* cache
+          .saveThread(environmentId, snapshot(outgoing))
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const loaded = yield* cache.loadThread(environmentId, incoming);
+        yield* Fiber.join(save);
+
+        expect(Option.isSome(loaded)).toBe(true);
+        expect(modes).toEqual(["readonly", "readwrite"]);
+      }).pipe(Effect.provide(ConnectionStorage.layer));
     }),
   );
 });
