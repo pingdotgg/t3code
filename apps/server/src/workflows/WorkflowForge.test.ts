@@ -233,3 +233,22 @@ it.effect("what a step does through the forge is kept against it, one key per th
     }).pipe(Effect.provide(makeForge(workspaceRoot)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("a wait for checks the host will not list stays open", () => {
+  const standing = WorkflowForge.standingOf({
+    state: "open",
+    mergeability: "mergeable",
+    url: "https://github.com/me/app/pull/7",
+    checks: [
+      {
+        name: "Overall check status",
+        status: "action-required",
+        description: null,
+        url: null,
+        placeholder: true,
+      },
+    ],
+  });
+  assert.equal(standing.checks, "pending");
+  assert.isFalse(WorkflowForge.isSettled("checks", standing, 60 * 60_000));
+});

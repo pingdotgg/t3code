@@ -221,8 +221,9 @@ export function evaluatePullRequestWatch(
       : (watch.checksAwaitedSince ?? null);
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
-  if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+  if (awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
+    // Checks the host will not list may still exist, so the hold ends without calling them absent.
+    if (!unread && detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;

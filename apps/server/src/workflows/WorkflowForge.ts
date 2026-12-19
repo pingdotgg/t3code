@@ -98,6 +98,7 @@ export const standingOf = (
   detail: Pick<PullRequestDetail, "state" | "checks" | "mergeability" | "url">,
 ): PullRequestStanding => {
   const listed = detail.checks.filter((check) => check.placeholder !== true);
+  const unread = listed.length < detail.checks.length;
   const counted = listed.some((check) => check.required === true)
     ? listed.filter((check) => check.required === true)
     : listed;
@@ -112,7 +113,17 @@ export const standingOf = (
   return {
     state: detail.state,
     // Pending first: the wait is for none of them still running, even once one has failed.
-    checks: counted.length === 0 ? "none" : pending ? "pending" : failing ? "failing" : "passing",
+    // Checks the host could not list may still be running, so that is not an empty list.
+    checks:
+      counted.length === 0
+        ? unread
+          ? "pending"
+          : "none"
+        : pending
+          ? "pending"
+          : failing
+            ? "failing"
+            : "passing",
     mergeability: detail.mergeability,
     url: detail.url,
   };

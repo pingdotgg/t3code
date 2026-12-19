@@ -892,6 +892,16 @@ describe("evaluatePullRequestWatch", () => {
       ["no-checks"],
     );
   });
+
+  it("stops holding for checks the host will not list, without calling them absent", () => {
+    const placeholder = { ...check("Overall check status", "action-required"), placeholder: true };
+    const unread = detail({ checks: [placeholder] });
+    assert.deepEqual(anHourLater(watch({ awaitingBaseline: "all" }), unread).flat(), []);
+    const first = evaluate(watch({ awaitingBaseline: "all" }), unread, noRemarks, 0);
+    assert.isTrue(first.next.checksPending);
+    const later = evaluate(first.next, unread, noRemarks, 16 * 60_000);
+    assert.isFalse(later.next.checksPending);
+  });
 });
 
 describe("pullRequestWatchMessage", () => {
