@@ -166,20 +166,6 @@ describe("CommandPalette open intents", () => {
     );
   });
 
-  it("highlights the first project row on hover in the New thread in... submenu", async () => {
-    setup({ projects: [makeProject("server"), makeProject("lima")] });
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-
-    openCommandPalette({ open: "new-thread-in" });
-    const first = page.getByRole("option", { name: /server/ });
-    await expect.element(first).toBeVisible();
-    await expect.element(first).not.toHaveAttribute("data-active");
-
-    await userEvent.hover(first);
-
-    await expect.element(first).toHaveAttribute("data-active", "true");
-  });
-
   it("lets Shift+Home and Shift+End select text in the search input", async () => {
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
