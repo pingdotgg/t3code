@@ -10,9 +10,11 @@ export const withChatGptSessionLock = <A, E, R>(
   directory: string | undefined,
   key: string,
   instanceId: ProviderInstanceId,
-  task: Effect.Effect<A, E, R>,
+  task:
+    | Effect.Effect<A, E, R>
+    | ((assertHeld: Effect.Effect<void, ProviderSetupError>) => Effect.Effect<A, E, R>),
 ): Effect.Effect<A, E | ProviderSetupError, R> => {
-  if (!directory) return task;
+  if (!directory) return typeof task === "function" ? task(Effect.void) : task;
   const failure = () =>
     new ProviderSetupError({
       instanceId,
@@ -23,6 +25,8 @@ export const withChatGptSessionLock = <A, E, R>(
     Effect.gen(function* () {
       const compromised = yield* Deferred.make<never, ProviderSetupError>();
       const services = yield* Effect.context<never>();
+      let lost = false;
+      const assertHeld = Effect.suspend(() => (lost ? Effect.fail(failure()) : Effect.void));
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () =>
@@ -31,14 +35,17 @@ export const withChatGptSessionLock = <A, E, R>(
               stale: 120_000,
               update: 10_000,
               retries: { retries: 80, factor: 1, minTimeout: 500, maxTimeout: 500 },
-              onCompromised: () =>
-                Effect.runSyncWith(services)(Deferred.fail(compromised, failure())),
+              onCompromised: () => {
+                lost = true;
+                Effect.runSyncWith(services)(Deferred.fail(compromised, failure()));
+              },
             }),
           catch: failure,
         }),
-        (release) => Effect.promise(() => release()).pipe(Effect.ignore),
+        (release) => Effect.promise(() => release().catch(() => undefined)),
       );
-      return yield* Effect.raceFirst(task, Deferred.await(compromised));
+      const body = typeof task === "function" ? task(assertHeld) : task;
+      return yield* Effect.raceFirst(body, Deferred.await(compromised));
     }),
   );
 };
