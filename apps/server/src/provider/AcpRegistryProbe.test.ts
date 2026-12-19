@@ -243,7 +243,7 @@ describe("ACP Registry probe", () => {
     ]);
   });
 
-  it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
+  it("routes dollar-prefixed, Devin skill-category, and SKILL.md metadata ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([
         { name: "$workspace-skill", description: "Run the workspace skill" },
@@ -256,6 +256,24 @@ describe("ACP Registry probe", () => {
           _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
         },
         {
+          name: "animate",
+          description: "Build an animation",
+          _meta: {
+            scope: "user",
+            path: "/home/test/.grok/skills/animate/SKILL.md",
+            bareName: "animate",
+            qualifiedName: "user:animate",
+          },
+        },
+        {
+          name: "deep-research",
+          description: "Run workflow",
+          _meta: {
+            workflowSource: "builtin",
+            workflowPath: "/home/test/.grok/bundled/workflows/deep-research.rhai",
+          },
+        },
+        {
           name: "plan",
           description: "Plan first",
           input: { type: "text", hint: "[prompt]" },
@@ -265,6 +283,7 @@ describe("ACP Registry probe", () => {
     ).toEqual({
       slashCommands: [
         { name: "review", description: "Review changes" },
+        { name: "deep-research", description: "Run workflow" },
         { name: "plan", description: "Plan first", input: { hint: "[prompt]" } },
       ],
       skills: [
@@ -282,7 +301,15 @@ describe("ACP Registry probe", () => {
           scope: "agent",
           enabled: true,
         },
+        {
+          name: "animate",
+          description: "Build an animation",
+          path: "/home/test/.grok/skills/animate/SKILL.md",
+          scope: "user",
+          enabled: true,
+        },
       ],
+      slashSkillNames: ["full-send", "animate"],
     });
   });
 

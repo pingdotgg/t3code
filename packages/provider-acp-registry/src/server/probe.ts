@@ -212,6 +212,7 @@ export function normalizeAcpRegistryAuthMethods(
 export interface AcpRegistryAvailableCommands {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly slashSkillNames?: ReadonlyArray<string>;
 }
 
 export interface AcpRegistryLiveConfiguration {
@@ -303,12 +304,29 @@ function acpRegistryAdvertisesModelCatalog(
   );
 }
 
+const SKILL_FILE_PATH_PATTERN = /(?:^|[\\/])skill\.md$/iu;
+
+function acpCommandSkillPath(meta: EffectAcpSchema.AvailableCommand["_meta"]): string | undefined {
+  if (typeof meta?.path !== "string") return undefined;
+  const trimmed = meta.path.trim();
+  return trimmed.length > 0 && trimmed.length <= 4_096 && SKILL_FILE_PATH_PATTERN.test(trimmed)
+    ? trimmed
+    : undefined;
+}
+
+function acpCommandSkillScope(meta: EffectAcpSchema.AvailableCommand["_meta"]): string {
+  return typeof meta?.scope === "string"
+    ? (boundedOpaqueValue(meta.scope.trim(), MAX_ID_LENGTH) ?? "agent")
+    : "agent";
+}
+
 export function normalizeAcpRegistryCommands(
   commands: ReadonlyArray<EffectAcpSchema.AvailableCommand>,
 ): AcpRegistryAvailableCommands {
   const seen = new Set<string>();
   const slashCommands: Array<ServerProviderSlashCommand> = [];
   const skills: Array<ServerProviderSkill> = [];
+  const slashSkillNames: Array<string> = [];
   for (const command of commands) {
     const name = boundedOpaqueValue(command.name, MAX_ID_LENGTH);
     if (name === undefined) continue;
@@ -318,16 +336,21 @@ export function normalizeAcpRegistryCommands(
     const description = boundedText(command.description, MAX_DESCRIPTION_LENGTH);
     const hint = command.input ? boundedText(command.input.hint, MAX_DESCRIPTION_LENGTH) : "";
     const isDollarSkill = name.startsWith("$");
-    if (isDollarSkill || command._meta?.["cognition.ai/category"] === "Skills") {
+    const skillPath = acpCommandSkillPath(command._meta);
+    const isSlashSkill =
+      !isDollarSkill &&
+      (command._meta?.["cognition.ai/category"] === "Skills" || skillPath !== undefined);
+    if (isDollarSkill || isSlashSkill) {
       const skillName = isDollarSkill ? boundedOpaqueValue(name.slice(1), MAX_ID_LENGTH) : name;
       if (skillName === undefined) continue;
       skills.push({
         name: skillName,
         ...(description ? { description } : {}),
-        path: `acp://skill/${encodeURIComponent(skillName)}`,
-        scope: "agent",
+        path: skillPath ?? `acp://skill/${encodeURIComponent(skillName)}`,
+        scope: skillPath !== undefined ? acpCommandSkillScope(command._meta) : "agent",
         enabled: true,
       });
+      if (isSlashSkill) slashSkillNames.push(skillName);
     } else {
       slashCommands.push({
         name,
@@ -336,7 +359,11 @@ export function normalizeAcpRegistryCommands(
       });
     }
   }
-  return { slashCommands, skills };
+  return {
+    slashCommands,
+    skills,
+    ...(slashSkillNames.length > 0 ? { slashSkillNames } : {}),
+  };
 }
 
 export function acpRegistryProbeResult(
@@ -423,6 +450,7 @@ export interface AcpRegistryConfigurationProbeResult {
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
+  readonly slashSkillNames?: ReadonlyArray<string>;
   readonly modelsFromModelSelect?: boolean;
 }
 
@@ -722,6 +750,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         ),
         slashCommands: session.commands.slashCommands,
         skills: session.commands.skills,
+        ...(session.commands.slashSkillNames
+          ? { slashSkillNames: session.commands.slashSkillNames }
+          : {}),
         supportsAudioInput:
           session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
         modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,

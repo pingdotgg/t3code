@@ -284,6 +284,7 @@ interface OpenRegistryHarnessOptions {
   readonly storedModel?: string;
   readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
   readonly liveConfiguration?: AcpRegistryLiveConfiguration;
+  readonly probedSlashSkillNames?: ReadonlyArray<string>;
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
@@ -321,6 +322,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       if (options.liveConfiguration !== undefined) {
         yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
+      }
+      if (options.probedSlashSkillNames !== undefined) {
+        yield* base.setProbedSlashSkillNames(instanceId, options.probedSlashSkillNames);
       }
       return AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator.of({
         ...base,
@@ -2552,4 +2556,63 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
     );
   });
+
+  it.effect("rewrites $skill mentions to /skill using probed fallback then live ACP skills", () =>
+    Effect.gen(function* () {
+      const seenPrompts: Array<string> = [];
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "grok", commandArgs: ["agent", "stdio"] },
+        probedSlashSkillNames: ["animate"],
+        continuationEnabled: false,
+        runtime: {
+          sessionId: "skill-session",
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: ({ prompt }) =>
+            Effect.sync(() => {
+              const text = prompt
+                .filter(
+                  (block): block is { readonly type: "text"; readonly text: string } =>
+                    block.type === "text",
+                )
+                .map((block) => block.text)
+                .join("\n");
+              seenPrompts.push(text);
+              return END_TURN;
+            }),
+        },
+      });
+
+      // Before live available_commands_update arrives, probed slash skills still rewrite.
+      const first = yield* reg.thread.startTurn("$animate bounce the button", {
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+      });
+      assert.equal((yield* first.awaitTerminal()).status, "completed");
+
+      yield* reg.controller().emitAvailableCommands(
+        [
+          {
+            name: "live-skill",
+            description: "Live slash skill",
+            _meta: { scope: "user", path: "/home/test/.grok/skills/live-skill/SKILL.md" },
+          },
+          { name: "$native-dollar", description: "Dollar-prefixed skill" },
+        ],
+        "skill-session",
+      );
+
+      // Once live commands arrive, they replace the probed fallback and leave `$`-prefixed skills intact.
+      const second = yield* reg.thread.startTurn("$animate $live-skill $native-dollar", {
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+      });
+      assert.equal((yield* second.awaitTerminal()).status, "completed");
+
+      assert.equal(seenPrompts[0], "/animate bounce the button");
+      assert.include(seenPrompts[1] ?? "", "$animate /live-skill $native-dollar");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

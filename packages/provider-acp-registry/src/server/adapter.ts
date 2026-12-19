@@ -4,7 +4,6 @@ import {
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
   devinAnswerablePermissionOptions,
-  rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
@@ -19,6 +18,7 @@ import {
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -179,6 +179,13 @@ function makeAcpRegistryRuntime(
         Effect.provide(context),
       );
     });
+}
+
+// ACP agents that advertise skills as unprefixed slash commands expect `/name`; T3 composers insert `$name`.
+function rewriteAcpSlashSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
+  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
+    skillNames.has(name) ? `${prefix}/${name}` : match,
+  );
 }
 
 const isHermes = (
@@ -356,23 +363,16 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
               options.instanceId,
               normalizeAcpRegistryCommands(commands),
             ),
-          ...(isDevin
-            ? {
-                rewriteUserText: (text) =>
-                  runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => text,
-                        onSome: ({ skills }) =>
-                          rewriteDevinSkillMentions(
-                            text,
-                            new Set(skills.map((skill) => skill.name)),
-                          ),
-                      }),
-                    ),
-                  ),
-              }
-            : {}),
+          rewriteUserText: (text) =>
+            runtimeCoordinator
+              .getSlashSkillNames(options.instanceId)
+              .pipe(
+                Effect.map((slashSkillNames) =>
+                  slashSkillNames.length > 0
+                    ? rewriteAcpSlashSkillMentions(text, new Set(slashSkillNames))
+                    : text,
+                ),
+              ),
           // A new Copilot session starts at its own effort, not the one the composer shows.
           ...(isCopilot
             ? {
