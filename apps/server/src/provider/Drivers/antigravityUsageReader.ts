@@ -5,7 +5,11 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import { pipe } from "effect/Function";
 
-import type { UsageRecord } from "@t3tools/provider-core/server/usage";
+import {
+  parseTimestampMs,
+  tokenCount,
+  type UsageRecord,
+} from "@t3tools/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -290,6 +294,156 @@ const GENERATION_BATCH_ROWS = 64;
 const STEP_BATCH_ROWS = 256;
 const BATCH_BYTES = 512 * 1024;
 const INLINE_BLOB_BYTES = 128 * 1024;
+const TRANSCRIPT_CHUNK_BYTES = 256 * 1024;
+const NEWLINE = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+const TRANSCRIPT_USAGE_MARKER = Buffer.from('_tokens"');
+const TRANSCRIPT_FILE_NAMES = ["transcript.jsonl", "transcript_full.jsonl"] as const;
+
+const isTranscriptPath = (filePath: string) => filePath.endsWith(".jsonl");
+
+export const brainDirectoryFor = (pathService: Path.Path, directory: string) =>
+  pathService.basename(directory) === "conversations"
+    ? pathService.join(pathService.dirname(directory), "brain")
+    : pathService.join(directory, "brain");
+
+const readTranscript = Effect.fn("readTranscript")(function* (
+  path: string,
+  sessionId: string,
+  fallbackTimestamp: number,
+) {
+  return yield* Effect.acquireUseRelease(
+    Effect.tryPromise({
+      try: () => NodeFSP.open(path, "r"),
+      catch: (cause) => new AntigravityDatabaseDecodeError({ path, cause }),
+    }),
+    (handle) =>
+      Effect.gen(function* () {
+        const candidates: UsageCandidate[] = [];
+        let firstModel = "";
+        let lastModel = "";
+        const parseLine = (rawLine: Buffer) => {
+          if (!rawLine.includes(TRANSCRIPT_USAGE_MARKER)) return;
+          const trimmed =
+            rawLine.length > 0 && rawLine[rawLine.length - 1] === CARRIAGE_RETURN
+              ? rawLine.subarray(0, -1)
+              : rawLine;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(trimmed.toString("utf8"));
+          } catch {
+            return;
+          }
+          if (typeof parsed !== "object" || parsed === null) return;
+          const entry = parsed as Record<string, unknown>;
+          if (entry["type"] !== "PLANNER_RESPONSE" && entry["type"] !== "CHECKPOINT") return;
+          const rawModel = typeof entry["model"] === "string" ? modelName(entry["model"]) : "";
+          if (rawModel.length > 0) {
+            if (firstModel.length === 0) firstModel = rawModel;
+            lastModel = rawModel;
+          }
+          const uncachedInputTokens = tokenCount(entry["input_tokens"]);
+          const cachedInputTokens = tokenCount(entry["cache_read_tokens"]);
+          const cacheCreationTokens = tokenCount(entry["cache_creation_tokens"]);
+          const outputTokens = tokenCount(entry["output_tokens"]);
+          if (uncachedInputTokens + cachedInputTokens + cacheCreationTokens + outputTokens === 0) {
+            return;
+          }
+          const reasoningTokens = Math.min(outputTokens, tokenCount(entry["thinking_tokens"]));
+          const parsedTimestampMs = parseTimestampMs(entry["created_at"]);
+          const model = rawModel || lastModel;
+          const key = `antigravity:transcript:${sessionId}:${candidates.length}:${uncachedInputTokens}:${cachedInputTokens}:${cacheCreationTokens}:${outputTokens}`;
+          candidates.push({
+            record: {
+              provider: "antigravity",
+              sessionId,
+              timestampMs: parsedTimestampMs ?? fallbackTimestamp,
+              model,
+              totals: {
+                uncachedInputTokens,
+                cachedInputTokens,
+                cacheCreationTokens,
+                outputTokens,
+                reasoningTokens,
+              },
+              reportedCostUsd: null,
+              speed: "standard",
+              dedupeKey: key,
+            },
+            modelId: 0,
+            modelQuality: isConcreteModel(model) ? 4 : model ? 1 : 0,
+            keys: [key],
+            timestampQuality: parsedTimestampMs !== null ? 2 : 0,
+          });
+        };
+
+        const buffer = Buffer.allocUnsafe(TRANSCRIPT_CHUNK_BYTES);
+        let position = 0;
+        let pendingChunks: Buffer[] = [];
+        let pendingBytes = 0;
+        while (true) {
+          const bytesRead = yield* Effect.tryPromise({
+            try: async () => (await handle.read(buffer, 0, buffer.length, position)).bytesRead,
+            catch: (cause) => new AntigravityDatabaseDecodeError({ path, cause }),
+          });
+          if (bytesRead === 0) break;
+          position += bytesRead;
+          const chunk = buffer.subarray(0, bytesRead);
+          let lineStart = 0;
+          while (lineStart < chunk.length) {
+            const newlineIndex = chunk.indexOf(NEWLINE, lineStart);
+            if (newlineIndex === -1) {
+              const tail = chunk.subarray(lineStart);
+              if (tail.length > 0) {
+                pendingChunks.push(Buffer.from(tail));
+                pendingBytes += tail.length;
+              }
+              break;
+            }
+            const segment = chunk.subarray(lineStart, newlineIndex);
+            if (pendingBytes === 0) {
+              parseLine(segment);
+            } else {
+              if (segment.length > 0) {
+                pendingChunks.push(Buffer.from(segment));
+                pendingBytes += segment.length;
+              }
+              parseLine(
+                pendingChunks.length === 1
+                  ? pendingChunks[0]!
+                  : Buffer.concat(pendingChunks, pendingBytes),
+              );
+              pendingChunks = [];
+              pendingBytes = 0;
+            }
+            lineStart = newlineIndex + 1;
+          }
+          yield* Effect.yieldNow;
+        }
+        if (pendingBytes > 0) {
+          parseLine(
+            pendingChunks.length === 1
+              ? pendingChunks[0]!
+              : Buffer.concat(pendingChunks, pendingBytes),
+          );
+        }
+        if (firstModel.length > 0) {
+          const quality = isConcreteModel(firstModel) ? 4 : 1;
+          for (const candidate of candidates) {
+            if (candidate.record.model.length === 0) {
+              candidate.record = { ...candidate.record, model: firstModel };
+              candidate.modelQuality = quality;
+            }
+          }
+        }
+        return {
+          candidates,
+          models: new Map<number, string | null>(),
+        } satisfies NonNullable<AntigravityDatabaseData>;
+      }),
+    (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
+  );
+});
 
 // typeof() and length() read only SQLite's record header, keeping oversized blobs and non-blob text unread.
 // Return 1 for oversized blobs and 0 for other non-blob/non-null types so JS distinguishes them without an extra column.
@@ -568,7 +722,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 2 as const;
+const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -759,6 +913,9 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   return databases;
 }
 
+const tokenSignature = (totals: UsageRecord["totals"]) =>
+  `${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.outputTokens}`;
+
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (
   pending: ReadonlyArray<{
     readonly root: string;
@@ -767,7 +924,8 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   }>,
 ) {
   const models = new Map<number, string | null>();
-  for (const { data } of pending) {
+  for (const { path, data } of pending) {
+    if (isTranscriptPath(path)) continue;
     for (const [id, model] of data.models) rememberModel(models, id, model);
   }
   const files: Array<{ root: string; path: string; records: UsageRecord[] }> = pending.map(
@@ -838,7 +996,60 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
       identities.set(key, index);
     }
   };
-  for (const [fileIndex, { data }] of pending.entries()) {
+
+  // Track each session's own deduplicated DB calls before cross-session fork merges reassign owners,
+  // so matching transcript lines against a forked parent's DB still recognizes its surviving calls.
+  interface SessionDbState {
+    readonly groups: Array<{ parent: number; totals: UsageRecord["totals"] }>;
+    readonly identities: Map<string, number>;
+    fallbackModel: string;
+  }
+  const sessionDbStates = new Map<string, SessionDbState>();
+  const recordSessionDbCall = (candidate: UsageCandidate, resolvedModel: string) => {
+    let state = sessionDbStates.get(candidate.record.sessionId);
+    if (state === undefined) {
+      state = { groups: [], identities: new Map(), fallbackModel: "" };
+      sessionDbStates.set(candidate.record.sessionId, state);
+    }
+    if (resolvedModel.length > 0 && !resolvedModel.startsWith("antigravity-")) {
+      state.fallbackModel = resolvedModel;
+    }
+    const findInSession = (index: number): number => {
+      let root = index;
+      while (state.groups[root]!.parent !== root) root = state.groups[root]!.parent;
+      while (index !== root) {
+        const parent = state.groups[index]!.parent;
+        state.groups[index]!.parent = root;
+        index = parent;
+      }
+      return root;
+    };
+    const current = state.groups.length;
+    state.groups.push({ parent: current, totals: candidate.record.totals });
+    for (const key of candidate.keys) {
+      const existing = state.identities.get(key);
+      if (existing !== undefined) {
+        const a = findInSession(existing);
+        const b = findInSession(current);
+        if (a !== b) {
+          const x = state.groups[a]!.totals;
+          const y = state.groups[b]!.totals;
+          state.groups[a]!.totals = {
+            uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
+            cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
+            cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
+            outputTokens: Math.max(x.outputTokens, y.outputTokens),
+            reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+          };
+          state.groups[b]!.parent = a;
+        }
+      }
+      state.identities.set(key, current);
+    }
+  };
+
+  for (const [fileIndex, { path, data }] of pending.entries()) {
+    if (isTranscriptPath(path)) continue;
     for (const [index, candidate] of data.candidates.entries()) {
       const learned = models.get(candidate.modelId);
       const fallback = learned === null ? undefined : MODEL_IDS[candidate.modelId];
@@ -848,6 +1059,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
         fallback ||
         candidate.record.model ||
         (candidate.modelId > 0 ? `antigravity-model-${candidate.modelId}` : "antigravity-unknown");
+      recordSessionDbCall(candidate, model);
       append(
         {
           ...candidate,
@@ -860,6 +1072,53 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
       if (index % 256 === 255) yield* Effect.yieldNow;
     }
   }
+
+  const dbCallsBySession = new Map<
+    string,
+    { readonly tokenCounts: ReadonlyMap<string, number>; readonly fallbackModel: string }
+  >();
+  for (const [sessionId, state] of sessionDbStates) {
+    const tokenCounts = new Map<string, number>();
+    for (const [index, group] of state.groups.entries()) {
+      if (group.parent !== index) continue;
+      const sig = tokenSignature(group.totals);
+      tokenCounts.set(sig, (tokenCounts.get(sig) ?? 0) + 1);
+    }
+    dbCallsBySession.set(sessionId, { tokenCounts, fallbackModel: state.fallbackModel });
+  }
+
+  for (const [fileIndex, { path, data }] of pending.entries()) {
+    if (!isTranscriptPath(path) || data.candidates.length === 0) continue;
+    const sessionId = data.candidates[0]!.record.sessionId;
+    const sessionDb = dbCallsBySession.get(sessionId);
+    const remaining = sessionDb === undefined ? undefined : new Map(sessionDb.tokenCounts);
+    const keep = Array.from({ length: data.candidates.length }, () => false);
+    // Match surviving DB calls from the end backward so earlier rewound turns retain their timestamps and models.
+    for (let index = data.candidates.length - 1; index >= 0; index -= 1) {
+      const sig = tokenSignature(data.candidates[index]!.record.totals);
+      const count = remaining?.get(sig) ?? 0;
+      if (count > 0) {
+        remaining!.set(sig, count - 1);
+      } else {
+        keep[index] = true;
+      }
+    }
+    for (const [index, candidate] of data.candidates.entries()) {
+      if (keep[index]) {
+        const model = candidate.record.model || sessionDb?.fallbackModel || "antigravity-unknown";
+        append(
+          {
+            ...candidate,
+            record: { ...candidate.record, model },
+            modelQuality: isConcreteModel(model) ? 4 : model !== "antigravity-unknown" ? 1 : 0,
+          },
+          fileIndex,
+        );
+      }
+      if (index % 256 === 255) yield* Effect.yieldNow;
+    }
+  }
+
   for (const [index, group] of groups.entries()) {
     if (group.parent === index) {
       files[group.fileIndex]!.records.push(withRateModel(group.record));
@@ -900,22 +1159,38 @@ function filterFilesBySinceMs(
   }));
 }
 
-interface DiscoveredDb {
+interface DiscoveredSource {
+  readonly kind: "database" | "transcript";
   readonly root: string;
   readonly path: string;
   readonly canonical: string;
+  readonly sessionId: string;
+  readonly preStatted?: {
+    readonly fingerprint: string | null;
+    readonly mtimeMs: number;
+  };
 }
 
-interface StattedDb extends DiscoveredDb {
+interface StattedSource extends DiscoveredSource {
   readonly fingerprint: string | null;
   readonly mtimeMs: number;
 }
 
-async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<readonly StattedDb[]> {
-  const results: Array<StattedDb | undefined> = Array.from({ length: discovered.length });
+async function statSources(
+  discovered: readonly DiscoveredSource[],
+): Promise<readonly StattedSource[]> {
+  const results: Array<StattedSource | undefined> = Array.from({ length: discovered.length });
   const queue = discovered.entries();
   const worker = async (): Promise<void> => {
     for (const [index, item] of queue) {
+      if (item.preStatted !== undefined) {
+        results[index] = {
+          ...item,
+          fingerprint: item.preStatted.fingerprint,
+          mtimeMs: item.preStatted.mtimeMs,
+        };
+        continue;
+      }
       try {
         const stat = await statFile(item.path);
         const mainPart = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -936,7 +1211,64 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
     }
   };
   await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, discovered.length) }, worker));
-  return results as readonly StattedDb[];
+  return results as readonly StattedSource[];
+}
+
+interface BrainSessionDir {
+  readonly sessionId: string;
+  readonly logsDir: string;
+  readonly canonicalLogsDir: string;
+}
+
+interface ProbedTranscript {
+  readonly sessionId: string;
+  readonly path: string;
+  readonly canonical: string;
+  readonly fingerprint: string | null;
+  readonly mtimeMs: number;
+}
+
+async function probeBrainTranscripts(
+  pathService: Path.Path,
+  sessions: readonly BrainSessionDir[],
+): Promise<readonly (ProbedTranscript | undefined)[]> {
+  const results: Array<ProbedTranscript | undefined> = Array.from({ length: sessions.length });
+  const queue = sessions.entries();
+  const worker = async (): Promise<void> => {
+    for (const [index, session] of queue) {
+      for (const fileName of TRANSCRIPT_FILE_NAMES) {
+        const candidatePath = pathService.join(session.logsDir, fileName);
+        try {
+          const stat = await lstatFile(candidatePath);
+          if (stat.isSymbolicLink() || !stat.isFile()) break;
+          results[index] = {
+            sessionId: session.sessionId,
+            path: candidatePath,
+            canonical: pathService.join(session.canonicalLogsDir, fileName),
+            fingerprint: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
+            mtimeMs: stat.mtimeMs,
+          };
+          break;
+        } catch (cause: unknown) {
+          const code =
+            typeof cause === "object" && cause !== null && "code" in cause
+              ? (cause as { readonly code?: unknown }).code
+              : undefined;
+          if (code === "ENOENT" || code === "ENOTDIR") continue;
+          results[index] = {
+            sessionId: session.sessionId,
+            path: candidatePath,
+            canonical: pathService.join(session.canonicalLogsDir, fileName),
+            fingerprint: null,
+            mtimeMs: 0,
+          };
+          break;
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, sessions.length) }, worker));
+  return results;
 }
 
 export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFromCache")(function* (
@@ -977,20 +1309,24 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     }
     return a.length - b.length;
   };
-  for (const root of roots) {
-    // Match readAntigravityUsage's depth-first entry-name walk order so equal-quality dedupe
-    // tie-breaks assign the exact same owner model and session as a fresh disk scan.
-    const withinRoot: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
+  const collectCached = (root: string, baseDir: string, transcripts: boolean) => {
+    const withinDir: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
       [];
     for (const canonical of cache.databases.keys()) {
-      if (visited.has(canonical) || !isWithin(canonical, root)) continue;
-      withinRoot.push({
+      if (
+        visited.has(canonical) ||
+        isTranscriptPath(canonical) !== transcripts ||
+        !isWithin(canonical, baseDir)
+      ) {
+        continue;
+      }
+      withinDir.push({
         canonical,
-        segments: pathService.relative(root, canonical).split(pathService.sep),
+        segments: pathService.relative(baseDir, canonical).split(pathService.sep),
       });
     }
-    withinRoot.sort((a, b) => compareSegments(a.segments, b.segments));
-    for (const { canonical } of withinRoot) {
+    withinDir.sort((a, b) => compareSegments(a.segments, b.segments));
+    for (const { canonical } of withinDir) {
       visited.add(canonical);
       existingDirs.add(root);
       const entry = cache.databases.get(canonical);
@@ -998,6 +1334,12 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
         pending.push({ root, path: canonical, data: entry.data });
       }
     }
+  };
+  for (const root of roots) {
+    // Match readAntigravityUsage's walk order (databases first, then brain transcripts) so
+    // equal-quality dedupe tie-breaks and provisional reuse match a fresh disk scan.
+    collectCached(root, root, false);
+    collectCached(root, brainDirectoryFor(pathService, root), true);
   }
   const reused = reuseProvisionalResolution(cache.provisional, pending);
   const files = reused ?? (yield* resolveCandidates(pending));
@@ -1029,21 +1371,18 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const errors: string[] = [];
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
-  const discovered: DiscoveredDb[] = [];
+  const discovered: DiscoveredSource[] = [];
 
-  const walk = Effect.fn("antigravityUsageReader.walk")(function* (
-    directory: string,
-    root: string,
-    canonicalDirectory: string,
-  ): Effect.fn.Return<void> {
-    interface ListedEntry {
-      readonly name: string;
-      readonly isSymlink: boolean;
-      readonly isDir: boolean;
-      readonly isFile: boolean;
-      readonly typeKnown: boolean;
-    }
-    const entries = yield* Effect.promise(async (): Promise<ListedEntry[] | null> => {
+  interface ListedEntry {
+    readonly name: string;
+    readonly isSymlink: boolean;
+    readonly isDir: boolean;
+    readonly isFile: boolean;
+    readonly typeKnown: boolean;
+  }
+
+  const listDirectory = (directory: string, ignoreMissing: boolean) =>
+    Effect.promise(async (): Promise<ListedEntry[] | null> => {
       try {
         const dirents = await NodeFSP.readdir(directory, { withFileTypes: true });
         return dirents.map((entry) => {
@@ -1072,6 +1411,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         // If readdir({ withFileTypes: true }) raced with a vanishing child, fall back to a
         // names-only listing so per-entry lstat handles the race without dropping siblings.
         if (code === "ENOENT") {
+          if (ignoreMissing) return null;
           try {
             const names = await NodeFSP.readdir(directory);
             return names.map((name) => ({
@@ -1090,16 +1430,26 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
             return null;
           }
         }
+        if (ignoreMissing && code === "ENOTDIR") return null;
         errors.push(directory);
         return null;
       }
     });
+
+  const walk = Effect.fn("antigravityUsageReader.walk")(function* (
+    directory: string,
+    root: string,
+    canonicalDirectory: string,
+  ): Effect.fn.Return<void> {
+    const entries = yield* listDirectory(directory, false);
     if (entries === null) return;
     if (directory === root) existingDirs.add(root);
+    const skipBrainAtRoot = directory === root && pathService.basename(root) !== "conversations";
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       // Like a directory listing's entry types: symlinks are neither files nor directories.
       if (entry.isSymlink) continue;
+      if (skipBrainAtRoot && entry.name === "brain") continue;
       const entryPath = pathService.join(directory, entry.name);
       let { isDir, isFile, typeKnown } = entry;
       if (!typeKnown) {
@@ -1121,17 +1471,80 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         const canonical = pathService.join(canonicalDirectory, entry.name);
         if (visited.has(canonical)) continue;
         visited.add(canonical);
-        discovered.push({ root, path: entryPath, canonical });
+        discovered.push({
+          kind: "database",
+          root,
+          path: entryPath,
+          canonical,
+          sessionId: pathService.basename(entryPath, ".db"),
+        });
       }
+    }
+  });
+
+  const walkBrain = Effect.fn("antigravityUsageReader.walkBrain")(function* (
+    brainDirectory: string,
+    root: string,
+    canonicalBrainDirectory: string,
+  ): Effect.fn.Return<void> {
+    const entries = yield* listDirectory(brainDirectory, true);
+    if (entries === null) return;
+    existingDirs.add(root);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    const sessions: BrainSessionDir[] = [];
+    for (const entry of entries) {
+      if (entry.isSymlink) continue;
+      const entryPath = pathService.join(brainDirectory, entry.name);
+      let { isDir, typeKnown } = entry;
+      if (!typeKnown) {
+        const stat = yield* Effect.tryPromise({
+          try: () => lstatFile(entryPath),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (stat !== null) {
+          if (stat.isSymbolicLink()) continue;
+          isDir = stat.isDirectory();
+        }
+      }
+      if (!isDir) continue;
+      sessions.push({
+        sessionId: entry.name,
+        logsDir: pathService.join(entryPath, ".system_generated", "logs"),
+        canonicalLogsDir: pathService.join(
+          canonicalBrainDirectory,
+          entry.name,
+          ".system_generated",
+          "logs",
+        ),
+      });
+    }
+    if (sessions.length === 0) return;
+    const probed = yield* Effect.promise(() => probeBrainTranscripts(pathService, sessions));
+    for (const item of probed) {
+      if (item === undefined || visited.has(item.canonical)) continue;
+      visited.add(item.canonical);
+      discovered.push({
+        kind: "transcript",
+        root,
+        path: item.path,
+        canonical: item.canonical,
+        sessionId: item.sessionId,
+        preStatted: { fingerprint: item.fingerprint, mtimeMs: item.mtimeMs },
+      });
     }
   });
 
   for (const root of roots) {
     const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
     yield* walk(root, root, canonicalRoot);
+    const brainRoot = brainDirectoryFor(pathService, root);
+    const canonicalBrainRoot = yield* fileSystem
+      .realPath(brainRoot)
+      .pipe(Effect.orElseSucceed(() => brainDirectoryFor(pathService, canonicalRoot)));
+    yield* walkBrain(brainRoot, root, canonicalBrainRoot);
   }
 
-  const statted = yield* Effect.promise(() => statDatabases(discovered));
+  const statted = yield* Effect.promise(() => statSources(discovered));
 
   if (cache !== undefined) {
     for (const key of cache.databases.keys()) {
@@ -1166,11 +1579,11 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       data = cached.data;
     } else {
       allCacheHit = false;
-      const read = yield* readDatabase(
-        item.path,
-        pathService.basename(item.path, ".db"),
-        item.mtimeMs,
-      ).pipe(
+      const readEffect =
+        item.kind === "transcript"
+          ? readTranscript(item.path, item.sessionId, item.mtimeMs)
+          : readDatabase(item.path, item.sessionId, item.mtimeMs);
+      const read = yield* readEffect.pipe(
         Effect.map((value) => ({ ok: true as const, value })),
         Effect.catch(() => {
           errors.push(item.path);

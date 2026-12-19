@@ -25,6 +25,7 @@ import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
+  brainDirectoryFor,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -190,8 +191,13 @@ const make = Effect.gen(function* () {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
+      const brainDir = brainDirectoryFor(path, dir);
       const failed = result.errors.some(
-        (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
+        (error) =>
+          error === dir ||
+          error.startsWith(`${dir}${path.sep}`) ||
+          error === brainDir ||
+          error.startsWith(`${brainDir}${path.sep}`),
       );
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
