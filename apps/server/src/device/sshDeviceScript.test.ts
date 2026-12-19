@@ -137,6 +137,9 @@ it.effect("starts the hub requiring a session token and reports the one it print
           encoding: "utf8",
         });
       try {
+        // A dotfiles-managed ~/.t3 symlink must not stop the hub.
+        await NodeFSP.mkdir(NodePath.join(home, "dotfiles-t3"));
+        await NodeFSP.symlink(NodePath.join(home, "dotfiles-t3"), NodePath.join(home, ".t3"));
         const state = NodePath.join(home, ".t3/device/hosts/owner");
         const install = NodePath.join(
           home,
@@ -161,9 +164,6 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
 
         // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
         await NodeFSP.mkdir(state, { recursive: true });
-        await NodeFSP.chmod(NodePath.join(home, ".t3"), 0o775);
-        await NodeFSP.chmod(NodePath.join(home, ".t3/device"), 0o775);
-        await NodeFSP.chmod(state, 0o755);
         await NodeFSP.writeFile(
           NodePath.join(state, "hub.log"),
           "“Get Display Info” is not supported\n".repeat(20),
@@ -173,9 +173,6 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         const started = run("start");
         expect(started.stderr).toBe("");
         expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
-        expect((await NodeFSP.lstat(NodePath.join(home, ".t3"))).mode & 0o777).toBe(0o755);
-        expect((await NodeFSP.lstat(NodePath.join(home, ".t3/device"))).mode & 0o777).toBe(0o700);
-        expect((await NodeFSP.lstat(state)).mode & 0o777).toBe(0o700);
         expect(
           JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
         ).toBe("printed-token");
@@ -356,7 +353,7 @@ if (args[0] === "--serve-daemon") {
 }`,
           );
 
-          // Unrepairable ancestor above ~/.t3: never chmods HOME, surfaces agent-device's refusal with secrets redacted.
+          // Unrepairable ancestor above ~/.t3: never chmods HOME, and shows only the structured failure, not the daemon's output.
           await NodeFSP.mkdir(state, { recursive: true });
           await NodeFSP.chmod(home, 0o775);
           await NodeFSP.chmod(t3Dir, 0o775);
@@ -368,13 +365,11 @@ if (args[0] === "--serve-daemon") {
           expect(refused.status).toBe(1);
           expect((await NodeFSP.lstat(home)).mode & 0o777).toBe(0o775);
           expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(0o755);
-          expect(refused.stderr).toContain(`${home} is writable by group or others`);
           expect(refused.stderr).not.toContain("secret123");
-          expect(refused.stderr).toContain("Bearer [redacted]");
           expect(sshStartFailureMessage(`ssh warning\n${refused.stderr}`)).toBe(
-            refused.stderr.trim(),
+            `The agent-device daemon did not become ready in ${state} (exit status 1).`,
           );
-          expect(sshStartFailureMessage("npm ERR! registry token leaked\n")).toBeUndefined();
+          expect(sshStartFailureMessage("Config rejected: access_token=EXAMPLE\n")).toBeUndefined();
 
           // Once HOME is safe, a group-writable ~/.t3 is repaired (go-w only) and the daemon starts.
           await NodeFSP.chmod(home, 0o755);
@@ -402,8 +397,9 @@ if (args[0] === "--serve-daemon") {
           await NodeFSP.symlink(home, t3Dir);
           const symlinkedRoot = run("agent-start");
           expect(symlinkedRoot.status).toBe(1);
-          expect(symlinkedRoot.stderr).toContain(`${t3Dir} is a symbolic link.`);
-          expect(sshStartFailureMessage(symlinkedRoot.stderr)).toBe(symlinkedRoot.stderr.trim());
+          expect(sshStartFailureMessage(symlinkedRoot.stderr)).toBe(
+            `Cannot prepare the device state directory: ${t3Dir} is a symbolic link.`,
+          );
         } finally {
           if (daemonPid !== undefined) {
             try {

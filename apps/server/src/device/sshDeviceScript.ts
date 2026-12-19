@@ -1,21 +1,52 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
-const SSH_STATE_DIR_ERROR_PREFIX = "Cannot prepare device state directory ";
-const SSH_AGENT_NOT_READY_PREFIX = "agent-device daemon did not become ready in ";
-const MAX_SSH_START_FAILURE_LENGTH = 800;
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-/** Extracts the bounded diagnostic line `remoteDeviceScript` prints for state-dir or daemon startup failures. */
+const SSH_START_FAILURE_MARKER = "t3-device-start-failure ";
+
+const SshStartFailure = Schema.fromJsonString(
+  Schema.Struct({
+    reason: Schema.Literals([
+      "symlink",
+      "not_directory",
+      "foreign_owner",
+      "shared_writable",
+      "permissions",
+      "daemon_not_ready",
+    ]),
+    path: Schema.String,
+    status: Schema.NullOr(Schema.Int),
+  }),
+);
+const decodeSshStartFailure = Schema.decodeUnknownOption(SshStartFailure);
+
+/** Maps the structured failure line `remoteDeviceScript` prints on start to a fixed message; other output is never shown. */
 export const sshStartFailureMessage = (stderr: string): string | undefined => {
-  const line = stderr
-    .split(/\r?\n/u)
-    .map((entry) => entry.trim())
-    .find(
-      (entry) =>
-        entry.startsWith(SSH_STATE_DIR_ERROR_PREFIX) ||
-        entry.startsWith(SSH_AGENT_NOT_READY_PREFIX),
-    );
-  return line ? line.slice(0, MAX_SSH_START_FAILURE_LENGTH) : undefined;
+  const line = stderr.split(/\r?\n/u).find((entry) => entry.startsWith(SSH_START_FAILURE_MARKER));
+  if (line === undefined) return undefined;
+  const failure = Option.getOrUndefined(
+    decodeSshStartFailure(line.slice(SSH_START_FAILURE_MARKER.length)),
+  );
+  if (!failure || failure.path.length > 1024 || /\p{Cc}/u.test(failure.path)) return undefined;
+  const prefix = "Cannot prepare the device state directory: ";
+  switch (failure.reason) {
+    case "symlink":
+      return `${prefix}${failure.path} is a symbolic link.`;
+    case "not_directory":
+      return `${prefix}${failure.path} is not a directory.`;
+    case "foreign_owner":
+      return `${prefix}${failure.path} is owned by another user.`;
+    case "shared_writable":
+      return `${prefix}${failure.path} is writable by group or others and is not owned by you.`;
+    case "permissions":
+      return `${prefix}could not create ${failure.path} or update its permissions.`;
+    case "daemon_not_ready":
+      return `The agent-device daemon did not become ready in ${failure.path}${
+        failure.status === null ? "" : ` (exit status ${failure.status})`
+      }.`;
+  }
 };
 
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
@@ -45,8 +76,7 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
-const stateDirErrorPrefix = ${JSON.stringify(SSH_STATE_DIR_ERROR_PREFIX)};
-const agentNotReadyPrefix = ${JSON.stringify(SSH_AGENT_NOT_READY_PREFIX)};
+const startFailureMarker = ${JSON.stringify(SSH_START_FAILURE_MARKER)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -61,6 +91,8 @@ const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
+// The server shows only this structured line from a failed start, never other output.
+const startFailure = (reason, dir, status = null) => { throw Error(startFailureMarker + JSON.stringify({ reason, path: dir, status })); };
 // agent-device checks every ancestor and requires private state directories; mkdir mode leaves existing directories unchanged.
 // Only strip group/other write on ~/.t3 (shared with non-device T3 data); never touch above ~/.t3 or unowned directories.
 const ensureStateDir = () => {
@@ -68,7 +100,6 @@ const ensureStateDir = () => {
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
     return;
   }
-  const fail = (reason) => { throw Error(stateDirErrorPrefix + state + ': ' + reason); };
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
   const dirFlags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
   const openDir = (dir) => {
@@ -78,41 +109,41 @@ const ensureStateDir = () => {
       if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
         let isLink = error.code === 'ELOOP';
         if (!isLink) { try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {} }
-        fail(dir + (isLink ? ' is a symbolic link.' : ' is not a directory.'));
+        startFailure(isLink ? 'symlink' : 'not_directory', dir);
       }
-      fail('could not inspect ' + dir + ' (' + (error.code || error.message) + ').');
+      startFailure('permissions', dir);
     }
   };
   const ensureDir = (dir, policy) => {
     let fd = openDir(dir);
     if (fd === null) {
       try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-      catch (error) { fail('could not create ' + dir + ' (' + (error.code || error.message) + ').'); }
+      catch { startFailure('permissions', dir); }
       fd = openDir(dir);
-      if (fd === null) fail(dir + ' could not be verified.');
+      if (fd === null) startFailure('permissions', dir);
     }
     try {
       const info = fs.fstatSync(fd);
-      if (!info.isDirectory()) fail(dir + ' is not a directory.');
+      if (!info.isDirectory()) startFailure('not_directory', dir);
       const owned = uid === undefined || info.uid === uid;
       if (policy === 'strip-write') {
         if ((info.mode & 0o022) !== 0) {
-          if (!owned) fail(dir + ' is writable by group or others and is not owned by the current user.');
+          if (!owned) startFailure('shared_writable', dir);
           try { fs.fchmodSync(fd, (info.mode & 0o7777) & ~0o022); }
-          catch (error) { fail('could not update permissions on ' + dir + ' (' + (error.code || error.message) + ').'); }
+          catch { startFailure('permissions', dir); }
         } else if (!owned && info.uid !== 0) {
-          fail(dir + ' is owned by another user.');
+          startFailure('foreign_owner', dir);
         }
         return;
       }
       if (!owned) {
-        if (dir === state || info.uid !== 0) fail(dir + ' is owned by another user.');
-        if ((info.mode & 0o022) !== 0) fail(dir + ' is writable by group or others and is not owned by the current user.');
+        if (dir === state || info.uid !== 0) startFailure('foreign_owner', dir);
+        if ((info.mode & 0o022) !== 0) startFailure('shared_writable', dir);
         return;
       }
       if ((info.mode & 0o777) !== 0o700) {
         try { fs.fchmodSync(fd, 0o700); }
-        catch (error) { fail('could not update permissions on ' + dir + ' (' + (error.code || error.message) + ').'); }
+        catch { startFailure('permissions', dir); }
       }
     } finally {
       fs.closeSync(fd);
@@ -124,39 +155,6 @@ const ensureStateDir = () => {
     current = path.join(current, part);
     ensureDir(current, 'private');
   }
-};
-const sanitizeDetail = (value) => value
-  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[redacted]')
-  .replace(/("(?:access_token|authToken|bearerToken|credential|pairingToken|token)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2')
-  .replace(/\b((?:auth_?)?token=)[^\s,&;]+/gi, '$1[redacted]')
-  .replace(/\s+/g, ' ')
-  .trim()
-  .slice(0, 500);
-const firstDiagnosticLine = (text) => {
-  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const substantive = lines.filter(line => !/^\(node:\d+\)\s/.test(line) && !/^at\s/.test(line));
-  return substantive[0] || lines[0] || '';
-};
-const agentStartDetail = (result) => {
-  if (!result) return '';
-  const stdout = (result.stdout || '').trim();
-  if (stdout) {
-    try {
-      const parsed = JSON.parse(stdout);
-      if (typeof parsed?.error?.message === 'string' && parsed.error.message.trim()) {
-        return sanitizeDetail(parsed.error.message);
-      }
-    } catch {}
-  }
-  if (result.error?.message) return sanitizeDetail(result.error.message);
-  if (result.status !== 0 || result.signal) {
-    const stderr = (result.stderr || '').trim();
-    if (stderr) return sanitizeDetail(firstDiagnosticLine(stderr));
-    if (stdout) return sanitizeDetail(firstDiagnosticLine(stdout));
-    if (result.signal) return 'terminated by signal ' + result.signal;
-    return 'exited with status ' + result.status;
-  }
-  return '';
 };
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
@@ -286,11 +284,8 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  if (mode === 'stop' || mode === 'stop-agent') {
-    fs.mkdirSync(state, { recursive: true, mode: 0o700 });
-  } else {
-    ensureStateDir();
-  }
+  if (mode === 'agent-start') ensureStateDir();
+  else fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -387,10 +382,7 @@ async function install(name, version, entry) {
     startResult = run(process.execPath, [agentEntry, 'devices', '--json'], { env });
     daemon = read(daemonFile);
   }
-  if (!daemon || !await healthy(daemon.httpPort, '/health')) {
-    const detail = agentStartDetail(startResult);
-    throw Error(agentNotReadyPrefix + state + (detail ? ': ' + detail : ''));
-  }
+  if (!daemon || !await healthy(daemon.httpPort, '/health')) startFailure('daemon_not_ready', state, startResult?.status ?? null);
   write(agentFile, { entryPath: agentEntry });
   agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };
   }
