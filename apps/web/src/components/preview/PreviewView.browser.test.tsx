@@ -495,4 +495,20 @@ describe("PreviewView", () => {
     await screen.rerender(tabView("tab-1"));
     await expect.element(findBar).not.toBeInTheDocument();
   });
+
+  it("disables Float preview over chat on an idle server tab until a page loads", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    await using screen = await render(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeDisabled();
+
+    mocks.idleServerTab = false;
+    mocks.streamedServerTab = true;
+    await screen.rerender(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeEnabled();
+  });
 });
