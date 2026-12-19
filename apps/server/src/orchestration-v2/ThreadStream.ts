@@ -440,9 +440,7 @@ function makeLiveTextDeltaBatchEncoder(): (
 
   const seedFromSnapshot = (snapshot: ThreadSnapshotStreamItem) => {
     clear();
-    const messageTextById = new Map(
-      snapshot.projection.messages.map((message) => [message.id, message.text] as const),
-    );
+    let messageTextById: Map<MessageId, string> | undefined;
     for (const message of snapshot.projection.messages) {
       if (message.streaming) rememberBounded(messages, message.id, message);
     }
@@ -459,6 +457,12 @@ function makeLiveTextDeltaBatchEncoder(): (
         return;
       }
       if (turnItem.type === "assistant_message" && turnItem.textOmitted === true) {
+        if (messageTextById === undefined) {
+          messageTextById = new Map();
+          for (const message of snapshot.projection.messages) {
+            messageTextById.set(message.id, message.text);
+          }
+        }
         const restoredText = messageTextById.get(turnItem.messageId);
         if (restoredText === undefined) return;
         const { textOmitted: _textOmitted, ...rest } = turnItem;
