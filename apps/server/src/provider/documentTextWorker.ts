@@ -392,6 +392,7 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
     /^(?:[\p{L}\p{M}]+|\p{Nd}+(?:\.\p{Nd}+)?)$/u.test(value)
   )
     return [operand];
+  if (hasOuterMathFence(operand)) return [operand];
   return ["(", operand, ")"];
 }
 
@@ -605,29 +606,32 @@ function isPrimeScript(node: XmlNode) {
 }
 
 // Only skip extra parentheses when one pair encloses the whole operand: (a)+(b) is not fenced.
+// Round and square brackets nest as one family, so [0,1)∪(2,3] is two intervals, not one group.
 function hasOuterMathFence(base: XmlNode) {
-  let open: string | undefined;
   let close: string | undefined;
+  let opens = "";
+  let closes = "";
   let depth = 0;
   for (const part of text(base)) {
     if (typeof part !== "string") continue;
     for (const char of part.trim()) {
-      if (open === undefined) {
+      if (close === undefined) {
         const index = "([{|‖".indexOf(char);
         if (index === -1) return false;
-        open = char;
-        close = ")]}|‖"[index];
+        close = ")]}|‖"[index]!;
+        [opens, closes] = index < 2 ? ["([", ")]"] : [char, close];
         depth = 1;
       } else if (!depth) return false;
-      else if (char === close) depth--;
-      else if (char === open) depth++;
+      else if (closes.includes(char)) {
+        if (!--depth && char !== close) return false;
+      } else if (opens.includes(char)) depth++;
     }
   }
-  return open !== undefined && depth === 0;
+  return close !== undefined && depth === 0;
 }
 
-function formatPrime(node: XmlNode, base: XmlNode, script: XmlNode, grouped: (XmlNode | string)[]) {
-  if (grouped.length === 1 || hasOuterMathFence(base)) return;
+function formatPrime(node: XmlNode, script: XmlNode, grouped: (XmlNode | string)[]) {
+  if (grouped.length === 1) return;
   node.mathExpression = true;
   node.children = [...grouped, script];
 }
@@ -725,8 +729,7 @@ function formatOfficeMathScript(node: XmlNode) {
   if (!showSub && !showSup) return;
   const leading = node.name === "sPre";
   const prime = !leading && showSup && isPrimeScript(sup);
-  if (prime && !showSub)
-    return formatPrime(node, base, sup, groupOfficeMathOperand(base, "scriptBase"));
+  if (prime && !showSub) return formatPrime(node, sup, groupOfficeMathOperand(base, "scriptBase"));
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
   node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
@@ -989,7 +992,7 @@ function formatMathmlExpression(
       );
     };
     if (superscript && isPrimeScript(right)) {
-      if (!limitOperator) formatPrime(node, left, right, group(left));
+      if (!limitOperator) formatPrime(node, right, group(left));
       return;
     }
     node.mathExpression = true;
@@ -1048,6 +1051,34 @@ function formatMathmlFence(node: XmlNode) {
   if (close) node.children.push(close);
   if (open || close) node.hasText = true;
   node.mathmlFenced = Boolean(open && close);
+}
+
+// Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
+// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const WORD_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
+function wordSymbolText(font: string | undefined, char: string | undefined) {
+  // Word stores either the font byte itself or its F000-offset private-use form.
+  if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
+  const byte = Number.parseInt(char.slice(2), 16);
+  const glyph = WORD_SYMBOL_ROWS[(byte >> 4) - 2]?.[byte & 15];
+  return glyph === " " && byte !== 0x20 ? undefined : glyph;
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1271,6 +1302,19 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".docx" && name === "sym") {
+      const namespace = namespaceOf(tag.name, stack);
+      if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
+        const glyph = wordSymbolText(
+          odfAttribute(tag.attributes, "font", stack, namespace),
+          odfAttribute(tag.attributes, "char", stack, namespace),
+        );
+        if (glyph) {
+          node.children.push(glyph);
+          node.hasText = true;
+        }
+      }
+    }
     // Keep adjacent numbers distinct without inserting whitespace around operators.
     if (extension === ".epub" && name === "mspace" && namespaceOf(tag.name, stack) === MATHML_NS)
       node.mathExpression = hasPositiveMathmlWidth(tag.attributes.width);
@@ -2974,7 +3018,41 @@ const RTF_CODE_PAGES = new Map([
   [65001, "utf-8"],
 ]);
 
-type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
+type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
+
+// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
+// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+const DOS_US =
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
+  "áíóúñÑªº¿⌐¬½¼¡«»" +
+  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
+  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+  "αßΓπΣσµτΦΘΩδ∞φε∩" +
+  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+const DOS_MULTILINGUAL =
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜø£Ø×ƒ" +
+  "áíóúñÑªº¿®¬½¼¡«»" +
+  "░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
+  "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤" +
+  "ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
+  "ÓßÔÒõÕµþÞÚÛÙýÝ¯´" +
+  "\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
+
+function dosRtfDecoder(high: string): RtfDecoder {
+  return {
+    decode: (bytes) => {
+      let text = "";
+      for (const byte of bytes)
+        text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+      return text;
+    },
+  };
+}
+const dosUsDecoder = dosRtfDecoder(DOS_US);
+const dosMultilingualDecoder = dosRtfDecoder(DOS_MULTILINGUAL);
 
 function rtfDecoder(label: string): RtfDecoder {
   // Each decode reads a text fragment that can begin with a literal U+FEFF.
@@ -2988,6 +3066,8 @@ function rtfDecoder(label: string): RtfDecoder {
 }
 
 function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
+  if (value === 437) return dosUsDecoder;
+  if (value === 850) return dosMultilingualDecoder;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
   return label ? rtfDecoder(label) : undefined;
@@ -3309,6 +3389,8 @@ function* rtfParts(
           state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
+        else if (control === "pc") state.decoder = dosUsDecoder;
+        else if (control === "pca") state.decoder = dosMultilingualDecoder;
         else if (control === "ansicpg") {
           const documentDecoder = rtfCodePageDecoder(value);
           if (!documentDecoder) throw new Error("Unsupported RTF code page");
