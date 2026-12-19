@@ -62,7 +62,6 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import {
@@ -156,7 +155,6 @@ import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
-import { BackdropBlur } from "../../ui/BackdropBlur.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
@@ -342,11 +340,7 @@ function SendButton(props: {
   );
 }
 
-// Enough blur that text behind the composer reads as shapes, and a tint light enough to show them.
-const ANDROID_COMPOSER_BLUR_RADIUS = 20;
-const ANDROID_COMPOSER_TINT_ALPHA = 0.72;
-
-/** apps/mobile's surface: untinted glass on iOS; frosted card surface + border on Android. */
+/** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
 function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
   const theme = useTheme();
   return (
@@ -355,6 +349,7 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
         cornerRadius: props.radius,
         ...(Platform.OS === "android"
           ? {
+              background: theme.composerSurface,
               borderWidth: 1,
               borderColor: theme.composerBorder,
             }
@@ -366,15 +361,7 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
       <View style={{ cornerRadius: props.radius }} layout={{ overflow: "hidden" }}>
         {/* Rounded itself so UIKit draws the glass rim along the pill; a square glass
             clipped by its parent loses the rim and reads as a flat fill. */}
-        {Platform.OS === "android" ? (
-          <BackdropBlur
-            blurRadius={ANDROID_COMPOSER_BLUR_RADIUS}
-            tintColor={themeColorWithAlpha(theme.composerSurface, ANDROID_COMPOSER_TINT_ALPHA)}
-            backdropColor={theme.screen}
-            isUserInteractionEnabled={false}
-            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          />
-        ) : (
+        {Platform.OS === "android" ? null : (
           <LiquidGlassView
             interactive={false}
             isUserInteractionEnabled={false}

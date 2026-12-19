@@ -6,7 +6,6 @@ export {
   type PickedAttachment,
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
-export { BackdropBlurView } from "./BackdropBlurView.nitro";
 export { ShimmerView } from "./ShimmerView.nitro";
 export {
   ComposerEditorView,
