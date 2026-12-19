@@ -19,12 +19,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as CloudOnlyFile from "./cloudOnlyFile.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -189,6 +191,7 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const ensureLocalFile = yield* CloudOnlyFile.makeEnsureLocalFile;
 
   const toHostPath = (requestedPath: string) =>
     toHostDrivePath(requestedPath).pipe(
@@ -220,7 +223,13 @@ export const make = Effect.gen(function* () {
     if (stat.value.type === "Directory") return { kind: "directory" } as const;
     if (stat.value.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+    // A chip is not worth downloading a cloud placeholder for.
+    const isPlaceholder = CloudOnlyFile.isCloudPlaceholder(
+      yield* HostProcess.Platform,
+      stat.value.size,
+      Option.getOrUndefined(stat.value.blocks),
+    );
+    if (path.extname(expandedPath) === "" && stat.value.size > 0 && !isPlaceholder) {
       mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
@@ -547,6 +556,16 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
+    if (!(yield* ensureLocalFile(realTargetPath))) {
+      return yield* new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "read",
+        cause: new Error("The file is stored in the cloud and did not download in time."),
+      });
+    }
     return yield* inReadLane(read).pipe(
       Effect.catchTags({
         TimeoutError: (cause) =>
