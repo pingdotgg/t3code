@@ -204,7 +204,7 @@ export function useNativeFileDrag(
               : new Error(m(msg("The file is not ready to drag yet. Try again."))),
           );
           // The pointer is already on the link, so nothing else would mint what a second try needs.
-          if (link !== null) mint();
+          mint();
           return;
         }
         // Chromium gives the drop target a promised file and downloads into it after the drop,
