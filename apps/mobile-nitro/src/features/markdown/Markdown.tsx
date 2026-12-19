@@ -1,12 +1,7 @@
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useContext } from "react";
-import {
-  registerView,
-  RootLayoutContext,
-  type SharedViewProps,
-  View,
-  viewPropsSetters,
-} from "nitro-ui-renderer";
+import { memo, type ReactNode, useCallback } from "react";
+import { Platform } from "nitro-ui-core";
+import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -19,6 +14,7 @@ import {
   markdownParts,
   markdownWithHtmlImages,
   markdownWithMultilineFileLinks,
+  markdownWithNativeAutolinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -71,6 +67,15 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
+function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
+  const markdown = markdownWithHtmlImages(text);
+  // Only the iOS renderer parses with md4c; Android's links these URLs itself.
+  return markdownWithMultilineFileLinks(
+    Platform.OS === "ios" ? markdownWithNativeAutolinks(markdown) : markdown,
+    windowsDrivePaths,
+  );
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -95,15 +100,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownWithMultilineFileLinks(
-        markdownWithHtmlImages(part.text),
-        windowsDrivePaths,
-      );
+      const prepared = preparedMarkdown(part.text, windowsDrivePaths);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownWithMultilineFileLinks(markdownWithHtmlImages(text), windowsDrivePaths);
+  const prepared = preparedMarkdown(text, windowsDrivePaths);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -213,13 +215,9 @@ const MarkdownText = memo(function MarkdownText(props: {
 }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = markdownWithMultilineFileLinks(
-    markdownWithHtmlImages(props.text),
-    props.windowsDrivePaths,
-  );
+  const preparedText = preparedMarkdown(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),
@@ -230,8 +228,6 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      // An image loading changes the height outside a commit, so the view asks for a layout pass.
-      if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
       }
@@ -248,7 +244,6 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        view.setOnLayoutInvalidated(undefined);
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
         view.setOnImagePress(undefined);
@@ -256,14 +251,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(undefined);
       };
     },
-    [
-      requestLayout,
-      onLinkPress,
-      onLinkMenuAction,
-      imagePress,
-      onTaskListItemPress,
-      onBlockSlotsLayout,
-    ],
+    [onLinkPress, onLinkMenuAction, imagePress, onTaskListItemPress, onBlockSlotsLayout],
   );
   return (
     <NativeMarkdown

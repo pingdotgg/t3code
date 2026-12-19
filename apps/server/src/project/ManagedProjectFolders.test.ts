@@ -95,6 +95,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | GitWorkflow.GitWorkflowService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -279,6 +280,30 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
     }),
   ),
+);
+
+it.effect(
+  "does not give a Scratch thread a folder inside a repository that contains the data folder",
+  () =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+        const { projectId } = yield* scratch.ensureScratchProject;
+        // Someone runs `git init` in a folder above the data folder, such as the home folder.
+        yield* git(baseDir, ["init", "--quiet"]);
+
+        const folder = yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-after-home-git-init"),
+          text: "Summarize this",
+        });
+
+        if (Option.isSome(folder)) {
+          assert.notEqual(yield* gitWorkflow.repositoryRoot(folder.value), baseDir);
+        }
+      }),
+    ),
 );
 
 it.effect("leaves threads in other projects alone", () =>

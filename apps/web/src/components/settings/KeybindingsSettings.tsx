@@ -1522,13 +1522,15 @@ export function KeybindingsSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { environment: primaryEnvironment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment: primaryEnvironment, connectedEnvironments } = useSettingsScope();
   const canOpenKeybindingsFile = useEnvironmentScope(
     primaryEnvironment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
   const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const canWriteSettings =
+    !projectScoped &&
     connectedEnvironments.length > 0 &&
     connectedEnvironments.every((target) => writableIds.has(target.environmentId));
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
@@ -1708,6 +1710,8 @@ export function KeybindingsSettingsPanel() {
           <Button
             type="button"
             variant="outline"
+            size="multiline"
+            className="max-w-full"
             disabled={isAddingBinding || !canWriteSettings}
             onClick={() => setIsAddingBinding(true)}
           >
@@ -1738,9 +1742,11 @@ export function KeybindingsSettingsPanel() {
 
       {!canWriteSettings ? (
         <p className="text-xs text-muted-foreground">
-          {connectedEnvironments.length === 0
-            ? gt`Connect an environment to change keybindings.`
-            : gt`This connection can view keybindings but cannot change them.`}
+          {projectScoped
+            ? gt`Environment-wide setting. Select an environment to change it.`
+            : connectedEnvironments.length === 0
+              ? gt`Connect an environment to change keybindings.`
+              : gt`This connection can view keybindings but cannot change them.`}
         </p>
       ) : null}
       <div inert={!canWriteSettings} className="flex flex-col gap-8">

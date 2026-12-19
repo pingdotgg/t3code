@@ -48,7 +48,6 @@ const CACHE_INDEX_CONFIG = [
   "core.sparseCheckout=false",
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
-  "checkout.workers=0",
   "submodule.recurse=false",
 ].flatMap((setting) => ["-c", setting]);
 
@@ -774,6 +773,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     worktreePath: string,
     // From before the worktree was checked out, so a `clear` during the checkout also counts.
     generationAtStart: number,
+    checkoutWorkers: string,
   ) {
     if (!(yield* gitSupported)) return;
     // Always run from the worktree root so `ls-files` and `check-attr` cover the entire tree.
@@ -816,9 +816,20 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
     const withIndex = (args: ReadonlyArray<string>) =>
-      git("build", root, [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args], {
-        GIT_INDEX_FILE: stagingIndex,
-      });
+      git(
+        "build",
+        root,
+        [
+          ...CACHE_INDEX_CONFIG,
+          "-c",
+          `checkout.workers=${checkoutWorkers}`,
+          `--work-tree=${stagingFiles}`,
+          ...args,
+        ],
+        {
+          GIT_INDEX_FILE: stagingIndex,
+        },
+      );
 
     yield* Effect.gen(function* () {
       let built = false;
@@ -894,14 +905,14 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
-  const schedule = (worktreePath: string, generationAtStart: number) =>
+  const schedule = (worktreePath: string, generationAtStart: number, checkoutWorkers: string) =>
     Effect.suspend(() => {
       // Keyed by generation: a build pending from before a `clear` will not publish, so it must
       // not stop a newer one for the same path.
       const key = `${generationAtStart}\0${worktreePath}`;
       if (pendingBuilds.has(key)) return Effect.void;
       pendingBuilds.add(key);
-      return build(worktreePath, generationAtStart).pipe(
+      return build(worktreePath, generationAtStart, checkoutWorkers).pipe(
         builds.withPermits(1),
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => pendingBuilds.delete(key))),
