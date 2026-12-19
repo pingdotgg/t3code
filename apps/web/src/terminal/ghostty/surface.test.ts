@@ -93,6 +93,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       selectionEnd = 0;
       textContent = "";
       className = "";
+      id = "";
       children: TerminalTestElement[] = [];
       private readonly captures = new Set<number>();
 
@@ -321,16 +322,18 @@ describe("GhosttyTerminalSurface visibility", () => {
       selectionStart: number;
       selectionEnd: number;
     };
+    const description = harness.mount.children.find((child) => child.id.length > 0);
     surface.focus();
     surface.write("$ echo hi");
     harness.flushFrame();
-    // Nothing says a hardware keyboard is in use yet.
-    expect(input.value).toBe("");
+    // Nothing says a hardware keyboard is in use yet, so the line is the input's description.
+    expect([input.value, description?.textContent]).toEqual(["", "$ echo hi"]);
 
     key(surface, "ArrowLeft", "ArrowLeft");
     surface.write("\b");
     harness.flushFrame();
     expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["$ echo hi", 8, 8]);
+    expect(description?.textContent).toBe("");
 
     // History recall redraws the line; a trailing space before the cursor is part of it.
     key(surface, "ArrowUp", "ArrowUp");
@@ -359,14 +362,14 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(input.value).toBe("");
     surface.write("y");
     harness.flushFrame();
-    expect(input.value).toBe("");
+    expect([input.value, description?.textContent]).toEqual(["", `${wrapped}@y`]);
 
     key(surface, "ArrowLeft", "ArrowLeft");
     harness.flushFrame();
     expect(input.value).toBe(`${wrapped}@y`);
     surface.input.dispatchEvent(new Event("blur"));
     harness.flushFrame();
-    expect(input.value).toBe("");
+    expect([input.value, description?.textContent]).toEqual(["", ""]);
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {

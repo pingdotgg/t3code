@@ -227,6 +227,8 @@ function terminalCellText(cell: GhosttyCell): string {
   return cell.text || " ";
 }
 
+let accessibleLineIds = 0;
+
 // The core replaces a row object whenever the row changes, so text can be cached by identity.
 const accessibleRows = new WeakMap<GhosttySnapshot["rowData"][number], string>();
 
@@ -793,6 +795,7 @@ export class GhosttyTerminalSurface {
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
     private readonly accessibleOutput: HTMLPreElement,
+    private readonly accessibleLine: HTMLDivElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -867,7 +870,13 @@ export class GhosttyTerminalSurface {
     // Keep output available in browse mode without announcing every streaming write.
     const accessibleOutput = document.createElement("pre");
     accessibleOutput.className = "sr-only";
-    mount.replaceChildren(canvas, accessibleOutput, input, scrollbar);
+    // The input's description: the cursor's line while the input itself has to stay empty.
+    // Hidden, so browse mode reads the line once, in the output above.
+    const accessibleLine = document.createElement("div");
+    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
+    accessibleLine.hidden = true;
+    input.setAttribute("aria-describedby", accessibleLine.id);
+    mount.replaceChildren(canvas, accessibleOutput, accessibleLine, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -907,6 +916,7 @@ export class GhosttyTerminalSurface {
         canvas,
         input,
         accessibleOutput,
+        accessibleLine,
         scrollbar,
         scrollbarThumb,
         context,
@@ -1361,6 +1371,7 @@ export class GhosttyTerminalSurface {
     ) {
       this.canvas.remove();
       this.accessibleOutput.remove();
+      this.accessibleLine.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1651,17 +1662,20 @@ export class GhosttyTerminalSurface {
 
   private syncInputMirror(snapshot: GhosttySnapshot): void {
     if (this.composing || this.primedCopySelection.length > 0) return;
+    const { text, caret } = this.focused
+      ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
+      : { text: "", caret: 0 };
+    // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
+    const description = this.hardwareKeys ? "" : text;
+    if (this.accessibleLine.textContent !== description) {
+      this.accessibleLine.textContent = description;
+    }
     if (!this.focused || !this.hardwareKeys) {
       this.clearInputMirror();
       return;
     }
     // A value left by anything else is typed text on its way to the input handler.
     if (!this.inputMirrored && this.input.value.length > 0) return;
-    const { text, caret } = terminalCursorLine(
-      snapshot.rowData,
-      snapshot.cursorX,
-      snapshot.cursorY,
-    );
     if (this.input.value !== text) this.input.value = text;
     this.inputMirrored = text.length > 0;
     if (this.input.selectionStart !== caret || this.input.selectionEnd !== caret) {
