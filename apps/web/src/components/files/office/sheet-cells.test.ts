@@ -61,18 +61,20 @@ describe("settleMerges", () => {
     } = {},
   ) =>
     keys.reduce((selection, key) => {
+      const limits = {
+        rows: Math.max((used?.bottom ?? lastCell.row) + 1, selection.focus.row + 1),
+        cols: Math.max((used?.right ?? lastCell.col) + 1, selection.focus.col + 1),
+        rowsPerPage: 10,
+      };
       const action = selectionKeyReducer(
         selection,
         { key, shiftKey, ctrlKey, metaKey: false },
-        {
-          rows: Math.max((used?.bottom ?? lastCell.row) + 1, selection.focus.row + 1),
-          cols: Math.max((used?.right ?? lastCell.col) + 1, selection.focus.col + 1),
-          rowsPerPage: 10,
-        },
+        limits,
       );
       if (action.type !== "move") throw new Error(`expected a move for ${key}`);
       const settled = settleMerges(selection, action.selection, merges, hidden, !ctrlKey);
-      return skipHidden(selection.focus, settled, hidden, merges);
+      const bounds = ctrlKey ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined;
+      return skipHidden(selection.focus, settled, hidden, merges, bounds);
     }, start);
   const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
 
@@ -118,6 +120,19 @@ describe("settleMerges", () => {
     });
   });
 
+  it("keeps a Ctrl+Arrow jump inside the used range when its last row or column is hidden", () => {
+    const used = { bottom: 2, right: 2 };
+    const jump = { used, shiftKey: false, ctrlKey: true };
+    const lastHidden = [{ start: 2, end: 2 }];
+    const a1 = selectionAt(cell(0, 0));
+    expect(
+      press(a1, ["ArrowRight"], [], { ...jump, hidden: { rows: [], columns: lastHidden } }),
+    ).toEqual(selectionAt(cell(0, 1)));
+    expect(
+      press(a1, ["ArrowDown"], [], { ...jump, hidden: { rows: lastHidden, columns: [] } }),
+    ).toEqual(selectionAt(cell(1, 0)));
+  });
+
   it("keeps a range that cannot step past a merged cell at the sheet's edge", () => {
     const start = selectionAt(cell(0, lastCell.col - 2));
     expect(press(start, ["ArrowRight"], [box(0, lastCell.col - 2, 0, lastCell.col)])).toEqual(
@@ -159,22 +174,6 @@ describe("settleMerges", () => {
     const toB1 = press(selectionAt(cell(0, 0)), ["ArrowRight"], b1e1);
     expect(press(toB1, ["ArrowRight"], b1e1, { ...table, shiftKey: false })).toEqual(
       selectionAt(cell(0, 1)),
-    );
-  });
-});
-
-describe("skipHidden at the used-range edge", () => {
-  it.each(["ArrowRight", "ArrowDown"] as const)("keeps Ctrl+%s within the used range", (key) => {
-    const start = { row: 0, col: 0 };
-    const right = key === "ArrowRight";
-    const span = [{ start: 2, end: 2 }];
-    const hidden = { rows: right ? [] : span, columns: right ? span : [] };
-    const limits = { rows: 3, cols: 3, rowsPerPage: 10 };
-    const selection = selectionAt(start);
-    const action = selectionKeyReducer(selection, { key, ctrlKey: true }, limits);
-    if (action.type !== "move") throw new Error("Expected a move");
-    expect(skipHidden(start, action.selection, hidden, [], { row: 2, col: 2 })).toEqual(
-      selectionAt(right ? { row: 0, col: 1 } : { row: 1, col: 0 }),
     );
   });
 });
