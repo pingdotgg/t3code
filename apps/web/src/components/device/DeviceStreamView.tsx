@@ -205,7 +205,9 @@ export function DeviceStreamView(props: {
   };
   const isFolded =
     isDuo && screen
-      ? duoFoldState(screen).fold === "closed"
+      ? screen.screenId !== undefined
+        ? screen.screenId === 1
+        : duoFoldState(screen).fold === "closed"
       : foldAngle !== null
         ? foldAngle < 45
         : undefined;
