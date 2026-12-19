@@ -281,9 +281,10 @@ describe("DocumentText", () => {
           "character-style",
           String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}` +
             String.raw`{\*\cs10\sbasedon8\i Draft;}{\*\cs11\sbasedon10\v0 Published;}}` +
-            String.raw`Status: {\b\*\cs7 Ready{\cs10 comment}{\cs9 old}}{\*\cs8 draft{\cs7 note}{\cs11  now}}` +
+            String.raw`Status: {\b\*\cs7 Ready{\cs10 comment}{\cs9 old}}{\*\cs8 draft{\cs7 note}{\cs11  to}}` +
+            String.raw`{\v0\cs10  send}{\deleted0\cs9  now}` +
             String.raw`{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
-          "Status: Ready now.",
+          "Status: Ready to send now.",
         ],
         [
           "codepages",

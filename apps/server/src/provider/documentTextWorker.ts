@@ -3229,8 +3229,8 @@ function* rtfParts(
   const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
     skip: false,
-    deleted: false,
-    hiddenText: false,
+    deleted: undefined as boolean | undefined,
+    hiddenText: undefined as boolean | undefined,
     styleHidden: false,
     styleDeleted: false,
     inheritedHidden: false,
@@ -3261,7 +3261,7 @@ function* rtfParts(
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
   const hidden = (run = state) =>
-    run.skip || run.deleted || run.hiddenText || run.styleHidden || run.styleDeleted;
+    run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
   let encoded: Uint8Array | undefined;
   let encodedLength = 0;
   function* flushBytes(): Generator<string, void> {
@@ -3430,15 +3430,14 @@ function* rtfParts(
               : false;
         else if (control === "nosupersub") state.script = false;
         const visibility = state.definedStyle ?? state;
-        if (control === "deleted") {
-          visibility.deleted = value !== 0;
-          state.styleDeleted = state.inheritedDeleted = false;
-        } else if (control === "v") {
-          visibility.hiddenText = value !== 0;
-          state.styleHidden = state.inheritedHidden = false;
-        } else if (control === "plain") {
-          visibility.deleted = false;
-          visibility.hiddenText = false;
+        if (control === "deleted") visibility.deleted = value !== 0;
+        else if (control === "v") visibility.hiddenText = value !== 0;
+        else if (control === "plain") {
+          if (state.definedStyle) {
+            state.definedStyle.deleted = false;
+            state.definedStyle.hiddenText = false;
+          }
+          state.deleted = state.hiddenText = undefined;
           state.styleDeleted = state.inheritedDeleted = false;
           state.styleHidden = state.inheritedHidden = false;
           state.font = defaultFont;
