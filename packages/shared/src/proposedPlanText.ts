@@ -1,3 +1,4 @@
+import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -10,8 +11,35 @@ function headingText(line: string): string | null {
   return text.replace(/[ \t]#+[ \t]*$/, "").trim();
 }
 
+function decodedHeading(node: PhrasingContent, source: string): string {
+  if (node.type === "text") return node.value;
+  const start = node.position?.start.offset ?? 0;
+  const end = node.position?.end.offset ?? start;
+  const original = source.slice(start, end);
+  return "children" in node
+    ? node.children.reduceRight((text, child) => {
+        const childStart = (child.position?.start.offset ?? start) - start;
+        const childEnd = (child.position?.end.offset ?? start) - start;
+        return text.slice(0, childStart) + decodedHeading(child, source) + text.slice(childEnd);
+      }, original)
+    : original;
+}
+
+function isSelfContainedTitle(line: string): boolean {
+  return !line.includes("[") && Boolean(headingText(line));
+}
+
 function* planHeadings(lines: readonly string[]) {
-  for (const node of planParser.parse(lines.join("\n")).children) {
+  const first = lines[0] ?? "";
+  // Only link references can need later definitions in an ATX title. The body
+  // handles ATX summaries itself, but an underlined Summary needs the parser.
+  const titleOnly =
+    isSelfContainedTitle(first) &&
+    lines
+      .find((line, index) => index > 0 && line.trim())
+      ?.trim()
+      .toLowerCase() !== "summary";
+  for (const node of planParser.parse(titleOnly ? first : lines.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
@@ -23,13 +51,34 @@ function* planHeadings(lines: readonly string[]) {
             .filter(Boolean)
             .join(" ")
         : headingText(lines[index] ?? "");
-    if (heading) yield { index, end, text: heading };
+    if (heading) yield { index, end, text: heading, node };
   }
 }
 
+function firstPlanHeading(planMarkdown: string) {
+  const markdown = planMarkdown.replace(/^\uFEFF/, "");
+  const end = markdown.search(/[\r\n]/);
+  const first = end < 0 ? markdown : markdown.slice(0, end);
+  const source = isSelfContainedTitle(first) ? first : markdown.replace(/\r\n?/g, "\n");
+  const [title] = planHeadings(source.split("\n"));
+  return title && { ...title, source };
+}
+
+/** Plain-text title with Markdown escapes and character references decoded. */
 export function proposedPlanTitle(planMarkdown: string): string | null {
-  const [title] = planHeadings(planMarkdown.replace(/^\uFEFF/, "").split(/\r\n?|\n/));
-  return title?.text ?? null;
+  const title = firstPlanHeading(planMarkdown);
+  return (
+    title?.node.children
+      .map((node) => decodedHeading(node, title.source))
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim() || null
+  );
+}
+
+/** The title as authored, for rendering as Markdown. */
+export function proposedPlanTitleMarkdown(planMarkdown: string): string | null {
+  return firstPlanHeading(planMarkdown)?.text ?? null;
 }
 
 /** The separator line is a zero-based index into the returned Markdown. */
@@ -38,8 +87,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   separatorLine?: number;
 } {
   const source = planMarkdown.replace(/^\uFEFF/, "");
-  const lines = source.trimEnd().split(/\r\n?|\n/);
-  const [title, nextHeading] = planHeadings(source.split(/\r\n?|\n/));
+  const trimmed = source.trimEnd();
+  const lines = trimmed.split(/\r\n?|\n/);
+  const [title, nextHeading] = planHeadings(trimmed === source ? lines : source.split(/\r\n?|\n/));
   let start = 0;
   let commentStart = -1;
   const preambleBlocks: Array<{ start: number; end: number }> = [];
@@ -74,10 +124,9 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   }
   const body = lines.slice(start).join("\n");
   if (title && title.index > contentStart) {
-    const before = lines
-      .slice(firstPreambleBlock?.start ?? contentStart, title.index)
-      .join("\n")
-      .trimEnd();
+    const beforeLines = lines.slice(firstPreambleBlock?.start ?? contentStart, title.index);
+    while (beforeLines.at(-1)?.trim() === "") beforeLines.pop();
+    const before = beforeLines.join("\n");
     if (!body) return { markdown: before };
     // A link definition keeps adjacent lists separate even when mobile strips HTML comments.
     // Use a label absent from the plan so the definition cannot resolve an authored reference.
@@ -98,4 +147,30 @@ export function displayedPlanMarkdown(planMarkdown: string): {
 
 export function stripDisplayedPlanMarkdown(planMarkdown: string): string {
   return displayedPlanMarkdown(planMarkdown).markdown;
+}
+
+/**
+ * The fence that closes the code block still open after `line` (a zero-based index into
+ * `markdown`, which uses "\n" line endings), or null when a cut there is outside fenced code.
+ */
+export function planCodeFenceOpenAfterLine(markdown: string, line: number): string | null {
+  const lines = markdown.split("\n");
+  const find = (node: Nodes): string | null => {
+    const start = node.position?.start;
+    const end = node.position?.end;
+    if (!start || !end || start.line - 1 > line || end.line - 1 <= line) return null;
+    if (node.type === "code") {
+      // Container markers before the opener become the indent that keeps the closer inside them.
+      const opener = lines[start.line - 1] ?? "";
+      const marker = /^(?:`{3,}|~{3,})/.exec(opener.slice(start.column - 1))?.[0];
+      return marker ? opener.slice(0, start.column - 1).replace(/[^\s>]/g, " ") + marker : null;
+    }
+    if (!("children" in node)) return null;
+    for (const child of node.children) {
+      const fence = find(child);
+      if (fence !== null) return fence;
+    }
+    return null;
+  };
+  return find(planParser.parse(markdown));
 }

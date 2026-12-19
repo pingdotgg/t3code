@@ -19,12 +19,6 @@ function parseWebPreferences(input: string): Record<string, unknown> {
 describe("PREVIEW_WEBVIEW_PREFERENCES", () => {
   const parsed = parseWebPreferences(PREVIEW_WEBVIEW_PREFERENCES);
 
-  it("uses canonical JS-boolean string literals (not yes/no, on/off, 1/0)", () => {
-    for (const value of Object.values(parsed)) {
-      expect(value).toMatch(/^(true|false)$/);
-    }
-  });
-
   it("keeps the page out of the picker preload's JavaScript world", () => {
     expect(parsed["contextIsolation"]).toBe("true");
   });

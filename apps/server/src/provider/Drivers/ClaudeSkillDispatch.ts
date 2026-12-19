@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -6,9 +7,9 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
-/** Match packages/shared/src/composerInlineTokens.ts so displayed chips and dispatched skills accept the same tokens. */
-const SKILL_MENTION_PATTERN =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
+export function hasClaudeSkillMention(text: string): boolean {
+  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
 
@@ -52,9 +53,12 @@ export function planClaudeSkillDispatch(
   }
   promptWithInlineSlashes = `${promptWithInlineSlashes}${prompt.slice(cursor)}`.trimEnd();
 
+  const trailing = prompt.slice(last.end);
+  // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
+  const commandSeparator = trailing.length > 0 && !/^\s/.test(trailing) ? " " : "";
   return {
     leadingText:
       prompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : undefined,
-    commandText: `/${last.name}${prompt.slice(last.end)}`.trimEnd(),
+    commandText: `/${last.name}${commandSeparator}${trailing}`.trimEnd(),
   };
 }

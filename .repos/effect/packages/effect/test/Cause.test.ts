@@ -544,6 +544,10 @@ describe("Cause", () => {
       assert.strictEqual(combined.reasons[0], first)
       assert.strictEqual(combined.reasons[1], second)
       assert.strictEqual(Cause.combine(combined, Cause.fromReasons([duplicate])), combined)
+      assert.deepStrictEqual(
+        Cause.combine(Cause.fromReasons([first, duplicate]), Cause.fromReasons([second])).reasons,
+        [first, second]
+      )
     })
 
     it("merges two causes (data-first)", () => {
@@ -730,6 +734,22 @@ describe("Cause", () => {
       const original = Cause.fail("error")
       Cause.annotate(original, Context.empty())
       assert.strictEqual(original.reasons.length, 1)
+    })
+
+    it("hashes a reason's error or defect before its annotations", () => {
+      class Key extends Context.Service<Key, object>()("Key") {}
+      const order: Array<string> = []
+      const value = (name: string) => ({
+        [Hash.symbol]() {
+          order.push(name)
+          return 0
+        }
+      })
+      for (const cause of [Cause.fail(value("payload")), Cause.die(value("payload"))]) {
+        order.length = 0
+        Hash.hash(Cause.annotate(cause, Context.make(Key, value("annotation"))).reasons[0])
+        assert.deepStrictEqual(order, ["payload", "annotation"])
+      }
     })
   })
 

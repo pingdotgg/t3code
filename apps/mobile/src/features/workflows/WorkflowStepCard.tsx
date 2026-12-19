@@ -1,6 +1,7 @@
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
   workflowAnswer,
@@ -14,14 +15,14 @@ import {
   EnvironmentId,
   ThreadId,
   type ScopedThreadRef,
-  type WorkflowStep,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, Var, useGT } from "gt-react-native";
+import { getMessages, T, Var, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 
@@ -36,7 +37,9 @@ import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  Dialog.alert(title, String(squashAtomCommandFailure(result)));
+  void getMessages().then((m) => {
+    Dialog.alert(title, atomCommandFailureMessage(result, m));
+  });
 }
 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
@@ -138,17 +141,17 @@ export function BeatCard(props: {
           )}
         >
           {running
-            ? gt("Working", { $context: "workflow step status" })
+            ? gt({ context: "workflow step status" })`Working`
             : beat.status === "failed"
-              ? gt("Failed", { $context: "workflow step status" })
-              : gt("Done", { $context: "workflow step status" })}
+              ? gt({ context: "workflow step status" })`Failed`
+              : gt({ context: "workflow step status" })`Done`}
         </Text>
       </View>
       {answer === null ? null : (
         <Text className="text-sm text-foreground">
           {answer.reason === null
-            ? gt("Answered {choice}", { choice: answer.choice })
-            : gt("Answered {choice}: {reason}", { choice: answer.choice, reason: answer.reason })}
+            ? gt`Answered ${{ choice: answer.choice }}`
+            : gt`Answered ${{ choice: answer.choice }}: ${{ reason: answer.reason }}`}
         </Text>
       )}
       {answer?.answeredAt == null ? null : (
@@ -180,8 +183,8 @@ export function BeatCard(props: {
       {withdrawal === null ? null : (
         <Text className="text-sm text-foreground">
           {withdrawal.reason === null
-            ? gt("Withdrawn by {by}.", { by: withdrawal.by })
-            : gt("Withdrawn by {by}: {reason}", { by: withdrawal.by, reason: withdrawal.reason })}
+            ? gt`Withdrawn by ${{ by: withdrawal.by }}.`
+            : gt`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`}
         </Text>
       )}
       {child === null ? null : (
@@ -203,8 +206,8 @@ export function BeatCard(props: {
               size="compact"
               label={
                 running
-                  ? gt("Watch live")
-                  : gt("Transcript", { $context: "button, opens the agent's conversation" })
+                  ? gt`Watch live`
+                  : gt({ context: "button, opens the agent's conversation" })`Transcript`
               }
               onPress={() => opener?.(thread)}
             />
@@ -212,7 +215,7 @@ export function BeatCard(props: {
           {child === null ? null : (
             <Button
               size="compact"
-              label={gt("Open run")}
+              label={gt`Open run`}
               onPress={() => props.onOpenRun(child.runId)}
             />
           )}
@@ -226,12 +229,15 @@ export function BeatCard(props: {
  * A run's steps in the order they are read. The clock is the run's own: a finished step's times
  * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
  */
-export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<WorkflowStep>) =>
+export const workflowRunFeedOf = (
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "steps" | "children">,
+) =>
   buildWorkflowFeed(
     buildWorkflowTimeline({
       run: node.run,
-      steps,
-      children: node.children.map((child) => child.run),
+      steps: detail.steps,
+      children: workflowRunChildren(node, detail),
       nowMs: Date.parse(node.run.updatedAt),
     }),
   );
