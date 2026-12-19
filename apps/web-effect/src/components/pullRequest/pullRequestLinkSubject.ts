@@ -8,6 +8,7 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { markdownProseDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 
@@ -78,6 +79,11 @@ function excerptWords(node: Node, githubEmoji: boolean, inCode: boolean, parts: 
     if (node.tagName === "PRE") return;
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if ([...node.childNodes].every((child) => child instanceof Text)) {
+      const scripted = scriptNumber(node.tagName, node.textContent ?? "");
+      if (scripted !== null) return pushBoth(parts, scripted);
+    }
   } else if (!(node instanceof DocumentFragment)) return;
   const code = inCode || (node instanceof Element && node.tagName === "CODE");
   for (const child of node.childNodes) excerptWords(child, githubEmoji, code, parts);

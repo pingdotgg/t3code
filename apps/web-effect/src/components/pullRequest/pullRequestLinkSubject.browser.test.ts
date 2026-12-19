@@ -28,6 +28,10 @@ it.each([
   ['Linux<img src="https://example.com/linux.svg">Windows', "Linux Windows"],
   ["<details><summary>Logs</summary>Build failed</details>", "Logs Build failed"],
   [`${"<div>".repeat(10_000)}deep`, "deep"],
+  [
+    "Scale 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
+    "Scale 10⁶ rows of H₂O, decay 10⁻³",
+  ],
 ])("excerpts %s without markup, HTML, code blocks or images", (body, expected) => {
   expect(markdownExcerpt(body, false).excerpt).toBe(expected);
 });
