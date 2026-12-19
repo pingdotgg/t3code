@@ -50,6 +50,7 @@ import {
 } from "./hooks/useSettings";
 import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
+import { showContextMenuFallback } from "./contextMenuFallback";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
 import {
@@ -287,6 +288,9 @@ export function startAppServices(): AppRouter {
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
     syncDocumentWindowControlsOverlayClass();
+    window.desktopBridge?.onAltMenu?.(async (items, position, source, onOpen) =>
+      showContextMenuFallback(items, position, source, await getMessages(), undefined, onOpen),
+    );
   }
 
   syncDocumentPinchZoomAttribute();
