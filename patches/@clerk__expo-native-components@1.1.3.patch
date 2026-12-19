@@ -1,5 +1,24 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index a4c2c2a5e3460f706822a21a17f5ba6826484819..4107bf4956921773bfebaf26a224b95d36473003 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -3,13 +3,10 @@ import groovy.json.JsonSlurper
+ plugins {
+   id 'com.android.library'
+   id 'org.jetbrains.kotlin.android'
++  id 'expo-module-gradle-plugin'
+   id 'org.jetbrains.kotlin.plugin.compose' version '2.1.20'
+ }
+ 
+-def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+-apply from: expoModulesCorePlugin
+-applyKotlinExpoModulesCorePlugin()
+-
+ group = 'com.clerk.expo'
+ version = '1.0.0'
+ 
 diff --git a/ios/ClerkAuthNativeView.swift b/ios/ClerkAuthNativeView.swift
-index 1c1941b..496579b 100644
+index 1c1941bdde83b695a60d7dea9cc13a915db02d7b..496579ba4ff39449f1b3bc4d4b35d5166d28117c 100644
 --- a/ios/ClerkAuthNativeView.swift
 +++ b/ios/ClerkAuthNativeView.swift
 @@ -116,7 +116,12 @@ public class ClerkAuthNativeView: ClerkNativeViewHost {
@@ -17,7 +36,7 @@ index 1c1941b..496579b 100644
  
      return ClerkNativeBridge.shared.makeAuthViewController(
 diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
-index 4e6540a..7429f0c 100644
+index 4e6540aceeaaab56ddf327bb3f16e120438f066f..7429f0ceabc2e0252e6c371f756591e4c25c1edd 100644
 --- a/ios/ClerkNativeViewHost.swift
 +++ b/ios/ClerkNativeViewHost.swift
 @@ -5,6 +5,7 @@ public class ClerkNativeViewHost: ExpoView {
@@ -110,7 +129,7 @@ index 4e6540a..7429f0c 100644
 +  return nil
  }
 diff --git a/ios/ClerkUserProfileNativeView.swift b/ios/ClerkUserProfileNativeView.swift
-index f2ca604..46f406d 100644
+index f2ca604d41f50d05de8ac334879126cdc0414f84..46f406d5361b9a560a7c4ce855e344cbddd1d0b6 100644
 --- a/ios/ClerkUserProfileNativeView.swift
 +++ b/ios/ClerkUserProfileNativeView.swift
 @@ -47,7 +47,12 @@ public class ClerkUserProfileNativeView: ClerkUserProfileCustomPageHost {

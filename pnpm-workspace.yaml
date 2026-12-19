@@ -273,6 +273,8 @@ patchedDependencies:
   expo-camera@58.0.15: patches/expo-camera@58.0.15.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.6: patches/expo-network@58.0.6.patch
+  # Also applies Expo's module Gradle plugin, whose compiler plugin keeps Android module setup off
+  # kotlin-reflect at launch.
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
@@ -348,6 +350,10 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # Apply Expo's module Gradle plugin, whose compiler plugin keeps Android module setup off
+  # kotlin-reflect at launch.
+  expo-quick-actions@6.0.2: patches/expo-quick-actions@6.0.2.patch
+  expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
