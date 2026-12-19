@@ -151,13 +151,13 @@ export class ThreadSnoozeBlockedError extends Schema.TaggedError<ThreadSnoozeBlo
   }
 }
 
-function topOfPinnedRunOrderKey(): string | undefined {
+function firstPinnedOrderKey(): string | null {
   let firstKey: string | null = null;
   for (const shell of readThreadShells()) {
     if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
     if (firstKey === null || shell.pinOrderKey < firstKey) firstKey = shell.pinOrderKey;
   }
-  return pinOrderKeyBetween(null, firstKey) ?? undefined;
+  return firstKey;
 }
 
 export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<ThreadAutoSettleOptOutUnsupportedError>()(
@@ -955,7 +955,9 @@ export function useThreadActions() {
       );
     }
     const orderKey =
-      opts.orderKey === undefined ? topOfPinnedRunOrderKey() : (opts.orderKey ?? undefined);
+      opts.orderKey === undefined
+        ? (pinOrderKeyBetween(null, firstPinnedOrderKey()) ?? undefined)
+        : (opts.orderKey ?? undefined);
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
@@ -1105,6 +1107,18 @@ export function useThreadActions() {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, orderKey },
     });
+  };
+
+  const movePinToTop = async (target: ScopedThreadRef) => {
+    const thread = readThreadShell(target);
+    if (thread?.pinnedAt == null) return AsyncResult.success(undefined);
+    const first = firstPinnedOrderKey();
+    if (first !== null && thread.pinOrderKey === first) return AsyncResult.success(undefined);
+    const orderKey = pinOrderKeyBetween(null, first);
+    if (orderKey === null) {
+      return AsyncResult.failure(Cause.fail(new Error(m(msg("Failed to reorder pinned threads")))));
+    }
+    return reorderPinnedThread(target, orderKey);
   };
 
   const reorderActiveThread = async (target: ScopedThreadRef, orderKey: string) => {
@@ -1262,6 +1276,7 @@ export function useThreadActions() {
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
     reorderPinnedThread,
+    movePinToTop,
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,

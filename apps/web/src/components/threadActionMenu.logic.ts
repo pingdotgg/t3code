@@ -12,6 +12,7 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "move-pin-to-top"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -384,6 +385,9 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...(state.supports.pinning && state.isPinned
+      ? [{ id: "move-pin-to-top" as const, label: resolve(msg("Move to top of Pinned")) }]
+      : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -574,6 +578,15 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.supports.pinning && state.isPinned
+      ? [
+          {
+            id: "move-pin-to-top" as const,
+            label: resolve(msg("Move to top of Pinned")),
+            icon: "arrow-up-to-line",
+          },
         ]
       : []),
     ...(state.supports.settlement

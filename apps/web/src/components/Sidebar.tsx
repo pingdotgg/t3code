@@ -1048,6 +1048,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     requestThreadGroupUnpinConfirmation,
     turnThreadIntoProject,
     reorderPinnedThread,
+    movePinToTop,
     reorderActiveThread,
     markThreadUnread,
     archiveThread,
@@ -2292,15 +2293,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ) {
     setOptimisticDrop(null);
   }
-  const attemptPin = (threadRef: ScopedThreadRef) => {
+  const attemptPin = (threadRef: ScopedThreadRef, move = false) => {
     void (async () => {
-      const result = await pinThread(threadRef);
+      const result = await (move ? movePinToTop(threadRef) : pinThread(threadRef));
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to pin thread`,
+            title: move ? gt`Failed to reorder pinned threads` : gt`Failed to pin thread`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
@@ -3465,6 +3466,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "pin":
             attemptPin(threadRef);
+            return;
+          case "move-pin-to-top":
+            attemptPin(threadRef, true);
             return;
           case "unpin":
             attemptUnpin(threadRef);
