@@ -497,6 +497,14 @@ describe("ThreadContinuityService", () => {
             })}
           )
         `;
+      yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-t-cost-2', 't-cost', 'run-t-cost-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
+          )
+        `;
 
       const snap = yield* continuity.getSnapshot({ threadId: ThreadId.make("t-cost") });
       expect(snap.items[0]?.destination).toBe("needs_you");
@@ -688,6 +696,14 @@ describe("ThreadContinuityService", () => {
             provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
           ) VALUES (
             'pt-t-p1-2', 't-p1', 'pth-1', 'node-1', 'att-t-p1-2', 1, 'running', '2099-01-01T00:00:00.000Z', NULL, '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-t-p1-2', 't-p1', 'run-t-p1-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
           )
         `;
         const runningSnap = yield* continuity.getSnapshot({ threadId: ThreadId.make("t-p1") });
@@ -1011,6 +1027,14 @@ describe("ThreadContinuityService", () => {
             })}
           )
         `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-r1-other-2', 't-r1-other', 'run-r1-other-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
+          )
+        `;
         expect(
           (yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r1-other") })).items[0]
             ?.primaryReason,
@@ -1046,6 +1070,14 @@ describe("ThreadContinuityService", () => {
                 hasSubagents: true,
               },
             })}
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            'msg-r1-sub-2', 't-r1-sub', 'run-r1-sub-2', NULL, 'assistant', 0, '2099-01-01T00:00:06.000Z', '2099-01-01T00:00:06.000Z',
+            ${JSON.stringify({ text: "Finished run 2." })}
           )
         `;
         expect(
