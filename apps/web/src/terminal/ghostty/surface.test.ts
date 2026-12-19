@@ -314,6 +314,10 @@ describe("GhosttyTerminalSurface visibility", () => {
 
   it("mirrors the cursor line into the input and announces lines recalled by Up/Down", async () => {
     const harness = createHarness();
+    Object.assign(window, {
+      matchMedia: (query: string) =>
+        Object.assign(new EventTarget(), { matches: query === "(pointer: fine)" }),
+    });
     const surface = await harness.create({ beforeKey: () => true });
     const input = surface.input as unknown as {
       value: string;
@@ -349,6 +353,14 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.flushFrame();
     expect(input.value).toBe("$ echo secondx");
     expect(announcement?.textContent).toBe("$ echo second");
+  });
+
+  it("keeps the input empty on touch devices so soft keyboards send real Backspace", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("$ echo hi");
+    harness.flushFrame();
+    expect((surface.input as unknown as { value: string }).value).toBe("");
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {

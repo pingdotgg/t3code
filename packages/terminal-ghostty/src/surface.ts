@@ -690,7 +690,9 @@ export class GhosttyTerminalSurface {
   private compositionInputToSuppress: string | null = null;
   private announceLineChange = false;
   // The textarea mirrors the PTY's cursor line for screen readers; outbound text is what the
-  // browser inserts beyond it. Empty while an IME composes or a copy is primed.
+  // browser inserts beyond it. Empty while an IME composes or a copy is primed, and on touch
+  // devices: soft keyboards turn Backspace into edits of any text before the caret.
+  private readonly finePointerMedia = window.matchMedia?.("(pointer: fine)");
   private cursorLine = { text: "", caret: 0 };
   private inputMirror = { text: "", caret: 0 };
   private compositionSuppressionTimer: number | null = null;
@@ -1596,6 +1598,10 @@ export class GhosttyTerminalSurface {
 
   private syncInputMirror(): void {
     if (this.composing || this.primedCopySelection.length > 0) return;
+    if (!this.finePointerMedia?.matches) {
+      this.clearInputMirror();
+      return;
+    }
     const { text, caret } = this.cursorLine;
     this.inputMirror = this.cursorLine;
     if (this.input.value !== text) this.input.value = text;
@@ -1701,7 +1707,11 @@ export class GhosttyTerminalSurface {
     }
     if (inputEvent.isComposing) return;
     const { text, caret } = this.inputMirror;
-    const data = insertedTerminalText(text, caret, this.input.value) || inputEvent.data || "";
+    // With a mirror, only text inserted at the caret is input; a replacement would resend words.
+    const data =
+      text.length > 0
+        ? insertedTerminalText(text, caret, this.input.value)
+        : this.input.value || inputEvent.data || "";
     if (data === this.compositionInputToSuppress && isTerminalCompositionCommitInput(inputEvent)) {
       this.clearCompositionInputSuppression();
       this.input.value = "";
