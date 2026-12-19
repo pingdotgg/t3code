@@ -10,10 +10,12 @@ import { ANTIGRAVITY_SHARED_APP_DATA_DIR, authSupportError } from "../antigravit
 
 export const ANTIGRAVITY_RUNTIME_SLOTS_DIR = "runtime-slots";
 
+const RETIRED_SLOTS_PREFIX = `${ANTIGRAVITY_RUNTIME_SLOTS_DIR}.old-`;
 const RUNTIME_SLOT_ID_PATTERN =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const RUNTIME_SLOT_ID_REGEX = new RegExp(`^${RUNTIME_SLOT_ID_PATTERN}$`);
-const UUID_PREFIX_TEMPLATE = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+const UUID_LENGTH = 36;
+const UUID_HYPHEN_INDICES = new Set([8, 13, 18, 23]);
 const REGEX_META_CHARS = /[.*+?^${}()|[\]\\]/g;
 const PATH_START_BOUNDARY_CHAR = /[\s"'`(<[{=,;:*|（“【《：]/;
 const FILE_URI_PREFIX_BOUNDARY = /file:\/\/(?:localhost)?$/i;
@@ -21,6 +23,7 @@ const ENTRY_TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const ENTRY_DELIMITER = /[/\\\s"'<>)}`\]]/;
 const WINDOWS_DRIVE_PREFIX = /^[A-Za-z]:/;
 const FILE_URL_SEGMENT_UNSAFE = /[\u0000-\u0020\u007F"%#?<>\\^`{|}[\]]|[^\u0000-\u007F]/gu;
+const WINDOWS_LINK_FALLBACK_CODES = ["EXDEV", "EPERM", "ENOTSUP", "ENOSYS", "EACCES"] as const;
 
 /**
  * Shared profile directories pre-created inside `antigravity-acp/` before linking a per-process
@@ -38,33 +41,30 @@ const SHARED_PROFILE_DIRECTORIES = [
   "plugin_data",
 ] as const;
 
-const SLOT_AUTH_TOKEN_FILES = ["antigravity-oauth-token", "acp_token.json"] as const;
-
-const isSlotAuthTokenFile = (name: string): boolean =>
-  (SLOT_AUTH_TOKEN_FILES as ReadonlyArray<string>).includes(name);
+const SLOT_AUTH_TOKEN_FILES: ReadonlyArray<string> = ["antigravity-oauth-token", "acp_token.json"];
 
 /**
  * Entries kept private to each `agy acp` process. Startup auto-resume scans only the summary store,
  * so leaving it private stops concurrent processes from resuming each other's in-flight turns.
  */
+const PRIVATE_ENTRY_EXACT = ["tmp"] as const;
+const PRIVATE_ENTRY_PREFIXES = ["conversation_summaries.db", "jetbox_summaries"] as const;
+const MAX_PRIVATE_PREFIX_LEN = Math.max(...PRIVATE_ENTRY_PREFIXES.map((entry) => entry.length));
+
 function isPrivateRuntimeEntry(name: string): boolean {
   const lower = name.toLowerCase();
   return (
-    lower.startsWith("conversation_summaries.db") ||
-    lower.startsWith("jetbox_summaries") ||
-    lower === "tmp"
+    PRIVATE_ENTRY_EXACT.some((entry) => lower === entry) ||
+    PRIVATE_ENTRY_PREFIXES.some((prefix) => lower.startsWith(prefix))
   );
 }
 
-const errorCode = (error: unknown) =>
-  typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-
-const hasCode = (error: unknown, ...codes: ReadonlyArray<string>) => {
-  const code = errorCode(error);
-  return code !== undefined && codes.includes(code);
-};
+const hasCode = (error: unknown, ...codes: ReadonlyArray<string>) =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  typeof error.code === "string" &&
+  codes.includes(error.code);
 
 const lstatOrUndefined = (target: string) =>
   NodeFSP.lstat(target).catch((error) => {
@@ -72,16 +72,20 @@ const lstatOrUndefined = (target: string) =>
     throw error;
   });
 
-const lstatBigIntOrUndefined = (target: string) =>
-  NodeFSP.lstat(target, { bigint: true }).catch((error) => {
-    if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined;
+const isRealDirectory = async (target: string): Promise<boolean> => {
+  const info = await lstatOrUndefined(target);
+  return info !== undefined && !info.isSymbolicLink() && info.isDirectory();
+};
+
+const readdirOrEmpty = (directory: string) =>
+  NodeFSP.readdir(directory).catch((error) => {
+    if (hasCode(error, "ENOENT")) return [] as Array<string>;
     throw error;
   });
 
 const ensurePrivateDirectory = async (directory: string, platform: NodeJS.Platform) => {
   await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await NodeFSP.lstat(directory);
-  if (info.isSymbolicLink() || !info.isDirectory()) {
+  if (!(await isRealDirectory(directory))) {
     throw new Error(`Expected directory at ${directory}`);
   }
   if (platform !== "win32") await NodeFSP.chmod(directory, 0o700);
@@ -102,6 +106,18 @@ const detachLink = async (target: string) => {
   }
 };
 
+async function listRetiredSlotRuntimeDirs(root: string, path: Path.Path) {
+  const result: Array<{ readonly retired: string; readonly runtimeDir: string }> = [];
+  for (const entry of await readdirOrEmpty(root)) {
+    if (!entry.startsWith(RETIRED_SLOTS_PREFIX)) continue;
+    const retired = path.join(root, entry);
+    if (await isRealDirectory(retired)) {
+      result.push({ retired, runtimeDir: path.join(retired, "runtime") });
+    }
+  }
+  return result;
+}
+
 async function promoteSlotEntry(
   name: string,
   child: string,
@@ -110,11 +126,17 @@ async function promoteSlotEntry(
 ): Promise<boolean> {
   if (isPrivateRuntimeEntry(name) || name.startsWith(".")) return false;
   const canonicalEntry = path.join(canonicalDir, name);
-  const childInfo = await lstatBigIntOrUndefined(child);
+  const childInfo = await NodeFSP.lstat(child, { bigint: true }).catch((error) => {
+    if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined;
+    throw error;
+  });
   if (childInfo === undefined || childInfo.isSymbolicLink()) return false;
-  if (isSlotAuthTokenFile(name)) {
+  if (SLOT_AUTH_TOKEN_FILES.includes(name)) {
     if (!childInfo.isFile()) return false;
-    const canonInfo = await lstatBigIntOrUndefined(canonicalEntry);
+    const canonInfo = await NodeFSP.lstat(canonicalEntry, { bigint: true }).catch((error) => {
+      if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined;
+      throw error;
+    });
     if (
       canonInfo === undefined ||
       canonInfo.isSymbolicLink() ||
@@ -165,18 +187,8 @@ async function removeRuntimeSlotTree(
     return;
   }
   const verifiedCanonical =
-    canonicalDir === undefined
-      ? undefined
-      : await lstatOrUndefined(canonicalDir).then((canonInfo) =>
-          canonInfo !== undefined && !canonInfo.isSymbolicLink() && canonInfo.isDirectory()
-            ? canonicalDir
-            : undefined,
-        );
-  const names = await NodeFSP.readdir(slotDir).catch((error) => {
-    if (hasCode(error, "ENOENT")) return [];
-    throw error;
-  });
-  for (const name of names) {
+    canonicalDir !== undefined && (await isRealDirectory(canonicalDir)) ? canonicalDir : undefined;
+  for (const name of await readdirOrEmpty(slotDir)) {
     const child = path.join(slotDir, name);
     const childInfo = await lstatOrUndefined(child);
     if (childInfo === undefined) continue;
@@ -193,8 +205,6 @@ async function removeRuntimeSlotTree(
   }
   await NodeFSP.rm(slotDir, { recursive: true, force: true });
 }
-
-const WINDOWS_LINK_FALLBACK_CODES = ["EXDEV", "EPERM", "ENOTSUP", "ENOSYS", "EACCES"] as const;
 
 export interface AntigravitySlotLinkOps {
   readonly link: (existingPath: string, newPath: string) => Promise<void>;
@@ -259,8 +269,7 @@ export const prepareAntigravityRuntimeSlot = Effect.fn("prepareAntigravityRuntim
         await NodeFSP.mkdir(slotDir, { mode: 0o700 });
         if (platform !== "win32") await NodeFSP.chmod(slotDir, 0o700);
         try {
-          const entries = await NodeFSP.readdir(canonicalDir);
-          for (const name of entries) {
+          for (const name of await NodeFSP.readdir(canonicalDir)) {
             if (isPrivateRuntimeEntry(name)) continue;
             await linkSharedEntry(
               path.join(canonicalDir, name),
@@ -305,13 +314,11 @@ export const retireAntigravityRuntimeSlots = Effect.fn("retireAntigravityRuntime
   profileDirectory: string,
 ) {
   const path = yield* Path.Path;
-  const prefix = `${ANTIGRAVITY_RUNTIME_SLOTS_DIR}.old-`;
   const slotsDir = path.join(profileDirectory, ANTIGRAVITY_RUNTIME_SLOTS_DIR);
   yield* Effect.tryPromise({
     try: async () => {
-      const info = await lstatOrUndefined(slotsDir);
-      if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) return;
-      const retired = await NodeFSP.mkdtemp(path.join(profileDirectory, prefix));
+      if (!(await isRealDirectory(slotsDir))) return;
+      const retired = await NodeFSP.mkdtemp(path.join(profileDirectory, RETIRED_SLOTS_PREFIX));
       await NodeFSP.rename(slotsDir, path.join(retired, "runtime"));
     },
     catch: () => undefined,
@@ -320,37 +327,23 @@ export const retireAntigravityRuntimeSlots = Effect.fn("retireAntigravityRuntime
   );
   return Effect.tryPromise({
     try: async () => {
-      const entries = await NodeFSP.readdir(profileDirectory).catch((error) => {
-        if (hasCode(error, "ENOENT")) return [];
-        throw error;
-      });
+      const canonicalDir = path.join(profileDirectory, ANTIGRAVITY_SHARED_APP_DATA_DIR);
       let firstError: unknown;
-      for (const entry of entries) {
-        if (!entry.startsWith(prefix)) continue;
-        const retired = path.join(profileDirectory, entry);
+      for (const { retired, runtimeDir } of await listRetiredSlotRuntimeDirs(
+        profileDirectory,
+        path,
+      )) {
         try {
-          const retiredInfo = await lstatOrUndefined(retired);
-          if (
-            retiredInfo === undefined ||
-            retiredInfo.isSymbolicLink() ||
-            !retiredInfo.isDirectory()
-          ) {
-            continue;
-          }
-          const runtimeDir = path.join(retired, "runtime");
           const runtimeInfo = await lstatOrUndefined(runtimeDir);
           let canRemoveRetired = true;
           if (runtimeInfo !== undefined) {
-            if (runtimeInfo.isSymbolicLink() || !runtimeInfo.isDirectory()) {
-              continue;
-            }
+            if (runtimeInfo.isSymbolicLink() || !runtimeInfo.isDirectory()) continue;
             const slotNames = await NodeFSP.readdir(runtimeDir).catch((error) => {
-              if (hasCode(error, "ENOENT")) return [];
+              if (hasCode(error, "ENOENT")) return [] as Array<string>;
               canRemoveRetired = false;
               firstError ??= error;
-              return [];
+              return [] as Array<string>;
             });
-            const canonicalDir = path.join(profileDirectory, ANTIGRAVITY_SHARED_APP_DATA_DIR);
             for (const slotName of slotNames) {
               try {
                 await removeRuntimeSlotTree(path.join(runtimeDir, slotName), path, canonicalDir);
@@ -390,40 +383,16 @@ export const clearAntigravityRuntimeSlotAuthFiles = Effect.fn(
         throw error;
       });
       if (root === undefined) return;
-      const prefix = `${ANTIGRAVITY_RUNTIME_SLOTS_DIR}.old-`;
-      const rootEntries = await NodeFSP.readdir(root).catch((error) => {
-        if (hasCode(error, "ENOENT")) return [];
-        throw error;
-      });
-      const parents: Array<string> = [path.join(root, ANTIGRAVITY_RUNTIME_SLOTS_DIR)];
-      for (const entry of rootEntries) {
-        if (!entry.startsWith(prefix)) continue;
-        const retiredDir = path.join(root, entry);
-        const retiredInfo = await lstatOrUndefined(retiredDir);
-        if (
-          retiredInfo !== undefined &&
-          !retiredInfo.isSymbolicLink() &&
-          retiredInfo.isDirectory()
-        ) {
-          parents.push(path.join(retiredDir, "runtime"));
-        }
-      }
+      const parents = [
+        path.join(root, ANTIGRAVITY_RUNTIME_SLOTS_DIR),
+        ...(await listRetiredSlotRuntimeDirs(root, path)).map((entry) => entry.runtimeDir),
+      ];
       let firstError: unknown;
       for (const parent of parents) {
-        const parentInfo = await lstatOrUndefined(parent);
-        if (parentInfo === undefined || parentInfo.isSymbolicLink() || !parentInfo.isDirectory()) {
-          continue;
-        }
-        const slots = await NodeFSP.readdir(parent).catch((error) => {
-          if (hasCode(error, "ENOENT")) return [];
-          throw error;
-        });
-        for (const slot of slots) {
+        if (!(await isRealDirectory(parent))) continue;
+        for (const slot of await readdirOrEmpty(parent)) {
           const slotDir = path.join(parent, slot);
-          const slotInfo = await lstatOrUndefined(slotDir);
-          if (slotInfo === undefined || slotInfo.isSymbolicLink() || !slotInfo.isDirectory()) {
-            continue;
-          }
+          if (!(await isRealDirectory(slotDir))) continue;
           for (const tokenFile of SLOT_AUTH_TOKEN_FILES) {
             const target = path.join(slotDir, tokenFile);
             try {
@@ -444,37 +413,22 @@ export const clearAntigravityRuntimeSlotAuthFiles = Effect.fn(
   });
 });
 
-function escapeRegex(value: string): string {
-  return value.replace(REGEX_META_CHARS, "\\$&");
-}
-
-function stripTrailingSeparators(value: string): string {
-  return value.replace(/[/\\]+$/, "");
-}
-
-function isHexChar(ch: string): boolean {
-  const code = ch.charCodeAt(0);
-  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
-}
+const stripTrailingSeparators = (value: string) => value.replace(/[/\\]+$/, "");
+const isSep = (ch: string | undefined) => ch === "/" || ch === "\\";
 
 function isUuidPrefix(value: string): boolean {
-  if (value.length > UUID_PREFIX_TEMPLATE.length) return false;
+  if (value.length > UUID_LENGTH) return false;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
-    if (UUID_PREFIX_TEMPLATE[index] === "-") {
-      if (ch !== "-") return false;
-    } else if (!isHexChar(ch)) {
-      return false;
-    }
+    if (UUID_HYPHEN_INDICES.has(index) ? ch !== "-" : !/[0-9a-f]/i.test(ch)) return false;
   }
   return true;
 }
 
-function hasValidPathStartBoundary(prefix: string): boolean {
-  if (prefix.length === 0) return true;
-  if (FILE_URI_PREFIX_BOUNDARY.test(prefix)) return true;
-  return PATH_START_BOUNDARY_CHAR.test(prefix[prefix.length - 1]!);
-}
+const hasValidPathStartBoundary = (prefix: string) =>
+  prefix.length === 0 ||
+  FILE_URI_PREFIX_BOUNDARY.test(prefix) ||
+  PATH_START_BOUNDARY_CHAR.test(prefix[prefix.length - 1]!);
 
 function isSkippedCanonicalEntry(entry: string): boolean {
   const clean = entry.replace(ENTRY_TRAILING_PUNCTUATION, "");
@@ -485,58 +439,20 @@ function isPartialSkippedEntry(entry: string): boolean {
   if (entry.length === 0) return true;
   const lower = entry.toLowerCase();
   const clean = lower.replace(ENTRY_TRAILING_PUNCTUATION, "");
-  if (clean.length === 0 || clean === "." || clean === ".." || clean === "tmp") return true;
-  if ("tmp".startsWith(lower) || "..".startsWith(lower)) return true;
   return (
-    (lower.length < "conversation_summaries.db".length &&
-      "conversation_summaries.db".startsWith(lower)) ||
-    (lower.length < "jetbox_summaries".length && "jetbox_summaries".startsWith(lower))
+    clean.length === 0 ||
+    clean === "." ||
+    clean === ".." ||
+    "..".startsWith(lower) ||
+    PRIVATE_ENTRY_EXACT.some((exact) => clean === exact || exact.startsWith(lower)) ||
+    PRIVATE_ENTRY_PREFIXES.some(
+      (prefix) => lower.length < prefix.length && prefix.startsWith(lower),
+    )
   );
 }
 
-function encodeFileUrlSegment(segment: string): string {
-  return segment.replace(FILE_URL_SEGMENT_UNSAFE, (ch) => encodeURIComponent(ch));
-}
-
-function encodeUrlPathSegments(root: string): ReadonlyArray<string> {
-  if (WINDOWS_DRIVE_PREFIX.test(root)) {
-    const drive = root.slice(0, 2);
-    const rest = root
-      .slice(2)
-      .split(/[/\\]+/)
-      .filter((segment) => segment.length > 0);
-    const rawRest = rest.join("/");
-    const encodedRest = rest.map(encodeFileUrlSegment).join("/");
-    const rawBare = rawRest.length > 0 ? `${drive}/${rawRest}` : drive;
-    const encodedBare = encodedRest.length > 0 ? `${drive}/${encodedRest}` : drive;
-    return [`/${rawBare}`, rawBare, `/${encodedBare}`, encodedBare];
-  }
-  const leading = root.startsWith("//") ? "//" : root.startsWith("/") ? "/" : "";
-  const rest = root
-    .slice(leading.length)
-    .split(/[/\\]+/)
-    .filter((segment) => segment.length > 0);
-  if (rest.length === 0) return [];
-  const encoded = `${leading}${rest.map(encodeFileUrlSegment).join("/")}`;
-  return [encoded];
-}
-
-function rootToRegexPattern(variant: string): string {
-  const parts = variant.split(/[/\\]/);
-  return parts
-    .map((segment, index) => {
-      if (
-        (index === 0 || (index === 1 && parts[0] === "")) &&
-        WINDOWS_DRIVE_PREFIX.test(segment) &&
-        segment.length === 2
-      ) {
-        const letter = segment[0]!;
-        return `[${letter.toLowerCase()}${letter.toUpperCase()}]:`;
-      }
-      return escapeRegex(segment);
-    })
-    .join("[/\\\\]");
-}
+const encodeUrlSegment = (segment: string) =>
+  segment.replace(FILE_URL_SEGMENT_UNSAFE, encodeURIComponent);
 
 function buildRootVariants(roots: ReadonlyArray<string>): ReadonlyArray<string> {
   const variants = new Set<string>();
@@ -544,12 +460,42 @@ function buildRootVariants(roots: ReadonlyArray<string>): ReadonlyArray<string> 
     const trimmed = stripTrailingSeparators(raw);
     if (trimmed.length === 0) continue;
     variants.add(trimmed);
-    for (const encoded of encodeUrlPathSegments(trimmed)) {
-      const clean = stripTrailingSeparators(encoded);
-      if (clean.length > 0) variants.add(clean);
+    if (WINDOWS_DRIVE_PREFIX.test(trimmed)) {
+      const drive = trimmed.slice(0, 2);
+      const segments = trimmed
+        .slice(2)
+        .split(/[/\\]+/)
+        .filter(Boolean);
+      for (const rest of [segments.join("/"), segments.map(encodeUrlSegment).join("/")]) {
+        const bare = rest.length > 0 ? `${drive}/${rest}` : drive;
+        variants.add(bare);
+        variants.add(`/${bare}`);
+      }
+    } else {
+      const leading = trimmed.startsWith("//") ? "//" : trimmed.startsWith("/") ? "/" : "";
+      const segments = trimmed
+        .slice(leading.length)
+        .split(/[/\\]+/)
+        .filter(Boolean);
+      if (segments.length > 0) {
+        variants.add(`${leading}${segments.map(encodeUrlSegment).join("/")}`);
+      }
     }
   }
   return [...variants].toSorted((left, right) => right.length - left.length);
+}
+
+function rootToRegexPattern(variant: string): string {
+  const parts = variant.split(/[/\\]/);
+  return parts
+    .map((segment, index) =>
+      (index === 0 || (index === 1 && parts[0] === "")) &&
+      WINDOWS_DRIVE_PREFIX.test(segment) &&
+      segment.length === 2
+        ? `[${segment[0]!.toLowerCase()}${segment[0]!.toUpperCase()}]:`
+        : segment.replace(REGEX_META_CHARS, "\\$&"),
+    )
+    .join("[/\\\\]");
 }
 
 function matchPathCharsEqual(candidate: string, variant: string, length: number): boolean {
@@ -559,52 +505,39 @@ function matchPathCharsEqual(candidate: string, variant: string, length: number)
   for (let index = 0; index < length; index += 1) {
     const a = candidate[index]!;
     const b = variant[index]!;
-    if (a === b) continue;
-    if ((a === "/" || a === "\\") && (b === "/" || b === "\\")) continue;
+    if (a === b || (isSep(a) && isSep(b))) continue;
     if (hasDrive && index === driveOffset && a.toLowerCase() === b.toLowerCase()) continue;
     return false;
   }
   return true;
 }
 
-function isSafeSharedRelativeRest(rest: string): boolean {
-  const segments = rest.split(/[/\\]/);
-  if (segments.length === 0) return false;
-  const first = segments[0]!;
-  if (first.length === 0 || isPrivateRuntimeEntry(first)) return false;
-  return segments.every((segment) => segment !== "." && segment !== "..");
-}
-
-function matchPrefixFromRoots(
-  filePath: string,
-  roots: ReadonlyArray<string>,
-): { readonly matchedRoot: string; readonly remainder: string } | undefined {
-  for (const rawRoot of roots) {
-    const root = stripTrailingSeparators(rawRoot);
-    if (root.length === 0 || filePath.length <= root.length) continue;
-    const sep = filePath[root.length];
-    if (sep !== "/" && sep !== "\\") continue;
+function matchPrefixFromRoots(filePath: string, roots: ReadonlyArray<string>) {
+  const sorted = [...new Set(roots.map(stripTrailingSeparators).filter(Boolean))].toSorted(
+    (left, right) => right.length - left.length,
+  );
+  for (const root of sorted) {
+    if (filePath.length <= root.length || !isSep(filePath[root.length])) continue;
     if (!matchPathCharsEqual(filePath, root, root.length)) continue;
-    return {
-      matchedRoot: filePath.slice(0, root.length),
-      remainder: filePath.slice(root.length),
-    };
+    return { matchedRoot: filePath.slice(0, root.length), remainder: filePath.slice(root.length) };
   }
   return undefined;
 }
 
 function rewriteSlotTail(prefix: string, remainder: string): string | undefined {
-  const restMatch = /^([/\\])runtime-slots[/\\]([^/\\]+)([/\\])(.+)$/.exec(remainder);
-  if (restMatch === null) return undefined;
-  const [, sep1, slotId, sep3, rest] = restMatch;
-  if (!RUNTIME_SLOT_ID_REGEX.test(slotId!) || !isSafeSharedRelativeRest(rest!)) return undefined;
+  const match = /^([/\\])runtime-slots[/\\]([^/\\]+)([/\\])(.+)$/.exec(remainder);
+  if (match === null) return undefined;
+  const [, sep1, slotId, sep3, rest] = match;
+  if (!RUNTIME_SLOT_ID_REGEX.test(slotId!)) return undefined;
+  const segments = rest!.split(/[/\\]/);
+  if (
+    segments[0]!.length === 0 ||
+    isPrivateRuntimeEntry(segments[0]!) ||
+    segments.some((segment) => segment === "." || segment === "..")
+  ) {
+    return undefined;
+  }
   return `${prefix}${sep1}${ANTIGRAVITY_SHARED_APP_DATA_DIR}${sep3}${rest}`;
-}
-
-function sortedUniqueRoots(roots: ReadonlyArray<string>): ReadonlyArray<string> {
-  return [...new Set(roots.map(stripTrailingSeparators).filter(Boolean))].toSorted(
-    (left, right) => right.length - left.length,
-  );
 }
 
 /**
@@ -616,7 +549,7 @@ export function resolveCanonicalAntigravitySlotPath(
   filePath: string,
   profileRoots: ReadonlyArray<string>,
 ): string | undefined {
-  const matched = matchPrefixFromRoots(filePath, sortedUniqueRoots(profileRoots));
+  const matched = matchPrefixFromRoots(filePath, profileRoots);
   return matched === undefined
     ? undefined
     : rewriteSlotTail(matched.matchedRoot, matched.remainder);
@@ -630,13 +563,16 @@ export function resolveCanonicalAntigravitySlotPathUnderProvidersRoot(
   filePath: string,
   providersRoots: ReadonlyArray<string>,
 ): string | undefined {
-  const matched = matchPrefixFromRoots(filePath, sortedUniqueRoots(providersRoots));
+  const matched = matchPrefixFromRoots(filePath, providersRoots);
   if (matched === undefined) return undefined;
   const profileMatch = /^([/\\])([^/\\]+)(.+)$/.exec(matched.remainder);
-  if (profileMatch === null) return undefined;
-  const [, sep0, profileKey, afterProfile] = profileMatch;
-  if (profileKey === "." || profileKey === "..") return undefined;
-  return rewriteSlotTail(`${matched.matchedRoot}${sep0}${profileKey}`, afterProfile!);
+  if (profileMatch === null || profileMatch[2] === "." || profileMatch[2] === "..") {
+    return undefined;
+  }
+  return rewriteSlotTail(
+    `${matched.matchedRoot}${profileMatch[1]}${profileMatch[2]}`,
+    profileMatch[3]!,
+  );
 }
 
 export const resolveAntigravityProfileRoots = Effect.fn("resolveAntigravityProfileRoots")(
@@ -658,37 +594,25 @@ type StreamTextChunkNotification = EffectAcpSchema.SessionNotification & {
       });
 };
 
-function isStreamTextChunk(
+const isStreamTextChunk = (
   notification: EffectAcpSchema.SessionNotification,
-): notification is StreamTextChunkNotification {
-  const update = notification.update;
-  return (
-    (update.sessionUpdate === "agent_message_chunk" ||
-      update.sessionUpdate === "agent_thought_chunk") &&
-    update.content.type === "text"
-  );
-}
+): notification is StreamTextChunkNotification =>
+  (notification.update.sessionUpdate === "agent_message_chunk" ||
+    notification.update.sessionUpdate === "agent_thought_chunk") &&
+  notification.update.content.type === "text";
 
-function streamChunkKey(notification: StreamTextChunkNotification): string {
-  const messageId = "messageId" in notification.update ? (notification.update.messageId ?? "") : "";
-  return `${notification.sessionId}\u0000${notification.update.sessionUpdate}\u0000${messageId}`;
-}
+const streamChunkKey = (notification: StreamTextChunkNotification) =>
+  `${notification.sessionId}\u0000${notification.update.sessionUpdate}\u0000${
+    "messageId" in notification.update ? (notification.update.messageId ?? "") : ""
+  }`;
 
-function withChunkText(
+const withChunkText = (
   notification: StreamTextChunkNotification,
   text: string,
-): StreamTextChunkNotification {
-  return {
-    ...notification,
-    update: {
-      ...notification.update,
-      content: {
-        ...notification.update.content,
-        text,
-      },
-    },
-  };
-}
+): StreamTextChunkNotification => ({
+  ...notification,
+  update: { ...notification.update, content: { ...notification.update.content, text } },
+});
 
 export interface AntigravitySlotPathNormalizer {
   readonly rewriteText: (text: string, prevTail?: string) => string;
@@ -719,20 +643,18 @@ export function createAntigravitySlotPathNormalizer(
       }),
     };
   }
-  const rootAlternatives = variants.map(rootToRegexPattern).join("|");
   const pattern = new RegExp(
-    `(${rootAlternatives})([/\\\\])${ANTIGRAVITY_RUNTIME_SLOTS_DIR}[/\\\\]${RUNTIME_SLOT_ID_PATTERN}([/\\\\])([^/\\\\\\s"'<>)\`\\]}]+)`,
+    `(${variants.map(rootToRegexPattern).join("|")})([/\\\\])${ANTIGRAVITY_RUNTIME_SLOTS_DIR}[/\\\\]${RUNTIME_SLOT_ID_PATTERN}([/\\\\])([^/\\\\\\s"'<>)\`\\]}]+)`,
     "g",
   );
-  const maxVariantLength = variants[0]!.length;
   const maxHoldWindow =
-    maxVariantLength +
+    variants[0]!.length +
     1 +
     ANTIGRAVITY_RUNTIME_SLOTS_DIR.length +
     1 +
-    UUID_PREFIX_TEMPLATE.length +
+    UUID_LENGTH +
     1 +
-    "conversation_summaries.db".length;
+    MAX_PRIVATE_PREFIX_LEN;
 
   const rewriteText = (text: string, prevTail = ""): string => {
     if (!text.includes(ANTIGRAVITY_RUNTIME_SLOTS_DIR)) return text;
@@ -753,48 +675,52 @@ export function createAntigravitySlotPathNormalizer(
         continue;
       }
       if (!matchPathCharsEqual(tail, variant, variant.length)) continue;
-      const afterRoot = tail.slice(variant.length);
-      if (afterRoot.length === 0) return true;
-      const sep1 = afterRoot[0];
-      if (sep1 !== "/" && sep1 !== "\\") continue;
-      const afterSep1 = afterRoot.slice(1);
+      if (tail.length === variant.length) return true;
+      if (!isSep(tail[variant.length])) continue;
+      const afterSep1 = tail.slice(variant.length + 1);
       if (afterSep1.length <= ANTIGRAVITY_RUNTIME_SLOTS_DIR.length) {
         if (ANTIGRAVITY_RUNTIME_SLOTS_DIR.startsWith(afterSep1)) return true;
         continue;
       }
-      if (!afterSep1.startsWith(ANTIGRAVITY_RUNTIME_SLOTS_DIR)) continue;
-      const afterSlotsDir = afterSep1.slice(ANTIGRAVITY_RUNTIME_SLOTS_DIR.length);
-      const sep2 = afterSlotsDir[0];
-      if (sep2 !== "/" && sep2 !== "\\") continue;
-      const afterSep2 = afterSlotsDir.slice(1);
-      if (afterSep2.length <= UUID_PREFIX_TEMPLATE.length) {
+      if (
+        !afterSep1.startsWith(ANTIGRAVITY_RUNTIME_SLOTS_DIR) ||
+        !isSep(afterSep1[ANTIGRAVITY_RUNTIME_SLOTS_DIR.length])
+      ) {
+        continue;
+      }
+      const afterSep2 = afterSep1.slice(ANTIGRAVITY_RUNTIME_SLOTS_DIR.length + 1);
+      if (afterSep2.length <= UUID_LENGTH) {
         if (isUuidPrefix(afterSep2)) return true;
         continue;
       }
-      const slotId = afterSep2.slice(0, UUID_PREFIX_TEMPLATE.length);
-      if (!RUNTIME_SLOT_ID_REGEX.test(slotId)) continue;
-      const sep3 = afterSep2[UUID_PREFIX_TEMPLATE.length];
-      if (sep3 !== "/" && sep3 !== "\\") continue;
-      const entry = afterSep2.slice(UUID_PREFIX_TEMPLATE.length + 1);
+      if (
+        !RUNTIME_SLOT_ID_REGEX.test(afterSep2.slice(0, UUID_LENGTH)) ||
+        !isSep(afterSep2[UUID_LENGTH])
+      ) {
+        continue;
+      }
+      const entry = afterSep2.slice(UUID_LENGTH + 1);
       if (!ENTRY_DELIMITER.test(entry) && isPartialSkippedEntry(entry)) return true;
     }
     return false;
   };
 
   const findHoldStart = (combined: string, prevTail: string): number => {
-    const start = Math.max(0, combined.length - maxHoldWindow);
-    for (let index = start; index < combined.length; index += 1) {
+    for (
+      let index = Math.max(0, combined.length - maxHoldWindow);
+      index < combined.length;
+      index += 1
+    ) {
       const before = index === 0 ? prevTail : `${prevTail}${combined.slice(0, index)}`;
-      if (!hasValidPathStartBoundary(before)) continue;
-      if (isPartialSlotPathPrefix(combined.slice(index))) return index;
+      if (hasValidPathStartBoundary(before) && isPartialSlotPathPrefix(combined.slice(index))) {
+        return index;
+      }
     }
     return combined.length;
   };
 
   const rewriteValue = <T>(value: T): T => {
-    if (typeof value === "string") {
-      return rewriteText(value) as T;
-    }
+    if (typeof value === "string") return rewriteText(value) as T;
     if (Array.isArray(value)) {
       let changed = false;
       const next = value.map((entry) => {
@@ -809,9 +735,8 @@ export function createAntigravitySlotPathNormalizer(
       typeof value === "object" &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
     ) {
-      const record = value as Record<string, unknown>;
       let changed = false;
-      const entries = Object.entries(record).map(([key, entry]) => {
+      const entries = Object.entries(value as Record<string, unknown>).map(([key, entry]) => {
         const rewritten = rewriteValue(entry);
         if (rewritten !== entry) changed = true;
         return [key, rewritten] as const;
@@ -830,12 +755,6 @@ export function createAntigravitySlotPathNormalizer(
         }
       | undefined;
     let lastStreamTail: { readonly key: string; readonly tail: string } | undefined;
-
-    const recordTail = (key: string, emitted: string) => {
-      if (emitted.length === 0) return;
-      const prior = lastStreamTail?.key === key ? lastStreamTail.tail : "";
-      lastStreamTail = { key, tail: `${prior}${emitted}`.slice(-16) };
-    };
 
     const flush = (): EffectAcpSchema.SessionNotification | undefined => {
       const current = held;
@@ -870,8 +789,10 @@ export function createAntigravitySlotPathNormalizer(
       held = pending.length > 0 ? { notification, key, text: pending } : undefined;
       if (ready.length > 0) {
         const emitted = rewriteText(ready, priorTail);
-        recordTail(key, emitted);
-        if (emitted.length > 0) out.push(withChunkText(notification, emitted));
+        if (emitted.length > 0) {
+          lastStreamTail = { key, tail: `${priorTail}${emitted}`.slice(-16) };
+          out.push(withChunkText(notification, emitted));
+        }
       }
       return out;
     };

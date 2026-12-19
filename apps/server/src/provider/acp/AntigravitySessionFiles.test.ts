@@ -469,17 +469,16 @@ it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
 
         // Streamed text chunks split mid-slot path, mid-private entry, and across flush boundaries.
         const rewriter = normalizer.createSessionUpdateRewriter();
-        const chunks = [
-          "Saved ![img](/Users/Alice Smith/profile/runtime-slo",
-          `ts/${slotId}/br`,
-          "ain/conv/shot.png) and ",
-          `/Users/Alice Smith/profile/runtime-slots/${slotId}/t`,
-          "mp/keep.txt plus ",
-          `/Users/Alice Smith/profile/runtime-slots/${slotId}/tmp.`,
-          "png end.",
-        ];
-        const emitText = (updates: ReadonlyArray<ReturnType<typeof rewriter.transform>[number]>) =>
-          updates
+        const streamChunks = (chunks: ReadonlyArray<string>) =>
+          [
+            ...chunks.flatMap((text) =>
+              rewriter.transform({
+                sessionId: SESSION_ID,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+              }),
+            ),
+            ...[rewriter.flush()].filter((entry) => entry !== undefined),
+          ]
             .map((entry) =>
               entry.update.sessionUpdate === "agent_message_chunk" &&
               entry.update.content.type === "text"
@@ -487,36 +486,22 @@ it.layer(NodeServices.layer)("Antigravity runtime slots", (it) => {
                 : "",
             )
             .join("");
-        const emitted = emitText([
-          ...chunks.flatMap((text) =>
-            rewriter.transform({
-              sessionId: SESSION_ID,
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text },
-              },
-            }),
-          ),
-          ...[rewriter.flush()].filter((entry) => entry !== undefined),
-        ]);
-        expect(emitted).toBe(
+        expect(
+          streamChunks([
+            "Saved ![img](/Users/Alice Smith/profile/runtime-slo",
+            `ts/${slotId}/br`,
+            "ain/conv/shot.png) and ",
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/t`,
+            "mp/keep.txt plus ",
+            `/Users/Alice Smith/profile/runtime-slots/${slotId}/tmp.`,
+            "png end.",
+          ]),
+        ).toBe(
           `Saved ![img](/Users/Alice Smith/profile/antigravity-acp/brain/conv/shot.png) and /Users/Alice Smith/profile/runtime-slots/${slotId}/tmp/keep.txt plus /Users/Alice Smith/profile/antigravity-acp/tmp.png end.`,
         );
-        // A new turn starting at offset 0 after flush() still has a clean start boundary.
-        const afterFlush = emitText([
-          ...rewriter.transform({
-            sessionId: SESSION_ID,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: {
-                type: "text",
-                text: `/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/next.png`,
-              },
-            },
-          }),
-          ...[rewriter.flush()].filter((entry) => entry !== undefined),
-        ]);
-        expect(afterFlush).toBe("/Users/Alice Smith/profile/antigravity-acp/brain/conv/next.png");
+        expect(
+          streamChunks([`/Users/Alice Smith/profile/runtime-slots/${slotId}/brain/conv/next.png`]),
+        ).toBe("/Users/Alice Smith/profile/antigravity-acp/brain/conv/next.png");
 
         expect(
           resolveCanonicalAntigravitySlotPath(
