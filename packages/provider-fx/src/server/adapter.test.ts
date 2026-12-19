@@ -46,6 +46,11 @@ describe("fx subagent messages", () => {
     expect(extractFxSubagentUpdate(messageCall(sent, { report: "never" }))).toMatchObject({
       status: "completed",
     });
+    const inheritedNever =
+      '{"ok":true,"result":"Sent to reviewer, which works on it now. Its report rule is never, so only a failure reports back; keep working or end your turn."}';
+    expect(extractFxSubagentUpdate(messageCall(inheritedNever))).toMatchObject({
+      status: "completed",
+    });
     expect(
       extractFxSubagentUpdate(messageCall(report("completed", "REPORT_ONE: 42"))),
     ).toMatchObject({ status: "completed", result: "REPORT_ONE: 42" });

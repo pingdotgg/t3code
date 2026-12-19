@@ -145,11 +145,13 @@ export function extractFxSubagentUpdate(
         decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
       )
     : undefined;
+  // Under report rule `never` (asked here or kept from an earlier message) no report follows.
   const sentOnly =
     request.action === "message" &&
     request.report !== "never" &&
     outcome?.ok === true &&
-    outcome.result?.startsWith(`Sent to ${request.agent}`) === true;
+    outcome.result?.startsWith(`Sent to ${request.agent}`) === true &&
+    !outcome.result.includes("report rule is never");
   const status =
     tool.status === "failed"
       ? "failed"
@@ -236,6 +238,9 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
     extractSubagentUpdate: extractFxSubagentUpdate,
+    // fx ends a prompt only once its subagents are quiet, so a child still shown running then
+    // sends no report, e.g. under a `never` rule the clipped answer cut off.
+    subagentsIdleOnTurnCompletion: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },
