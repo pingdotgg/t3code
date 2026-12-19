@@ -26,6 +26,7 @@ function textSidecars(path: string): [string, ...string[]] {
   const v3: [string, ...string[]] = [`${base}-v3.txt`, v2, legacy];
   if (extension === ".odt")
     return [
+      `${base}-v11.txt`,
       `${base}-v10.txt`,
       `${base}-v9.txt`,
       `${base}-v8.txt`,
@@ -36,7 +37,8 @@ function textSidecars(path: string): [string, ...string[]] {
       ...v3,
     ];
   if (extension === ".ipynb") return [`${base}-v5.txt`, `${base}-v4.txt`, ...v3];
-  if (extension === ".odp") return [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
+  if (extension === ".odp")
+    return [`${base}-v7.txt`, `${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
   if (extension === ".ods" || extension === ".xlsx") return [`${base}-v4.txt`, ...v3];
   if (
     extension === ".epub" ||
@@ -70,12 +72,12 @@ function textSidecars(path: string): [string, ...string[]] {
     const v19: [string, ...string[]] = [`${base}-v19.txt`, ...v18];
     const v20: [string, ...string[]] = [`${base}-v20.txt`, ...v19];
     const v21: [string, ...string[]] = [`${base}-v21.txt`, ...v20];
-    if (extension === ".epub") return v21;
     const v22: [string, ...string[]] = [`${base}-v22.txt`, ...v21];
-    const v23: [string, ...string[]] = [`${base}-v23.txt`, ...v22];
+    if (extension === ".epub") return v22;
+    const v24: [string, ...string[]] = [`${base}-v24.txt`, `${base}-v23.txt`, ...v22];
     return extension === ".docx"
-      ? [`${base}-v27.txt`, `${base}-v26.txt`, `${base}-v25.txt`, `${base}-v24.txt`, ...v23]
-      : v23;
+      ? [`${base}-v28.txt`, `${base}-v27.txt`, `${base}-v26.txt`, `${base}-v25.txt`, ...v24]
+      : v24;
   }
   return [v2, legacy];
 }
