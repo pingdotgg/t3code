@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -841,7 +842,7 @@ export const make = Effect.gen(function* () {
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
     );
     if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
-      return;
+      return [];
     }
     const command = {
       type: "thread.delete" as const,
@@ -852,6 +853,7 @@ export const make = Effect.gen(function* () {
     const plan = yield* planThreadDeletion({
       command,
       projection,
+      rootProviderThreads: yield* threadProjections.getRootProviderThreads(threadId),
       attachmentIds: yield* threadProjections.getThreadAttachmentIds(threadId),
       now,
       idAllocator,
@@ -875,6 +877,9 @@ export const make = Effect.gen(function* () {
         committed.receipt.error ?? "Thread deletion was previously rejected.",
       );
     }
+    return plan.effects.filter(
+      (effect) => effect.request.type === "provider-native-sessions.release",
+    );
   });
 
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (
@@ -918,7 +923,7 @@ export const make = Effect.gen(function* () {
       }
     }
     // Delete children durably before the project so a failed cascade can be retried.
-    yield* Effect.forEach(
+    const releases = yield* Effect.forEach(
       projectThreads,
       (thread) =>
         threadCommands
@@ -929,9 +934,41 @@ export const make = Effect.gen(function* () {
                 new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
             ),
           ),
-      { concurrency: 1, discard: true },
+      { concurrency: 1 },
     );
+    return releases.flat();
   });
+
+  // The cascade's native session releases may need a provider instance that only this project's
+  // override enables, so clearing the override waits for them. Thread deletion stays queued.
+  const awaitNativeSessionReleases = (
+    projectId: ProjectId,
+    releases: ReadonlyArray<PendingOrchestrationEffectV2>,
+  ) =>
+    serverSettings.getSettings.pipe(
+      Effect.flatMap(({ projectSettingsOverrides }) => {
+        const overridden = projectSettingsOverrides[projectId]?.providerInstances ?? {};
+        const pending = releases.filter(
+          ({ request }) =>
+            request.type === "provider-native-sessions.release" &&
+            request.sessions.some(({ providerInstanceId }) => providerInstanceId in overridden),
+        );
+        return Effect.forEach(pending, ({ id }) => eventSink.awaitEffectSettled(id), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+      }),
+      Effect.timeoutOrElse({
+        duration: "30 seconds",
+        orElse: () => Effect.fail("Timed out waiting for native session releases."),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning(
+          `Clearing settings overrides for deleted project ${projectId} before its native sessions were released.`,
+          cause,
+        ),
+      ),
+    );
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
@@ -962,11 +999,10 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
+      const releases = isFirstDelete ? yield* deleteChildThreads(input) : [];
       yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
       if (isFirstDelete) {
+        yield* awaitNativeSessionReleases(projectId, releases);
         yield* clearProjectSettingsOverrides(projectId);
       }
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
