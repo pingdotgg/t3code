@@ -32,12 +32,11 @@ export function repeatsAttachmentPrompt(
 }
 
 // What models write instead of the empty reply the instruction asks for: a bare placeholder
-// such as "(Empty)" or "N/A", or a reply ending in a clause like "so no suggestion." A real
-// request that merely mentions "no suggestions" mid-clause is still offered.
+// such as "(Empty)" or "N/A", a bare "No suggestion.", or a reply ending "..., so no suggestion."
+// A request that only mentions "no suggestions" is still offered.
 const NO_SUGGESTION_PLACEHOLDER =
   /^[\s([<{"'*_`]*(?:empty|none|nothing|n\/a|null)[\s.)\]>}"'*_`]*$/i;
-const DECLINES_TO_SUGGEST =
-  /(?:^|[,;:.!?]\s*(?:so\s+)?)no (?:clear )?(?:suggestion|follow-?up)s?\W*$/i;
+const DECLINES_TO_SUGGEST = /(?:^|[,;.!?]\s*so\s+)no (?:clear )?(?:suggestion|follow-?up)s?\W*$/i;
 
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
