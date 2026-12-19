@@ -6,6 +6,20 @@
 	<true/>
 	<key>CFBundleDisplayName</key>
 	<string>$(APP_DISPLAY_NAME)</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>es</string>
+		<string>zh-Hans</string>
+		<string>pt-BR</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>pl</string>
+		<string>ru</string>
+		<string>sv</string>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
