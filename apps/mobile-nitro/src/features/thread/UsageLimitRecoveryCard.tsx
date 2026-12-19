@@ -63,7 +63,10 @@ function UsageLimitRecoveryCardContent(props: {
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
-    Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
+    Date.parse(resetAt) >
+      Date.parse(
+        thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+      );
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;

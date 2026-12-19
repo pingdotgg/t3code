@@ -250,6 +250,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "archivedAt"
   | "settledOverride"
   | "pendingRuntimeRequest"
+  | "latestRunRequestedAt"
   | "latestRunCompletedAt"
   | "updatedAt"
   | "limitRecovery"
@@ -257,7 +258,6 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
-  readonly latestRunRequestedAt?: DateTime.Utc;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };

@@ -223,7 +223,9 @@ function heldForLimitRecovery(
     thread.settledOverride === "settled"
   )
     return false;
-  const stoppedAtMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
   const recovery = thread.limitRecovery;
   // A refused continuation's armed retry stands in for a missing or expired reset.
   const resetAt = usageLimitNoticeResetAt({

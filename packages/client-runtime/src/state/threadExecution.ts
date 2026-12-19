@@ -701,7 +701,9 @@ export function threadLimitNoticeResetAt(thread: EnvironmentThreadShell, nowMs: 
   return usageLimitNoticeResetAt({
     runId: thread.latestRun?.runId,
     resetAt: thread.runtime?.usageLimitResetAt,
-    stoppedAtMs: Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt),
+    stoppedAtMs: Date.parse(
+      thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+    ),
     recovery: thread.limitRecovery,
     snoozedUntilMs: thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null,
     nowMs,
