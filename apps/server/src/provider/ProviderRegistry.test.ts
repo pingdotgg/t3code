@@ -2527,6 +2527,20 @@ it.layer(
       }),
     );
 
+    it.effect("rescans a current cwd when T3 changed its workspace", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/barrier");
+        yield* h.seed("/workspace");
+        yield* h.registry.rescanWorkspace("/workspace");
+        const complete = yield* h.nextScan("/workspace");
+        yield* complete("linked");
+        yield* h.drainRescans;
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["linked"]);
+        assert.isString(yield* h.rescannedAtOf);
+      }),
+    );
+
     it.effect("scans scanCwd for a missing cwd, then the cwd once its folder is back", () =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
@@ -3289,6 +3303,137 @@ it.layer(
         }).pipe(Effect.provide(runtimeServices));
       }),
     );
+
+    it.effect("ignores streamChanges from a replaced instance draining an active session", () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const builtInModel = {
+          slug: "claude-sonnet-5-5",
+          name: "Sonnet 5.5",
+          isCustom: false,
+          capabilities: null,
+        } as const;
+        const customModel = {
+          slug: "custom-model",
+          name: "Custom Model",
+          isCustom: true,
+          capabilities: null,
+        } as const;
+        const firstSnapshot = {
+          instanceId,
+          driver,
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-06-10T00:00:00.000Z",
+          version: "2.1.332",
+          models: [builtInModel],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        const secondSnapshot = {
+          ...firstSnapshot,
+          checkedAt: "2026-06-10T00:01:00.000Z",
+          models: [builtInModel, customModel],
+        } satisfies ServerProvider;
+        const staleUsageSnapshot = {
+          ...firstSnapshot,
+          usageLimits: {
+            checkedAt: "2026-06-10T00:02:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "5h",
+                usedPercent: 42,
+              },
+            ],
+          },
+        } satisfies ServerProvider;
+        const staleSnapshotReady = yield* Deferred.make<void>();
+        const staleSnapshotHandled = yield* Deferred.make<void>();
+        // The consumer pulls again only after handling the stale snapshot, which ends this stream.
+        const firstChanges = Stream.fromEffect(
+          Deferred.await(staleSnapshotReady).pipe(Effect.as(staleUsageSnapshot)),
+        ).pipe(Stream.onEnd(Deferred.succeed(staleSnapshotHandled, undefined)));
+        const makeInstance = (
+          snapshot: ServerProvider,
+          changes: Stream.Stream<ServerProvider>,
+        ): ProviderInstance => ({
+          instanceId,
+          driverKind: driver,
+          continuationIdentity: { driverKind: driver, continuationKey: "claude:draining-test" },
+          displayName: undefined,
+          enabled: true,
+          snapshot: {
+            resolveMaintenance: () =>
+              Effect.succeed(
+                makeManualOnlyProviderMaintenanceCapabilities({
+                  provider: driver,
+                  packageName: null,
+                }),
+              ),
+            getSnapshot: Effect.succeed(snapshot),
+            refresh: Effect.succeed(snapshot),
+            streamChanges: changes,
+            applyUsageLimits: () => Effect.void,
+          },
+          orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+          textGeneration: {} as ProviderInstance["textGeneration"],
+        });
+        const first = makeInstance(firstSnapshot, firstChanges);
+        const second = makeInstance(secondSnapshot, Stream.never);
+        const currentInstance = yield* Ref.make<ProviderInstance>(first);
+        const instanceChanges = yield* PubSub.unbounded<void>();
+        const layerInstanceRegistry = Layer.succeed(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          {
+            getInstance: (requestedId) =>
+              requestedId === instanceId ? Ref.get(currentInstance) : Effect.undefined,
+            listInstances: Ref.get(currentInstance).pipe(Effect.map((instance) => [instance])),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.fromPubSub(instanceChanges),
+            subscribeChanges: PubSub.subscribe(instanceChanges),
+          },
+        );
+        const scope = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        const runtimeServices = yield* Layer.build(
+          ProviderRegistry.layer.pipe(
+            Layer.provide(layerUnusedMutator),
+            Layer.provideMerge(layerInstanceRegistry),
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-provider-registry-stale-stream-",
+              }),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ).pipe(Scope.provide(scope));
+
+        yield* Effect.gen(function* () {
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const secondPersisted = yield* awaitPersistedProvider(registry, secondSnapshot.checkedAt);
+          yield* Ref.set(currentInstance, second);
+          yield* PubSub.publish(instanceChanges, undefined);
+          yield* Fiber.join(secondPersisted);
+          expect((yield* registry.getProviders)[0]?.models.map((m) => m.slug)).toEqual([
+            builtInModel.slug,
+            customModel.slug,
+          ]);
+
+          yield* Deferred.succeed(staleSnapshotReady, undefined);
+          yield* Deferred.await(staleSnapshotHandled);
+
+          expect((yield* registry.getProviders)[0]?.models.map((m) => m.slug)).toEqual([
+            builtInModel.slug,
+            customModel.slug,
+          ]);
+        }).pipe(Effect.provide(runtimeServices));
+      }),
+    );
   });
 
   describe("checkClaudeProviderStatus", () => {
@@ -3542,10 +3687,12 @@ it.layer(
             apiKeySource: "ANTHROPIC_API_KEY",
             apiProvider: "firstParty",
           }),
+          { ANTHROPIC_BASE_URL: "" },
         );
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.label, "Claude API Key");
+        assert.strictEqual(status.modelsIncomplete, undefined);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

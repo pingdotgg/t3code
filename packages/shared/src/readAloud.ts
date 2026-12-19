@@ -1,4 +1,4 @@
-import type { Node, RootContent, Root } from "mdast";
+import type { FootnoteDefinition, Node, RootContent, Root } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
@@ -28,7 +28,7 @@ const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
-const WORD = /[^\s。！？؟]*[。！？؟]+["'”’）」』]?[”’）」』]*|[^\s。！？؟]+/gu;
+const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
 const PAUSE = /[,.;:!?…]/;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
@@ -298,6 +298,35 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
 const nodeText = (node: RootContent): string =>
   "children" in node ? node.children.map(nodeText).join("") : "value" in node ? node.value : "";
 
+// GFM shows the first definition of each referenced footnote. A reference inside a note
+// only counts if that note is shown too. Keep source order for jumps and highlighting.
+function visibleFootnotes(tree: Root) {
+  const notes = new Map<string, { node: FootnoteDefinition; refs: Set<string> }>();
+  const collect = (node: Root | RootContent, refs: Set<string>) => {
+    if (node.type === "footnoteReference") refs.add(node.identifier);
+    else if (node.type === "footnoteDefinition") {
+      const nested = new Set<string>();
+      if (!notes.has(node.identifier)) notes.set(node.identifier, { node, refs: nested });
+      for (const child of node.children) collect(child, nested);
+    } else if (node.type === "table") {
+      for (const row of node.children)
+        for (const cell of row.children.slice(0, node.align?.length || undefined))
+          collect(cell, refs);
+    } else if ("children" in node) for (const child of node.children) collect(child, refs);
+  };
+  const refs = new Set<string>();
+  collect(tree, refs);
+  const visible = new Set<FootnoteDefinition>();
+  // Set iteration visits newly added references once, even when notes refer back to each other.
+  for (const id of refs) {
+    const note = notes.get(id);
+    if (!note) continue;
+    visible.add(note.node);
+    for (const nested of note.refs) refs.add(nested);
+  }
+  return visible;
+}
+
 /**
  * Plain text with one sentence per line, and where each spoken character came from in the
  * markdown. Speech engines read newlines as spaces, so every heading, paragraph, list item, and
@@ -422,8 +451,14 @@ export function readAloudSpeech(
     }
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
-  const block = (node: Root | RootContent) => {
-    if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
+  const block = (node: Root | RootContent, visible = true) => {
+    // A nested definition can be referenced even when its parent note is not.
+    if (node.type === "footnoteDefinition") {
+      const shown = footnotes?.has(node) ?? false;
+      for (const child of node.children) block(child, shown);
+    } else if (!visible) {
+      if ("children" in node) for (const child of node.children) block(child, false);
+    } else if (node.type === "paragraph" || node.type === "heading") speak(inline(node), node);
     else if (node.type === "table")
       for (const row of node.children) {
         const cells = row.children.slice(0, node.align?.length || undefined);
@@ -444,6 +479,7 @@ export function readAloudSpeech(
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
+  const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named };
 }
@@ -484,7 +520,8 @@ const MAX_LEAD_IN = 400;
 export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
-  const ends = /[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+  const ends =
+    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
   while (ends.test(prefix)) start = ends.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
