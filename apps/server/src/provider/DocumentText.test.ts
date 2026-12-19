@@ -257,6 +257,16 @@ describe("DocumentText", () => {
           "Привет é Москва",
         ],
         [
+          "dos-us",
+          String.raw`{\rtf1\pc R\'82sum\'82 10\'9b {\ansicpg850 \'9b} \'9b}`,
+          "Résumé 10¢ ø ¢",
+        ],
+        [
+          "dos-multilingual",
+          String.raw`{\rtf1\pca R\'82sum\'82 10\'9b {\ansicpg437 \'9b} \'9b}`,
+          "Résumé 10ø ¢ ø",
+        ],
+        [
           "tables",
           String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
@@ -301,6 +311,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
