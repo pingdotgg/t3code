@@ -386,6 +386,15 @@ describe("DocumentText", () => {
           "The fee is $700.",
         ],
         [
+          "character-style",
+          String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Emphasis;}{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}` +
+            String.raw`{\*\cs10\sbasedon8\i Draft;}{\*\cs11\sbasedon10\v0 Published;}}` +
+            String.raw`Status: {\b\*\cs7 Ready{\cs10 comment}{\cs9 old}}{\*\cs8 draft{\cs7 note}{\cs11  to}}` +
+            String.raw`{\v0\cs10  send}{\deleted0\cs9  now}` +
+            String.raw`{\v{\*\cs7 hidden}}{\deleted{\*\cs7 deleted}}{\*\cs missing ID}{\*\csother7 unknown}.}`,
+          "Status: Ready to send now.",
+        ],
+        [
           "codepages",
           String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2 {\ansicpg1252 \'e9} \'cc\'ee\'f1\'ea\'e2\'e0}`,
           "Привет é Москва",
@@ -446,6 +455,11 @@ describe("DocumentText", () => {
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
+        if (name === "character-style") {
+          const stale = path + "-v10.txt";
+          NodeFS.writeFileSync(stale, "Status: .");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
