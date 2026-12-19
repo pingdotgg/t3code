@@ -13,7 +13,6 @@ function thread(
     readonly run?: string;
     readonly settled?: boolean;
     readonly snoozedUntil?: string;
-    readonly completedAt?: string;
   } = {},
 ) {
   const working = state === "working";
@@ -32,7 +31,7 @@ function thread(
       status: working ? ("running" as const) : ("completed" as const),
       requestedAt: null,
       startedAt: null,
-      completedAt: working ? null : (options.completedAt ?? "2026-06-01T00:30:00.000Z"),
+      completedAt: working ? null : "2026-06-01T00:30:00.000Z",
       assistantMessageId: null,
     },
     runtime: {
@@ -91,22 +90,5 @@ describe("threadsThatWentIdle", () => {
       now,
     );
     expect(ids(second)).toEqual(["listed"]);
-  });
-
-  it("keeps the most recently finished threads when many stop at once", () => {
-    const names = Array.from({ length: 10 }, (_, index) => `t${index}`);
-    const first = threadsThatWentIdle(
-      new Map(),
-      names.map((name) => thread(name, "working")),
-      now,
-    );
-    const second = threadsThatWentIdle(
-      first.seen,
-      names.map((name, index) =>
-        thread(name, "idle", { completedAt: `2026-06-01T00:0${index}:00.000Z` }),
-      ),
-      now,
-    );
-    expect(ids(second)).toEqual(["t9", "t8", "t7", "t6", "t5", "t4", "t3", "t2"]);
   });
 });

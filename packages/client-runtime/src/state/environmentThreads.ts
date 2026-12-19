@@ -310,12 +310,13 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 }
 
 /**
- * Fetches a closed thread's latest page and saves it. No live stream: subscribing would mark
- * the thread viewed on the server, which keeps its provider session loaded.
+ * Fetches the latest page of a thread this client holds no state for and saves it. It never
+ * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
+ * `unheld` turns false once a reader takes the thread or its environment is removed.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
-  isRead: () => boolean,
+  unheld: () => boolean,
   services: {
     readonly cache: Persistence.EnvironmentCacheStore["Service"];
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
@@ -327,20 +328,20 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
   if (Option.isNone(session) || Option.isNone(prepared)) return;
   const config = yield* Effect.option(session.value.initialConfig);
-  // Only a server that pages snapshots bounds this fetch to one page.
+  // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
   const result = yield* services.snapshotLoader.load(
     prepared.value,
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
-  // A reader that opened meanwhile owns the saved copy.
-  if (result._tag !== "present" || result.history === undefined || isRead()) return;
+  if (result._tag !== "present" || result.history === undefined) return;
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
   if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  yield* services.cache.saveThread(
+  yield* services.cache.saveThreadIfNewer(
     supervisor.target.environmentId,
     snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
+    unheld,
   );
 });
 
@@ -1957,8 +1958,10 @@ export class EnvironmentThreads extends Context.Service<
     /** Asks the server about the open thread's pending background items and settles them. */
     readonly reconcilePendingWork: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
-     * Saves the latest page of a thread nobody reads, so opening it paints from the saved copy.
-     * A noop for a thread someone reads, an environment that is not connected, or a failure.
+     * Saves the latest page of a thread this client holds no state for, so opening it paints
+     * from the saved copy. A thread someone reads, or left within the resume TTL, is skipped:
+     * its resume snapshot seeds the next open, not the saved copy, and that reader saves
+     * without a sequence check when it leaves. Failures are logged.
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
@@ -2083,13 +2086,16 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
-      const isRead = () => activeStateKeys.has(key);
+      // A resume entry outlives its readers by the idle TTL, so it covers both.
+      const unheld = () =>
+        activeResumes.get(ref.environmentId)?.has(key) !== true &&
+        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || isRead()) return;
+      if (Option.isNone(historyController) || !unheld()) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, isRead, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
         )
         .pipe(
           Effect.catch((error) =>

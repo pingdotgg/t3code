@@ -26,6 +26,7 @@ import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -96,6 +97,19 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("reads a stored record's sequence from its head in both formats", () =>
+    Effect.gen(function* () {
+      for (const format of ["full", "compact"] as const) {
+        const raw = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format })(stored(projectionWith(3))),
+        );
+        expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
+        expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+      }
+      expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+    }),
+  );
+
   it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
       const order = makeThreadCacheWriteOrder();
