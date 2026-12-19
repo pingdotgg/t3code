@@ -8,7 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { FetchHttpClient } from "effect/http";
 
-import { NativeClientError, nativeBuildMode, resolveArtifact } from "./mobile-native-client.ts";
+import {
+  installIosPods,
+  NativeClientError,
+  nativeBuildMode,
+  resolveArtifact,
+} from "./mobile-native-client.ts";
 
 const fingerprint = "b".repeat(40);
 // No PATH and no shared cache: a build or Blacksmith dispatch that slips through fails fast.
@@ -86,4 +91,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
       }),
     );
   },
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "passes the physical app root to CocoaPods from a symlinked checkout",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mobile-pods-" });
+      const app = path.join(root, "mobile");
+      const alias = path.join(root, "checkout-link");
+      const ios = path.join(app, "ios");
+      yield* fs.makeDirectory(ios, { recursive: true });
+      yield* fs.symlink(app, alias);
+      yield* fs.writeFileString(
+        path.join(root, "pod"),
+        '#!/bin/sh\nprintf "%s" "$PROJECT_ROOT" > project-root.txt\n',
+        { mode: 0o700 },
+      );
+
+      yield* installIosPods(alias).pipe(
+        Effect.provideService(HostProcess.Environment, { PATH: root, PROJECT_ROOT: alias }),
+      );
+
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(ios, "project-root.txt")),
+        yield* fs.realPath(app),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
