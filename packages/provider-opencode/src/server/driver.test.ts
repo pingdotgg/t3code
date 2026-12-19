@@ -336,6 +336,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         skills.map((skill) => skill.name),
         "plum",
       );
+      assert.deepEqual(
+        skills.map((skill) => skill.path),
+        ["skill://opencode", "/work/.opencode/skills/plum/SKILL.md", "skill://report"],
+      );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
