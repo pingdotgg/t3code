@@ -333,6 +333,48 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("a delayed 404 reaches the bare ticket path while the hedged attempt hangs", () =>
+    Effect.gen(function* () {
+      const requests: Array<{
+        readonly url: string;
+        readonly dpop: string | null;
+        readonly resolve: (response: Response) => void;
+      }> = [];
+      let proofCount = 0;
+      const fetchFn = ((input, init) =>
+        new Promise<Response>((resolve) => {
+          requests.push({
+            url: String(input),
+            dpop: new Headers(init?.headers).get("dpop"),
+            resolve,
+          });
+        })) satisfies typeof fetch;
+      const fiber = yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.sync(() => `proof-${++proofCount}`),
+        timeoutMs: 3_000,
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust(Duration.millis(2_200));
+      expect(requests.map((r) => r.url)).toEqual([
+        "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        "https://remote.example.com/api/auth/websocket-ticket/rpc",
+      ]);
+      requests[0]?.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(requests[2]?.url).toBe("https://remote.example.com/api/auth/websocket-ticket");
+      expect(new Set(requests.map((r) => r.dpop)).size).toBe(3);
+      requests[2]?.resolve(
+        Response.json({ ticket: "bare-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const socketUrl = new URL(yield* Fiber.join(fiber));
+      expect(socketUrl.searchParams.get("wsTicket")).toBe("bare-ticket");
+    }),
+  );
+
   it.effect("hedges a hung DPoP websocket-ticket request with a fresh proof per attempt", () =>
     Effect.gen(function* () {
       const attempts: Array<{

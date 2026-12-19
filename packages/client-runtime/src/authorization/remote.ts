@@ -259,53 +259,53 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   const fallbackProof = input.fallbackProof;
   const createProof = input.createProof;
   const timeoutMs = input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS;
-  return yield* issueWebSocketTicketWithFallback(
-    input.use,
-    (use) => {
-      const requestUrl = environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use));
-      const sendWithProof = (dpopProof: string) => {
-        const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
-        return use === undefined
-          ? client.webSocketTicket({ headers })
-          : client.webSocketTicketFor({ headers, params: { use } });
-      };
-      if (createProof !== undefined) {
-        let usedInitialProof = false;
-        const proofForAttempt = Effect.suspend(() => {
-          if (use === input.use && !usedInitialProof) {
-            usedInitialProof = true;
-            return Effect.succeed(input.dpopProof);
-          }
-          return createProof(use);
-        });
-        // Each hedged attempt mints its own DPoP proof (distinct `jti`) so an unused duplicate
-        // ticket never triggers replay detection while still recovering from a black-holed socket.
-        const attempt = Effect.flatMap(proofForAttempt, (dpopProof) =>
-          executeEnvironmentHttpRequest(requestUrl, timeoutMs, sendWithProof(dpopProof)),
-        );
-        return hedgeIdempotentRequest(attempt).pipe(
-          Effect.timeoutOption(Duration.millis(timeoutMs)),
-          Effect.flatMap(
-            Option.match({
-              onNone: () =>
-                Effect.fail(new RemoteEnvironmentAuthTimeoutError({ requestUrl, timeoutMs })),
-              onSome: Effect.succeed,
-            }),
-          ),
-        );
+  const send = (use: AuthWebSocketTicketUse | undefined, dpopProof: string) => {
+    const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+    return executeEnvironmentHttpRequest(
+      environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+      timeoutMs,
+      use === undefined
+        ? client.webSocketTicket({ headers })
+        : client.webSocketTicketFor({ headers, params: { use } }),
+    );
+  };
+  if (createProof === undefined) {
+    return yield* issueWebSocketTicketWithFallback(
+      input.use,
+      (use) =>
+        Effect.gen(function* () {
+          // The proof names the path it signs, so the fallback request needs its own.
+          const dpopProof =
+            use === input.use || fallbackProof === undefined
+              ? input.dpopProof
+              : yield* fallbackProof;
+          return yield* send(use, dpopProof);
+        }),
+      fallbackProof !== undefined,
+    );
+  }
+  // Each hedged attempt is a whole ticket request, 404 fallback included, so an older host's
+  // 404 reaches the bare path while the other attempt is pending. Every request signs a fresh
+  // proof (distinct `jti`), so an unused duplicate ticket never trips replay detection.
+  let usedInitialProof = false;
+  const attempt = issueWebSocketTicketWithFallback(input.use, (use) =>
+    Effect.suspend(() => {
+      if (use === input.use && !usedInitialProof) {
+        usedInitialProof = true;
+        return Effect.succeed(input.dpopProof);
       }
-      return Effect.gen(function* () {
-        // The proof names the path it signs, so the fallback request needs its own.
-        const dpopProof =
-          use === input.use || fallbackProof === undefined ? input.dpopProof : yield* fallbackProof;
-        return yield* executeEnvironmentHttpRequest(
-          requestUrl,
-          timeoutMs,
-          sendWithProof(dpopProof),
-        );
-      });
-    },
-    fallbackProof !== undefined || createProof !== undefined,
+      return createProof(use);
+    }).pipe(Effect.flatMap((dpopProof) => send(use, dpopProof))),
+  );
+  const requestUrl = environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(input.use));
+  return yield* hedgeIdempotentRequest(attempt).pipe(
+    Effect.timeoutOption(Duration.millis(timeoutMs)),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.fail(new RemoteEnvironmentAuthTimeoutError({ requestUrl, timeoutMs })),
+        onSome: Effect.succeed,
+      }),
+    ),
   );
 });
 
