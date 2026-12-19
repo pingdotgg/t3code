@@ -143,6 +143,7 @@ export interface FloatingBotGlassFrame {
   /** Scrolling bubbles at their full size; `feedMask` fades them out at the feed's edges. */
   readonly feedRects: ReadonlyArray<FloatingBotGlassRect>;
   readonly feedMask: FloatingBotFeedMask | null;
+  /** The islands' box: the panel takes the mouse inside it, and clicks outside it pass through. */
   readonly interactiveRect: FloatingBotInteractiveRect | null;
   readonly isDark: boolean;
 }
