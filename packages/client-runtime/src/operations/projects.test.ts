@@ -9,6 +9,7 @@ import {
   getCloneDirectoryName,
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
+  projectSubdirectory,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -185,5 +186,36 @@ describe("resolveAddProjectEnvironment", () => {
     };
     expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
     expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
+  });
+});
+
+describe("projectSubdirectory", () => {
+  it("finds a nested project's folder on macOS and Linux", () => {
+    expect(projectSubdirectory("/Users/me/repo", "/Users/me/repo/apps/web")).toBe("apps/web");
+    expect(projectSubdirectory("/Users/me/repo/", "/Users/me/repo/apps")).toBe("apps");
+    expect(projectSubdirectory("/Users/me/repo", "/Users/me/repo")).toBe("");
+    expect(projectSubdirectory("/Users/me/repo", "/Users/me/repo-other/app")).toBe("");
+    expect(projectSubdirectory(undefined, "/Users/me/repo/apps")).toBe("");
+  });
+
+  it("finds a nested project's folder when Git prints the Windows root with forward slashes", () => {
+    // `git rev-parse --show-toplevel` on Windows prints `C:/...`; project folders use `\`.
+    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo\\apps\\web")).toBe(
+      "apps/web",
+    );
+    expect(projectSubdirectory("C:\\Users\\me\\repo", "C:\\Users\\me\\repo\\apps")).toBe("apps");
+    expect(projectSubdirectory("//server/share/repo", "\\\\server\\share\\repo\\pkg")).toBe("pkg");
+  });
+
+  it("ignores case in Windows paths but keeps the subfolder's own spelling", () => {
+    expect(projectSubdirectory("c:/users/me/Repo", "C:\\Users\\me\\repo\\Apps\\Web")).toBe(
+      "Apps/Web",
+    );
+  });
+
+  it("returns no subfolder for the Windows repository root or a sibling folder", () => {
+    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo")).toBe("");
+    expect(projectSubdirectory("C:/Users/me/repo", "C:\\Users\\me\\repo-other\\app")).toBe("");
+    expect(projectSubdirectory("C:/Users/me/repo", "D:\\Users\\me\\repo\\app")).toBe("");
   });
 });
