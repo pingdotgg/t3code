@@ -194,14 +194,14 @@ function ManagedCodexSetup({
   const [awaitingProvider, setAwaitingProvider] = useState<"sign-in" | "handoff" | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const copyFailed = gt`Could not copy the sign-in link.`;
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  // A failed copy is about one link, so it is kept apart from the setup error and by that link.
+  const [failedCopyUrl, setFailedCopyUrl] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     onCopy: () => {
-      // A copy that works on retry clears its own failure, not another step's.
-      setError((current) => (current === copyFailed ? null : current));
+      setFailedCopyUrl(null);
       announce(gt`Copied`);
     },
-    onError: () => setError(copyFailed),
+    onError: (_error, copiedUrl) => setFailedCopyUrl(copiedUrl),
   });
   // The setup or sign-in this client started. Its follow-up steps (sign in
   // once the install lands, open the page once the flow waits) belong to it
@@ -581,22 +581,25 @@ function ManagedCodexSetup({
             : gt`Signing in...`}
     </Button>
   );
-  const copyLinkControl =
-    url && auth?.phase === "waiting" && handoffQuery.data?.phase !== "finished" ? (
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => {
-          copyToClipboard(url);
-          // Only this card's desktop listener catches the redirect; without it the user pastes the final URL.
-          if (clientCallback && window.desktopBridge && receivingCallback.current !== url)
-            setCallbackHelpOpen(true);
-        }}
-      >
-        {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-        <T>Copy link</T>
-      </Button>
-    ) : null;
+  const copyLinkUrl =
+    url && auth?.phase === "waiting" && handoffQuery.data?.phase !== "finished" ? url : null;
+  const copyLinkControl = copyLinkUrl ? (
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={() => {
+        copyToClipboard(copyLinkUrl, copyLinkUrl);
+        // Only this card's desktop listener catches the redirect; without it the user pastes the final URL.
+        if (clientCallback && window.desktopBridge && receivingCallback.current !== copyLinkUrl)
+          setCallbackHelpOpen(true);
+      }}
+    >
+      {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+      <T>Copy link</T>
+    </Button>
+  ) : null;
+  const copyError =
+    copyLinkUrl && failedCopyUrl === copyLinkUrl ? gt`Could not copy the sign-in link.` : null;
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
@@ -844,6 +847,11 @@ function ManagedCodexSetup({
         </p>
       ) : null}
       {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
+      {copyError ? (
+        <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
+          {copyError}
+        </p>
+      ) : null}
       {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
         <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
           {error ??
