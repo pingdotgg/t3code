@@ -628,10 +628,7 @@ private final class SwipeGapClose: NSObject {
     giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
       guard let self else { return }
       // Only while the row still waits here; a cell the list reused has nothing to give back.
-      if self.landed { return self.finish() }
-      self.giveUp()
-      // A reused cell no longer holds this gap, so the rows it left in place go back by themselves.
-      self.reopen()
+      if self.landed { self.finish() } else { self.giveUp() }
     }
   }
 

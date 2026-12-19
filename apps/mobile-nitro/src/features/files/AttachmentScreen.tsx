@@ -336,22 +336,18 @@ function AttachmentText(props: {
       />
       {content === null ? (
         result._tag === "Failure" ? (
-          isFilePreviewDecodeError(readError) ? (
-            // apps/mobile hands a file that turned out not to be text to the system viewer.
-            <ExternalFilePreview
-              url={props.url}
-              icon="doc"
-              title={m(msg("Preview not available here"))}
-              detail={m(msg("Open it in Safari or share it to another app."))}
-            />
-          ) : (
-            <ExternalFilePreview
-              url={props.url}
-              icon="exclamationmark.triangle"
-              title={m(msg("Couldn't show this file"))}
-              detail={formatQueryError(result.cause, m)}
-            />
-          )
+          <ExternalFilePreview
+            url={props.url}
+            icon="exclamationmark.triangle"
+            title={m(msg("Couldn't show this file"))}
+            detail={
+              isFilePreviewDecodeError(readError)
+                ? readError.code === "text-binary"
+                  ? m(msg("This file contains binary data and cannot be shown as text."))
+                  : m(msg("Could not read this file."))
+                : formatQueryError(result.cause, m)
+            }
+          />
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
         )

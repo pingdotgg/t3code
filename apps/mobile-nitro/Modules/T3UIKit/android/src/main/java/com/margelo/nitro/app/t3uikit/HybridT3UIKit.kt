@@ -1004,10 +1004,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           // A replacement that lifts the FAB has taken it over; otherwise put it back.
           if (fabLifter === transientBottomBar) {
             fabLifter = null
-            // The navigation chrome cancels the FAB's own animator when it shows or hides it.
-            fab?.let {
-              android.animation.ObjectAnimator.ofFloat(it, View.TRANSLATION_Y, 0f).setDuration(150).start()
-            }
+            fab?.animate()?.translationY(0f)?.setDuration(150)?.start()
           }
         }
       },
@@ -1027,8 +1024,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val timeout = snackbar.duration
     // show() on the current snackbar only resets its timeout: hold it while the finger is down.
     fun holdTimeout(hold: Boolean) {
-      // A snackbar dismissed under the finger gets a cancel as it leaves: show() would queue it again.
-      if (activeSnackbar !== snackbar) return
       snackbar.duration = if (hold) Snackbar.LENGTH_INDEFINITE else timeout
       snackbar.show()
     }
