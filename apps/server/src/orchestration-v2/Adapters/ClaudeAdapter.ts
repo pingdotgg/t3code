@@ -5967,6 +5967,7 @@ interface ClaudeLiveQueryContext {
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
+  readonly workspaceExtraRoots: ReadonlyArray<string>;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -15378,14 +15379,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
+          const workspaceExtraRoots = turnInput.runtimePolicy.workspace?.extraRoots ?? [];
+          const nextWorkspaceExtraRoots = new Set(workspaceExtraRoots);
           // A changed folder list alone must not end background work, including scheduled jobs
           // or a finished task whose notification has not arrived yet; a later process picks them up.
+          // Never defer when a granted external root was removed, or the old process keeps access.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.queryPolicyKeyWithoutWorkspace === queryPolicyKeyWithoutWorkspace &&
+            existing.workspaceExtraRoots.every((root) => nextWorkspaceExtraRoots.has(root)) &&
             (yield* liveProcessHoldsPendingWork(existing))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
@@ -15710,6 +15715,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
+            workspaceExtraRoots: [...workspaceExtraRoots],
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
