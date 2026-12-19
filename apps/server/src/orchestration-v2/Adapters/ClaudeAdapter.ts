@@ -4496,7 +4496,8 @@ const CLAUDE_SCHEDULED_WAKEUP_TASK: OrchestrationV2PendingBackgroundTask = {
   description: "Scheduled wakeup",
 };
 
-// A command, not a monitor or background_task: those would keep the thread Working between runs.
+// A command, not a background_task: the job is listed and stoppable without holding the thread
+// Working between runs.
 const claudeSessionCronTask = (cron: SessionCronSummary): OrchestrationV2PendingBackgroundTask => ({
   taskId: `claude-session-cron:${cron.id}`,
   kind: "command",
