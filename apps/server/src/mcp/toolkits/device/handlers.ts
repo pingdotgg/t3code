@@ -341,12 +341,20 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
+      const targetHostKind = state.hosts.find((host) => host.id === target.hostId)?.kind;
+      const openDeviceId =
+        input.deviceId !== undefined &&
+        target.platform === "android" &&
+        !target.physical &&
+        (targetHostKind === "local" || targetHostKind === "ssh")
+          ? input.deviceId
+          : target.id;
       const session = yield* devices
         .open(
           {
             threadId: scope.thread.threadId,
             hostId: target.hostId,
-            deviceId: target.id,
+            deviceId: openDeviceId,
             platform: target.platform,
           },
           { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
