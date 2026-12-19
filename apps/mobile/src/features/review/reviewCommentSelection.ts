@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import { parseLegacyReviewCommentBody } from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -75,7 +76,6 @@ const REVIEW_COMMENT_CLOSE = "</review_comment>";
 const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;
 // The value is optional so a name without one is consumed whole, not retried at each letter.
 const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
-const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 
 function setSelection(next: ReviewCommentSelection) {
   selection = next;
@@ -298,21 +298,6 @@ function readNonNegativeInteger(value: string | undefined): number | null {
   return Number(value);
 }
 
-function extractReviewCommentBody(rawBody: string): {
-  text: string;
-  language: string;
-  contents: string;
-} {
-  const matches = Array.from(rawBody.matchAll(REVIEW_COMMENT_FENCE_PATTERN));
-  const match = matches.at(-1);
-  const fenceIndex = match?.index;
-  return {
-    text: rawBody.slice(0, fenceIndex ?? rawBody.length).trim(),
-    language: match?.[2]?.trim() || "diff",
-    contents: match?.[3] ?? "",
-  };
-}
-
 /** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
@@ -379,7 +364,6 @@ function parseReviewCommentBlocks(
     }
     const bodyEnd = masked.indexOf(REVIEW_COMMENT_CLOSE, bodyStart);
     const end = bodyEnd + REVIEW_COMMENT_CLOSE.length;
-    const body = extractReviewCommentBody(value.slice(bodyStart, bodyEnd));
     blocks.push({
       start: opening.index,
       end,
@@ -395,9 +379,7 @@ function parseReviewCommentBlocks(
         rangeLabel: attributes.rangeLabel?.trim()
           ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
           : resolve(msg("line", { $context: "review comment range" })),
-        text: body.text,
-        diff: body.contents,
-        fenceLanguage: body.language,
+        ...parseLegacyReviewCommentBody(value.slice(bodyStart, bodyEnd)),
       },
     });
     openings.lastIndex = end;
