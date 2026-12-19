@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
   readonly query: string;
@@ -19,8 +20,9 @@ export type PullRequestComposerTrigger = {
 
 // Logins are ASCII, but queries also match display names and reference titles in any script.
 // Combining marks (\p{M}) attach to the letter before them, so they cannot start a query.
+// Only a mention may open parentheses: `(#12` is as likely a link's anchor as a reference.
 const TOKEN =
-  /^(?:@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
+  /^(?:(\(*)@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
 
 /** What a pull request's host can complete; absent fields complete nothing. */
 export type PullRequestCompletionSupport = Pick<
@@ -30,7 +32,7 @@ export type PullRequestCompletionSupport = Pick<
 
 /**
  * The `@login`, `#123` or `!123` being typed at the caret, when the caret sits at its end and the
- * host completes that sigil.
+ * host completes that sigil. A mention may also sit in parentheses: `(@login)`, `(cc @login)`.
  */
 export function detectPullRequestComposerTrigger(
   text: string,
@@ -39,34 +41,53 @@ export function detectPullRequestComposerTrigger(
 ): PullRequestComposerTrigger | null {
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
-  if (next !== undefined && !/\s/.test(next)) return null;
+  const closesParenthesis = next === ")";
+  if (next !== undefined && !/\s/.test(next) && !closesParenthesis) return null;
   let start = end;
   while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
-  const sigil = match[2];
+  const sigil = match[3];
   if (sigil === "#" || sigil === "!") {
-    return support.referenceSigils?.includes(sigil)
-      ? { kind: "reference", sigil, query: match[3] ?? "", rangeStart: start, rangeEnd: end }
+    return !closesParenthesis && support.referenceSigils?.includes(sigil)
+      ? { kind: "reference", sigil, query: match[4] ?? "", rangeStart: start, rangeEnd: end }
       : null;
   }
   return support.mentions === true
-    ? { kind: "mention", sigil: "@", query: match[1] ?? "", rangeStart: start, rangeEnd: end }
+    ? {
+        kind: "mention",
+        sigil: "@",
+        query: match[2] ?? "",
+        rangeStart: start + (match[1]?.length ?? 0),
+        rangeEnd: end,
+      }
     : null;
 }
 
-/** Replaces the trigger with `token` and leaves the caret past the space after it. */
+/**
+ * Replaces the trigger with `token` and leaves the caret past the space after it. Before a `)` no
+ * space is added and the caret stays at the token's end, where the trigger is detected again:
+ * `stillTriggers` tells the caller to keep its suggestions closed until the text changes.
+ */
 export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
-): { text: string; cursor: number } {
-  const followedBySpace = /[ \t]/.test(text[trigger.rangeEnd] ?? "");
-  if (!followedBySpace) {
-    return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, `${token} `);
-  }
-  const inserted = replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, token);
-  return { ...inserted, cursor: inserted.cursor + 1 };
+): { text: string; cursor: number; stillTriggers: boolean } {
+  const following = text[trigger.rangeEnd] ?? "";
+  const stillTriggers = following === ")";
+  const followedBySpace = /[ \t]/.test(following);
+  const inserted = replaceTextRange(
+    text,
+    trigger.rangeStart,
+    trigger.rangeEnd,
+    stillTriggers || followedBySpace ? token : `${token} `,
+  );
+  return {
+    text: inserted.text,
+    cursor: followedBySpace ? inserted.cursor + 1 : inserted.cursor,
+    stillTriggers,
+  };
 }
 
 const MAX_COMPLETION_SEARCH_UNITS = 100;
@@ -101,16 +122,9 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
-/**
- * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
- * "ς" lowercases apart from "σ", so it is merged, and the dot lowercasing "İ" adds is dropped.
- */
+/** Search folding plus final sigma "ς", which lowercases apart from "σ". */
 export function foldPullRequestCompletionSearch(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/(?<=i)\u0307/g, "")
-    .normalize("NFC")
-    .replace(/ς/g, "σ");
+  return foldSearchText(text).replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(

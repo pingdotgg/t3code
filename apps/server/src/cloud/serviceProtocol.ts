@@ -141,6 +141,11 @@ export type ServiceLauncherChildMessage =
   | {
       readonly type: "prepared";
       readonly updateId: string;
+    }
+  | {
+      /** The trial is still running migrations. Launchers that predate it ignore it. */
+      readonly type: "migrating";
+      readonly updateId: string;
     };
 
 export type ServiceLauncherParentMessage =
@@ -294,10 +299,18 @@ export function parseLegacyServiceState(value: string) {
   }
 }
 
-export function serviceStateHasPendingUpdate(value: string): boolean {
+export function serviceStateHasPendingUpdate(
+  value: string,
+  protocol?: SupportedLauncherProtocol,
+): boolean {
   try {
     const parsed: unknown = JSON.parse(value);
-    return isRecord(parsed) && isRecord(parsed.update) && parsed.update.status === "pending";
+    return (
+      isRecord(parsed) &&
+      (protocol === undefined || parsed.protocol === protocol) &&
+      isRecord(parsed.update) &&
+      parsed.update.status === "pending"
+    );
   } catch {
     return false;
   }
@@ -360,7 +373,8 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
-  return value.type === "prepared" && typeof value.updateId === "string"
+  return (value.type === "prepared" || value.type === "migrating") &&
+    typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
 }

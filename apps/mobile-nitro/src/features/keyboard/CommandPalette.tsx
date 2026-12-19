@@ -1,6 +1,7 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -25,6 +26,7 @@ import {
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -38,7 +40,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -60,6 +62,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -108,6 +111,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  toggleBoringSidebar: "folder",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
@@ -277,31 +281,39 @@ function closeWithAction(action?: () => void) {
   dismissCommandPalette();
 }
 
+/** The sheet's root outlives a dismissal; its content mounts only while open, so nothing subscribes after. */
 function CommandPaletteContent() {
+  return useAtomValue(commandPaletteOpenAtom) ? <OpenCommandPaletteContent /> : null;
+}
+
+function OpenCommandPaletteContent() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const isOpen = useAtomValue(commandPaletteOpenAtom);
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
+  const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
+    prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
+  );
 
   const selection = useAtomValue(selectionAtom);
   const inputRef = useRef<TextInputRef | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
     return () => clearTimeout(timer);
-  }, [isOpen]);
+  }, []);
 
   const activeThreadRef: ScopedThreadRef | null = activeRoute.threadRef;
   const activeThread = useAtomValue(
-    activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
+    activeThreadRef
+      ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
+      : NO_THREAD_SHELL,
   );
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
@@ -334,7 +346,7 @@ function CommandPaletteContent() {
   );
 
   const search = useThreadSearch(
-    isOpen ? searchEnvironmentIds : [],
+    searchEnvironmentIds,
     query.startsWith(">") ? "" : query,
     environmentLabels ? { environmentLabels } : {},
   );
@@ -355,15 +367,14 @@ function CommandPaletteContent() {
     appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
       .capabilities.triage === true;
   const canTriage = triagePermitted && triageCapable;
-  const activeServerConfig = useAtomValue(
-    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
-  );
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
   );
-  const shareWithGuestAllowed =
-    activeThreadRef !== null &&
-    canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
+  // Selected, so a provider status push that replaces the config leaves the palette alone.
+  const shareWithGuestAllowed = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
+    (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
+  );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -438,6 +449,13 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "homeWidgets",
+        kind: "action",
+        title: m(msg("Home Screen widgets")),
+        searchTerms: ["widget"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
+      },
+      {
         key: "usage",
         kind: "action",
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
@@ -469,6 +487,23 @@ function CommandPaletteContent() {
         title: m(msg("Toggle sidebar")),
         searchTerms: ["sidebar", "pane", "left", "split", "list"],
         run: () => runCommand("toggleSidebar"),
+      });
+    }
+
+    if (boringSidebarEnabled !== null) {
+      actions.push({
+        key: "toggleBoringSidebar",
+        kind: "action",
+        title: boringSidebarEnabled
+          ? m(msg("Turn off boring sidebar"))
+          : m(msg("Turn on boring sidebar")),
+        searchTerms: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          m(msg("Boring sidebar (group by project)")),
+        ],
+        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
 
@@ -534,8 +569,7 @@ function CommandPaletteContent() {
       if (
         canMoveWorkspace &&
         activeThread != null &&
-        activeThread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanChangeProject(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({
@@ -578,7 +612,11 @@ function CommandPaletteContent() {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,
@@ -606,6 +644,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
@@ -680,7 +719,14 @@ function CommandPaletteContent() {
           environmentId: thread.environmentId,
           input: {
             threadId: thread.id,
-            visitedAt: thread.updatedAt,
+            // The palette's rows hold `updatedAt` through streaming ticks.
+            visitedAt:
+              appAtomRegistry.get(
+                environmentThreadShells.threadShellAtom({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                }),
+              )?.updatedAt ?? thread.updatedAt,
             opened: true,
             searchQuery: pickedQuery(query),
           },
@@ -723,20 +769,29 @@ function CommandPaletteContent() {
     };
   });
 
-  const [dataSource] = useState(() =>
-    createListDataSource<PaletteListRow>({
-      isContentEqualByType: {
-        section: (left, right) => left.data.title === right.data.title,
-        status: (left, right) =>
-          left.data.text === right.data.text && left.data.footer === right.data.footer,
-        item: (left, right) =>
-          left.data.item.key === right.data.item.key &&
-          left.data.item.title === right.data.item.title &&
-          left.data.index === right.data.index &&
-          left.data.selected === right.data.selected &&
-          left.data.detail === right.data.detail,
-      },
-    }),
+  // The dispatcher closes over this mount's results.
+  useEffect(
+    () => () => {
+      paletteKeyDispatcher = null;
+    },
+    [],
+  );
+
+  const [dataSource] = useState(
+    () =>
+      new ListDataSource<PaletteListRow>({
+        isContentEqualByType: {
+          section: (left, right) => left.data.title === right.data.title,
+          status: (left, right) =>
+            left.data.text === right.data.text && left.data.footer === right.data.footer,
+          item: (left, right) =>
+            left.data.item.key === right.data.item.key &&
+            left.data.item.title === right.data.item.title &&
+            left.data.index === right.data.index &&
+            left.data.selected === right.data.selected &&
+            left.data.detail === right.data.detail,
+        },
+      }),
   );
 
   const listItems = useMemo(() => {
@@ -771,7 +826,7 @@ function CommandPaletteContent() {
         const detail = match
           ? match.snippet
           : item.matchHint
-            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
         rows.push({
           type: "item",
@@ -798,8 +853,6 @@ function CommandPaletteContent() {
   useEffect(() => {
     dataSource.replaceData(listItems);
   }, [dataSource, listItems]);
-
-  if (!isOpen) return null;
 
   return (
     <PaletteHandlersContext.Provider value={handlersRef}>
@@ -850,6 +903,12 @@ function CommandPaletteContent() {
 }
 
 const NO_THREAD_SHELL = Atom.make(null);
+// Read only while the palette is open, so it reseeds from live rows on each open. The palette
+// ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
 
 let nativeUIKit: T3UIKit | undefined;
 const uikit = () => (nativeUIKit ??= new T3UIKit());

@@ -29,10 +29,13 @@ export interface AdaptiveWorkspaceActions {
   /** Shows the sidebar, setting aside the keyboard or an inspector that took its room. */
   readonly revealPrimarySidebar: () => void;
   readonly setPrimarySidebarVisible: (visible: boolean) => void;
-  /** Opens a workspace tab with its list and, with columns, the page it last showed. */
+  /**
+   * Opens a workspace tab with its list and, with columns, the page it last showed. `keepPages`
+   * keeps listed pages such as the new-chat flow on top, for a split expanding rather than a switch.
+   */
   readonly openWorkspaceTab: (
     tab: WorkspaceTab | "settings",
-    options?: { readonly columns?: boolean },
+    options?: { readonly columns?: boolean; readonly keepPages?: boolean },
   ) => void;
   readonly setAuxiliaryPaneWidth: (width: number) => void;
   readonly setNativeInspectorWidth: (width: number) => void;
