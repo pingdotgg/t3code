@@ -429,7 +429,7 @@ describe("DocumentText", () => {
         JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
       );
       const previous = path + "-v4.txt";
-      const current = path + "-v5.txt";
+      const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
       const expected =
         "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
