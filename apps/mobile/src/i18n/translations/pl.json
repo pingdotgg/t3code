@@ -15664,5 +15664,18 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "ea79a9bdaf3f211e": "Okna czasowe nie są tutaj dostępne",
+  "29ecaa2baf37cf85": [
+    "To środowisko uruchamia starszy ",
+    ["product"],
+    ". Zaktualizuj go, aby ograniczyć interwał do wybranych godzin."
+  ],
+  "aed61c41843cc2e8": "Tylko w wybranych godzinach",
+  "90104df04a305917": "Tylko w wybranych godzinach",
+  "2ee6dd1a3367c86d": "Od",
+  "2f6ae2fcafd5cf8f": "Do",
+  "dc7d7686181f8cee": "Koniec musi być po początku.",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "2544586934d398e4": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

@@ -14397,5 +14397,18 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "ea79a9bdaf3f211e": "Tidsfönster är inte tillgängliga här",
+  "29ecaa2baf37cf85": [
+    "Den här miljön kör en äldre version av ",
+    ["product"],
+    ". Uppdatera den för att begränsa ett intervall till vissa tider."
+  ],
+  "aed61c41843cc2e8": "Bara vissa tider",
+  "90104df04a305917": "Bara vissa tider",
+  "2ee6dd1a3367c86d": "Från",
+  "2f6ae2fcafd5cf8f": "Till",
+  "dc7d7686181f8cee": "Slutet måste vara efter starten.",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "2544586934d398e4": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

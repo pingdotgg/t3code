@@ -91,6 +91,7 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import {
   changeDraftProject,
   editDraft,
+  isIntervalWindowRange,
   parseIntervalMinutes,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
@@ -141,8 +142,20 @@ function describeSchedule(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  if (task.schedule.type === "interval") {
+    const interval = formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+    const window = task.schedule.window;
+    if (window === undefined) return interval;
+    const days = window.weekdays?.length
+      ? repeatLabel(window.weekdays, resolve, locale)
+      : resolve(msg("Every day"));
+    const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+    const start = formatTime(window.start);
+    const end = formatTime(window.end);
+    return zone === undefined
+      ? resolve(msg`${{ interval }}, ${{ days }} ${{ start }}–${{ end }}`)
+      : resolve(msg`${{ interval }}, ${{ days }} ${{ start }}–${{ end }} ${{ zone }}`);
+  }
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
@@ -788,13 +801,56 @@ function TaskForm({
     reportFailure: false,
   });
   const submissionPending = useRef(false);
-  const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const [timePicker, setTimePicker] = useState<"time" | "start" | "end" | null>(null);
   const [runAtPicker, setRunAtPicker] = useState<"date" | "time" | null>(null);
   const taskMissing =
     draft.task !== null &&
     tasks.data !== null &&
     !tasks.data.tasks.some((task) => task.id === draft.task?.id);
   const runAtZone = scheduleTimeZoneLabel(tasks.data?.timeZone);
+  // Fixed-time runs and interval windows share the selected days.
+  const repeatRow = (
+    <SelectRow
+      label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
+      value={repeatLabel(draft.schedule.weekdays, m, locale)}
+      borderTop
+      actions={[
+        {
+          id: "every_day",
+          title: gt`Every day`,
+          state: draft.schedule.weekdays.length === 7 ? "on" : undefined,
+        },
+        {
+          id: "weekdays",
+          title: gt`Weekdays`,
+          state: isWeekdays(draft.schedule.weekdays) ? "on" : undefined,
+        },
+        ...DAYS.map((day) => ({
+          id: String(day.index),
+          title: weekdayShortLabel(day.index, locale),
+          attributes: { keepsMenuPresented: true },
+          state: draft.schedule.weekdays.includes(day.index) ? ("on" as const) : undefined,
+        })),
+      ]}
+      onSelect={(id) => {
+        setDraft((current) => {
+          const weekdays =
+            id === "every_day"
+              ? DAYS.map((day) => day.index)
+              : id === "weekdays"
+                ? [1, 2, 3, 4, 5]
+                : (() => {
+                    const day = DAYS.find((item) => String(item.index) === id);
+                    if (!day) return current.schedule.weekdays;
+                    return current.schedule.weekdays.includes(day.index)
+                      ? current.schedule.weekdays.filter((index) => index !== day.index)
+                      : [...current.schedule.weekdays, day.index];
+                  })();
+          return { ...current, schedule: { ...current.schedule, weekdays } };
+        });
+      }}
+    />
+  );
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
@@ -812,6 +868,8 @@ function TaskForm({
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
+  // Older servers drop an interval window and would run the task all day.
+  const offersIntervalWindow = config?.environment.capabilities.intervalScheduleWindows === true;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -841,6 +899,17 @@ function TaskForm({
       Dialog.alert(
         gt`Invalid age limit`,
         gt`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+      );
+      return;
+    }
+    if (
+      draft.schedule.mode === "interval" &&
+      draft.schedule.intervalWindowEnabled &&
+      !offersIntervalWindow
+    ) {
+      Dialog.alert(
+        gt`Time windows are not available here`,
+        gt`This environment runs an older ${{ product: "T3 Code" }}. Update it to limit an interval to set hours.`,
       );
       return;
     }
@@ -1211,7 +1280,7 @@ function TaskForm({
               ]}
               selected={draft.schedule.mode}
               onSelect={(mode) => {
-                setTimePickerOpen(false);
+                setTimePicker(null);
                 setRunAtPicker(null);
                 setDraft((current) => ({
                   ...current,
@@ -1240,7 +1309,7 @@ function TaskForm({
                     ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }} ${{ zone: runAtZone }}`
                     : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }}`
                 }
-                onPress={() => setTimePickerOpen((open) => !open)}
+                onPress={() => setTimePicker((open) => (open === "time" ? null : "time"))}
                 className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
               >
                 <Text textRole="body" className="text-foreground">
@@ -1260,14 +1329,14 @@ function TaskForm({
                   type="monochrome"
                 />
               </Pressable>
-              {timePickerOpen ? (
+              {timePicker === "time" ? (
                 <DateTimePicker
                   value={timePickerValue(draft.schedule.timeOfDay)}
                   mode="time"
                   display={Platform.OS === "ios" ? "spinner" : "default"}
-                  onDismiss={() => setTimePickerOpen(false)}
+                  onDismiss={() => setTimePicker(null)}
                   onValueChange={(_, selected) => {
-                    if (Platform.OS === "android") setTimePickerOpen(false);
+                    if (Platform.OS === "android") setTimePicker(null);
                     const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
                     setDraft((current) => ({
                       ...current,
@@ -1276,48 +1345,7 @@ function TaskForm({
                   }}
                 />
               ) : null}
-              <SelectRow
-                label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
-                value={repeatLabel(draft.schedule.weekdays, m, locale)}
-                borderTop
-                actions={[
-                  {
-                    id: "every_day",
-                    title: gt`Every day`,
-                    state: draft.schedule.weekdays.length === 7 ? "on" : undefined,
-                  },
-                  {
-                    id: "weekdays",
-                    title: gt`Weekdays`,
-                    state: isWeekdays(draft.schedule.weekdays) ? "on" : undefined,
-                  },
-                  ...DAYS.map((day) => ({
-                    id: String(day.index),
-                    title: weekdayShortLabel(day.index, locale),
-                    attributes: { keepsMenuPresented: true },
-                    state: draft.schedule.weekdays.includes(day.index)
-                      ? ("on" as const)
-                      : undefined,
-                  })),
-                ]}
-                onSelect={(id) => {
-                  setDraft((current) => {
-                    const weekdays =
-                      id === "every_day"
-                        ? DAYS.map((day) => day.index)
-                        : id === "weekdays"
-                          ? [1, 2, 3, 4, 5]
-                          : (() => {
-                              const day = DAYS.find((item) => String(item.index) === id);
-                              if (!day) return current.schedule.weekdays;
-                              return current.schedule.weekdays.includes(day.index)
-                                ? current.schedule.weekdays.filter((index) => index !== day.index)
-                                : [...current.schedule.weekdays, day.index];
-                            })();
-                    return { ...current, schedule: { ...current.schedule, weekdays } };
-                  });
-                }}
-              />
+              {repeatRow}
             </>
           ) : draft.schedule.mode === "webhook" && webhookDenial !== undefined && draft.enabled ? (
             <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
@@ -1487,6 +1515,78 @@ function TaskForm({
                   </T>
                 </Text>
               ) : null}
+              {offersIntervalWindow || draft.schedule.intervalWindowEnabled ? (
+                <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+                  <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                    <T>Only between set hours</T>
+                  </Text>
+                  <ThemedSwitch
+                    accessibilityLabel={gt`Only between set hours`}
+                    value={draft.schedule.intervalWindowEnabled}
+                    onValueChange={(intervalWindowEnabled) => {
+                      setTimePicker(null);
+                      setDraft((current) => ({
+                        ...current,
+                        schedule: { ...current.schedule, intervalWindowEnabled },
+                      }));
+                    }}
+                  />
+                </View>
+              ) : null}
+              {draft.schedule.intervalWindowEnabled ? (
+                <>
+                  {(["start", "end"] as const).map((edge) => {
+                    const value =
+                      edge === "start"
+                        ? draft.schedule.intervalWindowStart
+                        : draft.schedule.intervalWindowEnd;
+                    return (
+                      <View key={edge}>
+                        <PickerRow
+                          label={
+                            edge === "start"
+                              ? gt({ context: "start of a daily time window" })`From`
+                              : gt({ context: "end of a daily time window" })`To`
+                          }
+                          value={`${formatTime(value)}${runAtZone ? ` ${runAtZone}` : ""}`}
+                          borderTop
+                          onPress={() => setTimePicker((open) => (open === edge ? null : edge))}
+                        />
+                        {timePicker === edge ? (
+                          <DateTimePicker
+                            value={timePickerValue(value)}
+                            mode="time"
+                            display={Platform.OS === "ios" ? "spinner" : "default"}
+                            onDismiss={() => setTimePicker(null)}
+                            onValueChange={(_, selected) => {
+                              if (Platform.OS === "android") setTimePicker(null);
+                              const time = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
+                              setDraft((current) => ({
+                                ...current,
+                                schedule: {
+                                  ...current.schedule,
+                                  ...(edge === "start"
+                                    ? { intervalWindowStart: time }
+                                    : { intervalWindowEnd: time }),
+                                },
+                              }));
+                            }}
+                          />
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                  {isIntervalWindowRange(
+                    draft.schedule.intervalWindowStart,
+                    draft.schedule.intervalWindowEnd,
+                  ) ? null : (
+                    <Text className="px-4 pb-3 text-sm text-danger-foreground">
+                      <T>End must be after start.</T>
+                    </Text>
+                  )}
+                  {repeatRow}
+                </>
+              ) : null}
             </>
           )}
           {offersGateScripts && draft.schedule.mode !== "webhook" ? (
@@ -1516,7 +1616,8 @@ function TaskForm({
             />
           </View>
         </SettingsSection>
-        {draft.schedule.mode === "fixed_time" ? (
+        {draft.schedule.mode === "fixed_time" ||
+        (draft.schedule.mode === "interval" && draft.schedule.intervalWindowEnabled) ? (
           <Text className="px-2 text-sm text-foreground-muted">
             <T>Time uses the environment's time zone, which may differ from your phone's.</T>
           </Text>

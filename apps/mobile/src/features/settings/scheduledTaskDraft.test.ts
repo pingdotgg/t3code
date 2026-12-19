@@ -84,6 +84,29 @@ describe("scheduleFromDraft", () => {
     });
   });
 
+  it("round-trips an interval time window and keeps an interval without one all day", () => {
+    const plain = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 3_600_000 } });
+    expect(plain.weekdays).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(scheduleFromDraft(plain)).toEqual({ type: "interval", everyMs: 3_600_000 });
+    const window = { start: "10:00", end: "20:00", weekdays: [1, 2, 3, 4, 5] };
+    const draft = scheduleDraftForTask({
+      schedule: { type: "interval", everyMs: 3_600_000, window },
+    });
+    expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 3_600_000, window });
+    expect(scheduleFromDraft({ ...draft, weekdays: [0, 1, 2, 3, 4, 5, 6] })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+      window: { start: "10:00", end: "20:00" },
+    });
+    expect(scheduleFromDraft({ ...draft, intervalWindowEnabled: false })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+    });
+    // Clearing every day, or an end at or before the start, does not save.
+    expect(scheduleFromDraft({ ...draft, weekdays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, intervalWindowEnd: "10:00" })).toBeNull();
+  });
+
   it.each(["0,5", ""])("rejects invalid interval minutes: %s", (intervalMinutes) => {
     expect(
       scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes }),
