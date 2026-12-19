@@ -1626,7 +1626,7 @@ function PullRequestCodeTab({
               </span>
             ) : null}
           </span>
-          {filesViewed.enabled && files.length > 0 ? (
+          {filesViewed.enabled && loadedFiles.length > 0 ? (
             <span className="flex min-w-0 items-center gap-1 tabular-nums">
               <span className="shrink-0">
                 {viewedCount}
