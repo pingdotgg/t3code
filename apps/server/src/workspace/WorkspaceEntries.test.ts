@@ -438,6 +438,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
     it.effect("finds pasted paths that already name a nested worktree", () =>
       Effect.gen(function* () {
+        const hostPlatform = yield* HostProcess.Platform;
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const win32WorkspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(
+              VcsProcess.VcsProcess,
+              VcsProcess.VcsProcess.of({
+                run: (input) =>
+                  vcsProcess
+                    .run(input)
+                    .pipe(Effect.provideService(HostProcess.Platform, hostPlatform)),
+              }),
+            ),
+          ),
+        );
         const cwd = yield* makeTempDir({ git: true });
         yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
         yield* git(cwd, ["add", "."]);
@@ -455,6 +474,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         expect(
           yield* search(String.raw`.worktrees\x\src\only.ts`).pipe(
+            Effect.provide(win32WorkspaceEntriesLayer),
             Effect.provideService(HostProcess.Platform, "win32"),
           ),
         ).toEqual([".worktrees/x/src/only.ts"]);
