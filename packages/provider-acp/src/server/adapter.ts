@@ -380,20 +380,7 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
   }
 }
 
-class AcpAgentSelectionError extends Schema.TaggedError<AcpAgentSelectionError>()(
-  "AcpAgentSelectionError",
-  {
-    agent: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `The session did not accept the agent "${this.agent}". Choose another agent for this provider, then retry.`;
-  }
-}
-
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
-const isAcpAgentSelectionError = Schema.is(AcpAgentSelectionError);
 const isProviderCompactionUnsupportedError = Schema.is(
   ProviderAdapter.ProviderCompactionUnsupportedError,
 );
@@ -404,9 +391,7 @@ const isProviderCompactionUnsupportedError = Schema.is(
  * server keeps its recovery for them.
  */
 const refusedWithSessionIntact = (cause: unknown) =>
-  isAcpModelSelectionError(cause) ||
-  isAcpAgentSelectionError(cause) ||
-  isProviderCompactionUnsupportedError(cause);
+  isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
 
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */
 function addAcpUsage(
@@ -11014,47 +10999,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const explicitAgentValue = (modelSelection: ModelSelection): string | undefined => {
-          if (flavor.ownedModelOptionIds?.includes("agent") === true) return undefined;
-          const selection = (modelSelection.options ?? []).find((option) => option.id === "agent");
-          if (
-            selection === undefined ||
-            typeof selection.value !== "string" ||
-            selection.value.length === 0 ||
-            selection.value === ACP_EMPTY_OPTION_VALUE
-          ) {
-            return undefined;
-          }
-          return selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
-            ? ACP_EMPTY_OPTION_VALUE
-            : selection.value;
-        };
-
-        const validateAgentSelection = Effect.fn("AcpAdapter.validateAgentSelection")(function* (
-          modelSelection: ModelSelection,
-        ) {
-          const requestedAgent = explicitAgentValue(modelSelection);
-          if (requestedAgent === undefined) return;
-          const option = (yield* runtime.getConfigOptions).find(
-            (candidate) => candidate.id === "agent",
-          );
-          if (
-            option === undefined ||
-            (option.type === "select" &&
-              option.currentValue !== requestedAgent &&
-              !flattenSelectChoices(option.options).some(
-                (choice) => choice.value === requestedAgent,
-              ))
-          ) {
-            return yield* new AcpAgentSelectionError({
-              agent: requestedAgent,
-              cause: EffectAcpErrors.AcpRequestError.invalidParams(
-                "The requested agent is not available in this session.",
-              ),
-            });
-          }
-        });
-
         const configureSession = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
@@ -11212,25 +11156,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             );
           }
-          const requestedExplicitAgent = explicitAgentValue(modelSelection);
           for (const selection of configSelections) {
-            const explicitAgent =
-              selection.id === "agent" &&
-              requestedExplicitAgent !== undefined &&
-              selection.value === requestedExplicitAgent
-                ? requestedExplicitAgent
-                : undefined;
-            if (!availableConfigIds.has(selection.id)) {
-              if (explicitAgent !== undefined) {
-                return yield* new AcpAgentSelectionError({
-                  agent: explicitAgent,
-                  cause: EffectAcpErrors.AcpRequestError.invalidParams(
-                    "The requested agent is not available in this session.",
-                  ),
-                });
-              }
-              continue;
-            }
+            if (!availableConfigIds.has(selection.id)) continue;
             // Advertised values union models; skip per-model rejections instead of failing session open.
             const option = configOptions.find((candidate) => candidate.id === selection.id);
             if (
@@ -11241,31 +11168,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const advertisedValues = option.options.flatMap((entry) =>
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
-              if (!advertisedValues.includes(selection.value)) {
-                if (explicitAgent !== undefined && option.currentValue !== explicitAgent) {
-                  return yield* new AcpAgentSelectionError({
-                    agent: explicitAgent,
-                    cause: EffectAcpErrors.AcpRequestError.invalidParams(
-                      "The requested agent is not available in this session.",
-                    ),
-                  });
-                }
-                continue;
-              }
+              if (!advertisedValues.includes(selection.value)) continue;
             }
             yield* runtime.setConfigOption(selection.id, selection.value).pipe(
               Effect.catchTags({
                 AcpRequestError: (error) =>
                   error.code === -32602
-                    ? explicitAgent !== undefined
-                      ? Effect.fail(
-                          new AcpAgentSelectionError({ agent: explicitAgent, cause: error }),
-                        )
-                      : Effect.logWarning("ACP session rejected a configuration option value", {
-                          optionId: selection.id,
-                          value: selection.value,
-                          detail: error.message,
-                        })
+                    ? Effect.logWarning("ACP session rejected a configuration option value", {
+                        optionId: selection.id,
+                        value: selection.value,
+                        detail: error.message,
+                      })
                     : Effect.fail(error),
               }),
             );
@@ -11373,7 +11286,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* validateModelSelection(modelSelection);
-          yield* validateAgentSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
@@ -13099,7 +13011,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* validateModelSelection(turnInput.modelSelection);
-            yield* validateAgentSelection(turnInput.modelSelection);
             yield* Ref.set(lastTurnRoute, {
               threadId: turnInput.threadId,
               providerThreadId: turnInput.providerThread.id,
