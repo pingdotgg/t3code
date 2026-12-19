@@ -446,6 +446,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly keepsIdleSessionAlive?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -584,6 +585,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+          ...(options.keepsIdleSessionAlive === undefined
+            ? {}
+            : { keepsIdleSessionAlive: options.keepsIdleSessionAlive }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -694,6 +698,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly keepsIdleSessionAlive?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -755,6 +760,9 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.keepsIdleSessionAlive === undefined
+        ? {}
+        : { keepsIdleSessionAlive: input.keepsIdleSessionAlive }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -1683,9 +1691,24 @@ it.effect.each([
     runtimeIdleTimeoutMs: 30 * 60_000,
     minutes: 30,
   },
+  {
+    resume: "a runtime pin that outlasts its 4-minute pin budget",
+    supportsNativeResume: true,
+    keepsIdleSessionAlive: true,
+    maxIdlePinMs: 4 * 60_000,
+    minutes: 6,
+  },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, viewed, minutes }) =>
+  ({
+    supportsNativeResume,
+    canResumeAfterRestart,
+    runtimeIdleTimeoutMs,
+    viewed,
+    keepsIdleSessionAlive,
+    maxIdlePinMs,
+    minutes,
+  }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
@@ -1737,6 +1760,10 @@ it.effect.each([
             capabilities,
             ...(canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart }),
             ...(runtimeIdleTimeoutMs === undefined ? {} : { runtimeIdleTimeoutMs }),
+            ...(keepsIdleSessionAlive === undefined
+              ? {}
+              : { keepsIdleSessionAlive: Effect.succeed(keepsIdleSessionAlive) }),
+            ...(maxIdlePinMs === undefined ? {} : { maxIdlePinMs }),
           }),
         ),
       );
