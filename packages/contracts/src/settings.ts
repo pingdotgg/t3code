@@ -1464,16 +1464,24 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
-export const CodexMcpToolApproval = Schema.Struct({
+// Keep the original Codex settings and patch keys so existing clients can list and revoke grants.
+export const T3McpToolApproval = Schema.Struct({
+  driver: Schema.optionalKey(ProviderDriverKind),
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
   server: Schema.Literals(["t3-code", "t3-code-direct"]),
   tool: TrimmedNonEmptyString,
 });
-export type CodexMcpToolApproval = typeof CodexMcpToolApproval.Type;
+export type T3McpToolApproval = typeof T3McpToolApproval.Type;
 
-export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string {
-  return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
+export function t3McpToolApprovalKey(approval: T3McpToolApproval): string {
+  return JSON.stringify([
+    approval.projectId,
+    approval.driver ?? "codex",
+    approval.instanceId,
+    approval.server,
+    approval.tool,
+  ]);
 }
 
 export const ServerSettings = Schema.Struct({
@@ -1762,13 +1770,21 @@ export const ServerSettings = Schema.Struct({
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
   /** MCP servers T3 adds to every provider session, keyed by server name. */
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  codexMcpToolApprovals: Schema.Array(CodexMcpToolApproval).pipe(
+  codexMcpToolApprovals: Schema.Array(T3McpToolApproval).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
+
+export function hasT3McpToolApproval(
+  settings: ServerSettings,
+  approval: T3McpToolApproval,
+): boolean {
+  const key = t3McpToolApprovalKey(approval);
+  return settings.codexMcpToolApprovals.some((entry) => t3McpToolApprovalKey(entry) === key);
+}
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
@@ -2267,8 +2283,8 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
-  rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
-  revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
+  rememberCodexMcpToolApproval: Schema.optionalKey(T3McpToolApproval),
+  revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(T3McpToolApproval)),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),

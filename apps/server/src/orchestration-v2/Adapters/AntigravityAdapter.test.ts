@@ -17,6 +17,7 @@ import {
   ProviderSessionId,
   RunId,
   type RuntimeMode,
+  ServerSettingsError,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -34,7 +35,9 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { TestProviderHostSettings } from "@t3tools/provider-testing/TestProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
@@ -49,6 +52,7 @@ import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
@@ -1358,6 +1362,200 @@ describe("AntigravityAdapter silent prompts", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+it.effect(
+  "remembers only the named Antigravity tool across threads and checks revocation on every call",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const host = yield* ProviderHost.ProviderHost;
+      const settings = yield* TestProviderHostSettings;
+      const instanceId = ProviderInstanceId.make("antigravity-test");
+      const open = Effect.fnUntraced(function* (id: string) {
+        const threadId = ThreadId.make(id);
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("env-test"),
+          threadId,
+          providerSessionId: `mcp:${id}`,
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const agy = yield* openAgyHarness({
+          instanceId,
+          threadId,
+          runtimeMode: "approval-required",
+          runtime: { onPrompt: () => Effect.never },
+        });
+        const turn = yield* agy.thread.startTurn("delegate");
+        const request = (
+          toolCallId: string,
+          title: string,
+          rawInput: Record<string, unknown> = {},
+        ) =>
+          agy.controller().requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId, kind: "execute", title, rawInput },
+            options: [
+              { optionId: "one-call", name: "Allow", kind: "allow_once" },
+              { optionId: "whole-thread", name: "Always", kind: "allow_always" },
+              { optionId: "reject", name: "Deny", kind: "reject_once" },
+            ],
+          });
+        const card = Effect.fnUntraced(function* (id: string) {
+          const { turnItem } = yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId === id,
+          );
+          if (turnItem.type !== "approval_request") return assert.fail("Expected an approval card");
+          return turnItem;
+        });
+        const proxy = (id: string, name: string, server = "t3-code") =>
+          request(id, "MCP Tool tool_call", {
+            ServerName: server,
+            ToolName: "tool_call",
+            Arguments: { name, arguments: {} },
+          });
+        return { turn, request, proxy, card, harness: agy.harness };
+      });
+      const saving = yield* Deferred.make<void>();
+      const finishSave = yield* Deferred.make<void>();
+      const savedApproval = yield* Deferred.make<void>();
+      const firstSession = yield* Scope.fork(yield* Effect.scope);
+      const first = yield* open("thread-first").pipe(
+        Scope.provide(firstSession),
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          settings: {
+            ...host.settings,
+            rememberToolApproval: (approval) =>
+              Deferred.succeed(saving, undefined).pipe(
+                Effect.andThen(Deferred.await(finishSave)),
+                Effect.andThen(host.settings.rememberToolApproval(approval)),
+                Effect.andThen(Deferred.succeed(savedApproval, undefined)),
+              ),
+          },
+        }),
+      );
+      const prompt = yield* first.proxy("first", "delegate_task").pipe(Effect.forkScoped);
+      const approval = yield* first.card("first");
+      assert.include(approval.prompt, "delegate_task");
+      assert.deepEqual(
+        approval.options?.map((option) => option.decision),
+        ["accept", "acceptAlways", "decline", "cancel"],
+      );
+      assert.equal(approval.options?.[1]?.scope, "project");
+      yield* first.turn.respond({ requestId: approval.requestId, decision: "acceptAlways" });
+      yield* Deferred.await(saving);
+
+      const allowed = { outcome: { outcome: "selected", optionId: "one-call" } };
+      assert.deepEqual(yield* Fiber.join(prompt), allowed);
+      yield* first.turn.interrupt({ requestRuntimeRestart: true });
+      yield* Scope.close(firstSession, Exit.void);
+      yield* Deferred.succeed(finishSave, undefined);
+      yield* Deferred.await(savedApproval);
+      const saved = yield* host.settings.get;
+      const grant = saved.codexMcpToolApprovals[0]!;
+      assert.equal(grant.tool, "delegate_task");
+      assert.equal(grant.driver, "antigravity");
+      let attemptedSaves = 0;
+      const second = yield* open("thread-second").pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          settings: {
+            ...host.settings,
+            rememberToolApproval: (approval) => {
+              attemptedSaves++;
+              return host.settings.rememberToolApproval(approval);
+            },
+          },
+        }),
+      );
+      assert.deepEqual(yield* second.proxy("second", "delegate_task"), allowed);
+      assert.deepEqual(yield* second.request("direct", "Run mcp_t3-code_delegate_task?"), allowed);
+      assert.deepEqual(
+        yield* second.request("wrapped", "Run mcp_t3-code_tool_call?", { name: "delegate_task" }),
+        allowed,
+      );
+      assert.deepEqual(
+        yield* second.request("named", "MCP Tool delegate_task", {
+          ServerName: "t3-code",
+          ToolName: "delegate_task",
+        }),
+        allowed,
+      );
+
+      const different = yield* second
+        .request("different", "Run mcp_t3-code_tool_call?", { name: "t3_thread_list" })
+        .pipe(Effect.forkScoped);
+      const other = yield* second.card("different");
+      assert.isFalse(other.options?.some((option) => option.decision === "acceptForSession"));
+      // A stale session choice cannot grant the entire tool_call proxy.
+      yield* second.turn.respond({ requestId: other.requestId, decision: "acceptForSession" });
+      assert.deepEqual(yield* Fiber.join(different), allowed);
+      const external = yield* second
+        .proxy("external", "t3_thread_list", "other")
+        .pipe(Effect.forkScoped);
+      const foreign = yield* second.card("external");
+      assert.isFalse(foreign.options?.some((option) => option.scope === "project"));
+      yield* second.turn.respond({ requestId: foreign.requestId, decision: "acceptAlways" });
+      assert.deepEqual(yield* Fiber.join(external), {
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+      assert.equal(attemptedSaves, 0);
+      assert.deepEqual((yield* host.settings.get).codexMcpToolApprovals, [grant]);
+
+      const revoked = applyServerSettingsPatch(saved, { revokeCodexMcpToolApprovals: [grant] });
+      yield* settings.set({
+        ...revoked,
+        codexMcpToolApprovals: [
+          ...revoked.codexMcpToolApprovals,
+          { ...grant, projectId: ProjectId.make("another-project") },
+          { ...grant, instanceId: ProviderInstanceId.make("another-instance") },
+          { ...grant, driver: ProviderDriverKind.make("codex") },
+        ],
+      });
+      const pending = yield* second
+        .request("revoked", "Run mcp_t3-code_delegate_task?")
+        .pipe(Effect.forkScoped);
+      const item = yield* second.card("revoked");
+      assert.deepEqual(
+        item.options?.map((option) => option.decision),
+        ["accept", "acceptForSession", "acceptAlways", "decline", "cancel"],
+      );
+      yield* second.turn.respond({ requestId: item.requestId, decision: "decline" });
+      assert.deepEqual(yield* Fiber.join(pending), {
+        outcome: { outcome: "selected", optionId: "reject" },
+      });
+
+      const readOnly = yield* open("thread-read-only").pipe(
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          settings: {
+            ...host.settings,
+            rememberToolApproval: () =>
+              Effect.fail(
+                new ServerSettingsError({ operation: "write-file", settingsPath: "test" }),
+              ),
+          },
+        }),
+      );
+      const unsaved = yield* readOnly.proxy("unsaved", "delegate_task").pipe(Effect.forkScoped);
+      const retry = yield* readOnly.card("unsaved");
+      yield* readOnly.turn.respond({ requestId: retry.requestId, decision: "acceptAlways" });
+      assert.deepEqual(yield* Fiber.join(unsaved), allowed);
+      yield* readOnly.harness.awaitEventOf(
+        "turn_item.updated",
+        ({ turnItem, sessionScoped }) =>
+          sessionScoped === true &&
+          turnItem.type === "system_notice" &&
+          turnItem.title === "Tool approval not saved",
+      );
+    }).pipe(Effect.provide(layerSession)),
+);
 
 describe("AntigravityAdapter html_render pages", () => {
   it.effect("shows the page html_render published when the agent reports only a summary", () =>

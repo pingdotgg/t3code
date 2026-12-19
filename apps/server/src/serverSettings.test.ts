@@ -112,7 +112,7 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
-  it.effect("persists and revokes one Codex tool approval without losing another", () =>
+  it.effect("persists and revokes built-in tool approvals from current and older clients", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const config = yield* ServerConfig.ServerConfig;
@@ -135,11 +135,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
       const secondTool = { ...approval, tool: "t3_thread_wait" };
       yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
-      yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
+      const legacy = {
+        ...approval,
+        server: "t3-code",
+        instanceId: ProviderInstanceId.make("shared-instance"),
+      } as const;
+      const antigravity = { ...legacy, driver: ProviderDriverKind.make("antigravity") };
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: legacy });
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: antigravity });
+      yield* service.updateSettings({
+        revokeCodexMcpToolApprovals: [{ ...legacy, driver: ProviderDriverKind.make("codex") }],
+      });
+      assert.sameDeepMembers(
+        [...(yield* service.getSettings).codexMcpToolApprovals],
+        [approval, other, secondTool, antigravity],
+      );
+      yield* service.updateSettings({
+        revokeCodexMcpToolApprovals: [approval, secondTool, legacy],
+      });
       const revoked = yield* decodeServerSettingsJson(
         yield* fs.readFileString(config.settingsPath),
       );
       assert.deepEqual(revoked.codexMcpToolApprovals, [other]);
+      yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: antigravity.instanceId,
+        instance: { driver: antigravity.driver, config: {} },
+      });
+      yield* service.updateSettings({ rememberCodexMcpToolApproval: antigravity });
+      const removed = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: antigravity.instanceId,
+      });
+      assert.deepEqual(removed.codexMcpToolApprovals, [other]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

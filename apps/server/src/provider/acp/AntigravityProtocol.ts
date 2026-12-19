@@ -4,7 +4,7 @@ import type {
   UserInputQuestion,
 } from "@t3tools/contracts";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -17,6 +17,7 @@ import * as AcpWireSchema from "effect-acp/schema-v1";
 
 import {
   ACP_RAW_INPUT_PATH_KEYS,
+  unknownRecord,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type {
@@ -32,6 +33,7 @@ import {
   type AcpToolCallState,
 } from "@t3tools/provider-acp/server/runtimeModel";
 
+import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
   antigravityEditPatch,
@@ -114,6 +116,41 @@ function antigravitySecurityWarning(option: EffectAcpSchema.PermissionOption): s
     : text;
 }
 
+// Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
+// MCP server's tool of the same name would pass.
+const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
+
+// call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
+// rawInput is the tool's own arguments.
+const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
+
+function antigravityT3McpCall(request: EffectAcpSchema.RequestPermissionRequest) {
+  const title = request.toolCall.title?.trim() ?? "";
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (request.subject?.type === "command" || typeof rawInput?.CommandLine === "string")
+    return undefined;
+  const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+  if (proxiedTool !== undefined) {
+    return rawInput?.ServerName === "t3-code" && rawInput.ToolName === proxiedTool
+      ? { tool: proxiedTool, args: unknownRecord(rawInput.Arguments) }
+      : undefined;
+  }
+  const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
+  return tool === undefined ? undefined : { tool, args: rawInput };
+}
+
+export function antigravityT3McpTool(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string | undefined {
+  const call = antigravityT3McpCall(request);
+  if (!call) return undefined;
+  if (call.tool !== TOOL_CALL) return T3_MCP_TOOL_NAMES.has(call.tool) ? call.tool : undefined;
+  const target = typeof call.args?.name === "string" ? call.args.name.trim() : "";
+  return target !== TOOL_CALL && target !== TOOL_SEARCH && T3_MCP_TOOL_NAMES.has(target)
+    ? target
+    : undefined;
+}
+
 export function antigravityApprovalOptions(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<ProviderApprovalOption> {
@@ -122,11 +159,16 @@ export function antigravityApprovalOptions(
   const optionWithKind = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
     request.options.find((entry) => entry.kind === kind && entry.optionId.trim());
   const once = optionWithKind("allow_once");
-  if (once) {
-    options.push({ decision: "accept", label: "Allow once" });
-  }
   const always = optionWithKind("allow_always");
-  if (always) {
+  // The native approval is for tool_call. T3 scopes project approvals to the named target.
+  const proxy = antigravityT3McpCall(request)?.tool === TOOL_CALL;
+  if (once) {
+    const warning =
+      antigravitySecurityWarning(once) ??
+      (proxy && always ? antigravitySecurityWarning(always) : undefined);
+    options.push({ decision: "accept", label: "Allow once", ...(warning ? { warning } : {}) });
+  }
+  if (always && !proxy) {
     const warning = antigravitySecurityWarning(always);
     options.push({
       decision: "acceptForSession",
@@ -1080,6 +1122,8 @@ export function antigravityApprovalPresentation(
   parsed: AcpPermissionRequest,
   tracked?: AcpToolCallState,
 ): AcpApprovalPresentation | undefined {
+  const tool = antigravityT3McpTool(request);
+  if (tool !== undefined) return { prompt: `Run t3-code/${tool}` };
   if (
     request.subject?.type === "command" &&
     typeof request.subject.command === "string" &&

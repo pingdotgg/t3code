@@ -49,7 +49,7 @@ import {
 } from "../../provider/codexUsageLimits.ts";
 import {
   type AgentFeedbackMode,
-  codexMcpToolApprovalKey,
+  hasT3McpToolApproval,
   CodexSettings,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
@@ -84,7 +84,7 @@ import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
   ChatAttachment,
-  CodexMcpToolApproval,
+  T3McpToolApproval,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -7318,7 +7318,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
-            const projectApproval: CodexMcpToolApproval | undefined =
+            const projectApproval: T3McpToolApproval | undefined =
               ownRequest === undefined &&
               loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
@@ -7332,13 +7332,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                 : undefined;
             if (projectApproval !== undefined) {
-              const key = codexMcpToolApprovalKey(projectApproval);
               const remembered = yield* serverSettings.getSettings.pipe(
-                Effect.map((settings) =>
-                  settings.codexMcpToolApprovals.some(
-                    (approval) => codexMcpToolApprovalKey(approval) === key,
-                  ),
-                ),
+                Effect.map((settings) => hasT3McpToolApproval(settings, projectApproval)),
                 Effect.orElseSucceed(() => false),
               );
               if (remembered) return acceptance;
