@@ -1,5 +1,5 @@
 import {
-  detectPastedSecret,
+  isValidPastedSecretName,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import { T, useGT, useMessages } from "gt-react";
@@ -81,8 +81,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
   const [name, setName] = useState(item.name);
   const canRename =
     name !== item.name &&
-    /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) &&
-    !detectPastedSecret(name) &&
+    isValidPastedSecretName(name, item.value) &&
     !props.savedNames.includes(name) &&
     !props.items.some((key) => key.name === name);
   if (confirming)
