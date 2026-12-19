@@ -128,6 +128,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (socket, { splitPartCount }) => {
             expect(socket.url).toContain("frameParts=1");
             expect(socket.url).toContain("ackWindow=");
+            expect(socket.url).not.toContain("frameCodecs");
             expect(splitPartCount).toBeGreaterThan(4);
             const configReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
             expect(socket.sentAcks(configReq.id)).toHaveLength(0);
@@ -163,6 +164,55 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.Client.awaitConnected(wireHost, { minGeneration: 1 }),
         Story.do("expect: the switch stays off", () => {
           expect(compactWireEnabled()).toBe(false);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "with Compact sync on, decodes an accepted frame codec and drops it once it fails",
+    () => {
+      const wireHost = Rpc.box("rpc-frame-codec-host", {
+        capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
+      });
+      // Stands in for the platform's native decoder: a frame's bytes are its text, and a
+      // leading zero byte is a corrupt stream.
+      const zstd = () => ({
+        decode: (frame: Uint8Array) => {
+          if (frame[0] === 0) throw new Error("corrupt");
+          return new TextDecoder().decode(frame);
+        },
+        close: () => undefined,
+      });
+      const offered = (url: string) => new URL(url).searchParams.get("frameCodecs");
+
+      return Story.make({ name: "rpc-frame-codec", hosts: [wireHost] })(
+        Rpc.serveSplitConfig(wireHost, {
+          cwd: `/workspace/${"🚀".repeat(8_000)}`,
+          partBytes: 4_000,
+          interval: 0,
+          frameCodec: (part) => new TextEncoder().encode(part),
+        }),
+        Rpc.openDirect(wireHost, { compactWire: {} }),
+        Rpc.expectSocket(wireHost, "offers no zstd without a platform decoder", (socket) => {
+          expect(offered(socket.url)).toBe("deflate");
+        }),
+        Rpc.expectSession(wireHost, "reads text from a server that declined", (session) => {
+          expect(session.initialConfig.cwd).toContain("🚀");
+        }),
+        Rpc.openDirect(wireHost, { compactWire: { zstd } }),
+        Rpc.expectSocket(wireHost, "offers every codec it can decode", (socket, info) => {
+          expect(offered(socket.url)).toBe("zstd,deflate");
+          expect(info.splitPartCount).toBeGreaterThan(4);
+        }),
+        Rpc.expectSession(wireHost, "joins the decoded parts", ({ initialConfig }) => {
+          expect(initialConfig.cwd).toContain("🚀");
+        }),
+        Rpc.sendFrame(wireHost, new Uint8Array([0])),
+        Rpc.expectDirectClosed(wireHost, { tag: "ConnectionTransientError", reason: "transport" }),
+        Rpc.openDirect(wireHost, { compactWire: { zstd } }),
+        Rpc.expectSocket(wireHost, "stops offering the codec that failed", (socket) => {
+          expect(offered(socket.url)).toBe("deflate");
         }),
       );
     },

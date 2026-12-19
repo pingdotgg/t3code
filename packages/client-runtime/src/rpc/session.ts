@@ -16,6 +16,10 @@ import {
 } from "@t3tools/contracts";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
+  decodeSocketFrames,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameCodec";
+import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
@@ -46,8 +50,14 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { savedCompactWireApplied } from "./compactWire.ts";
+import { compactWireEnabled, savedCompactWireApplied } from "./compactWire.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import {
+  availableSocketFrameDecoders,
+  markSocketFrameCodecFailed,
+  offeredSocketFrameCodecs,
+  SocketZstdDecoder,
+} from "./socketFrameDecoders.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -455,6 +465,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const zstdDecoder = yield* SocketZstdDecoder;
   const cacheStore = yield* Effect.serviceOption(Persistence.EnvironmentCacheStore);
   const keybindingsOverridesOnly =
     options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
@@ -588,11 +599,24 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+    const frameDecoders = compactWireEnabled() ? availableSocketFrameDecoders(zstdDecoder) : {};
+    const frameCodecs = offeredSocketFrameCodecs(frameDecoders);
+    if (frameCodecs.length > 0) {
+      socketUrl.searchParams.set(SOCKET_FRAME_CODECS_QUERY_PARAM, frameCodecs.join(","));
+    }
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
         const clock = yield* Clock.Clock;
-        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        const opened = yield* Effect.service(Socket.Socket);
+        // The server compresses each part after splitting, so frames are decoded before joining.
+        const socket = joinSocketFrameParts(
+          frameCodecs.length > 0
+            ? decodeSocketFrames(opened, frameDecoders, {
+                onDecodeError: markSocketFrameCodecFailed,
+              })
+            : opened,
+        );
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,
