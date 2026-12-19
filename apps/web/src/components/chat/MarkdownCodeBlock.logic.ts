@@ -81,15 +81,16 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   );
 }
 
-export function nodeToPlainText(node: ReactNode): string {
+// Raw HTML code breaks its lines with <br>; only code blocks pass "\n" for it.
+export function nodeToPlainText(node: ReactNode, brText = ""): string {
   if (typeof node === "string" || typeof node === "number") {
     return String(node);
   }
   if (Array.isArray(node)) {
-    return node.map((child) => nodeToPlainText(child)).join("");
+    return node.map((child) => nodeToPlainText(child, brText)).join("");
   }
   if (isValidElement<{ children?: ReactNode }>(node)) {
-    return nodeToPlainText(node.props.children);
+    return node.type === "br" ? brText : nodeToPlainText(node.props.children, brText);
   }
   return "";
 }
@@ -118,7 +119,7 @@ export function extractCodeBlock(
 
   return {
     className: onlyChild.props.className,
-    code: nodeToPlainText(onlyChild.props.children),
+    code: nodeToPlainText(onlyChild.props.children, "\n"),
   };
 }
 
