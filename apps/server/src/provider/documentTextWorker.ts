@@ -1070,6 +1070,34 @@ function formatMathmlFence(node: XmlNode) {
   node.mathmlFenced = Boolean(open && close);
 }
 
+// Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
+// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const WORD_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
+function wordSymbolText(font: string | undefined, char: string | undefined) {
+  // Word stores either the font byte itself or its F000-offset private-use form.
+  if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
+  const byte = Number.parseInt(char.slice(2), 16);
+  const glyph = WORD_SYMBOL_ROWS[(byte >> 4) - 2]?.[byte & 15];
+  return glyph === " " && byte !== 0x20 ? undefined : glyph;
+}
+
 function isSpreadsheetElement(node: XmlNode) {
   return node.xlsxNamespace === null || SPREADSHEETML_NAMESPACES.has(node.xlsxNamespace ?? "");
 }
@@ -1291,6 +1319,19 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".docx" && name === "sym") {
+      const namespace = namespaceOf(tag.name, stack);
+      if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
+        const glyph = wordSymbolText(
+          odfAttribute(tag.attributes, "font", stack, namespace),
+          odfAttribute(tag.attributes, "char", stack, namespace),
+        );
+        if (glyph) {
+          node.children.push(glyph);
+          node.hasText = true;
+        }
+      }
+    }
     // Keep adjacent numbers distinct without inserting whitespace around operators.
     if (extension === ".epub" && name === "mspace" && namespaceOf(tag.name, stack) === MATHML_NS)
       node.mathExpression = hasPositiveMathmlWidth(tag.attributes.width);
