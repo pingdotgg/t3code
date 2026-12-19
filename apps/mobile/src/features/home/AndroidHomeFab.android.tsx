@@ -36,13 +36,15 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
   const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
   const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
   const { state } = useWorkspaceState();
   const [expanded, setExpanded] = useState(true);
   const { scale, fabSize } = useAndroidControlSizing();
   const enabledTabs = useEnabledNavigationTabs();
-  const floatingWidth = props.paneWidth ?? layoutWidth;
+  // Outside split view the pane spans the window, so the first frame need not wait for layout.
+  const floatingWidth =
+    props.paneWidth ?? layoutWidth ?? (props.sidebar || props.disabled ? null : windowWidth);
   const barWidth =
     floatingWidth === null ? undefined : floatingTabsBarWidth(floatingWidth, insets.left);
   const size = floatingTabsEnabled
@@ -104,7 +106,13 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   // Remount only the FAB when its font or pane changes to clear the cached expanded width.
   // Floating navigation shares this row; Material split views put New thread in the rail.
   return (
-    <View className="flex-1" onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}>
+    <View
+      className="flex-1"
+      onLayout={(event) => {
+        const { width } = event.nativeEvent.layout;
+        if (width !== floatingWidth) setLayoutWidth(width);
+      }}
+    >
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>
           <FabTopContext value={fabTop}>

@@ -42,12 +42,48 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
   };
 }
 
+const runtimeVariablesCache = new Map<string, MobileThemeVariables>();
+
+/** Cached, so each theme keeps one object and identity-keyed caches downstream stay warm. */
 export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  const key = `${themeId}:${appearance}:${platform}`;
+  let variables = runtimeVariablesCache.get(key);
+  if (!variables) {
+    variables = withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+    runtimeVariablesCache.set(key, variables);
+  }
+  return variables;
+}
+
+/**
+ * The runtime variables that differ from the theme's generated stylesheet. Uniwind files CSS
+ * platform variants outside every theme, so these per-theme platform values cannot be generated.
+ */
+export function getMobileThemeStylesheetOverrides(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+  platform: string,
+): Partial<MobileThemeVariables> {
+  const stylesheet = stylesheetThemeVariables(themeId, appearance);
+  return Object.fromEntries(
+    Object.entries(getMobileThemeRuntimeVariables(themeId, appearance, platform)).filter(
+      ([name, value]) => stylesheet[name as keyof MobileThemeVariables] !== value,
+    ),
+  );
+}
+
+function usesDefaultPalette(themeId: MobileThemeId) {
+  return themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+}
+
+function stylesheetThemeVariables(themeId: MobileThemeId, appearance: MobileThemeAppearance) {
+  return usesDefaultPalette(themeId)
+    ? defaults[appearance]
+    : getMobileThemeVariables(themeId, appearance);
 }
 
 function platformThemeVariables(
@@ -55,15 +91,13 @@ function platformThemeVariables(
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
-  const variables = usesDefaultPalette
-    ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance);
+  const variables = stylesheetThemeVariables(themeId, appearance);
+  const defaultPalette = usesDefaultPalette(themeId);
   const frame = themeColorWithAlpha(
-    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
+    variables[defaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,
   );
-  if (platform === "ios" && usesDefaultPalette && appearance === "light") {
+  if (platform === "ios" && defaultPalette && appearance === "light") {
     return {
       ...variables,
       "--color-header": frame,
