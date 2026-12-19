@@ -13,6 +13,39 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("marks a workspace whose owner credits are depleted as blocked even when its windows have room", () => {
+    const usageLimits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "team",
+        rateLimitReachedType: "workspace_owner_credits_depleted",
+        primary: { usedPercent: 0, resetsAt: 1_784_400_000, windowDurationMins: 300 },
+        secondary: { usedPercent: 40, resetsAt: 1_784_900_000, windowDurationMins: 10080 },
+      },
+      resetCredits: { availableCount: 0 },
+    });
+    expect(
+      exhaustedUsageWindow(
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits,
+        },
+        Date.parse(checkedAt),
+      ),
+    ).toBeDefined();
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,
