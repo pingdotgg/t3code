@@ -52,8 +52,29 @@ export function maskBroadcastText(doc: Document) {
   const sheet = new view.CSSStyleSheet();
   sheet.replaceSync(broadcastCss);
   const observers = new Map<Document | ShadowRoot, MutationObserver>();
-  type MaskedRange = { range: StaticRange; owner: Element | null };
+  type MaskedRange = { range?: StaticRange; owner: Element | null };
   const ranges = new Map<Node, MaskedRange[]>();
+  const marker = mask ? "data-broadcast-highlight" : "data-broadcast-mask";
+  const marked = new Map<Element, number>();
+
+  // An editor re-renders a node it manages when that node's attributes change, and the new node
+  // wakes this observer again, without end. Editable text is marked on its editing host instead,
+  // which several blocks share. Text in a noneditable island keeps its own marker.
+  function mark(element: Element) {
+    let owner = element;
+    let editable = false;
+    for (
+      let edge = element.closest("[contenteditable]");
+      edge && edge.getAttribute("contenteditable") !== "false";
+      edge = edge.parentElement?.closest("[contenteditable]") ?? null
+    ) {
+      owner = edge;
+      editable = true;
+    }
+    marked.set(owner, (marked.get(owner) ?? 0) + 1);
+    owner.setAttribute(marker, editable ? "editable" : "");
+    return owner;
+  }
 
   // Rich text and syntax highlighting can split a single credential across inline spans.
   const dirty = new Set<Node>();
@@ -65,8 +86,14 @@ export function maskBroadcastText(doc: Document) {
 
   function clearRanges(root: Node) {
     for (const { range, owner } of ranges.get(root) ?? []) {
-      mask?.delete(range);
-      owner?.removeAttribute("data-broadcast-highlight");
+      if (range) mask?.delete(range);
+      if (!owner) continue;
+      const count = (marked.get(owner) ?? 1) - 1;
+      if (count > 0) marked.set(owner, count);
+      else {
+        marked.delete(owner);
+        owner.removeAttribute(marker);
+      }
     }
     ranges.delete(root);
   }
@@ -77,8 +104,12 @@ export function maskBroadcastText(doc: Document) {
       if (!root.isConnected) continue;
       const { text, parts } = inlineText(root);
       if (!mask) {
-        if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+        if (
+          isElementOfAnyWindow(root) &&
+          !root.matches("input, textarea") &&
+          text.search(sensitive) >= 0
+        ) {
+          ranges.set(root, [{ owner: mark(root) }]);
         }
         continue;
       }
@@ -97,10 +128,9 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
+            const parent =
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
-            owner?.toggleAttribute("data-broadcast-highlight", true);
-            painted.push({ range, owner });
+            painted.push({ range, owner: parent && mark(parent) });
           }
           if (part.end >= end) break;
           index++;

@@ -61,3 +61,31 @@ it("masks pasted and streamed credentials without editing the underlying message
   preview.remove();
   await expectMasked();
 });
+
+// regression: #60213 a marker on a block the editor manages made the editor render it without end
+it("marks editable text on its editing host and a noneditable chip on the chip", async () => {
+  const host = document.createElement("div");
+  host.contentEditable = "true";
+  host.innerHTML =
+    "<p>ping 192.0.2.1</p>" +
+    '<p>mail demo@example.org <button contenteditable="false"><span>192.0.2.2.txt</span></button></p>';
+  document.body.append(host);
+  using _host = { [Symbol.dispose]: () => host.remove() };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const marked = () =>
+    Array.from(
+      document.querySelectorAll("[data-broadcast-highlight]"),
+      (element) => `${element.localName}=${element.getAttribute("data-broadcast-highlight")}`,
+    );
+  const expectMasked = (count: number) =>
+    vi.waitFor(() => expect(CSS.highlights.get("broadcast")?.size).toBe(count));
+  await expectMasked(3);
+  expect(marked()).toEqual(["div=editable", "span="]);
+  host.firstElementChild!.remove();
+  await expectMasked(2);
+  expect(marked()).toEqual(["div=editable", "span="]);
+  host.firstElementChild!.firstChild!.nodeValue = "mail nobody ";
+  await expectMasked(1);
+  expect(marked()).toEqual(["span="]);
+});

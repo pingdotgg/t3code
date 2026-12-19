@@ -21,6 +21,15 @@
   :where([data-broadcast-highlight]) > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
   }
+
+  /* An editing host carries the marker for all of its editable text. */
+  :where([data-broadcast-highlight="editable"]) > :not([contenteditable="false"]) {
+    forced-color-adjust: none;
+  }
+
+  [data-broadcast-highlight="editable"] [contenteditable="false"]:not([data-broadcast-highlight]) {
+    forced-color-adjust: auto;
+  }
 }
 
 :is(input, textarea):is([data-broadcast-mask], [data-broadcast-field]) {
