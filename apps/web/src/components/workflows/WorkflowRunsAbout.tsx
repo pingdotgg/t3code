@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 
 import { serverEnvironment } from "../../state/server";
+import { textDirection } from "../../textDirection";
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { WorkflowChip, WorkflowStateWord } from "./WorkflowRunFeed";
 
@@ -24,6 +25,8 @@ export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutIn
       <ul className="space-y-0.5">
         {rows.map(({ environmentId, node }) => {
           const question = node.questions[0];
+          const questionTitle =
+            question === undefined ? null : readWorkflowQuestion(question).title;
           return (
             <li key={`${environmentId}:${node.run.runId}`}>
               <Link
@@ -32,10 +35,18 @@ export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutIn
                 className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
               >
                 <WorkflowChip name={node.run.workflow} />
-                <span className="min-w-0 flex-1 truncate text-foreground">{node.run.title}</span>
-                {question === undefined ? null : (
-                  <span className="min-w-0 max-w-1/2 truncate text-muted-foreground">
-                    {readWorkflowQuestion(question).title}
+                <span
+                  className="min-w-0 flex-1 truncate text-foreground"
+                  dir={textDirection(node.run.title)}
+                >
+                  {node.run.title}
+                </span>
+                {questionTitle === null ? null : (
+                  <span
+                    className="min-w-0 max-w-1/2 truncate text-muted-foreground"
+                    dir={textDirection(questionTitle)}
+                  >
+                    {questionTitle}
                   </span>
                 )}
                 <WorkflowStateWord node={node} />
