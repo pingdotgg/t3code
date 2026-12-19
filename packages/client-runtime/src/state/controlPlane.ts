@@ -41,6 +41,14 @@ export function createControlPlaneEnvironmentAtoms<R, E>(
     label: "environment-data:control-plane:preview-control-get",
     tag: WS_METHODS.controlPlanePreviewControlGet,
   });
+  const continuitySnapshotCmd = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:control-plane:continuity-snapshot",
+    tag: WS_METHODS.controlPlaneContinuitySnapshot,
+  });
+  const continuityAuditListCmd = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:control-plane:continuity-audit-list",
+    tag: WS_METHODS.controlPlaneContinuityAuditList,
+  });
 
   const makeGuardedQueryFamily = <Input, Success, Failure>(
     label: string,
@@ -112,6 +120,34 @@ export function createControlPlaneEnvironmentAtoms<R, E>(
     previewControlRelease: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:control-plane:preview-control-release",
       tag: WS_METHODS.controlPlanePreviewControlRelease,
+    }),
+    continuitySnapshot: makeGuardedQueryFamily(
+      "control-plane:continuity-snapshot",
+      continuitySnapshotCmd,
+    ),
+    continuityAuditList: makeGuardedQueryFamily(
+      "control-plane:continuity-audit-list",
+      continuityAuditListCmd,
+    ),
+    continuityEvaluate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:control-plane:continuity-evaluate",
+      tag: WS_METHODS.controlPlaneContinuityEvaluate,
+    }),
+    continuityContractUpsert: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:control-plane:continuity-contract-upsert",
+      tag: WS_METHODS.controlPlaneContinuityContractUpsert,
+    }),
+    continuityContractRevoke: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:control-plane:continuity-contract-revoke",
+      tag: WS_METHODS.controlPlaneContinuityContractRevoke,
+    }),
+    continuityAdmitOnce: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:control-plane:continuity-admit-once",
+      tag: WS_METHODS.controlPlaneContinuityAdmitOnce,
+    }),
+    continuityFeedbackRecord: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:control-plane:continuity-feedback-record",
+      tag: WS_METHODS.controlPlaneContinuityFeedbackRecord,
     }),
   };
 }

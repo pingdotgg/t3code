@@ -155,6 +155,7 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
   "autoAssignScratchThreads",
+  "threadContinuity",
 ]);
 
 function planServerSettingsWrites(

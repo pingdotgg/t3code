@@ -9,6 +9,7 @@ import {
   type AgentMemoryKind,
   type AgentProfile,
   type AttentionItem,
+  AuthAccessWriteScope,
   type EnvironmentId,
   type McpApprovalRecord,
   type ProjectId,
@@ -17,6 +18,7 @@ import {
   type TreeUsageSummary,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { useNavigate } from "@tanstack/react-router";
 import { mSource, T, useGT, Var } from "gt-react";
 import {
   ActivityIcon,
@@ -40,6 +42,8 @@ import { useState } from "react";
 import { controlPlaneEnvironment } from "../../state/controlPlane";
 import { useProjects } from "../../state/entities";
 import type { EnvironmentPresentation } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -62,7 +66,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
-type ControlPlaneTab = "attention" | "approvals" | "observatory" | "memory";
+type ControlPlaneTab = "attention" | "continuity" | "approvals" | "observatory" | "memory";
 
 function failureDescription(result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -516,6 +520,7 @@ function EnvironmentControlPlaneSettings({
             const next = values[0];
             if (
               next === "attention" ||
+              next === "continuity" ||
               next === "approvals" ||
               next === "observatory" ||
               next === "memory"
@@ -528,6 +533,9 @@ function EnvironmentControlPlaneSettings({
             <T>
               Attention (<Var>{attentionItems.length}</Var>)
             </T>
+          </Toggle>
+          <Toggle value="continuity">
+            <T>Continuity</T>
           </Toggle>
           <Toggle value="approvals">
             <T>
@@ -546,6 +554,10 @@ function EnvironmentControlPlaneSettings({
           </Toggle>
         </ToggleGroup>
       </div>
+
+      {activeTab === "continuity" ? (
+        <ControlPlaneContinuityTab environmentId={environmentId} />
+      ) : null}
 
       {activeTab === "attention" ? (
         attentionItems.length === 0 ? (
@@ -1237,5 +1249,128 @@ function EnvironmentControlPlaneSettings({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function ControlPlaneContinuityTab({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const continuityAtom = controlPlaneEnvironment.continuitySnapshot({
+    environmentId,
+    input: { includeClosed: true },
+  });
+  const continuityResult = useAtomValue(continuityAtom);
+  const refreshContinuity = useAtomRefresh(continuityAtom);
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const continuitySnapshot = AsyncResult.isSuccess(continuityResult)
+    ? continuityResult.value
+    : null;
+  const continuityCounts = {
+    canResume:
+      continuitySnapshot?.items.filter((item) => item.destination === "can_resume").length ?? 0,
+    needsYou:
+      continuitySnapshot?.items.filter((item) => item.destination === "needs_you").length ?? 0,
+    waiting: continuitySnapshot?.items.filter((item) => item.destination === "waiting").length ?? 0,
+    running: continuitySnapshot?.items.filter((item) => item.destination === "running").length ?? 0,
+  };
+
+  const handleToggleContinuityPause = async (paused: boolean) => {
+    const result = await updateServerSettings({
+      environmentId,
+      input: {
+        patch: {
+          threadContinuity: { paused },
+        },
+      },
+    });
+    if (result._tag === "Success") {
+      refreshContinuity();
+      toastManager.add({
+        type: "success",
+        title: paused ? gt`Automatic continuity paused` : gt`Automatic continuity resumed`,
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update continuity settings`,
+        description: failureDescription(result),
+      });
+    }
+  };
+
+  return (
+    <SettingsSection
+      title={gt`Thread continuity`}
+      icon={<ActivityIcon className="size-4 text-muted-foreground" />}
+      headerAction={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            void navigate({
+              to: "/continuity",
+              search: { env: environmentId },
+            })
+          }
+        >
+          <T>Open board</T>
+        </Button>
+      }
+    >
+      <div className="space-y-4 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge
+            variant={
+              continuitySnapshot?.config.mode === "pilot" && !continuitySnapshot.config.paused
+                ? "warning"
+                : "outline"
+            }
+          >
+            {continuitySnapshot?.config.mode === "pilot" ? (
+              continuitySnapshot.config.paused ? (
+                <T>Pilot paused</T>
+              ) : (
+                <T>Pilot active</T>
+              )
+            ) : (
+              <T>Shadow mode</T>
+            )}
+          </Badge>
+          <Badge variant="success" size="sm">
+            <T>
+              <Var>{continuityCounts.canResume}</Var> can resume
+            </T>
+          </Badge>
+          <Badge variant="warning" size="sm">
+            <T>
+              <Var>{continuityCounts.needsYou}</Var> need you
+            </T>
+          </Badge>
+          <Badge variant="outline" size="sm">
+            <T>
+              <Var>{continuityCounts.waiting}</Var> waiting
+            </T>
+          </Badge>
+          <Badge variant="info" size="sm">
+            <T>
+              <Var>{continuityCounts.running}</Var> running
+            </T>
+          </Badge>
+        </div>
+        <SettingsRow
+          title={gt`Pause automatic continuity`}
+          description={gt`Halts new pilot admissions immediately without changing existing worktrees or history.`}
+          control={
+            <Switch
+              checked={continuitySnapshot?.config.paused ?? false}
+              disabled={!canWriteAccess || continuitySnapshot === null}
+              onCheckedChange={(checked) => void handleToggleContinuityPause(Boolean(checked))}
+              aria-label={gt`Pause automatic continuity`}
+            />
+          }
+        />
+      </div>
+    </SettingsSection>
   );
 }

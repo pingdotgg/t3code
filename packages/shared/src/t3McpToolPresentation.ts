@@ -575,6 +575,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   memory_restore: tool(["Restore", "Restoring", "Restored", "a memory note"], "thread-update"),
   mn_mcp_approvals_list: tool(["List", "Listing", "Listed", "MCP approvals"], "mcp-server-list"),
+  mn_continuity_status: tool(["Check", "Checking", "Checked", "continuity status"], "thread-list"),
   mn_preview_control_get: tool(
     ["Read", "Reading", "Read", "preview control state"],
     "browser",

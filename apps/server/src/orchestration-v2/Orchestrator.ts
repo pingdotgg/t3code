@@ -1021,7 +1021,8 @@ function mayStartSubagentFollowup(
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
-    command.usageLimitContinuationOfRunId !== undefined
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.continuityContinuationOfRunId !== undefined
   );
 }
 
@@ -8345,6 +8346,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
+      command.continuityContinuationOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
       ...(command.dispatchMode.type === "steer_active" ||
@@ -8517,6 +8519,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: projection.thread,
         });
         return;
+      }
+    }
+
+    if (command.continuityContinuationOfRunId !== undefined) {
+      const source = projection.runs.find(
+        (run) => run.id === command.continuityContinuationOfRunId,
+      );
+      const now = yield* DateTime.now;
+      if (
+        command.dispatchMode.type !== "start_immediately" ||
+        source === undefined ||
+        source.status !== "completed" ||
+        latestExecutedRun(projection.runs)?.id !== source.id ||
+        projection.runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        (projection.thread.snoozedUntil != null &&
+          DateTime.isGreaterThan(projection.thread.snoozedUntil, now)) ||
+        projection.thread.providerInstanceId !== source.providerInstanceId ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        projection.turnItems.some(
+          (item) => item.type === "secret_request" && item.secretStatus === "pending",
+        ) ||
+        (yield* stopReachedRun(command, command.threadId, source.id))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Continuity precondition no longer holds for this run.",
+        });
       }
     }
 
@@ -8826,7 +8859,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const continuedRunId =
       command.restartContinuationOfRunId ??
       command.usageLimitContinuationOfRunId ??
-      command.manualContinuationOfRunId;
+      command.manualContinuationOfRunId ??
+      command.continuityContinuationOfRunId;
     const outputSchema =
       command.outputSchema ??
       (continuedRunId === undefined
@@ -9464,6 +9498,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.continuityContinuationOfRunId === undefined
+          ? {}
+          : { continuityContinuationOfRunId: command.continuityContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
@@ -9882,6 +9919,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.continuityContinuationOfRunId === undefined
+          ? {}
+          : { continuityContinuationOfRunId: command.continuityContinuationOfRunId }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -10755,6 +10795,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+      ...(command.continuityContinuationOfRunId === undefined
+        ? {}
+        : { continuityContinuationOfRunId: command.continuityContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,
@@ -11565,6 +11608,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.notification === undefined &&
         command.createdBy !== "user" &&
         command.usageLimitContinuationOfRunId === undefined &&
+        command.continuityContinuationOfRunId === undefined &&
         command.senderThreadId === child.id)
     )
       return;

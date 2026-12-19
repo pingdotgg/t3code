@@ -876,6 +876,10 @@
       "types": "./src/state/controlPlane.ts",
       "default": "./src/state/controlPlane.ts"
     },
+    "./state/thread-continuity": {
+      "types": "./src/state/threadContinuity.ts",
+      "default": "./src/state/threadContinuity.ts"
+    },
     "./composer-editor/rich-text": {
       "types": "./src/composerEditor/richText.ts",
       "default": "./src/composerEditor/richText.ts"

@@ -14,6 +14,7 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
+  AuthAccessWriteScope,
   type DesktopUpdateChannel,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -140,7 +141,7 @@ import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { environmentSessionStatesAtom } from "~/state/session";
+import { environmentSessionStatesAtom, useEnvironmentsWithScope } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer } from "../ServerUpdateAction";
 import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
@@ -2051,6 +2052,13 @@ export function ThreadsSettingsPanel() {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
+  const accessWritableEnvironments = useEnvironmentsWithScope(
+    connectedEnvironments,
+    AuthAccessWriteScope,
+  );
+  const canWriteContinuityAccess =
+    hasServerTargets &&
+    connectedEnvironments.every((target) => accessWritableEnvironments.has(target.environmentId));
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
@@ -2239,6 +2247,45 @@ export function ThreadsSettingsPanel() {
               }
               aria-label={gt`Snooze until limits reset`}
             />
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection id="thread-continuity" title={gt`Thread continuity`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["threadContinuity"]}
+          title={gt`Pause automatic continuity`}
+          description={
+            settings.threadContinuity.mode === "pilot"
+              ? gt`Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.`
+              : gt`Shadow mode is active by default (predictions only, zero automatic dispatches).`
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["threadContinuity"]}
+              checked={settings.threadContinuity.paused}
+              disabled={!canWriteContinuityAccess}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  threadContinuity: { paused: Boolean(checked) },
+                })
+              }
+              aria-label={gt`Pause automatic continuity`}
+            />
+          }
+        />
+        <SettingsRow
+          title={gt`Continuity board`}
+          description={gt`Review stop causes, define completion contracts, inspect checkout collisions, and audit decisions.`}
+          control={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void navigate({ to: "/continuity" })}
+            >
+              <T>Open continuity</T>
+            </Button>
           }
         />
       </SettingsSection>

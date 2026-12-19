@@ -1,6 +1,8 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import * as ThreadContinuityReactor from "../continuity/ThreadContinuityReactor.ts";
+import * as ThreadContinuityService from "../continuity/ThreadContinuityService.ts";
 import * as StretchBudgetService from "../stretchBudgets/StretchBudgetService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -442,6 +444,10 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
+const layerThreadContinuityProvided = ThreadContinuityService.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
+
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
@@ -456,6 +462,10 @@ export const layerProduction = Layer.mergeAll(
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+  ),
+  layerThreadContinuityProvided,
+  ThreadContinuityReactor.layer.pipe(
+    Layer.provide(Layer.merge(layerThreadContinuityProvided, layerOrchestratorProvided)),
   ),
   StretchBudgetService.layerUsageReactor.pipe(Layer.provide(layerOrchestratorProvided)),
   StuckRunDetector.layerDiagnosticReactor.pipe(Layer.provide(layerOrchestratorProvided)),

@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   type AgentFeedbackMode,
+  AuthAccessWriteScope,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type ServerSettingsPatch,
@@ -187,6 +188,10 @@ export function AutoSettleSettingsRows(props: {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const accessWritableEnvironments = useEnvironmentsWithScope(
+    selectedTargets,
+    AuthAccessWriteScope,
+  );
   const projectSelected = selectedProjectKey !== null;
 
   const projectMembers = projectSelected
@@ -202,6 +207,11 @@ export function AutoSettleSettingsRows(props: {
     resolveMobileSettingsTargets(selectedTargets, projectMembers).every((target) =>
       writableEnvironments.has(target.environment.environmentId),
     );
+  const canWriteAccess =
+    displayTargets.length > 0 &&
+    resolveMobileSettingsTargets(selectedTargets, projectMembers).every((target) =>
+      accessWritableEnvironments.has(target.environment.environmentId),
+    );
   const reference = displayTargets[0] ?? null;
   const referenceSettings = reference?.settings ?? null;
 
@@ -214,6 +224,7 @@ export function AutoSettleSettingsRows(props: {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
       autoAssignScratchThreads?: boolean;
+      threadContinuity?: ServerSettingsPatch["threadContinuity"];
     },
   ) => props.write(patch);
 
@@ -267,6 +278,26 @@ export function AutoSettleSettingsRows(props: {
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+          />
+        </SettingsSection>
+      ) : null}
+      {!projectSelected ? (
+        <SettingsSection title={gt`Thread continuity`}>
+          <SettingsSwitchRow
+            icon="bolt.circle"
+            label={gt`Pause automatic continuity`}
+            subtitle={
+              referenceSettings.threadContinuity.mode === "pilot"
+                ? gt`Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.`
+                : gt`Shadow mode is active by default (predictions only, zero automatic dispatches).`
+            }
+            value={referenceSettings.threadContinuity.paused}
+            disabled={disabledFor("threadContinuity") || !canWriteAccess}
+            onValueChange={(value) =>
+              writeToAll({
+                threadContinuity: { paused: value },
+              })
+            }
           />
         </SettingsSection>
       ) : null}

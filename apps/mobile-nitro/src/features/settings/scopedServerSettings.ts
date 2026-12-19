@@ -57,6 +57,7 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
   "autoAssignScratchThreads",
+  "threadContinuity",
 ]);
 
 export function clampAutoSettleDays(value: number): number {

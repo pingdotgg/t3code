@@ -61,6 +61,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
+  ActivityIcon,
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
@@ -2163,6 +2164,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:continuity",
+    searchTerms: ["continuity", "retomadas", "resume", "mission control", "shadow", "needs you"],
+    title: gt`Open continuity`,
+    icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/continuity" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthAccessWriteScope,
   AuthSettingsWriteScope,
   codexMcpToolApprovalKey,
   BranchNamingMode,
@@ -467,6 +468,11 @@ export function ServerSettingsScreen() {
     targets.every((target) =>
       readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
     );
+  const canWriteAccess =
+    targets.length > 0 &&
+    targets.every((target) =>
+      readEnvironmentScope(target.environment.environmentId, AuthAccessWriteScope),
+    );
   const pending = pendingWrites > 0;
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
@@ -757,6 +763,33 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+              </GroupedSection>
+            ) : null}
+            {!projectSelected && autoSettleRef !== null ? (
+              <GroupedSection title={m(msg("Thread continuity"))}>
+                <ToggleRow
+                  title={m(msg("Pause automatic continuity"))}
+                  description={
+                    autoSettleRef.settings.threadContinuity.mode === "pilot"
+                      ? m(
+                          msg(
+                            "Pilot mode is selected. Pause halts new automatic admissions while preserving worktrees.",
+                          ),
+                        )
+                      : m(
+                          msg(
+                            "Shadow mode is active by default (predictions only, zero automatic dispatches).",
+                          ),
+                        )
+                  }
+                  value={autoSettleRef.settings.threadContinuity.paused}
+                  disabled={disabledFor("threadContinuity") || !canWriteAccess}
+                  onChange={(value) =>
+                    write({
+                      threadContinuity: { paused: value },
+                    })
+                  }
+                />
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
