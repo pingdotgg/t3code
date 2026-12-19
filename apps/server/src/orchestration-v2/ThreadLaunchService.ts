@@ -3,7 +3,6 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { withThreadTextGenerationModel } from "@t3tools/shared/serverSettings";
 import {
   CommandId,
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
@@ -737,13 +736,10 @@ const make = Effect.gen(function* () {
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
-          const settings = withThreadTextGenerationModel(
-            resolveProjectSettings(yield* serverSettings.getSettings, input.projectId).settings,
-            yield* threads.getThreadShell(threadId).pipe(
-              Effect.map((thread) => thread?.modelSelection ?? null),
-              Effect.orElseSucceed(() => null),
-            ),
-          );
+          const settings = resolveProjectSettings(
+            yield* serverSettings.getSettings,
+            input.projectId,
+          ).settings;
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
