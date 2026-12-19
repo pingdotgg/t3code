@@ -8,6 +8,7 @@ import {
   parseBotTodoGroups,
   type BotAgentGroup,
   type BotTodo,
+  type BotWorkTab,
 } from "@t3tools/client-runtime/state/bot-work";
 import {
   resolveThreadWorkingStartedAt,
@@ -27,6 +28,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactElement, type ReactNode } from "react";
 import {
@@ -44,6 +46,7 @@ import Animated, {
   ReduceMotion,
   runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming,
   type SharedValue,
@@ -54,11 +57,13 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import {
@@ -66,6 +71,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSubagentElapsed } from "../threads/ThreadAgentsSheet";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
@@ -87,6 +93,11 @@ const SCRIM_COLOR = {
 const ROW_LAYOUT = LinearTransition.duration(OPEN_MS)
   .easing(Easing.out(Easing.cubic))
   .reduceMotion(ReduceMotion.System);
+const PAGE_TIMING = {
+  duration: OPEN_MS,
+  easing: Easing.out(Easing.cubic),
+  reduceMotion: ReduceMotion.System,
+};
 
 function settleDrawer(progress: SharedValue<number>, toOpen: boolean, onClosed: () => void) {
   "worklet";
@@ -219,7 +230,11 @@ export function BotWorkPanel(props: {
           onLayout={drawer.onLayout}
         >
           {drawer.shown ? (
-            <BotWorkContent environmentId={props.environmentId} threadId={props.threadId} />
+            <BotWorkContent
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              width={drawer.width}
+            />
           ) : null}
         </Animated.View>
       </View>
@@ -333,9 +348,10 @@ function useBotTodoFile(environmentId: EnvironmentId, botShell: EnvironmentThrea
 function BotWorkContent(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly width: number;
 }) {
+  const { width } = props;
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const botShell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
   const { agents, botGroupId } = useBotAgents(props.environmentId, props.threadId, botShell);
   const todoFile = useBotTodoFile(props.environmentId, botShell);
@@ -346,25 +362,35 @@ function BotWorkContent(props: {
       agent.kind === "task" && agent.row.subagent !== null ? [agent.row.subagent] : [],
     ),
   );
-  const [finishedShown, setFinishedShown] = useState(0);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const tab: BotWorkTab =
+    (AsyncResult.isSuccess(preferences) ? preferences.value.botWorkTab : undefined) ?? "todos";
+  const page = useDerivedValue(() => withTiming(tab === "coding" ? 1 : 0, PAGE_TIMING));
+  const pagerStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -page.value * width }],
+  }));
+  const [finishedShown, setFinishedShown] = useState(CLOSED_LIST_LIMIT);
   const [closedShown, setClosedShown] = useState(0);
   const machineOf = (environmentId: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const file = todoFile.data;
   const todos = file === null || file.exists === false ? null : parseBotTodoGroups(file.contents);
 
-  // Every section's rows are children of this one list, so a row that changes section keeps
-  // its element and slides to its new place. Rows are opaque because on Android a re-inserted
-  // row can start its slide a JS task after its siblings, so rows pass over rows.
-  const items: ReactElement[] = [];
-  const add = (key: string, child: ReactNode) =>
-    items.push(
+  // Every section's rows of a tab are children of that tab's one list, so a row that changes
+  // section keeps its element and slides to its new place. Rows are opaque because on Android a
+  // re-inserted row can start its slide a JS task after its siblings, so rows pass over rows.
+  const todoRows: ReactElement[] = [];
+  const agentRows: ReactElement[] = [];
+  const add = (rows: ReactElement[], key: string, child: ReactNode) =>
+    rows.push(
       <Animated.View key={key} layout={ROW_LAYOUT} className="bg-sheet-solid">
         {child}
       </Animated.View>,
     );
   const addAgent = (agent: Agent) =>
     add(
+      agentRows,
       agent.key,
       agent.kind === "thread" ? (
         <ThreadAgentRow
@@ -383,19 +409,21 @@ function BotWorkContent(props: {
         />
       ),
     );
-  const addTodo = (todo: BotTodo) => add(`todo:${todo.id}`, <TodoRow todo={todo} />);
+  const addTodo = (todo: BotTodo) => add(todoRows, `todo:${todo.id}`, <TodoRow todo={todo} />);
   const addSection = <A,>(
+    rows: ReactElement[],
     key: string,
     title: string,
     list: ReadonlyArray<A>,
     render: (item: A) => void,
   ) => {
     if (list.length === 0) return;
-    add(key, <SectionHeader title={title} count={list.length} />);
+    add(rows, key, <SectionHeader title={title} count={list.length} />);
     list.forEach(render);
   };
-  // Finished work only grows, so it stays closed until asked for and opens a page at a time.
+  // Finished work only grows, so it opens a page at a time.
   const addCappedSection = <A,>(
+    rows: ReactElement[],
     key: string,
     title: string,
     list: ReadonlyArray<A>,
@@ -405,6 +433,7 @@ function BotWorkContent(props: {
   ) => {
     if (list.length === 0) return;
     add(
+      rows,
       key,
       <CollapsibleHeader
         title={title}
@@ -417,6 +446,7 @@ function BotWorkContent(props: {
     const hidden = list.length - shown;
     if (shown > 0 && hidden > 0) {
       add(
+        rows,
         `${key}:more`,
         <ShowMore
           count={Math.min(hidden, CLOSED_LIST_LIMIT)}
@@ -426,26 +456,12 @@ function BotWorkContent(props: {
     }
   };
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
+  const needsYou = agentsIn("needsYou");
 
-  addSection("needs-you", gt`Waiting on you`, agentsIn("needsYou"), addAgent);
-  addSection(
-    "running",
-    gt({ context: "agents that are working now" })`Running`,
-    agentsIn("running"),
-    addAgent,
-  );
-  addSection("merge-waiting", gt`Waiting for merge`, agentsIn("mergeWaiting"), addAgent);
-  addSection("todos-waiting", gt`Waiting to-dos`, todos?.waiting ?? [], addTodo);
-  addSection("todos-active", gt`To-dos in progress`, todos?.active ?? [], addTodo);
+  addSection(todoRows, "todos-waiting", gt`Waiting to-dos`, todos?.waiting ?? [], addTodo);
+  addSection(todoRows, "todos-active", gt`To-dos in progress`, todos?.active ?? [], addTodo);
   addCappedSection(
-    "finished",
-    gt`Finished agents`,
-    agentsIn("finished"),
-    finishedShown,
-    setFinishedShown,
-    addAgent,
-  );
-  addCappedSection(
+    todoRows,
     "closed",
     gt`Closed to-dos`,
     todos?.closed ?? [],
@@ -453,21 +469,12 @@ function BotWorkContent(props: {
     setClosedShown,
     addTodo,
   );
-  if (botShell !== null && botGroupId === null) {
-    add(
-      "note:agents",
-      <Note>
-        {gt`Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.`}
-      </Note>,
-    );
-  } else if (botShell !== null && agents.length === 0) {
-    add("note:agents", <Note>{gt`The bot has started no agents yet.`}</Note>);
-  }
   if (file === null) {
     if (todoFile.error !== null) {
-      add("note:todos", <Note>{gt`Could not read the to-do list.`}</Note>);
+      add(todoRows, "note:todos", <Note>{gt`Could not read the to-do list.`}</Note>);
     } else if (todoFile.isPending) {
       add(
+        todoRows,
         "note:todos",
         <View className="items-start py-3">
           <AppActivityIndicator />
@@ -476,6 +483,7 @@ function BotWorkContent(props: {
     }
   } else if (todos === null) {
     add(
+      todoRows,
       "note:todos",
       <Note>
         {file.exists === false
@@ -483,22 +491,96 @@ function BotWorkContent(props: {
           : gt`The to-do list has a format this version cannot read.`}
       </Note>,
     );
+  } else if (todos.waiting.length + todos.active.length + todos.closed.length === 0) {
+    add(todoRows, "note:todos", <Note>{gt`The to-do list is empty.`}</Note>);
+  }
+
+  addSection(agentRows, "needs-you", gt`Waiting on you`, needsYou, addAgent);
+  addSection(
+    agentRows,
+    "running",
+    gt({ context: "agents that are working now" })`Running`,
+    agentsIn("running"),
+    addAgent,
+  );
+  addSection(agentRows, "merge-waiting", gt`Waiting for merge`, agentsIn("mergeWaiting"), addAgent);
+  addCappedSection(
+    agentRows,
+    "finished",
+    gt`Finished agents`,
+    agentsIn("finished"),
+    finishedShown,
+    setFinishedShown,
+    addAgent,
+  );
+  if (botShell !== null && botGroupId === null) {
+    add(
+      agentRows,
+      "note:agents",
+      <Note>
+        {gt`Threads the bot starts are listed here once it has a thread group. Turn on Thread groups to get one.`}
+      </Note>,
+    );
+  } else if (botShell !== null && agents.length === 0) {
+    add(agentRows, "note:agents", <Note>{gt`The bot has started no agents yet.`}</Note>);
   }
 
   return (
     <View className="flex-1">
       <View className="min-h-12 justify-center px-5">
-        <Text textRole="headline" className="font-t3-bold text-foreground">
-          {gt`Agents and to-dos`}
-        </Text>
+        <SegmentedControl
+          role="tab"
+          selected={tab}
+          onSelect={(next) => void savePreferences({ botWorkTab: next })}
+          options={[
+            { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
+            {
+              value: "coding",
+              label:
+                needsYou.length > 0
+                  ? gt({
+                      context:
+                        "tab, the threads and tasks the bot started, with how many wait on the user",
+                    })`Coding · ${{ count: needsYou.length }}`
+                  : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
+            },
+          ]}
+        />
       </View>
+      <View className="flex-1 overflow-hidden">
+        <Animated.View className="flex-1 flex-row" style={[{ width: width * 2 }, pagerStyle]}>
+          <BotWorkPage shown={tab === "todos"} width={width}>
+            {todoRows}
+          </BotWorkPage>
+          <BotWorkPage shown={tab === "coding"} width={width}>
+            {agentRows}
+          </BotWorkPage>
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+/** One tab's list. Both stay mounted, so each keeps its scroll and its open sections. */
+function BotWorkPage(props: {
+  readonly shown: boolean;
+  readonly width: number;
+  readonly children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      style={{ width: props.width }}
+      accessibilityElementsHidden={!props.shown}
+      importantForAccessibility={props.shown ? "auto" : "no-hide-descendants"}
+    >
       <ScrollView
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingBottom: Math.max(insets.bottom, 16) + 8,
         }}
       >
-        {items}
+        {props.children}
       </ScrollView>
     </View>
   );
