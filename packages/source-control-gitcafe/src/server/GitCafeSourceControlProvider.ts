@@ -343,8 +343,11 @@ export const make = Effect.gen(function* () {
               reference: `https://${target.host}/${target.repository}/pulls/${pull.number}`,
             });
             if (
-              (!source?.repository || detail.headRepositoryNameWithOwner === source.repository) &&
-              (!source?.owner || detail.headRepositoryOwnerLogin === source.owner)
+              (!source?.repository ||
+                detail.headRepositoryNameWithOwner.toLowerCase() ===
+                  source.repository.toLowerCase()) &&
+              (!source?.owner ||
+                detail.headRepositoryOwnerLogin?.toLowerCase() === source.owner.toLowerCase())
             )
               items.push(detail);
           }
