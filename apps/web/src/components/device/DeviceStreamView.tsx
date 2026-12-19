@@ -11,6 +11,13 @@ import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
+import {
+  bezelLayoutPadding,
+  readDeviceBezelEnabled,
+  resolveDeviceBezel,
+  writeDeviceBezelEnabled,
+} from "./deviceBezel";
+import { DeviceBezelFrame } from "./DeviceBezelFrame";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
 import { DeviceDuoControls } from "./DeviceDuoControls";
 import { DeviceAndroidFoldControls } from "./DeviceAndroidFoldControls";
@@ -73,6 +80,7 @@ export interface DeviceViewControls {
   readonly showFlat: () => void;
   readonly resetView: () => void;
   readonly foldingControls?: ReactNode;
+  readonly bezel: { readonly visible: boolean; readonly toggle: () => void } | null;
   readonly keyboard: { readonly attached: boolean; readonly toggle: () => void } | null;
   readonly handle: DeviceStreamHandle | null;
 }
@@ -104,7 +112,13 @@ export function DeviceStreamView(props: {
   const gt = useGT();
   // The Duo's fold and stand controls exist only in 3D view, so it still opens there.
   const [presentation, setPresentation] = useState<"phone" | "flat">(isDuo ? "phone" : "flat");
+  const [bezelEnabled, setBezelEnabled] = useState(() => readDeviceBezelEnabled(true));
   const [keyboardAttached, setKeyboardAttached] = useState(false);
+  const toggleBezel = () => {
+    const next = !bezelEnabled;
+    setBezelEnabled(next);
+    writeDeviceBezelEnabled(next);
+  };
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
   const resetViewRef = useRef<(() => void) | null>(null);
@@ -167,6 +181,7 @@ export function DeviceStreamView(props: {
     !mjpegUrl &&
     !props.axOverlay &&
     (!isDuo || screen?.supportsHingeAngle === true);
+  const showBezel = Boolean(props.allowPhoneView && !showPhone && bezelEnabled);
   const controlsInset = props.renderControls && !showPhone ? CONTROLS_RAIL_WIDTH : 0;
 
   // Fit the frame in both dimensions; pinned CSS height plus a width clamp distorts aspect-ratio.
@@ -184,7 +199,14 @@ export function DeviceStreamView(props: {
     update();
     return observeResize(element, update);
   };
-  const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
+  const bezelSpec = resolveDeviceBezel({
+    platform: props.platform,
+    name: props.deviceName ?? "",
+    portraitAspect: Math.min(aspect, 1 / aspect),
+  });
+  const bezelPadding = showBezel ? bezelLayoutPadding(bezelSpec, aspect > 1) : undefined;
+  const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset, bezelPadding);
+  const screenRadius = showBezel ? bezelSpec.screenRadius * Math.min(frame.width, frame.height) : 0;
 
   const rotation = screenRotation(props.platform, screen);
 
@@ -301,6 +323,13 @@ export function DeviceStreamView(props: {
                   }}
                 />
               ) : null,
+            bezel:
+              props.allowPhoneView && !showPhone
+                ? {
+                    visible: bezelEnabled,
+                    toggle: toggleBezel,
+                  }
+                : null,
             keyboard:
               showPhone && keyboardSource
                 ? {
@@ -362,72 +391,81 @@ export function DeviceStreamView(props: {
           client?.sendKey(event.nativeEvent, "up");
         }}
       >
-        <div
-          className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
-          style={{ width: frame.width, height: frame.height }}
-          onPointerDown={(event) => {
-            if (event.button !== 0 || !inputState.connected || activePointer.current !== null)
-              return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            (event.currentTarget.parentElement as HTMLElement | null)?.focus();
-            const { x, y } = normalizedPoint(event);
-            activePointer.current = {
-              pointerId: event.pointerId,
-              pointerType: event.pointerType,
-              x,
-              y,
-            };
-            client?.sendTouch("begin", x, y);
-          }}
-          onPointerMove={(event) => {
-            const pointer = activePointer.current;
-            if (!pointer || !isPressMove(pointer, event)) return;
-            const { x, y } = normalizedPoint(event);
-            activePointer.current = { ...pointer, x, y };
-            client?.sendTouch("move", x, y);
-          }}
-          onPointerUp={endPointer}
-          onPointerCancel={endPointer}
-          onLostPointerCapture={endPointer}
+        <DeviceBezelFrame
+          spec={bezelSpec}
+          screenWidth={frame.width}
+          screenHeight={frame.height}
+          orientation={screen?.orientation}
+          enabled={showBezel}
+          hidden={!!showPhone}
         >
           <div
-            ref={mountCanvas}
-            className={cn("absolute top-0 left-0", mjpegUrl && "hidden")}
-            style={mediaStyle}
-          />
-          {props.visible && access && mjpegUrl ? (
-            <img
-              key={mjpegGeneration}
-              ref={attachMjpegImage}
-              alt=""
-              draggable={false}
-              className="absolute top-0 left-0 object-contain"
+            className={cn("relative size-full select-none", showBezel && "overflow-hidden")}
+            style={screenRadius > 0 ? { borderRadius: screenRadius } : undefined}
+            onPointerDown={(event) => {
+              if (event.button !== 0 || !inputState.connected || activePointer.current !== null)
+                return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              (event.currentTarget.closest('[role="application"]') as HTMLElement | null)?.focus();
+              const { x, y } = normalizedPoint(event);
+              activePointer.current = {
+                pointerId: event.pointerId,
+                pointerType: event.pointerType,
+                x,
+                y,
+              };
+              client?.sendTouch("begin", x, y);
+            }}
+            onPointerMove={(event) => {
+              const pointer = activePointer.current;
+              if (!pointer || !isPressMove(pointer, event)) return;
+              const { x, y } = normalizedPoint(event);
+              activePointer.current = { ...pointer, x, y };
+              client?.sendTouch("move", x, y);
+            }}
+            onPointerUp={endPointer}
+            onPointerCancel={endPointer}
+            onLostPointerCapture={endPointer}
+          >
+            <div
+              ref={mountCanvas}
+              className={cn("absolute top-0 left-0", mjpegUrl && "hidden")}
               style={mediaStyle}
             />
-          ) : null}
-          {axElements.length > 0 ? (
-            <div className="pointer-events-none absolute inset-0" aria-hidden>
-              {axElements.map((element) => (
-                <div
-                  key={element.id}
-                  className="absolute border border-info/80 bg-info/10"
-                  style={{
-                    left: `${element.x * 100}%`,
-                    top: `${element.y * 100}%`,
-                    width: `${element.width * 100}%`,
-                    height: `${element.height * 100}%`,
-                  }}
-                >
-                  {element.label ? (
-                    <span className="absolute -top-3.5 left-0 max-w-full truncate rounded-sm bg-info px-1 text-3xs leading-3.5 text-white">
-                      {element.label}
-                    </span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
-        </div>
+            {props.visible && access && mjpegUrl ? (
+              <img
+                key={mjpegGeneration}
+                ref={attachMjpegImage}
+                alt=""
+                draggable={false}
+                className="absolute top-0 left-0 object-contain"
+                style={mediaStyle}
+              />
+            ) : null}
+            {axElements.length > 0 ? (
+              <div className="pointer-events-none absolute inset-0" aria-hidden>
+                {axElements.map((element) => (
+                  <div
+                    key={element.id}
+                    className="absolute border border-info/80 bg-info/10"
+                    style={{
+                      left: `${element.x * 100}%`,
+                      top: `${element.y * 100}%`,
+                      width: `${element.width * 100}%`,
+                      height: `${element.height * 100}%`,
+                    }}
+                  >
+                    {element.label ? (
+                      <span className="absolute -top-3.5 left-0 max-w-full truncate rounded-sm bg-info px-1 text-3xs leading-3.5 text-white">
+                        {element.label}
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </DeviceBezelFrame>
         {session && showPhone && isDuo && model ? (
           <DeviceDuoViewport
             onFrameListener={session.setFrameListener}
@@ -478,6 +516,17 @@ export function DeviceStreamView(props: {
             >
               <T context="flat device view">Flat</T>
             </Button>
+            {!showPhone ? (
+              <Button
+                variant={bezelEnabled ? "secondary" : "ghost"}
+                size="xs"
+                aria-pressed={bezelEnabled}
+                title={bezelEnabled ? gt`Hide device frame` : gt`Show device frame`}
+                onClick={toggleBezel}
+              >
+                <T context="2D device bezel frame toggle">Frame</T>
+              </Button>
+            ) : null}
           </div>
         ) : null}
         {status === "streaming" && !inputState.connected ? (

@@ -2,6 +2,7 @@ import type { DeviceHostSummary, DevicePlatform } from "@t3tools/contracts";
 import {
   Camera,
   ChevronLeft,
+  Frame,
   Home,
   Keyboard,
   Box,
@@ -265,6 +266,17 @@ export function DeviceControlsRail(props: {
         >
           <Smartphone />
         </RailButton>
+        {view.bezel ? (
+          <RailButton
+            tooltipSide={popupSide}
+            label={view.bezel.visible ? gt`Hide device frame` : gt`Show device frame`}
+            pressed={view.bezel.visible}
+            disabled={!view.streaming}
+            onClick={view.bezel.toggle}
+          >
+            <Frame />
+          </RailButton>
+        ) : null}
         {view.keyboard ? (
           <RailButton
             tooltipSide={popupSide}
