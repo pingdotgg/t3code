@@ -117,3 +117,41 @@ it("does not infer individual context tiers from an aggregate call count", () =>
     }),
   ).toBe(90);
 });
+
+const perToken = (cost: number) => ({
+  input_cost_per_token: cost,
+  output_cost_per_token: cost,
+  cache_read_input_token_cost: cost,
+  cache_creation_input_token_cost: cost,
+});
+const priceOf = (rates: ReturnType<typeof parseRateTable>, model: string) =>
+  estimateLocalUsage(rates, { ...record, model });
+
+it("prices a name listed only as alias_of at its target's rate", () => {
+  const rates = parseRateTable({
+    "gemini/gemini-4-helium": { alias_of: "gemini/gemini-helium" },
+    "gemini/gemini-helium": perToken(1),
+  });
+  expect(priceOf(rates, "gemini/gemini-4-helium")).toBe(100);
+  expect(priceOf(rates, "gemini-4-helium")).toBe(100);
+});
+
+it("leaves a bare name unpriced when an alias points at one of its conflicting entries", () => {
+  const rates = parseRateTable({
+    "provider-a/example-model": perToken(1),
+    "provider-b/example-model": perToken(2),
+    "provider-c/example-model": { alias_of: "provider-a/example-model" },
+  });
+  expect(priceOf(rates, "provider-c/example-model")).toBe(100);
+  expect(priceOf(rates, "example-model")).toBeNull();
+});
+
+it("keeps a priced entry's bare name when aliases of it point at other prices", () => {
+  const rates = parseRateTable({
+    "fireworks_ai/routers/kimi-latest": perToken(2),
+    "azure_ai/kimi-latest": { alias_of: "azure_ai/kimi-k3" },
+    "azure_ai/kimi-k3": perToken(3),
+  });
+  expect(priceOf(rates, "kimi-latest")).toBe(200);
+  expect(priceOf(rates, "azure_ai/kimi-latest")).toBe(300);
+});
