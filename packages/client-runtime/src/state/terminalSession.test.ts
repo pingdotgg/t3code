@@ -122,6 +122,40 @@ describe("terminal session reducers", () => {
     },
   );
 
+  it("replays a command that interrupts a clipped control sequence", () => {
+    const output = (state: typeof EMPTY_TERMINAL_BUFFER_STATE, data: string, budget: number) =>
+      applyTerminalAttachStreamEvent(
+        state,
+        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
+        budget,
+      );
+    const fresh = output(
+      output(EMPTY_TERMINAL_BUFFER_STATE, "\u001b]0;x", 24),
+      `\u001b[?2004h${"x".repeat(13)}`,
+      24,
+    );
+    expect(readTerminalOutputUpdate(fresh.output, INITIAL_TERMINAL_OUTPUT_CURSOR)).toMatchObject({
+      type: "reset",
+      data: `\u001b[?2004h${"x".repeat(13)}`,
+    });
+
+    for (const [frames, expected] of [
+      [["\u001b[?2004hok"], "\u001b[?2004hok"],
+      [["b\u001b", "\\ok"], "ok"],
+    ] as const) {
+      let state = output(EMPTY_TERMINAL_BUFFER_STATE, `\u001b]0;${"a".repeat(16)}`, 16);
+      let update = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
+      let replayed = "data" in update ? update.data : "";
+      for (const data of frames) {
+        state = output(state, data, 16);
+        update = readTerminalOutputUpdate(state.output, update.cursor);
+        expect(update.type).not.toBe("reset");
+        replayed += "data" in update ? update.data : "";
+      }
+      expect(replayed).toBe(expected);
+    }
+  });
+
   it("prefers live attach status over stale metadata after the attach stream starts", () => {
     const summary = applyTerminalMetadataStreamEvent([], {
       type: "snapshot",
