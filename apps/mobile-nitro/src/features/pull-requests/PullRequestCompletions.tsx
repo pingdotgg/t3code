@@ -48,10 +48,16 @@ export function usePullRequestCompletions(input: {
 }) {
   const ref = useRef<TextInputRef>(null);
   const [caret, setCaret] = useState<Caret>(null);
-  const trigger =
+  // A completion left before `)` still matches; it stays closed until the text changes.
+  const [accepted, setAccepted] = useState<{ text: string; start: number } | null>(null);
+  const detected =
     input.support === null || caret === null
       ? null
       : detectPullRequestComposerTrigger(caret.text, caret.at, input.support);
+  const trigger =
+    detected !== null && accepted?.text === caret?.text && accepted?.start === detected.rangeStart
+      ? null
+      : detected;
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebounced(key, SEARCH_DELAY_MS);
   const sent =
@@ -107,6 +113,7 @@ export function usePullRequestCompletions(input: {
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
       ref.current?.setText(next.text);
       input.onChangeText(next.text);
+      setAccepted({ text: next.text, start: trigger.rangeStart });
       setCaret({ text: next.text, at: next.cursor });
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);

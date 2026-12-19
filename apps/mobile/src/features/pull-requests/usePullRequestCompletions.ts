@@ -29,10 +29,16 @@ export function usePullRequestCompletions(input: {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   // Set only right after an insertion, so the native input keeps its own caret otherwise.
   const [placed, setPlaced] = useState<{ start: number; end: number } | null>(null);
-  const trigger =
+  // A completion left before `)` still matches; it stays closed until the text changes.
+  const [accepted, setAccepted] = useState<{ text: string; start: number } | null>(null);
+  const detected =
     input.support === null || selection === null || selection.start !== selection.end
       ? null
       : detectPullRequestComposerTrigger(input.value, selection.start, input.support);
+  const trigger =
+    detected !== null && accepted?.text === input.value && accepted.start === detected.rangeStart
+      ? null
+      : detected;
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebouncedValue(key, 250);
   const sent =
@@ -75,6 +81,7 @@ export function usePullRequestCompletions(input: {
       if (trigger === null) return;
       const next = insertPullRequestCompletion(input.value, trigger, completion.token);
       input.onChangeValue(next.text);
+      setAccepted({ text: next.text, start: trigger.rangeStart });
       setSelection({ start: next.cursor, end: next.cursor });
       setPlaced({ start: next.cursor, end: next.cursor });
     },
