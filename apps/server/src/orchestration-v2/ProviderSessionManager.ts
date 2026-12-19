@@ -390,6 +390,7 @@ interface LiveSessionEntry {
 interface IdleThreadUnload {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
+  readonly resumableChild?: true;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
 }
@@ -2468,12 +2469,16 @@ export const layerWithOptions = (
           readonly providerSessionId: ProviderSessionId;
           readonly threadId: ThreadId;
           readonly providerThread: OrchestrationV2ProviderThread;
+          readonly childRuntime?: ProviderAdapter.ProviderAdapterSessionRuntime;
         }) {
           const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           if (
             entry === undefined ||
             !entry.supportsMultipleProviderThreads ||
             entry.exposedRuntime.unloadThread === undefined ||
+            (input.childRuntime !== undefined &&
+              (entry.runtime !== input.childRuntime ||
+                entry.attachedThreadIds.has(input.threadId))) ||
             input.providerThread.nativeThreadRef === null
           ) {
             return;
@@ -2484,11 +2489,15 @@ export const layerWithOptions = (
             (current) => ({
               threadId: input.threadId,
               providerThread: input.providerThread,
+              ...(input.childRuntime !== undefined && { resumableChild: true as const }),
               generation: (current?.generation ?? 0) + 1,
               fiber: null,
             }),
           );
           yield* cancelIdleFiber(previous?.fiber ?? null);
+          if (input.childRuntime !== undefined && input.providerThread.status === "idle") {
+            yield* scheduleThreadUnload(input.providerSessionId, input.providerThread.id);
+          }
         },
       );
 
@@ -2647,7 +2656,9 @@ export const layerWithOptions = (
                 pending === undefined ||
                 pending.generation !== input.generation ||
                 unloadThread === undefined ||
-                !entry.attachedThreadIds.has(input.threadId) ||
+                (pending.resumableChild
+                  ? input.archiveOnly || entry.attachedThreadIds.has(input.threadId)
+                  : !entry.attachedThreadIds.has(input.threadId)) ||
                 hasBusyTurn(entry, pending.providerThread.id)
               ) {
                 return "skipped" as const;
@@ -2658,7 +2669,9 @@ export const layerWithOptions = (
                   ? false
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
-                      .pipe(Effect.catchCause(() => Effect.succeed(false)));
+                      .pipe(
+                        Effect.catchCause(() => Effect.succeed(pending.resumableChild === true)),
+                      );
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
@@ -2666,7 +2679,9 @@ export const layerWithOptions = (
               ) {
                 return "retry" as const;
               }
-              const child = yield* delegatedChildArchive(input.threadId);
+              const child = pending.resumableChild
+                ? undefined
+                : yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
                 return "retry" as const;
@@ -2766,7 +2781,7 @@ export const layerWithOptions = (
                   }),
                 ),
               );
-              return "unloaded" as const;
+              return pending.resumableChild ? ("child-unloaded" as const) : ("unloaded" as const);
             }),
           );
           // Native subagent threads hold their own MCP servers until unloaded; outside the
@@ -3533,6 +3548,19 @@ export const layerWithOptions = (
                     yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
                   yield* releaseLiveOutput;
+                  // Native turns bypass startTurn and turn.terminal, even when the parent runs for hours.
+                  if (
+                    event.type === "provider_thread.updated" &&
+                    event.resumableChild &&
+                    event.providerThread.appThreadId !== null
+                  ) {
+                    yield* holdThreadLoaded({
+                      providerSessionId: entry.runtime.providerSessionId,
+                      threadId: event.providerThread.appThreadId,
+                      providerThread: event.providerThread,
+                      childRuntime: entry.runtime,
+                    });
+                  }
                   if (nativeEvent.type === "turn_item.updated") {
                     entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem);
                   }

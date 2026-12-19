@@ -5743,8 +5743,17 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
         assert.equal(continuationRequests[0]?.delivery, "message_text");
         const pending = harness.session.hasPendingBackgroundWork!;
+        const child = harness
+          .eventsOf("provider_thread.updated")
+          .find((event) => event.resumableChild && event.providerThread.status === "idle");
+        assert.equal(child?.providerThread.nativeThreadRef?.nativeId, childThreadId);
+        const childPending = harness.session.hasPendingBackgroundWorkForThread!(
+          child!.providerThread,
+        );
+        assert.isTrue(yield* childPending);
         assert.isTrue(yield* pending);
         yield* Ref.set(workers, []);
+        assert.isFalse(yield* childPending);
         assert.isFalse(yield* pending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

@@ -1865,6 +1865,75 @@ it.effect.each(["completed", "interrupted"] as const)(
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );
+it.effect("releases an idle native child while its parent keeps working", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("busy-parent");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const parent = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const child = makeProviderThread({
+        idAllocator,
+        threadId: ThreadId.make("native-child"),
+        providerSessionId,
+        nativeThreadId: "worker",
+        now,
+      });
+      const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const update = (status: "active" | "idle") =>
+        Queue.offer(queue, {
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          providerThread: { ...child, status },
+          resumableChild: true,
+        });
+      yield* runtime.resumeThread({ providerThread: parent });
+      yield* manager.holdForTurnStart(
+        { providerSessionId, providerThreadId: parent.id, runOrdinal: 1 },
+        Effect.gen(function* () {
+          yield* update("active");
+          yield* update("idle");
+          yield* TestClock.adjust("2 seconds");
+          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+          yield* update("active");
+          yield* Ref.set(pending, false);
+          yield* TestClock.adjust("2 seconds");
+          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
+          yield* update("idle");
+          yield* TestClock.adjust("2 seconds");
+          assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["worker"]);
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+        }),
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          hasPendingBackgroundWorkForThread: Ref.get(pending),
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shutdown", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
