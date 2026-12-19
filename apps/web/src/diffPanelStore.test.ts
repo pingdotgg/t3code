@@ -68,6 +68,18 @@ describe("diffPanelStore", () => {
     expect(persistWrite).toHaveBeenCalledOnce();
   });
 
+  it("drops a turn selection once the thread has no turns left", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    store.selectBranchBaseRef(ref, "origin/dev");
+    store.selectTurn(ref, latestTurnId);
+    store.reconcileTurnSelection(ref, []);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref)).toEqual({
+      kind: "branch",
+      baseRef: "origin/dev",
+    });
+  });
+
   it("refreshes a live tool-call target when its source item completes", () => {
     const target = {
       threadId: ThreadId.make("child"),
