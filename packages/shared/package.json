@@ -46,6 +46,10 @@
       "types": "./src/socketFrameParts.ts",
       "import": "./src/socketFrameParts.ts"
     },
+    "./socketFrameCodec": {
+      "types": "./src/socketFrameCodec.ts",
+      "import": "./src/socketFrameCodec.ts"
+    },
     "./composerPullRequestMatches": {
       "types": "./src/composerPullRequestMatches.ts",
       "import": "./src/composerPullRequestMatches.ts"

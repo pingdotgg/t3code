@@ -15,6 +15,8 @@ const KEPT_ENV = new Set([
   "T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH",
   // Opt-in: the server benchmarks send the Labs Compact sync opt-ins, to measure what they save.
   "T3CODE_WIRE_BENCHMARK_COMPACT_SYNC",
+  // Opt-in: runs the wire benchmark's remote mode with a socket frame codec.
+  "T3CODE_WIRE_BENCHMARK_FRAME_CODECS",
   // Opt-in: points the HtmlRender tests at a headless browser, which they skip without.
   "T3CODE_TEST_HEADLESS_SHELL",
 ]);
