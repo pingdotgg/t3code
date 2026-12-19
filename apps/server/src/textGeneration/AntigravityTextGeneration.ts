@@ -20,11 +20,15 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
+import { readAntigravityProfilePlugins } from "../provider/Drivers/AntigravitySkills.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
-import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
+import {
+  isAntigravityTextGenerationAvailable,
+  isProfileClean,
+} from "../provider/acp/AntigravityConfig.ts";
 export { isAntigravityTextGenerationAvailable };
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
@@ -58,6 +62,7 @@ type AntigravityTextRuntime = Pick<
 
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
+  readonly userHome: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -101,10 +106,14 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
+  const available = isAntigravityTextGenerationAvailable(options).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
+  const prepared = isProfileClean(
+    options.profileDirectory,
+    readAntigravityProfilePlugins(options.profileDirectory),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
 
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
@@ -112,13 +121,12 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
-        if (!(yield* available)) {
-          return yield* new TextGenerationError({
-            operation,
-            detail:
-              "Antigravity text generation is unavailable for profiles with global hooks or MCP configuration. Select another system model.",
-          });
-        }
+        const unavailable = new TextGenerationError({
+          operation,
+          detail:
+            "Antigravity text generation is unavailable for profiles with global or plugin hooks or MCP configuration. Select another system model.",
+        });
+        if (!(yield* available)) return yield* unavailable;
 
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
         let sessionId: string | undefined;
@@ -135,6 +143,8 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const rawResult = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
+          // makeRuntime prepares the profile, and agy starts no plugin MCP servers before session/new.
+          if (!(yield* prepared)) return yield* unavailable;
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"
