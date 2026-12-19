@@ -1376,8 +1376,7 @@ export function serverConfigSnapshotDigest(config: ServerConfig): string {
   });
 }
 
-/** Extracts current `checkedAt` stamps from every provider for `snapshotUnchanged` replies. */
-export function serverConfigProviderCheckStamps(
+function serverConfigProviderCheckStamps(
   providers: ReadonlyArray<ServerProvider>,
 ): ServerProviderCheckStamp[] {
   return providers.map((provider) => ({
@@ -1390,6 +1389,22 @@ export function serverConfigProviderCheckStamps(
       ? {}
       : { versionAdvisoryCheckedAt: provider.versionAdvisory.checkedAt }),
   }));
+}
+
+/** The reply to a subscriber whose `knownConfigDigest` matches `config`. */
+export function serverConfigSnapshotUnchangedEvent(
+  config: ServerConfig,
+): ServerConfigStreamSnapshotUnchangedEvent {
+  const providerCheckStamps = serverConfigProviderCheckStamps(config.providers);
+  return {
+    version: 1,
+    type: "snapshotUnchanged",
+    ...(config.serverTime === undefined ? {} : { serverTime: config.serverTime }),
+    ...(config.lastEventLoopStall === undefined
+      ? {}
+      : { lastEventLoopStall: config.lastEventLoopStall }),
+    ...(providerCheckStamps.length > 0 ? { providerCheckStamps } : {}),
+  };
 }
 
 /** Rebuilds an initial `ServerConfig` from a cached copy plus a `snapshotUnchanged` reply. */

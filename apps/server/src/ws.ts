@@ -124,8 +124,8 @@ import {
   compactProviderModelCapabilities,
   diffServerSettingsWire,
   encodeSparseServerSettings,
-  serverConfigProviderCheckStamps,
   serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
   type UsageLimitSourceSnapshot,
@@ -2803,22 +2803,7 @@ export const layerServerConfigWsRpc = (options: {
                 input.knownConfigDigest !== undefined &&
                 input.knownConfigDigest === serverConfigSnapshotDigest(initialConfig);
               const initialEvent: ServerConfigStreamEvent = knownConfigMatched
-                ? (() => {
-                    const providerCheckStamps = serverConfigProviderCheckStamps(
-                      initialConfig.providers,
-                    );
-                    return {
-                      version: 1 as const,
-                      type: "snapshotUnchanged" as const,
-                      ...(initialConfig.serverTime === undefined
-                        ? {}
-                        : { serverTime: initialConfig.serverTime }),
-                      ...(initialConfig.lastEventLoopStall === undefined
-                        ? {}
-                        : { lastEventLoopStall: initialConfig.lastEventLoopStall }),
-                      ...(providerCheckStamps.length > 0 ? { providerCheckStamps } : {}),
-                    };
-                  })()
+                ? serverConfigSnapshotUnchangedEvent(initialConfig)
                 : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
               const events = Stream.concat(
                 rpcInitialItems([initialEvent]),

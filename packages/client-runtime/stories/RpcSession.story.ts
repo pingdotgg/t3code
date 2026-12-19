@@ -7,8 +7,8 @@ import {
   UsageLimitSourceId,
   WS_METHODS,
   diffServerSettingsWire,
-  serverConfigProviderCheckStamps,
   serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
   type ServerConfig as ServerConfigType,
 } from "@t3tools/contracts";
 import {
@@ -881,12 +881,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             typeof input.knownConfigDigest === "string" &&
             input.knownConfigDigest === serverConfigSnapshotDigest(current)
           ) {
-            return {
-              version: 1,
-              type: "snapshotUnchanged",
-              serverTime: nextServerTime,
-              providerCheckStamps: serverConfigProviderCheckStamps(current.providers),
-            };
+            return serverConfigSnapshotUnchangedEvent(current);
           }
           return Rpc.compactSnapshot(current, {
             providers: current.providers,

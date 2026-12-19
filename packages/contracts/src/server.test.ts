@@ -20,8 +20,8 @@ import {
   ServerConfigProviderStatusDeltasPayload,
   ServerConfigStreamEvent,
   ServerProvider,
-  serverConfigProviderCheckStamps,
   serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
   ServerProviders,
@@ -633,6 +633,8 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
     expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
       canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
     );
+    // Clients and servers of different versions compare these digests, so the output is pinned.
+    expect(canonicalJsonDigest({ a: 1, b: { y: "é漢", x: "hi" } })).toBe("2c7090e5b78e7f0d");
     const encodedDefaults = encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<
       string,
       unknown
@@ -1006,19 +1008,21 @@ describe("sparse ServerSettings wire encoding", () => {
       }),
     ).not.toBe(baseDigest);
 
-    const rebuilt = expandSnapshotUnchangedConfig(clientCachedConfig, {
-      version: 1,
-      type: "snapshotUnchanged",
-      serverTime: "2026-06-01T12:10:00.000Z",
-      providerCheckStamps: serverConfigProviderCheckStamps([
-        {
-          ...provider,
-          checkedAt: "2026-06-01T12:10:00.000Z",
-          usageLimits: { ...provider.usageLimits!, checkedAt: "2026-06-01T12:10:00.000Z" },
-          versionAdvisory: { ...provider.versionAdvisory!, checkedAt: null },
-        },
-      ]),
-    });
+    const rebuilt = expandSnapshotUnchangedConfig(
+      clientCachedConfig,
+      serverConfigSnapshotUnchangedEvent({
+        ...baseConfig,
+        serverTime: "2026-06-01T12:10:00.000Z",
+        providers: [
+          {
+            ...provider,
+            checkedAt: "2026-06-01T12:10:00.000Z",
+            usageLimits: { ...provider.usageLimits!, checkedAt: "2026-06-01T12:10:00.000Z" },
+            versionAdvisory: { ...provider.versionAdvisory!, checkedAt: null },
+          },
+        ],
+      }),
+    );
     expect(rebuilt.serverTime).toBe("2026-06-01T12:10:00.000Z");
     expect(rebuilt.lastEventLoopStall).toBeUndefined();
     expect(rebuilt.providers[0]).toMatchObject({
