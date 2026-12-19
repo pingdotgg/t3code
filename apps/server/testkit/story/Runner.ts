@@ -36,6 +36,7 @@ import { isRecord } from "./Match.ts";
 import { makeProviderOps, type ProviderOps } from "./ProviderOps.ts";
 import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure } from "./Report.ts";
 import type { Step, Steps } from "./Step.ts";
+import * as ProviderProcesses from "../../src/process/providerProcesses.ts";
 import * as StubAdapter from "./StubAdapter.ts";
 import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
 
@@ -91,8 +92,9 @@ const run = Effect.fn("Story.run")(function* (
   const quiescence = Quiescence.makeController();
   const calls = Calls.make(quiescence.tracker);
   const turns = new Map<ThreadId, StubAdapter.StubTurn>();
+  const processes = StubAdapter.makeProcesses();
   const adapters = providers.map(([key, config]) =>
-    StubAdapter.make({ key, config, calls, turns }),
+    StubAdapter.make({ key, config, calls, turns, processes }),
   );
   const continuationKeys = providers.some(([, config]) => config.continuationKey !== undefined)
     ? Object.fromEntries(
@@ -125,7 +127,10 @@ const run = Effect.fn("Story.run")(function* (
           },
         },
       ),
-    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+    ).pipe(
+      Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+      Layer.provide(Layer.succeed(ProviderProcesses.ProviderProcesses, processes.registry)),
+    ),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
@@ -414,6 +419,21 @@ const run = Effect.fn("Story.run")(function* (
         yield* orchestrator.resumeQueuedRuns.pipe(
           Effect.mapError((cause) => new StepFailed({ message: cause.message })),
         );
+        return yield* settle;
+      }
+      case "Processes": {
+        if (step.change === "exit") processes.exitAll();
+        else if (step.change === "unreadable-record") processes.unreadable.push("record.json");
+        else
+          processes.add(
+            step.legacy === true
+              ? { threadId: resolve(step.threadId!) }
+              : {
+                  providerSessionId: "provider-session:left-by-a-previous-server",
+                  threadId: resolve(step.threadId!),
+                },
+            { killable: false, fromPreviousServer: true },
+          );
         return yield* settle;
       }
       case "Advance": {

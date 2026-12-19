@@ -69,6 +69,12 @@ export type Step =
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
+      readonly _tag: "Processes";
+      readonly change: "exit" | "left-by-restart" | "unreadable-record";
+      readonly threadId?: ThreadId;
+      readonly legacy?: boolean;
+    }
+  | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
       readonly abortInFlightCalls: boolean;
@@ -164,6 +170,30 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
+
+/** Every recorded provider process exits, and its record, readable or not, goes with it. */
+export const processesExit = (): Step => ({ _tag: "Processes", change: "exit" });
+
+/**
+ * A live provider process of the thread that no session of this server manages, as a restart
+ * leaves one it could not reap. `legacy` records it in the old schema, without session or thread;
+ * the thread is then known only from the process environment.
+ */
+export const processLeftByRestart = (
+  threadId: ThreadId,
+  options: { readonly legacy?: boolean } = {},
+): Step => ({
+  _tag: "Processes",
+  change: "left-by-restart",
+  threadId,
+  ...(options.legacy === true ? { legacy: true } : {}),
+});
+
+/** A provider process record exists but cannot be read or decoded. */
+export const processRecordUnreadable = (): Step => ({
+  _tag: "Processes",
+  change: "unreadable-record",
+});
 
 /** `abortInFlightCalls` models a process death: in-flight provider calls never return. */
 export const reconcile = (

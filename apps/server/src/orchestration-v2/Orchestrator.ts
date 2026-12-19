@@ -1816,6 +1816,15 @@ function providerThreadPredatesBoundary(
 }
 
 /** A provider that hosts one native thread per session keeps the old conversation alive otherwise. */
+
+// A detach takes the session off the thread, so the release that follows writes its status to no
+// thread and the row would stay live. The detach records it stopped; the detach effect stops the
+// process before the next start runs.
+const stoppedSessionRow = (
+  session: OrchestrationV2ProviderSession,
+  now: DateTime.Utc,
+): OrchestrationV2ProviderSession => ({ ...session, status: "stopped", updatedAt: now });
+
 function sessionsReleasedByFreshContext(
   projection: Pick<OrchestrationV2ThreadProjection, "providerSessions">,
   activeProviderThread: OrchestrationV2ProviderThread | undefined,
@@ -3199,16 +3208,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
-      const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      // A handoff to another provider leaves the replaced session nothing to serve, and its
+      // background work would keep that process alive beside the new one, so it ends too.
+      const endsBusySessions =
+        (freshContext && queuedMessage.scheduledTaskId === undefined) ||
+        (!freshContext && switchPlan?.transition.type === "create_with_handoff");
       const busySessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
         if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
           busySessionIds.add(session.id);
         }
       }
-      // Nobody waits on a queued start to refuse it. A handoff runs in its own session, so a
-      // busy one stays up; a restart resumes the busy session's native thread, so wait instead.
-      // A fresh run resumes nothing, so it never waits.
+      // Nobody waits on a queued start to refuse it. A restart resumes the busy session's native
+      // thread, so wait instead. A fresh run or a handoff resumes nothing, so it never waits.
       if (
         busySessionIds.size > 0 &&
         !freshContext &&
@@ -3750,6 +3762,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               ]),
           ...sessionsToDetach.map((session) => ({
+            type: "provider-session.updated" as const,
+            threadId,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: now,
+            payload: stoppedSessionRow(session, now),
+          })),
+          ...sessionsToDetach.map((session) => ({
             type: "provider-session.detached" as const,
             threadId,
             driver: session.driver,
@@ -3802,7 +3822,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerSessionId: session.id,
               detail: detachReason,
               ...(canResumeAcrossInstances && activeProviderThread.providerSessionId === session.id
-                ? { handoffProviderThread: activeProviderThread, handoffRunId: queuedRun.id }
+                ? { handoffProviderThread: activeProviderThread }
+                : {}),
+              // The start waits until the replaced session is confirmed stopped, or fails the run.
+              ...(switchPlan?.releaseProviderSessionIds.includes(session.id)
+                ? { handoffRunId: queuedRun.id }
                 : {}),
             },
           })),
@@ -9738,10 +9762,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
-        // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
-        if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
-          continue;
-        }
+        // A handoff refuses like a restart: left up, the replaced session would keep its process
+        // alive beside the new provider's and wake on its background work.
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -11203,6 +11225,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : "Provider or model selection changed.";
     for (const session of sessionsToDetach) {
       yield* emitEvent({
+        type: "provider-session.updated",
+        threadId: command.threadId,
+        driver: session.driver,
+        providerInstanceId: session.providerInstanceId,
+        occurredAt: now,
+        payload: stoppedSessionRow(session, now),
+      });
+      yield* emitEvent({
         type: "provider-session.detached",
         threadId: command.threadId,
         driver: session.driver,
@@ -11225,7 +11255,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionId: session.id,
             detail: detachDetail,
             ...(canResumeAcrossInstances && activeProviderThread.providerSessionId === session.id
-              ? { handoffProviderThread: activeProviderThread, handoffRunId: runId }
+              ? { handoffProviderThread: activeProviderThread }
+              : {}),
+            // The start waits until the replaced session is confirmed stopped, or fails the run.
+            ...(providerSwitchPlan?.releaseProviderSessionIds.includes(session.id)
+              ? { handoffRunId: runId }
               : {}),
           },
         } satisfies PendingOrchestrationEffectV2,

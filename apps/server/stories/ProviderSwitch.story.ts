@@ -1,5 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderSessionId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
@@ -22,6 +31,84 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+  const busyStory = Story.make({
+    name: "provider-switch-busy",
+    defaultModel: codexModel,
+    providers: {
+      codex: { driver: "codex", reportsBackgroundWork: true },
+      claude: { driver: "claudeAgent" },
+    },
+  });
+  const busy = busyStory.providers;
+  // Claude as the replaced provider: one thread per session, so a detach stops its process.
+  const closeStory = Story.make({
+    name: "provider-switch-close",
+    defaultModel: claudeModel,
+    providers: {
+      codex: { driver: "codex" },
+      claude: {
+        driver: "claudeAgent",
+        scriptCloseSession: true,
+        capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+      },
+    },
+  });
+  const closing = closeStory.providers;
+  const stuckStory = Story.make({
+    name: "provider-switch-stuck",
+    defaultModel: claudeModel,
+    providers: {
+      codex: { driver: "codex" },
+      claude: {
+        driver: "claudeAgent",
+        scriptCloseSession: true,
+        processSurvivesKill: true,
+        capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+      },
+    },
+  });
+  const stuck = stuckStory.providers;
+  const legacyStory = Story.make({
+    name: "provider-switch-legacy",
+    defaultModel: claudeModel,
+    providers: {
+      codex: { driver: "codex" },
+      claude: {
+        driver: "claudeAgent",
+        scriptCloseSession: true,
+        legacyProcessRecord: true,
+        capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+      },
+    },
+  });
+  const legacy = legacyStory.providers;
+  const closeFailure = (call: {
+    readonly driver: ProviderDriverKind;
+    readonly providerSessionId: ProviderSessionId;
+  }) =>
+    new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: call.driver,
+      providerSessionId: call.providerSessionId,
+      cause: "the process would not exit",
+    });
+  const retries = Array.from({ length: 5 }, () => Story.advance("1 minute"));
+  const lastRunSays = (pattern: RegExp) => (p: OrchestrationV2ThreadProjection) => {
+    const run = p.runs.at(-1);
+    assert.isDefined(run);
+    assert.match(JSON.stringify(p.turnItems.filter((item) => item.runId === run.id)), pattern);
+  };
+  const noSessionOn = (instanceId: string) => (p: OrchestrationV2ThreadProjection) =>
+    assert.isFalse(p.providerSessions.some((session) => session.providerInstanceId === instanceId));
+  const stoppedRowFor =
+    (instanceId: string) => (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "provider-session.updated" &&
+            event.payload.providerInstanceId === instanceId &&
+            event.payload.status === "stopped",
+        ),
+      );
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
@@ -198,6 +285,225 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect(
+    "refuses a handoff while the replaced provider runs background work, then hands off once it ends",
+    () => {
+      const t1 = Thread.ref("handoff-busy-direct");
+      return busyStory(
+        Story.runningTurn(t1, "start a watcher"),
+        Story.emit(
+          Provider.backgroundTasks(t1, [{ taskId: "watcher", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // Left up, the Codex session would keep its process beside Claude's and wake on the watcher.
+        Story.when(Thread.send(t1, "move to claude", { modelSelection: claudeModel })),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          /previous provider is still running background/,
+        ),
+
+        Story.emit(Provider.backgroundTasks(t1, [])),
+        Story.when(Thread.send(t1, "move to claude", { modelSelection: claudeModel })),
+        Story.call(busy.codex.unloadThread, { threadId: t1 }),
+        Story.succeed(busy.codex.unloadThread),
+        Story.turnStarts(t1, /move to claude/, { provider: busy.claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect("ends the replaced provider's busy session when a queued handoff starts", () => {
+    const t1 = Thread.ref("handoff-busy-queued");
+    return busyStory(
+      Story.runningTurn(t1, "start a watcher"),
+      Story.when(Thread.queue(t1, "move to claude", { modelSelection: claudeModel })),
+      Story.emit(
+        Provider.backgroundTasks(t1, [{ taskId: "watcher", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // The Codex session is released (its process stops) before Claude takes the thread.
+      Story.call(busy.codex.unloadThread, { threadId: t1 }),
+      Story.succeed(busy.codex.unloadThread),
+      Story.turnStarts(t1, /move to claude/, { provider: busy.claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const codexSessions = p.providerSessions.filter(
+          (session) => session.providerInstanceId === codexModel.instanceId,
+        );
+        assert.isTrue(codexSessions.every((session) => session.status === "stopped"));
+      }),
+    );
+  });
+
+  it.effect("starts the new provider only once the replaced session's process has stopped", () => {
+    const t1 = Thread.ref("handoff-close-delayed");
+    return closeStory(
+      Story.runningTurn(t1, "first on claude"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "move to codex", { modelSelection: codexModel })),
+      Story.call(closing.claude.closeSession, { threadId: t1 }),
+      // The close is still running; the start stays behind it.
+      Story.advance("20 seconds"),
+      Story.runs(t1, ["completed", "starting"]),
+      Story.projection(t1, noSessionOn("codex")),
+      Story.succeed(closing.claude.closeSession),
+      Story.turnStarts(t1, /move to codex/, { provider: closing.codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.events(t1, stoppedRowFor("claude")),
+    );
+  });
+
+  it.effect("kills the replaced session's process when its close fails, then hands off", () => {
+    const t1 = Thread.ref("handoff-close-failed-killed");
+    return closeStory(
+      Story.runningTurn(t1, "first on claude"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "move to codex", { modelSelection: codexModel })),
+      Story.call(closing.claude.closeSession, { threadId: t1 }),
+      Story.fail(closing.claude.closeSession, closeFailure),
+      Story.advance("1 minute"),
+      Story.turnStarts(t1, /move to codex/, { provider: closing.codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect(
+    "fails the handoff and blocks a fresh retry while the replaced process lives, then proceeds once it exits",
+    () => {
+      const t1 = Thread.ref("handoff-close-failed-stuck");
+      return stuckStory(
+        Story.runningTurn(t1, "first on claude"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "move to codex", { modelSelection: codexModel })),
+        Story.call(stuck.claude.closeSession, { threadId: t1 }),
+        Story.fail(stuck.claude.closeSession, closeFailure),
+        // SIGKILL does not end it, so every retry fails and the last one fails the run.
+        ...retries,
+        Story.runs(t1, ["completed", "failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/previous provider did not release this conversation/)),
+
+        // The user sends again: the old process still runs, so the new provider stays shut.
+        Story.when(Thread.send(t1, "try codex again", { modelSelection: codexModel })),
+        ...retries,
+        Story.runs(t1, ["completed", "failed", "failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/process \(pid \d+\) for this thread is still running/)),
+
+        Story.processesExit(),
+        Story.when(Thread.send(t1, "codex once it is gone", { modelSelection: codexModel })),
+        Story.turnStarts(t1, /codex once it is gone/, { provider: stuck.codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "after a restart, a process the server could not reap holds the thread until it exits",
+    () => {
+      const t1 = Thread.ref("restart-left-process");
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.processLeftByRestart(t1),
+        Story.when(Thread.send(t1, "first after restart")),
+        ...retries,
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/process \(pid \d+\) for this thread is still running/)),
+
+        Story.processesExit(),
+        Story.when(Thread.send(t1, "once it is gone")),
+        Story.turnStarts(t1, /once it is gone/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "after a restart, a legacy-schema process attributed by its environment holds the thread until it exits",
+    () => {
+      const t1 = Thread.ref("restart-legacy-process");
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.processLeftByRestart(t1, { legacy: true }),
+        Story.when(Thread.send(t1, "first after restart")),
+        ...retries,
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/process \(pid \d+\) for this thread is still running/)),
+
+        Story.processesExit(),
+        Story.when(Thread.send(t1, "once it is gone")),
+        Story.turnStarts(t1, /once it is gone/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "a handoff whose thread kept a legacy-schema survivor across a restart waits until it exits",
+    () => {
+      const t1 = Thread.ref("handoff-legacy-survivor");
+      return closeStory(
+        Story.runningTurn(t1, "first on claude"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.processLeftByRestart(t1, { legacy: true }),
+        Story.when(Thread.send(t1, "move to codex", { modelSelection: codexModel })),
+        Story.call(closing.claude.closeSession, { threadId: t1 }),
+        // The session's own close succeeds, yet the survivor still runs for this thread.
+        Story.succeed(closing.claude.closeSession),
+        ...retries,
+        Story.runs(t1, ["completed", "failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/previous provider did not release this conversation/)),
+
+        Story.processesExit(),
+        Story.when(Thread.send(t1, "codex once it is gone", { modelSelection: codexModel })),
+        Story.turnStarts(t1, /codex once it is gone/, { provider: closing.codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "a failed close whose process has only a legacy-schema record fails the handoff",
+    () => {
+      const t1 = Thread.ref("handoff-legacy-close-failed");
+      return legacyStory(
+        Story.runningTurn(t1, "first on claude"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "move to codex", { modelSelection: codexModel })),
+        Story.call(legacy.claude.closeSession, { threadId: t1 }),
+        // No record names the session, so the failed close is the only evidence: not stopped.
+        Story.fail(legacy.claude.closeSession, closeFailure),
+        ...retries,
+        Story.runs(t1, ["completed", "failed"]),
+        Story.projection(t1, noSessionOn("codex")),
+        Story.projection(t1, lastRunSays(/previous provider did not release this conversation/)),
+      );
+    },
+  );
+
+  it.effect("an unreadable process record holds every start until it is readable or gone", () => {
+    const t1 = Thread.ref("unreadable-process-record");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.processRecordUnreadable(),
+      Story.when(Thread.send(t1, "first")),
+      ...retries,
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, noSessionOn("codex")),
+      Story.projection(t1, lastRunSays(/cannot read the provider process record/)),
+
+      Story.processesExit(),
+      Story.when(Thread.send(t1, "once it is readable")),
+      Story.turnStarts(t1, /once it is readable/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
 
   it.effect(
     "applies a same-provider model change on the next turn without unloading the thread",

@@ -59,6 +59,7 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderProcesses from "../process/providerProcesses.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -303,6 +304,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
+    /** Succeed only once a released session's process is confirmed stopped; retry on failure. */
+    readonly confirmStopped?: boolean;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
@@ -520,6 +523,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -713,6 +717,12 @@ export const layerWithOptions = (
       const openGenerations = yield* Ref.make(0);
       /** Kept until the latest open records its release, so an older release still sees it was replaced. */
       const latestOpenGeneration = new Map<string, number>();
+      /**
+       * Scope closes that have not finished cleanly, by session. A close that fails stays here, so
+       * a confirmed detach keeps refusing instead of trusting a process it could not stop, until
+       * the server restarts.
+       */
+      const unconfirmedScopeCloses = new Map<string, Fiber.Fiber<Exit.Exit<void>>>();
       const threadAttachment = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -1823,6 +1833,20 @@ export const layerWithOptions = (
           Effect.exit,
           Effect.forkDetach({ startImmediately: true }),
         );
+        if (annotations.providerSessionId !== undefined) {
+          const key = sessionKey(annotations.providerSessionId);
+          unconfirmedScopeCloses.set(key, closeFiber);
+          yield* Fiber.join(closeFiber).pipe(
+            Effect.flatMap((exit) =>
+              Effect.sync(() => {
+                if (Exit.isSuccess(exit) && unconfirmedScopeCloses.get(key) === closeFiber) {
+                  unconfirmedScopeCloses.delete(key);
+                }
+              }),
+            ),
+            Effect.forkDetach({ startImmediately: true }),
+          );
+        }
         const closeExit = yield* Fiber.join(closeFiber).pipe(
           Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
         );
@@ -1847,6 +1871,89 @@ export const layerWithOptions = (
           );
         }
         return closeExit;
+      });
+
+      // The process record outlives the server and the in-memory close, so it is the proof.
+      const readProcesses = Effect.sync(() => providerProcesses.liveProcesses?.());
+
+      /**
+       * What keeps a thread from running a provider: a live process of it that no session here
+       * manages (a tagged record of a released session, or a legacy one a restart could not reap,
+       * attributed by its environment or not at all), or a record nobody can read.
+       */
+      const unresolvedProcesses = (
+        snapshot: ProviderProcesses.ProviderProcessSnapshot,
+        threadId: ThreadId,
+        live: ReadonlyMap<string, unknown>,
+      ) => {
+        const blocking = snapshot.processes.filter((recorded) =>
+          recorded.providerSessionId !== undefined
+            ? recorded.threadId === threadId && !live.has(recorded.providerSessionId)
+            : recorded.fromPreviousServer === true &&
+              (recorded.threadId === undefined || recorded.threadId === threadId),
+        );
+        if (blocking.length === 0 && snapshot.unreadable.length === 0) return undefined;
+        return [
+          ...(blocking.length === 0
+            ? []
+            : [
+                `The previous provider's process (pid ${blocking.map((recorded) => recorded.pid).join(", ")}) for this thread is still running.`,
+              ]),
+          ...(snapshot.unreadable.length === 0
+            ? []
+            : [
+                `T3 Code cannot read the provider process record ${snapshot.unreadable.join(", ")}, so it cannot tell whether a previous provider still runs.`,
+              ]),
+        ].join(" ");
+      };
+
+      // A release returns once its close times out; a handoff must not start beside a live process.
+      const confirmStopped = Effect.fn("ProviderSessionManager.confirmStopped")(function* (
+        providerSessionId: ProviderSessionId,
+        threadId: ThreadId,
+      ) {
+        const stillRunning = (cause: unknown) =>
+          new ProviderSessionReleaseError({ providerSessionId, reason: "manual_shutdown", cause });
+        const closeFiber = unconfirmedScopeCloses.get(sessionKey(providerSessionId));
+        const closeExit =
+          closeFiber === undefined
+            ? Option.some(Exit.void)
+            : yield* Fiber.join(closeFiber).pipe(
+                Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
+              );
+        const closed = Option.isSome(closeExit) && Exit.isSuccess(closeExit.value);
+        const closeFailure =
+          Option.isSome(closeExit) && Exit.isFailure(closeExit.value)
+            ? closeExit.value.cause
+            : "The previous provider session is still stopping.";
+        let snapshot = yield* readProcesses;
+        // No process records on this platform: the close is all there is to go on.
+        if (snapshot === undefined) {
+          if (closed) return;
+          return yield* stillRunning(closeFailure);
+        }
+        // A session other threads still hold stays up; this thread's detach was all it needed.
+        if ((yield* Ref.get(sessions)).has(sessionKey(providerSessionId))) return;
+        const alive = snapshot.processes.filter(
+          (recorded) => recorded.providerSessionId === providerSessionId,
+        );
+        if (alive.length > 0) {
+          // The close did not end the process. It is this server's recorded child, so it is
+          // killed as the startup reaper kills a dead server's. The effect's retries give the kill
+          // time to land; one that never does fails the handoff.
+          yield* Effect.logWarning("orchestration-v2.provider-session-stop-killing", {
+            providerSessionId,
+            pids: alive.map((recorded) => recorded.pid),
+            closed,
+          });
+          for (const recorded of alive) providerProcesses.kill?.(recorded);
+          snapshot = (yield* readProcesses) ?? snapshot;
+        } else if (!closed) {
+          // No record names the process, so the failed or unfinished close is the only evidence.
+          return yield* stillRunning(closeFailure);
+        }
+        const unresolved = unresolvedProcesses(snapshot, threadId, yield* Ref.get(sessions));
+        if (unresolved !== undefined) return yield* stillRunning(unresolved);
       });
 
       const releaseEntry = (input: {
@@ -3691,6 +3798,20 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
+              // A thread never runs beside a process of its own that no live session manages: a
+              // handoff's source whose stop failed, or one a restart could not reap.
+              const snapshot = yield* readProcesses;
+              const unresolved =
+                snapshot === undefined
+                  ? undefined
+                  : unresolvedProcesses(snapshot, input.threadId, yield* Ref.get(sessions));
+              if (unresolved !== undefined) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: `${unresolved} Stop it, then send the message again.`,
+                });
+              }
               let existing = (yield* Ref.get(sessions)).get(key);
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
@@ -4237,6 +4358,11 @@ export const layerWithOptions = (
           },
           (effect, input) =>
             effect.pipe(
+              Effect.andThen(
+                input.confirmStopped === true
+                  ? confirmStopped(input.providerSessionId, input.threadId)
+                  : Effect.void,
+              ),
               Effect.catchCause((cause) =>
                 Effect.fail(
                   new ProviderSessionReleaseError({

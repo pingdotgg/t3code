@@ -58,6 +58,12 @@ export const describeStep = (step: Step): string => {
       return `${step.threadId} focus=${String(step.expected)}`;
     case "ResumeQueuedRuns":
       return "resumeQueuedRuns";
+    case "Processes":
+      return step.change === "exit"
+        ? "provider processes exit"
+        : step.change === "unreadable-record"
+          ? "a provider process record is unreadable"
+          : `${step.threadId} ${step.legacy === true ? "legacy " : ""}process left by a restart`;
     case "Advance":
       return `+${typeof step.by === "string" ? step.by : String(step.by)}`;
     case "Reconcile":

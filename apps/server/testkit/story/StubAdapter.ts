@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import type * as ProviderProcesses from "../../src/process/providerProcesses.ts";
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type { Calls } from "./Calls.ts";
 
@@ -42,6 +43,17 @@ export interface StoryProviderConfig {
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
+  /**
+   * Give each session a recorded provider process and park its scope close until the story
+   * answers it. A close that succeeds ends the process; one that fails leaves it running.
+   */
+  readonly scriptCloseSession?: boolean;
+  /** The session's process ignores SIGKILL, as one stuck in the kernel does. */
+  readonly processSurvivesKill?: boolean;
+  /** The session's process record uses the old schema, without session or thread. */
+  readonly legacyProcessRecord?: boolean;
+  /** Report a provider thread's background task roster as live work in its session. */
+  readonly reportsBackgroundWork?: boolean;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -76,12 +88,45 @@ const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCap
   turns: { ...CodexProviderCapabilities.turns, ...config.capabilities?.turns },
 });
 
+/** Stand-in for the server's provider process records; a story decides when a process exits. */
+export const makeProcesses = () => {
+  const live = new Map<number, ProviderProcesses.LiveProviderProcess & { killable: boolean }>();
+  let lastPid = 1000;
+  const unreadable: Array<string> = [];
+  return {
+    add: (
+      owner: Partial<ProviderProcesses.ProviderProcessOwner>,
+      options: { readonly killable: boolean; readonly fromPreviousServer?: boolean },
+    ) => {
+      const pid = ++lastPid;
+      live.set(pid, { pid, pgid: pid, startTime: `story:${pid}`, ...owner, ...options });
+      return () => void live.delete(pid);
+    },
+    unreadable,
+    exitAll: () => {
+      live.clear();
+      unreadable.length = 0;
+    },
+    registry: {
+      hasOtherLiveOwner: false,
+      liveProcesses: () => ({
+        processes: Array.from(live.values(), ({ killable: _killable, ...recorded }) => recorded),
+        unreadable: [...unreadable],
+      }),
+      kill: (recorded: ProviderProcesses.LiveProviderProcess) => {
+        if (live.get(recorded.pid)?.killable) live.delete(recorded.pid);
+      },
+    },
+  };
+};
+
 /** A provider whose every operation parks as a pending call until the story answers it. */
 export const make = (input: {
   readonly key: string;
   readonly config: StoryProviderConfig;
   readonly calls: Calls;
   readonly turns: Map<ThreadId, StubTurn>;
+  readonly processes: ReturnType<typeof makeProcesses>;
 }): ProviderAdapter.ProviderAdapter["Service"] => {
   const { calls, turns } = input;
   const instanceId = ProviderInstanceId.make(input.key);
@@ -108,6 +153,27 @@ export const make = (input: {
           model: session.modelSelection.model,
           cwd: session.runtimePolicy.cwd,
         });
+      }
+      if (input.config.scriptCloseSession) {
+        const exit = input.processes.add(
+          // A legacy record names neither; the server had not started tagging them.
+          input.config.legacyProcessRecord === true
+            ? {}
+            : { providerSessionId: session.providerSessionId, threadId: session.threadId },
+          { killable: input.config.processSurvivesKill !== true },
+        );
+        yield* Effect.addFinalizer(() =>
+          calls
+            .suspend("closeSession", {
+              ...base,
+              threadId: session.threadId,
+              providerSessionId: session.providerSessionId,
+            })
+            .pipe(
+              Effect.tap(() => Effect.sync(exit)),
+              Effect.orDie,
+            ),
+        );
       }
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<
@@ -198,6 +264,12 @@ export const make = (input: {
           : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
+        ...(input.config.reportsBackgroundWork
+          ? {
+              hasPendingBackgroundWorkForThread: (providerThread: OrchestrationV2ProviderThread) =>
+                Effect.succeed((providerThread.pendingBackgroundTasks ?? []).length > 0),
+            }
           : {}),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {

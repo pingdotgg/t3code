@@ -48,6 +48,7 @@ const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: Pr
     config: { driver },
     calls: Calls.make(Quiescence.makeController().tracker),
     turns: new Map(),
+    processes: StubAdapter.makeProcesses(),
   });
 
 const makeRecordingTextGeneration = (
