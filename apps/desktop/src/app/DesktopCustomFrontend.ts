@@ -24,6 +24,8 @@ export class DesktopCustomFrontend extends Context.Service<
   DesktopCustomFrontend,
   {
     readonly current: () => CustomFrontendSource | undefined;
+    /** The protocol brackets each request, so a reconnect knows whether the page is whole. */
+    readonly request: () => (response: "document" | "failed") => Effect.Effect<void>;
     readonly start: Effect.Effect<void>;
     readonly choose: (
       input: FrontendInput,
@@ -45,6 +47,14 @@ const make = Effect.gen(function* () {
   const switches = yield* Semaphore.make(1);
   const listeners = new Set<() => void>();
   let current: CustomFrontendSource | undefined;
+  // Requests can outlive a reconnect, so each event takes the next number: a failure
+  // counts only for the open document, and at once if the watch is already back.
+  let clock = 0;
+  let loadedAt = 0;
+  let failedAt = 0;
+  let reconnectedAt = 0;
+  const instance = (source: CustomFrontendSource) =>
+    "identity" in source ? source.identity.instance : undefined;
 
   const notify = Effect.sync(() => {
     for (const listener of listeners) listener();
@@ -107,6 +117,27 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
+  // Run with the permit held: a switch or reconnect waiting for it may load a document first.
+  const recover = (restarted: boolean) =>
+    Effect.suspend(() => {
+      if (!current || (!restarted && failedAt <= loadedAt)) return Effect.void;
+      loadedAt = ++clock;
+      return reload;
+    });
+  const request = () => {
+    const started = ++clock;
+    return (response: "document" | "failed") =>
+      Effect.suspend(() => {
+        if (response === "document") loadedAt = ++clock;
+        else if (started > loadedAt) {
+          failedAt = started;
+          // A reconnect still to come sees the failure itself.
+          if (started < reconnectedAt) return recover(false).pipe(switches.withPermits(1));
+        }
+        return Effect.void;
+      });
+  };
+
   type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
   // Untraced: both branches are traced operations of their own.
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
@@ -115,8 +146,9 @@ const make = Effect.gen(function* () {
       : yield* openDirectory(input.directory);
   });
 
-  // A restarted Vite gets a new instance id. Until the same checkout answers again,
-  // requests fail against the old one and the window shows the unavailable page.
+  // A restarted Vite gets a new instance id and fails requests for the old one, so the
+  // window reloads. The same instance back after a network drop still serves the open
+  // page, which reloads only if it missed a request.
   // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
@@ -124,12 +156,14 @@ const make = Effect.gen(function* () {
       yield* next.watch;
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
+      const restarted = instance(next.source) !== instance(reopened.source);
       next = reopened;
       yield* Effect.sync(() => {
         current = next.source;
+        reconnectedAt = ++clock;
       }).pipe(
         Effect.andThen(notify),
-        Effect.andThen(reload),
+        Effect.andThen(recover(restarted)),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),
@@ -208,7 +242,14 @@ const make = Effect.gen(function* () {
     }
   }).pipe(switches.withPermits(1), Effect.withSpan("desktop.customFrontend.restore"));
 
-  return DesktopCustomFrontend.of({ current: () => current, start, choose, restore, onChange });
+  return DesktopCustomFrontend.of({
+    current: () => current,
+    request,
+    start,
+    choose,
+    restore,
+    onChange,
+  });
 });
 
 export const layer = Layer.effect(DesktopCustomFrontend, make);
