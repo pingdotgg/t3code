@@ -1,6 +1,6 @@
-# 0054: The desktop app updates itself from the fork's attested release DMGs
+# 0063: The desktop app updates itself from the fork's attested release DMGs
 
-- PR: not opened yet
+- PR: [#290](https://github.com/TrogonStack/t3code/pull/290)
 - Status: active
 
 ## What you can do now

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off -- The node host runs hdiutil, ditto and the installer script outside the Effect runtime, as ElectronUpdater runs its shell commands.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-timers -- The native host runs the DMG download and installer outside Effect.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -223,16 +223,18 @@ export const make = (host: ReleaseUpdateHost): ElectronUpdater.ElectronUpdater["
     setAllowDowngrade: ignored("setAllowDowngrade"),
     setFullChangelog: ignored("setFullChangelog"),
     setDisableDifferentialDownload: ignored("setDisableDifferentialDownload"),
-    checkForUpdates: check.pipe(
-      Effect.catchCause((cause) =>
-        Effect.fail(
-          new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-            channel: RELEASE_UPDATE_CHANNEL,
-            cause,
-          }),
+    checkForUpdates: Effect.fn("ReleaseUpdater.checkForUpdates")(function () {
+      return check.pipe(
+        Effect.catchCause((cause) =>
+          Effect.fail(
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: RELEASE_UPDATE_CHANNEL,
+              cause,
+            }),
+          ),
         ),
-      ),
-    ),
+      );
+    }),
     downloadUpdate: download.pipe(
       Effect.catchCause((cause) =>
         Effect.fail(
@@ -241,6 +243,22 @@ export const make = (host: ReleaseUpdateHost): ElectronUpdater.ElectronUpdater["
             cause,
           }),
         ),
+      ),
+    ),
+    prepareInstall: Effect.gen(function* () {
+      if (Option.isNone(staged)) {
+        return yield* new ReleaseUpdateError({ step: "install", detail: "no update is staged" });
+      }
+      yield* host.assertWritable(NodePath.dirname(host.appBundle));
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: RELEASE_UPDATE_CHANNEL,
+            isSilent: true,
+            isForceRunAfter: true,
+            cause,
+          }),
       ),
     ),
     quitAndInstall: Effect.fn("ReleaseUpdater.quitAndInstall")(function ({

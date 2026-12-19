@@ -70,6 +70,15 @@ const collectEvents = (updater: ElectronUpdater.ElectronUpdater["Service"]) =>
   });
 
 describe("SourceUpdater", () => {
+  it.effect("rejects preparation until a rebuilt app is staged", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeHost({ output: {} });
+      const updater = SourceUpdater.make(fake.host);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(updater.prepareInstall)));
+      assert.equal(fake.quits(), 0);
+    }),
+  );
+
   it.effect("offers the branch's new commits as a stable-channel version", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -92,7 +101,7 @@ describe("SourceUpdater", () => {
         const updater = SourceUpdater.make(fake.host);
         const events = yield* collectEvents(updater);
 
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
 
         assert.deepEqual(fake.runs, [
           ["describe", "--config", fake.host.configPath, "--from", "abcdef123456"],
@@ -127,7 +136,7 @@ describe("SourceUpdater", () => {
         });
         const updater = SourceUpdater.make(fake.host);
         const events = yield* collectEvents(updater);
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         assert.deepEqual(
           events.map((event) => event.name),
           ["checking-for-update", "update-not-available"],
@@ -145,7 +154,7 @@ describe("SourceUpdater", () => {
           stderr: "ignored when the script explains itself",
         });
         const updater = SourceUpdater.make(fake.host);
-        const exit = yield* Effect.exit(updater.checkForUpdates);
+        const exit = yield* Effect.exit(updater.checkForUpdates(false));
         assert.isTrue(Exit.isFailure(exit));
         const error = Exit.isFailure(exit) ? exit.cause : undefined;
         assert.include(String(error), "git fetch failed: no network");
@@ -158,7 +167,7 @@ describe("SourceUpdater", () => {
       Effect.gen(function* () {
         const fake = makeFakeHost({ buildCommit: undefined, output: {} });
         const updater = SourceUpdater.make(fake.host);
-        const exit = yield* Effect.exit(updater.checkForUpdates);
+        const exit = yield* Effect.exit(updater.checkForUpdates(false));
         assert.isTrue(Exit.isFailure(exit));
         assert.deepEqual(fake.runs, []);
       }),
@@ -195,7 +204,7 @@ describe("SourceUpdater", () => {
         const updater = SourceUpdater.make(fake.host);
         const events = yield* collectEvents(updater);
 
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
         yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - A plain Node script the packaged desktop app runs from its checkout, outside the repo's Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/extends-native-error -- Electron runs this standalone Node script.
 // Updates a desktop build from the git checkout it was built from. The desktop's SourceUpdater
 // runs these commands and reads the JSON lines they print on stdout (see
 // packages/shared/src/sourceUpdate.ts); every other stdout line is a log line.

@@ -63,12 +63,23 @@ function fixture(
 const names = (events: ReadonlyArray<[string, unknown]>) => events.map(([name]) => name);
 
 describe("ReleaseUpdater", () => {
+  it.effect("prepares only a downloaded update before shutdown", () =>
+    Effect.gen(function* () {
+      const { updater, calls } = fixture();
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(updater.prepareInstall)));
+      yield* updater.checkForUpdates(false);
+      yield* updater.downloadUpdate;
+      yield* updater.prepareInstall;
+      assert.isFalse(calls.includes("quit"));
+    }),
+  );
+
   it.effect("offers the release and reports when nothing is newer", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { updater, events, listen } = fixture();
         yield* listen;
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         assert.deepEqual(events, [
           ["checking-for-update", undefined],
           [
@@ -83,7 +94,7 @@ describe("ReleaseUpdater", () => {
 
         const none = fixture({ findUpdate: Effect.succeedNone });
         yield* none.listen;
-        yield* none.updater.checkForUpdates;
+        yield* none.updater.checkForUpdates(false);
         assert.deepEqual(names(none.events), ["checking-for-update", "update-not-available"]);
       }),
     ),
@@ -96,10 +107,12 @@ describe("ReleaseUpdater", () => {
           new ReleaseUpdater.ReleaseUpdateError({ step: "check", detail: "offline" }),
         ),
       });
-      const exit = yield* Effect.exit(failing.updater.checkForUpdates);
+      const exit = yield* Effect.exit(failing.updater.checkForUpdates(false));
       assert.isTrue(Exit.isFailure(exit));
       const fixtureWithDefect = fixture({ findUpdate: Effect.die("unexpected") });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(fixtureWithDefect.updater.checkForUpdates)));
+      assert.isTrue(
+        Exit.isFailure(yield* Effect.exit(fixtureWithDefect.updater.checkForUpdates(false))),
+      );
     }),
   );
 
@@ -108,7 +121,7 @@ describe("ReleaseUpdater", () => {
       Effect.gen(function* () {
         const { updater, calls, events, listen } = fixture();
         yield* listen;
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
         assert.deepEqual(names(events).slice(2), [
           "download-progress",
@@ -135,7 +148,7 @@ describe("ReleaseUpdater", () => {
   it.effect("fails the download without staging anything on a bad digest", () =>
     Effect.gen(function* () {
       const { updater, calls } = fixture({ download: () => Effect.succeed("b".repeat(64)) });
-      yield* updater.checkForUpdates;
+      yield* updater.checkForUpdates(false);
       const exit = yield* Effect.exit(updater.downloadUpdate);
       assert.isTrue(Exit.isFailure(exit));
       assert.notInclude(calls, "attach");
@@ -151,7 +164,7 @@ describe("ReleaseUpdater", () => {
   it.effect("fails when there is no offer, the folder is read only, or the bundle id differs", () =>
     Effect.gen(function* () {
       const noOffer = fixture({ findUpdate: Effect.succeedNone });
-      yield* noOffer.updater.checkForUpdates;
+      yield* noOffer.updater.checkForUpdates(false);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(noOffer.updater.downloadUpdate)));
 
       const readOnly = fixture({
@@ -160,7 +173,7 @@ describe("ReleaseUpdater", () => {
             new ReleaseUpdater.ReleaseUpdateError({ step: "writable", detail: "read only" }),
           ),
       });
-      yield* readOnly.updater.checkForUpdates;
+      yield* readOnly.updater.checkForUpdates(false);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(readOnly.updater.downloadUpdate)));
       assert.notInclude(readOnly.calls, "attach");
 
@@ -170,7 +183,7 @@ describe("ReleaseUpdater", () => {
             "com.example.other",
         },
       });
-      yield* mismatch.updater.checkForUpdates;
+      yield* mismatch.updater.checkForUpdates(false);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(mismatch.updater.downloadUpdate)));
       assert.include(mismatch.calls, "detach");
       assert.include(mismatch.calls, "remove /Applications/.TrogonAi Code Desktop.app.update");
@@ -180,7 +193,7 @@ describe("ReleaseUpdater", () => {
   it.effect("hands the swap to the installer script, then quits", () =>
     Effect.gen(function* () {
       const { updater, calls } = fixture();
-      yield* updater.checkForUpdates;
+      yield* updater.checkForUpdates(false);
       yield* updater.downloadUpdate;
       yield* updater.quitAndInstall({ isSilent: false, isForceRunAfter: true });
       assert.deepEqual(calls.slice(-2), [

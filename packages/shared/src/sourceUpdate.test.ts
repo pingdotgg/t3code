@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixed commit dates exercise the native Date input to sourceBuildVersion.
+// oxlint-disable effecttsgo/global-date -- Fixed commit dates exercise the native Date input.
 import { describe, expect, it } from "vite-plus/test";
 
 import { desktopUpdateChannelOf } from "./cliRelease.ts";

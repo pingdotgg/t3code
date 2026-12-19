@@ -1,4 +1,4 @@
-# 0055: The update button rebuilds a local build from its checkout
+# 0064: The update button rebuilds a local build from its checkout
 
 - PR: [TrogonStack/t3code#290](https://github.com/TrogonStack/t3code/pull/290)
 - Status: active

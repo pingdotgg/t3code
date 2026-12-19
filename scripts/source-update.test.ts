@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Drives the real script against throwaway git repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests run the script against temporary repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Starts the checkout's update script outside the Effect runtime, as ElectronUpdater runs its shell commands.
+// oxlint-disable effecttsgo/node-builtin-import -- The host starts the checkout update script outside Effect.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -227,20 +227,40 @@ export const make = (host: SourceUpdateHost): ElectronUpdater.ElectronUpdater["S
     setAllowDowngrade: ignored("setAllowDowngrade"),
     setFullChangelog: ignored("setFullChangelog"),
     setDisableDifferentialDownload: ignored("setDisableDifferentialDownload"),
-    checkForUpdates: describe.pipe(
-      Effect.mapError(
-        (cause) =>
-          new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-            channel: SOURCE_UPDATE_CHANNEL,
-            cause,
-          }),
-      ),
-    ),
+    checkForUpdates: Effect.fn("SourceUpdater.checkForUpdates")(function () {
+      return describe.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+              channel: SOURCE_UPDATE_CHANNEL,
+              cause,
+            }),
+        ),
+      );
+    }),
     downloadUpdate: rebuild.pipe(
       Effect.mapError(
         (cause) =>
           new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
             channel: SOURCE_UPDATE_CHANNEL,
+            cause,
+          }),
+      ),
+    ),
+    prepareInstall: Effect.gen(function* () {
+      if (Option.isNone(built)) {
+        return yield* new SourceUpdateScriptError({
+          step: "install",
+          detail: "no update is staged",
+        });
+      }
+    }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: SOURCE_UPDATE_CHANNEL,
+            isSilent: true,
+            isForceRunAfter: true,
             cause,
           }),
       ),
