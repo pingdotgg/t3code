@@ -1802,12 +1802,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
-  /**
-   * What the thread's shells need set to keep Git auto-maintenance off: the user's own
-   * `shell_environment_policy.set` value with the two settings added, or the settings alone when
-   * the policy would drop the inherited variable. Unset when shells inherit it as it is.
-   */
-  readonly shellGitConfigParameters?: string;
+  /** Thread config that keeps Git auto-maintenance off in shells whose policy drops the variable. */
+  readonly shellGitConfig?: Readonly<Record<string, Schema.Json>>;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1816,21 +1812,45 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
-// The server's own value stays out: the user's policy decides what shells inherit, and it can
-// hold credentials such as `http.extraHeader`.
-function codexShellGitConfigParameters(config: Readonly<Record<string, unknown>>) {
+/**
+ * Codex builds a shell's environment in this order: `inherit`, `exclude`, `set`, `include_only`.
+ * Where that would drop the server's `GIT_CONFIG_PARAMETERS`, set the two settings alone, and let
+ * them through an allow-list. The server's other Git settings stay out: the user's policy decides
+ * what shells inherit, and they can hold credentials such as `http.extraHeader`.
+ */
+function codexShellGitConfig(config: Readonly<Record<string, unknown>>) {
   const policy = (...path: ReadonlyArray<string>) =>
     readCodexProtocolPath(config, "shell_environment_policy", ...path);
-  const own = policy("set", GIT_CONFIG_PARAMETERS);
-  if (typeof own === "string") return { shellGitConfigParameters: withGitAutoMaintenanceOff(own) };
-  const inherit = policy("inherit");
-  const filters = (name: string) => {
-    const patterns = policy(name);
-    return Array.isArray(patterns) ? patterns.length > 0 : patterns != null;
+  // Codex matches names against `*` and `?` patterns without regard to case.
+  const patterns = (name: string) => {
+    const value = policy(name);
+    return Array.isArray(value) ? value.filter((pattern) => typeof pattern === "string") : [];
   };
-  const inheritsAll =
-    (inherit == null || inherit === "all") && !["exclude", "include_only", "filters"].some(filters);
-  return inheritsAll ? {} : { shellGitConfigParameters: withGitAutoMaintenanceOff(undefined) };
+  const matches = (pattern: string) =>
+    new RegExp(
+      `^${pattern
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replaceAll("*", ".*")
+        .replaceAll("?", ".")}$`,
+      "i",
+    ).test(GIT_CONFIG_PARAMETERS);
+  const own = policy("set", GIT_CONFIG_PARAMETERS);
+  const inherit = policy("inherit");
+  const includeOnly = patterns("include_only");
+  const allowed = includeOnly.length === 0 || includeOnly.some(matches);
+  const inherited =
+    (inherit == null || inherit === "all") && !patterns("exclude").some(matches) && allowed;
+  if (typeof own !== "string" && inherited) return {};
+  return {
+    shellGitConfig: {
+      [`shell_environment_policy.set.${GIT_CONFIG_PARAMETERS}`]: withGitAutoMaintenanceOff(
+        typeof own === "string" ? own : undefined,
+      ),
+      ...(allowed
+        ? {}
+        : { "shell_environment_policy.include_only": [...includeOnly, GIT_CONFIG_PARAMETERS] }),
+    },
+  };
 }
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -1841,7 +1861,7 @@ function codexMcpServerNames(
   } & Readonly<Record<string, unknown>>,
 ): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
-  const shellGit = codexShellGitConfigParameters(config);
+  const shellGit = codexShellGitConfig(config);
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
     return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, ...shellGit };
@@ -1919,12 +1939,7 @@ function codexThreadRuntimeParams(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
-      ...(input.mcpServerNames?.shellGitConfigParameters === undefined
-        ? {}
-        : {
-            [`shell_environment_policy.set.${GIT_CONFIG_PARAMETERS}`]:
-              input.mcpServerNames.shellGitConfigParameters,
-          }),
+      ...input.mcpServerNames?.shellGitConfig,
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}

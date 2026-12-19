@@ -1825,7 +1825,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
-                    shell_environment_policy: { inherit: "core" },
+                    shell_environment_policy: { include_only: ["PATH", "home*"] },
                   },
                   origins: {},
                 })
@@ -1837,7 +1837,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
       // A policy that drops the inherited variable gets the two settings and nothing ambient.
+      // Codex applies the allow-list after `set`, so the variable has to be on it too.
       assert.equal(config[GIT_PARAMETERS_KEY], "'maintenance.auto=false' 'gc.auto=0'");
+      assert.deepEqual(config["shell_environment_policy.include_only"], [
+        "PATH",
+        "home*",
+        "GIT_CONFIG_PARAMETERS",
+      ]);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       assert.deepEqual(config["mcp_servers.shared"], {
@@ -3155,7 +3161,14 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                     updatedAt: 1_782_622_450,
                   },
                 })
-              : fallback(),
+              : method === "config/read"
+                ? Effect.succeed({
+                    config: {
+                      shell_environment_policy: { exclude: ["FOO"], include_only: ["git_*"] },
+                    },
+                    origins: {},
+                  })
+                : fallback(),
         },
       });
       const resumed = yield* thread.resume();
@@ -3179,11 +3192,12 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         resumeRequests.map((r) => threadEnvOf(r.params)),
         [thread.threadId, undefined, explicitThreadId],
       );
-      // Shells that inherit everything already get the server's Git settings.
+      // A policy that lets the variable through leaves the server's Git settings to inherit.
       assert.isTrue(
-        resumeRequests.every(
-          (r) =>
-            !Object.hasOwn((r.params as { readonly config: object }).config, GIT_PARAMETERS_KEY),
+        resumeRequests.every((r) =>
+          Object.keys((r.params as { readonly config: object }).config).every(
+            (key) => key !== GIT_PARAMETERS_KEY && key !== "shell_environment_policy.include_only",
+          ),
         ),
       );
       assert.isTrue(
