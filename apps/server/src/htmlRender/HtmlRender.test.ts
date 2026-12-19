@@ -97,7 +97,9 @@ describe("HtmlRender", () => {
       const quotedInTitle = `<title>Shots "${png}" and '/t3-missing/title.png'</title>`;
       const quotedInTextareaBody = `Saved as "${png}" and '/t3-missing/body.png'`;
       const quotedInUnquotedSlashTextarea = `<textarea data-base=/assets/>Saved as "${png}" and '/t3-missing/slash.png'</textarea>`;
+      const quotedInSelfClosingHtmlTextarea = `<textarea/> <title>Saved "${png}" and '/t3-missing/after-slash.png'</textarea>`;
       const quotedInFallback = `<xmp>Saved "${png}"</xmp><iframe>Saved '/t3-missing/iframe.png'</iframe><noscript>Saved '/t3-missing/noscript.png'</noscript>`;
+      const quotedInSvgForeignObject = `<svg><foreignObject><textarea>Saved "${png}" and '/t3-missing/fo.png'</textarea></foreignObject></svg>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -120,8 +122,10 @@ describe("HtmlRender", () => {
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
           `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
           `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
-          `${quotedInUnquotedSlashTextarea}${quotedInFallback}`,
+          `${quotedInUnquotedSlashTextarea}${quotedInSelfClosingHtmlTextarea}${quotedInFallback}${quotedInSvgForeignObject}`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
+          `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
+          `<svg><script/></svg><svg><style>.s{background:url(${png})}</svg><img alt="after svg script and style" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
@@ -151,8 +155,14 @@ describe("HtmlRender", () => {
       );
       expect(prepared).toContain(quotedInTitle);
       expect(prepared).toContain(quotedInUnquotedSlashTextarea);
+      expect(prepared).toContain(quotedInSelfClosingHtmlTextarea);
       expect(prepared).toContain(quotedInFallback);
+      expect(prepared).toContain(quotedInSvgForeignObject);
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
+      expect(prepared).toContain(`<img alt="after unclosed svg title" src="${pngUri}">`);
+      expect(prepared).toContain(
+        `<svg><script/></svg><svg><style>.s{background:url(${pngUri})}</svg><img alt="after svg script and style" src="${pngUri}">`,
+      );
       expect(
         prepared
           .replace(quotedInText, "")
@@ -160,7 +170,9 @@ describe("HtmlRender", () => {
           .replace(quotedInTitle, "")
           .replace(quotedInTextareaBody, "")
           .replace(quotedInUnquotedSlashTextarea, "")
-          .replace(quotedInFallback, ""),
+          .replace(quotedInSelfClosingHtmlTextarea, "")
+          .replace(quotedInFallback, "")
+          .replace(quotedInSvgForeignObject, ""),
       ).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
