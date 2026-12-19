@@ -754,6 +754,51 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("drops the streamed error text of a resumed outcome failure", () =>
+    Effect.gen(function* () {
+      const warning = "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n";
+      let checks = 0;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          steersWithPrompt: () => true,
+          watchPromptOutcome: () =>
+            Effect.sync(() => {
+              const outcome =
+                ++checks === 1
+                  ? {
+                      failure: {
+                        class: "provider_error",
+                        message: "Requested entity was not found.",
+                        code: "NOT_FOUND",
+                        retryable: true,
+                      } as const,
+                      threadDisposition: "reusable" as const,
+                      resumeWith: "continue",
+                    }
+                  : undefined;
+              return () => Effect.succeed(outcome);
+            }),
+        },
+        runtime: {
+          onPrompt: Effect.fn("resumedOutcome.onPrompt")(function* (payload, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              promptText(payload) === "continue"
+                ? u.msg("Done.", "answer")
+                : u.msg(warning, "error"),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      const latest = new Map(acp.items().map((i) => [i.id, i] as const));
+      assert.deepEqual(
+        [...latest.values()].flatMap((i) => (i.type === "assistant_message" ? [i.text] : [])),
+        ["Done."],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
     () =>
