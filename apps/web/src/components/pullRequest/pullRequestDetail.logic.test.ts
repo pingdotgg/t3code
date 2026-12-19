@@ -33,6 +33,7 @@ import {
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   appendHandoff,
+  areChecksOnlyWaiting,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
   visibleBody,
@@ -1318,19 +1319,43 @@ describe("pullRequestLinkSubject", () => {
   });
 });
 
-describe("checks waiting to start", () => {
-  it("counts a waiting check apart from a running one", () => {
-    const check = (name: string, waiting?: true) => ({
-      name,
-      status: "pending" as const,
-      description: null,
-      url: null,
-      ...(waiting ? { waiting } : {}),
-    });
-    const waitingOnly = [check("lint", true), check("test", true)];
+describe("checks that only wait", () => {
+  const check = (status: PullRequestCheck["status"], waiting = false): PullRequestCheck => ({
+    name: status,
+    status,
+    description: null,
+    url: null,
+    ...(waiting ? { waiting } : {}),
+  });
+
+  it.each([
+    {
+      name: "waiting beside passed ones",
+      checks: [check("pending", true), check("success")],
+      expected: true,
+    },
+    {
+      name: "one still running",
+      checks: [check("pending", true), check("pending")],
+      expected: false,
+    },
+    // regression: #60130
+    {
+      name: "one needing action",
+      checks: [check("pending", true), check("action-required")],
+      expected: false,
+    },
+    { name: "nothing waiting", checks: [check("success")], expected: false },
+  ])("$name", ({ checks, expected }) => {
+    expect(areChecksOnlyWaiting(checks)).toBe(expected);
+  });
+
+  // regression: #60116 a check waiting for a runner was counted as running
+  it("counts waiting checks apart from running ones", () => {
+    const waitingOnly = [check("pending", true), check("pending", true)];
     expect(summarizePullRequestChecks(waitingOnly)).toBe("2 of 2 waiting");
     expect(pullRequestChecksCountLabel(waitingOnly)).toBe("2 waiting");
-    expect(describePullRequestChecks([check("build"), ...waitingOnly])).toBe(
+    expect(describePullRequestChecks([check("pending"), ...waitingOnly])).toBe(
       "1 of 3 running · 2 of 3 waiting",
     );
   });
