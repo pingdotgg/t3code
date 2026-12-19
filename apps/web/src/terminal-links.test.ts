@@ -450,6 +450,13 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
+    ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
+  ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
+    expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start, end }]);
+  });
+
   it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
     expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
   });
@@ -569,6 +576,15 @@ describe("extractTerminalLinks", () => {
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["m2.i:2: Error: Syntax error in input(1).", "m2.i:2"],
+    ["ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.", "ex.i:3"],
+  ])("opens the file of the SWIG message %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
