@@ -23,6 +23,7 @@ query InboxActivity($owner: String!, $name: String!, $number: Int!, $before: Str
     issueOrPullRequest(number: $number) {
       ... on Issue {
         ...InboxMessage
+        issueState: state
         author {
           login
           avatarUrl
@@ -40,6 +41,9 @@ query InboxActivity($owner: String!, $name: String!, $number: Int!, $before: Str
       }
       ... on PullRequest {
         ...InboxMessage
+        pullState: state
+        isDraft
+        reviewDecision
         author {
           login
           avatarUrl

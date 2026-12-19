@@ -9,7 +9,7 @@ const InboxGroupSchema = Schema.Struct({
 });
 export type InboxGroup = typeof InboxGroupSchema.Type;
 const Condition = Schema.Struct({
-  kind: Schema.Literals(["org", "repo", "type", "author", "ping", "newPing"]),
+  kind: Schema.Literals(["org", "repo", "type", "state", "review", "author", "ping", "newPing"]),
   values: Schema.Array(Schema.String),
 });
 export type InboxCondition = typeof Condition.Type;
@@ -68,6 +68,10 @@ function matchesCondition(item: InboxItem, condition: InboxCondition) {
   const { kind, values } = condition;
   if (kind === "ping" || kind === "newPing") {
     return (kind === "ping" ? item.pings : item.newPings).some((ping) => values.includes(ping));
+  }
+  if (kind === "state" || kind === "review") {
+    const actual = kind === "state" ? item.state : item.reviewDecision;
+    return actual !== undefined && values.includes(actual);
   }
   if (kind === "type") {
     // A saved "notification" keeps meaning every notification that is not a pull request or issue.

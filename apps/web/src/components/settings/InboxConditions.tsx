@@ -3,6 +3,10 @@ import {
   AtSignIcon,
   BookIcon,
   Building2Icon,
+  CircleDashedIcon,
+  CircleXIcon,
+  MessageSquareWarningIcon,
+  UserCheckIcon,
   CircleCheckIcon,
   GitCommitHorizontalIcon,
   InboxIcon,
@@ -36,11 +40,13 @@ import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { useInboxRepositoryLists } from "~/state/pullRequests";
 
-const ITEM_KINDS = ["org", "repo", "type", "author", "ping"] as const;
+const ITEM_KINDS = ["org", "repo", "type", "state", "review", "author", "ping"] as const;
 const ICONS = {
   org: Building2Icon,
   repo: BookIcon,
   type: ShapesIcon,
+  state: CircleDashedIcon,
+  review: UserCheckIcon,
   author: UserIcon,
   ping: AtSignIcon,
   newPing: AtSignIcon,
@@ -49,9 +55,11 @@ const ICONS = {
 function useConditionLabels() {
   const gt = useGT();
   return {
-    org: gt`Organization`,
-    repo: gt`Repository`,
+    org: gt`Org`,
+    repo: gt`Repo`,
     type: gt`Type`,
+    state: gt`State`,
+    review: gt`Review status`,
     author: gt`Author`,
     ping: gt`Ping`,
     newPing: gt`New ping`,
@@ -71,6 +79,13 @@ const TYPE_ICONS: Record<string, typeof InboxIcon> = {
   RepositoryDependabotAlertsThread: ShieldAlertIcon,
   SecurityAdvisory: ShieldAlertIcon,
   notification: InboxIcon,
+  open: IssueGlyph.issue,
+  closed: CircleXIcon,
+  merged: PullRequestGlyph.merged,
+  draft: PullRequestGlyph.draft,
+  approved: CircleCheckIcon,
+  changesRequested: MessageSquareWarningIcon,
+  reviewRequired: UserCheckIcon,
 };
 
 function useValueLabels(kind: InboxConditionKind) {
@@ -91,6 +106,19 @@ function useValueLabels(kind: InboxConditionKind) {
         ["RepositoryDependabotAlertsThread", gt`Dependabot alerts`],
         ["SecurityAdvisory", gt`Security advisory`],
         ["notification", gt`Other notifications`],
+      ]);
+    case "state":
+      return new Map([
+        ["open", gt`Open`],
+        ["closed", gt`Closed`],
+        ["merged", gt`Merged`],
+        ["draft", gt`Draft`],
+      ]);
+    case "review":
+      return new Map([
+        ["approved", gt`Approved`],
+        ["changesRequested", gt`Changes requested`],
+        ["reviewRequired", gt`Review required`],
       ]);
     case "ping":
     case "newPing":
@@ -291,7 +319,7 @@ function ConditionForm({
             {Array.from(choices)
               .filter(([, label]) => label.toLowerCase().includes(search.trim().toLowerCase()))
               .map(([key, label]) => {
-                const TypeIcon = kind === "type" ? TYPE_ICONS[key] : undefined;
+                const TypeIcon = TYPE_ICONS[key];
                 return (
                   <label key={key} className="flex cursor-pointer items-center gap-2 text-sm">
                     <Checkbox
@@ -473,7 +501,7 @@ export function InboxConditions({
                     </span>
                     <Button variant="ghost" size="compact" onClick={() => setKind("newPing")}>
                       <AtSignIcon className="text-primary" />
-                      {labels.newPing}
+                      <T>Ping</T>
                     </Button>
                   </>
                 )}
