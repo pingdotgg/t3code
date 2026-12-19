@@ -101,7 +101,7 @@ const make = Effect.gen(function* () {
         () => import("../provider/acp/AntigravityChildWork.ts"),
       );
       const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
+        profileDirectory: directories.profileStore,
         rootSessionId,
         nativeTaskId,
         launch: { title: subagent.title, prompt: subagent.prompt },

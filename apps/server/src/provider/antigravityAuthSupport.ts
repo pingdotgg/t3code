@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -178,7 +179,10 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
 }
 
 export interface AntigravityInstanceDirectories {
+  /** Short link to `profileStore` for agy's command line. It exists once a profile is prepared. */
   readonly profile: string;
+  /** The folder that holds the profile. Earlier releases open it by this name, so it never moves. */
+  readonly profileStore: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
 }
@@ -191,7 +195,8 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   const path = yield* Path.Path;
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
   return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
+    profile: path.join(stateDir, "providers", "antigravity", key.slice(0, 12)),
+    profileStore: path.join(stateDir, "providers", "antigravity", key),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;
 });
@@ -617,8 +622,47 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+/**
+ * agy prints its profile path for every skill in each request, so it is started through a short
+ * link. Returns the folder itself when the link cannot be made or names another folder.
+ */
+const linkAntigravityProfileAlias = Effect.fn("linkAntigravityProfileAlias")(function* (input: {
+  readonly profileDirectory: string;
+  readonly alias: string;
+  readonly platform: NodeJS.Platform;
+}): Effect.fn.Return<string, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const linked = Effect.all([fs.realPath(input.alias), fs.realPath(input.profileDirectory)]).pipe(
+    Effect.map(([alias, profile]) => alias === profile),
+    Effect.orElseSucceed(() => false),
+  );
+  if (yield* linked) return input.alias;
+  const created = yield* Effect.tryPromise({
+    try: () =>
+      // A junction needs an absolute target; a relative link survives a moved state folder.
+      input.platform === "win32"
+        ? NodeFSP.symlink(input.profileDirectory, input.alias, "junction")
+        : NodeFSP.symlink(
+            path.relative(path.dirname(input.alias), input.profileDirectory),
+            input.alias,
+            "dir",
+          ),
+    catch: (cause) => new AntigravitySkillLinkError({ link: input.alias, cause }),
+  }).pipe(Effect.result);
+  if (yield* linked) return input.alias;
+  yield* Effect.logWarning("Antigravity runs with its long profile path.", {
+    link: input.alias,
+    target: input.profileDirectory,
+    ...(Result.isFailure(created) ? { error: created.failure } : {}),
+  });
+  return input.profileDirectory;
+});
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
+  /** Short link to `profileDirectory` that agy is given in its place. */
+  readonly profileAlias?: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
@@ -667,14 +711,15 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const geminiHome = path.resolve(input.profileDirectory);
   const acpDirectory = path.join(geminiHome, "antigravity-acp");
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.baseEnv ?? process.env);
-  const profile: AntigravityProfile = {
+  const profileAt = (home: string): AntigravityProfile => ({
     platform,
-    geminiHome,
-    acpDirectory,
-    tokenPath: path.join(acpDirectory, "acp_token.json"),
+    geminiHome: home,
+    acpDirectory: path.join(home, "antigravity-acp"),
+    tokenPath: path.join(home, "antigravity-acp", "acp_token.json"),
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
-  };
+  });
+  const profile = profileAt(geminiHome);
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
   yield* Effect.gen(function* () {
     const child = yield* spawner.spawn(
@@ -757,7 +802,14 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       clearLegacySkillsCopy: skillsSync !== "failed",
     });
   }
-  return profile;
+  if (input.profileAlias === undefined) return profile;
+  return profileAt(
+    yield* linkAntigravityProfileAlias({
+      profileDirectory: geminiHome,
+      alias: path.resolve(input.profileAlias),
+      platform,
+    }),
+  );
 });
 
 export function buildAntigravityAcpSpawnInput(input: {
