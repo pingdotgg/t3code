@@ -25,9 +25,12 @@ model.
   bearer auth. Plain paired DPoP sessions renew in place so live sockets and Sharing & access rows
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
-- **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
+- **WebSocket authentication and per-RPC authorization.** Native clients whose sockets support
+  custom headers authenticate `/ws` directly on the upgrade (`Authorization: Bearer` or
+  `Authorization: DPoP` with a `DPoP` proof), falling back to short-lived HTTP-minted tickets if a
+  server or proxy rejects upgrade headers. Browser clients and media routes mint short-lived tickets
+  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC upgrades and
+  tickets stay proof-key bound. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in

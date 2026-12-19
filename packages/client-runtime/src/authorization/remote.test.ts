@@ -12,6 +12,7 @@ import {
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -218,6 +219,32 @@ describe("remote environment authorization", () => {
       expect(url).toBe(
         "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
       );
+    }),
+  );
+
+  it.effect("builds direct DPoP WebSocket headers without secrets in the URL", () =>
+    Effect.gen(function* () {
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+      const result = yield* resolveDirectDpopWebSocketConnection({
+        wsBaseUrl: "wss://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed("upgrade-proof");
+        },
+        connectionMethod: "relay",
+      });
+
+      expect(proofs).toEqual([
+        { method: "GET", url: "https://remote.example.com/ws", accessToken: "dpop-access-token" },
+      ]);
+      expect(result).toEqual({
+        socketUrl: "wss://remote.example.com/ws?connectionMethod=relay",
+        socketHeaders: {
+          authorization: "DPoP dpop-access-token",
+          dpop: "upgrade-proof",
+        },
+      });
     }),
   );
 

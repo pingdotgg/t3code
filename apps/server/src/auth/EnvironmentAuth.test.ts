@@ -1093,5 +1093,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
     );
+
+    it.effect(
+      "authenticates DPoP upgrade headers with key binding, replay, and scheme checks",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const key = makeDpopKey();
+          const other = makeDpopKey();
+          const { access_token: token } =
+            yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+              "desktop-bootstrap-token",
+              ["orchestration:read"],
+              requestMetadata,
+              { proofKeyThumbprint: key.thumbprint },
+            );
+          const host = "192.168.1.50:3773";
+          const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+          const upgrade = (headers: Record<string, string>) =>
+            serverAuth.authenticateWebSocketUpgrade(
+              {
+                method: "GET",
+                url: "/ws?orchestrationProtocol=2",
+                cookies: {},
+                headers: { host, ...headers },
+              } as never,
+              "rpc",
+            );
+
+          const validProof = key.sign({ method: "GET", url: `http://${host}/ws`, token, iat });
+          expect(
+            (yield* upgrade({ authorization: `DPoP ${token}`, dpop: validProof })).sessionId,
+          ).toBeTypeOf("string");
+
+          const replayed = yield* Effect.flip(
+            upgrade({ authorization: `DPoP ${token}`, dpop: validProof }),
+          );
+          expect(
+            replayed._tag === "ServerAuthInvalidCredentialError" && replayed.dpopFailureReason,
+          ).toBe("replay");
+
+          const wrongKey = yield* Effect.flip(
+            upgrade({
+              authorization: `DPoP ${token}`,
+              dpop: other.sign({ method: "GET", url: `http://${host}/ws`, token, iat }),
+            }),
+          );
+          expect(
+            wrongKey._tag === "ServerAuthInvalidCredentialError" && wrongKey.dpopFailureReason,
+          ).toBe("key_mismatch");
+
+          const bearerDowngrade = yield* Effect.flip(upgrade({ authorization: `Bearer ${token}` }));
+          expect(bearerDowngrade._tag).toBe("ServerAuthInvalidCredentialError");
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
+    );
   },
 );

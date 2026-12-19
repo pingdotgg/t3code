@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -930,4 +931,60 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.expectState(approvalBox, { minAttempt: 4 }),
     );
   });
+
+  it.effect(
+    "sends direct DPoP upgrade headers without a ticket and falls back to tickets when rejected",
+    () => {
+      const dpopHost = Story.Host.define("env-dpop-headers", {
+        label: "DPoP Header Box",
+        httpBaseUrl: "https://dpop-headers.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "direct-header-dpop-and-ticket-fallback",
+        initialCloudAccount: { accountId: "account-1" },
+        connection: { directWebSocketHeaders: true },
+        hosts: [dpopHost],
+      })(
+        Story.Relay.linkHost(dpopHost),
+        Story.Client.registerRelay(dpopHost),
+        Story.Client.awaitConnected(dpopHost, { minGeneration: 1 }),
+        Connection.expectTransport(dpopHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+        Story.do("verify DPoP upgrade headers with no secret in URL", (state) => {
+          const socket = state.host(dpopHost).sockets[0]!;
+          expect(socket.headers?.authorization).toMatch(/^DPoP /);
+          expect(socket.headers?.dpop).toBeTruthy();
+          expect(socket.url).not.toContain("wsTicket=");
+        }),
+        Story.do("reject direct-header upgrade and allow ticket fallback", (state) => {
+          const host = state.host(dpopHost);
+          host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
+          host.setHttpHandler("/api/auth/websocket-ticket/rpc", () => {
+            host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
+            host.setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+            return Effect.succeed(
+              Response.json({
+                ticket: "fallback-ws-ticket",
+                expiresAt: "2027-01-01T00:00:00.000Z",
+              }),
+            );
+          });
+        }),
+        Story.Host.dropSockets(dpopHost, { code: 1012 }),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(dpopHost, { minGeneration: 2 }),
+        Connection.expectTransport(dpopHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+        }),
+        Story.do("verify fallback socket used wsTicket without headers", (state) => {
+          const fallbackSocket = state.host(dpopHost).sockets.at(-1)!;
+          expect(fallbackSocket.url).toContain("wsTicket=fallback-ws-ticket");
+          expect(fallbackSocket.headers).toBeUndefined();
+        }),
+      );
+    },
+  );
 });
