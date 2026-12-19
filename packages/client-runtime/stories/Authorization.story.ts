@@ -1,8 +1,9 @@
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth } = Story;
+const { Auth, Connection } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {
@@ -490,6 +491,40 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           connectionId: directRenewId,
           directRenewedFrom: "direct-expiring-token",
         }),
+      );
+    },
+  );
+  it.effect(
+    "a T3 Connect reconnect opens with the saved descriptor and still refuses an updated host",
+    () => {
+      const box = Story.Host.define("env-relay-saved-desc", {
+        label: "Relay Box",
+        httpBaseUrl: "https://relay-saved-desc.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "relay-saved-descriptor-reuse",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://relay-saved-desc.example.test" }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Auth.rememberCounts(box),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Auth.expectCounts(box, { descriptorFetchesDelta: 0 }),
+
+        // The saved descriptor predates an update to a protocol this client cannot speak.
+        Connection.upgradeProtocol(box, { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1 }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.advance("10 seconds"),
+        Story.Client.awaitPhase(box, "available"),
+        Story.settle(),
+        Connection.expectEntry(box, { unsupported: true }),
       );
     },
   );

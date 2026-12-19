@@ -177,6 +177,8 @@ export interface PreparedConnection {
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** The descriptor was saved from an earlier session, so the host has not confirmed it yet. */
+  readonly descriptorSaved?: boolean;
 }
 
 export type SupervisorConnectionPhase =

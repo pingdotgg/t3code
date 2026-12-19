@@ -62,6 +62,8 @@ export interface AuthorizedRemoteEnvironment {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** The descriptor is the caller's saved one, not read from the host on this attempt. */
+  readonly descriptorSaved?: boolean;
 }
 
 export interface RemoteEnvironmentAuthorizationOptions {
@@ -97,6 +99,11 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
        * environment's LAN or tailnet address.
        */
       readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      /**
+       * What this environment last said about itself. A cached token over T3 Connect opens
+       * with it instead of reading the descriptor again; the session then checks the identity.
+       */
+      readonly savedDescriptor?: ExecutionEnvironmentDescriptor;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
@@ -726,9 +733,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       token: TokenStore.RemoteDpopAccessToken,
       socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
-    ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
-    // A cached token comes without a descriptor. That read needs no ticket, so
-    // it runs beside the ticket request, and a failed ticket abandons it.
+      descriptorSaved = false,
+    ) => ({
+      ...httpAuthorization(token, endpoint?.httpBaseUrl),
+      socketUrl,
+      descriptor,
+      ...(descriptorSaved ? { descriptorSaved } : {}),
+    });
+    // A cached token comes without a descriptor. Without a saved one it is read
+    // again. That read needs no ticket, so it runs beside the ticket request,
+    // and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
       ReturnType<typeof authorized>,
       RemoteEnvironmentAuthError | ConnectionAttemptError
@@ -743,6 +757,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const known = directDescriptor ?? issued.descriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
+      }
+      const saved = input.savedDescriptor;
+      if (saved !== undefined) {
+        return Result.map(yield* socket, (socketUrl) =>
+          authorized(issued.token, socketUrl, saved, true),
+        );
       }
       const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
