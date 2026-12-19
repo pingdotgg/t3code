@@ -593,10 +593,18 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
+    releaseAgeBlocked: Schema.optional(Schema.Boolean),
+    releaseAgeCutoff: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.reason === "command_failed" && this.releaseAgeBlocked) {
+      const policy = this.releaseAgeCutoff
+        ? `min-release-age / before cutoff: ${this.releaseAgeCutoff}`
+        : "min-release-age / before";
+      return `Device ${this.operation} failed: npm blocked installing device tools because of your npm release-age policy (${policy}). If using min-release-age, wait until the release ages past that cutoff; if using a fixed before date, adjust your npm config, then retry.`;
+    }
     const explanation = {
       command_failed: `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
       request_failed: "Could not communicate with device support. Try refreshing devices.",
