@@ -148,6 +148,8 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     return Promise.resolved(Unit)
   }
 
+  override fun setVoiceSendActive(id: Double, active: Boolean) = Unit
+
   override fun setKeepAwake(enabled: Boolean) {
     mainHandler.post {
       val window = currentActivity()?.window ?: return@post

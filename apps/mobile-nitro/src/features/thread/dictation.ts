@@ -27,11 +27,11 @@ export type Dictation = {
   readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
   readonly sendQueued: boolean;
-  /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
+  /** The queued send's transcript is in the draft; claim it with `runQueuedSend`. */
   readonly sendReady: boolean;
   /** Stops recording and sends once the transcript is committed; false when it cannot queue. */
   readonly queueSend: () => boolean;
-  readonly takeQueuedSend: () => boolean;
+  readonly runQueuedSend: (send: () => Promise<void>) => Promise<void>;
 };
 
 /**
@@ -87,6 +87,6 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
       pendingSend !== null &&
       resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire",
     queueSend: () => globalVoiceSession.queueSend(draft.ownerKey),
-    takeQueuedSend: () => globalVoiceSession.takePendingSend(draft.ownerKey),
+    runQueuedSend: (send) => globalVoiceSession.runPendingSend(draft.ownerKey, send),
   };
 }
