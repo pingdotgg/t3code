@@ -112,6 +112,11 @@ function projectWorkspaceMatchesSnapshot(
 const BACKFILL_ATTEMPTS = 5;
 const BACKFILL_THREADS = 64;
 const REPOSITORY_LOOKUP_CONCURRENCY = 4;
+const MISSING_REPOSITORY_COOLDOWN_MS = 60 * 60 * 1_000;
+
+function isMissingRepositoryCause(cause: Cause.Cause<unknown>): boolean {
+  return /could not find the repository|repository not found/i.test(Cause.pretty(cause));
+}
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -131,6 +136,21 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const missingRepositoryCooldowns = new Map<string, number>();
+
+  const isRepositoryInCooldown = (repository: string, nowMs: number): boolean => {
+    const key = repository.toLowerCase();
+    const until = missingRepositoryCooldowns.get(key);
+    if (until === undefined) return false;
+    if (nowMs >= until) {
+      missingRepositoryCooldowns.delete(key);
+      return false;
+    }
+    return true;
+  };
+  const recordMissingRepositoryCooldown = (repository: string, nowMs: number) => {
+    missingRepositoryCooldowns.set(repository.toLowerCase(), nowMs + MISSING_REPOSITORY_COOLDOWN_MS);
+  };
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -329,15 +349,40 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          if (
+            first.branch !== null &&
+            repository !== null &&
+            !request.refresh &&
+            isRepositoryInCooldown(repository, nowMs)
+          ) {
+            return finishBackfill(group);
+          }
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
               ? null
-              : yield* git.branchPullRequest(
-                  { cwd, branch: first.branch },
-                  { refresh: request.refresh, confirmTerminal: false },
-                );
+              : yield* git
+                  .branchPullRequest(
+                    { cwd, branch: first.branch },
+                    { refresh: request.refresh, confirmTerminal: false },
+                  )
+                  .pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        if (repository !== null) {
+                          missingRepositoryCooldowns.delete(repository.toLowerCase());
+                        }
+                      }),
+                    ),
+                    Effect.tapCause((cause) =>
+                      Effect.sync(() => {
+                        if (repository !== null && isMissingRepositoryCause(cause)) {
+                          recordMissingRepositoryCooldown(repository, nowMs);
+                        }
+                      }),
+                    ),
+                  );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
           if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
             return finishBackfill(group);
@@ -494,7 +539,13 @@ export const make = Effect.gen(function* () {
               Effect.logWarning("thread branch pull request lookup failed", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() =>
+                    isMissingRepositoryCause(cause) ? finishBackfill(group) : failBackfill(group),
+                  ),
+                ),
+              ),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
