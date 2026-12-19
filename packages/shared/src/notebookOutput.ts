@@ -14,7 +14,8 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = stripSavedOsc(text);
+  // NEL and its seven-bit form ESC E start a new line, as in live command output.
+  text = stripSavedOsc(text).replace(/\u001b\0*E|\u0085/gu, "\n");
   if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
