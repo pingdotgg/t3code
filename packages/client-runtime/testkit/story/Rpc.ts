@@ -10,6 +10,11 @@ import {
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts";
+import {
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  socketFrameCodecAccepted,
+  type SocketFrameDecoder,
+} from "@t3tools/shared/socketFrameCodec";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -40,7 +45,9 @@ import {
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
+import { setCompactWireEnabled } from "../../src/rpc/compactWire.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
+import { SocketZstdDecoder } from "../../src/rpc/socketFrameDecoders.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
 import {
   FakeWebSocket,
@@ -404,6 +411,8 @@ export const Rpc = {
       readonly target?: "bearer" | "primary";
       readonly throttledClock?: boolean;
       readonly awaitReady?: boolean;
+      /** Turns the Labs "Compact sync" switch on for the story, with this platform zstd decoder. */
+      readonly compactWire?: { readonly zstd?: () => SocketFrameDecoder };
     } = {},
   ): StoryStep {
     return doStep(`open direct RPC session to ${box.environmentId}`, (state) =>
@@ -411,6 +420,12 @@ export const Rpc = {
         const host = state.host(box);
         const ctx = getBox(state, box);
         yield* closeDirectSession(ctx);
+        if (options.compactWire !== undefined) {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => setCompactWireEnabled(true)),
+            () => Effect.sync(() => setCompactWireEnabled(false)),
+          );
+        }
 
         const scope = yield* Scope.make();
         ctx.directScope = scope;
@@ -418,7 +433,10 @@ export const Rpc = {
           Effect.suspend(() => (ctx.directScope === scope ? closeDirectSession(ctx) : Effect.void)),
         );
 
-        const wsLayer = Layer.succeed(Socket.WebSocketConstructor, state.webSocketConstructor);
+        const wsLayer = Layer.merge(
+          Layer.succeed(Socket.WebSocketConstructor, state.webSocketConstructor),
+          Layer.succeed(SocketZstdDecoder, options.compactWire?.zstd),
+        );
         const factory = yield* RpcSession.RpcSessionFactory.pipe(
           Effect.provide(
             RpcSession.layer(options.sessionOptions ?? {}).pipe(Layer.provide(wsLayer)),
@@ -754,6 +772,8 @@ export const Rpc = {
       readonly cwd: string;
       readonly partBytes: number;
       readonly interval: Duration.Input;
+      /** Makes a part's binary frame for a socket that offered the `zstd` frame codec. */
+      readonly frameCodec?: (part: string) => Uint8Array;
     },
   ): StoryStep {
     return doStep(`serve split-frame initial config on ${box.environmentId}`, (state) => {
@@ -770,13 +790,29 @@ export const Rpc = {
           });
           const parts = splitSocketFrame(payload, options.partBytes);
           ctx.splitPartCount = parts.length;
+          const frameCodec = new URL(socket.url).searchParams
+            .get(SOCKET_FRAME_CODECS_QUERY_PARAM)
+            ?.split(",")
+            .includes("zstd")
+            ? options.frameCodec
+            : undefined;
+          if (frameCodec !== undefined) socket.serverMessage(socketFrameCodecAccepted("zstd"));
           for (const part of parts) {
             yield* Effect.sleep(options.interval);
-            socket.serverMessage(part);
+            socket.serverMessage(frameCodec?.(part) ?? part);
           }
         }),
       );
     });
+  },
+
+  sendFrame(box: HostRef, frame: string | Uint8Array): StoryStep {
+    return doStep(`send a raw frame on ${box.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        resolveSocket(state, box).serverMessage(frame);
+        yield* TestClock.adjust(0);
+      }),
+    );
   },
 
   advanceUntilConnected(box: HostRef, options: { readonly maxSeconds: number }): StoryStep {
