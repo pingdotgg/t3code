@@ -261,6 +261,7 @@ interface XmlNode {
   pptxSymbol?: boolean;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
+  hasOmittedDescendant?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
   spaceCount?: number;
@@ -720,7 +721,15 @@ function formatOfficeMathScript(node: XmlNode) {
   const limit = parts.find((child) => child.name === "lim");
   const sub = node.name === "limLow" ? limit : parts.find((child) => child.name === "sub");
   const sup = node.name === "limUpp" ? limit : parts.find((child) => child.name === "sup");
-  if (!base || !hasVisibleText(base)) return;
+  if (!base) return;
+  // Pandoc puts left scripts on a zero-width space before the symbol, e.g. {}_6^14 C.
+  const emptyBase = !hasVisibleText(base);
+  if (emptyBase) {
+    if (!["sSub", "sSup", "sSubSup"].includes(node.name)) return;
+    if (base.officeHiddenContent || base.hasOmittedDescendant) return;
+    if (!text(base).every((part) => typeof part === "string" && /^[\s\u200b]*$/u.test(part)))
+      return;
+  }
   if (node.name === "sSup" || node.name === "limUpp" ? sub !== undefined : !sub) return;
   if (node.name === "sSub" || node.name === "limLow" ? sup !== undefined : !sup) return;
   for (const child of node.children) {
@@ -732,11 +741,11 @@ function formatOfficeMathScript(node: XmlNode) {
   const showSup = sup && hasVisibleText(sup);
   if (!showSub && !showSup) return;
   const leading = node.name === "sPre";
-  const prime = !leading && showSup && isPrimeScript(sup);
+  const prime = !leading && !emptyBase && showSup && isPrimeScript(sup);
   if (prime && !showSub) return formatPrime(node, sup, groupOfficeMathOperand(base, "scriptBase"));
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
-  node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
+  node.children = leading || emptyBase ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
   if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
@@ -945,7 +954,14 @@ function formatMathmlExpression(
 
   const [left, right, upper] = operands;
   const paired = node.name === "msubsup" || node.name === "munderover";
-  if (!left || !right || operands.length !== (paired ? 3 : 2) || !hasVisibleText(left)) return;
+  if (!left || !right || operands.length !== (paired ? 3 : 2)) return;
+  // Pandoc uses an empty mi or mrow as the base for left scripts.
+  const emptyBase = !hasVisibleText(left);
+  if (emptyBase) {
+    if (!["msub", "msup", "msubsup"].includes(node.name)) return;
+    if (!["mi", "mrow"].includes(left.name)) return;
+    if (left.hasText || left.hasOmittedDescendant || children(left).length) return;
+  }
   let limitOperator: string | undefined;
   let rightAccent = false;
   let upperAccent = false;
@@ -995,19 +1011,23 @@ function formatMathmlExpression(
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
-    if (superscript && isPrimeScript(right)) {
+    if (superscript && !emptyBase && isPrimeScript(right)) {
       if (!limitOperator) formatPrime(node, right, group(left));
       return;
     }
     node.mathExpression = true;
     const operator = fraction ? "/" : superscript ? "^" : "_";
-    if (limitOperator) node.mathmlScriptBase = left;
-    node.children = limitOperator ? [limitOperator] : group(left);
+    const base = emptyBase ? "{}" : limitOperator;
+    if (base) node.mathmlScriptBase = left;
+    node.children = base ? [base] : group(left);
     // Keep the accent on the operator, before either limit.
     if (rightAccent) node.children.push(right);
     if (upperAccent && upper) node.children.push(upper);
     if (showRight) node.children.push(operator, ...group(right));
-    if (showUpper) node.children.push(...(isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]));
+    if (showUpper)
+      node.children.push(
+        ...(!emptyBase && isPrimeScript(upper) ? [upper] : ["^", ...group(upper)]),
+      );
   }
 }
 
@@ -1784,6 +1804,14 @@ function xml(
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
+    const discardWordNode = wordRunHidden || (extension === ".docx" && node.name === "del");
+    const hidden = HIDDEN.has(node.name);
+    // Both discarded w:del runs and skipped w:moveFrom nodes can leave a script base empty.
+    if (
+      (discardWordNode || (extension === ".docx" && hidden)) &&
+      (node.hasText || node.hasOmittedDescendant)
+    )
+      parent.hasOmittedDescendant = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
@@ -1803,8 +1831,7 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
-      wordRunHidden ||
+      discardWordNode ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
       (odf &&
@@ -1838,6 +1865,7 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
+      if (extension === ".epub") parent.hasOmittedDescendant = true;
       if (wordRunHidden)
         parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
       return;
@@ -2051,8 +2079,11 @@ function xml(
         node.hasText = true;
       }
     }
+    if (hidden) return;
+    // Omitted content rules out an empty script base but cannot select an mc:Choice.
+    if (node.hasOmittedDescendant) parent.hasOmittedDescendant = true;
     const hasContent = node.hasText || node.name === "noBreakHyphen";
-    if (HIDDEN.has(node.name) || (!hasContent && !node.officeHiddenContent)) return;
+    if (!hasContent && !node.officeHiddenContent) return;
     if (hasContent) parent.hasText = true;
     if (node.officeHiddenContent) parent.officeHiddenContent = true;
     if (node.name === "Choice") parent.hasTextChoice = true;

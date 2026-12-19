@@ -87,7 +87,7 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v28.txt");
+      expect(sidecar).toBe(path + "-v29.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -123,7 +123,7 @@ describe("DocumentText", () => {
       const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v25.txt");
+      expect(sidecar).toBe(path + "-v26.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -155,7 +155,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v12.txt");
+      expect(sidecar).toBe(path + "-v13.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -234,8 +234,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v23.txt");
-        expect(NodeFS.readFileSync(path + "-v23.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v24.txt");
+        expect(NodeFS.readFileSync(path + "-v24.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -719,6 +719,10 @@ describe("DocumentText", () => {
         [derivative(mathRun("(a+b)")), "(a+b)′"],
         [derivative(mathRun("f")), "f′"],
         [square("y"), "y^2"],
+        [
+          `<eq:sSubSup><eq:e>${mathRun("\u200b")}</eq:e><eq:sub>${mathRun("6")}</eq:sub><eq:sup>${mathRun("14")}</eq:sup></eq:sSubSup>${mathRun("C")}`,
+          "{}_6^14 C",
+        ],
         [mathRun("(a+b") + square(")"), "(a+b)^2"],
         [mathRun("|x") + square("|"), "|x|^2"],
         [square("[a+b]"), "[a+b]^2"],
@@ -753,11 +757,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v27.txt" : "-v23.txt");
-        NodeFS.writeFileSync(stale, "([a+b])^2");
+        const stale = path + (word ? "-v28.txt" : "-v25.txt");
+        NodeFS.writeFileSync(stale, "614C");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v28.txt" : "-v25.txt");
+        const current = path + (word ? "-v29.txt" : "-v26.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1123,6 +1127,7 @@ describe("DocumentText", () => {
               '<msub><mrow><mi mathvariant="normal">log</mi><mo>&#8289;</mo></mrow><mn>2</mn></msub><mi>n</mi><mo>+</mo>' +
               '<msup><mrow><mi mathvariant="normal">sin</mi><mo>&#8289;</mo></mrow><mn>2</mn></msup><mi>x</mi></math>.</p>' +
               '<p>Terms: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mi>x</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msub><mi>x</mi><msup><mi>i</mi><mn>2</mn></msup></msub></math>.</p>' +
+              '<p>Carbon: <math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mrow/><mn>6</mn><mn>14</mn></msubsup><mi>C</mi></math> vs 614C.</p>' +
               '<p>Isotope: <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mrow><mi mathvariant="normal">C</mi></mrow><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>, sum <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mo>∑</mo><mprescripts/><mi>b</mi><mi>a</mi></mmultiscripts></math>, tensor <math xmlns="http://www.w3.org/1998/Math/MathML"><mmultiscripts><mi>R</mi><mi>i</mi><none/><none/><mi>j</mi></mmultiscripts></math>.</p>' +
               '<p>Fenced: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><mfenced><mrow><mn>3</mn><mo>+</mo><mn>4</mn></mrow></mfenced>' +
               '<mo>,</mo><mfenced open="[" close=")" separators=";"><mn>0</mn><mn>1</mn></mfenced><mo>,</mo>' +
@@ -1170,6 +1175,7 @@ describe("DocumentText", () => {
             "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
+            "Carbon: {}_6^14 C vs 614C.",
             "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
             "Fenced: 2(3+4),[0;1),(x+1)^2 vs 23+4.",
             "Stretchy: (a+b)^2,[a+b]_i,((a)+(b))^2,([0,1))^2,([0,1)∪(2,3])^2,{x|x∈[0,1)}′.",
@@ -1237,6 +1243,7 @@ describe("DocumentText", () => {
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
+            NodeFS.writeFileSync(path + "-v12.txt", "614C");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1249,6 +1256,7 @@ describe("DocumentText", () => {
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
             NodeFS.writeFileSync(path + "-v6.txt", "((a+b))^2");
+            NodeFS.writeFileSync(path + "-v8.txt", "614C");
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
@@ -1306,16 +1314,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
             NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
             NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
+            NodeFS.writeFileSync(path + "-v23.txt", "Carbon: 614C vs 614C.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v12.txt"
+              ? path + "-v13.txt"
               : item.ext === "docx"
-                ? path + "-v28.txt"
+                ? path + "-v29.txt"
                 : item.ext === "pptx"
-                  ? path + "-v25.txt"
+                  ? path + "-v26.txt"
                   : item.ext === "epub"
-                    ? path + "-v23.txt"
+                    ? path + "-v24.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
