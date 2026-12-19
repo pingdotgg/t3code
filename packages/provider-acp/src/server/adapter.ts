@@ -2710,8 +2710,8 @@ interface SnapshotMessageState {
   readonly messages: Map<string, OrchestrationV2ConversationMessage>;
   /** Messages loaded from thought chunks; `messages` stores them as assistant text. */
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
-  /** Uncut text of user messages whose display cut may have split T3's instructions. */
-  readonly uncutUserText: Map<string, UncutUserText>;
+  /** Loaded user blocks kept separate so T3's instructions unwrap per block, not across attachments. */
+  readonly loadedUserBlocks: Map<string, ReadonlyArray<LoadedUserBlock>>;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
@@ -2722,6 +2722,68 @@ interface UncutUserText {
   readonly text: string;
   readonly parts: ReadonlyArray<readonly [shown: number, uncut: number]>;
 }
+
+interface LoadedUserBlock {
+  readonly isText: boolean;
+  readonly display: string;
+  readonly uncut: UncutUserText | undefined;
+}
+
+interface IncomingHistoryBlock {
+  readonly isText: boolean;
+  readonly display: string;
+  readonly uncut: string;
+}
+
+const makeLoadedUserBlock = (block: IncomingHistoryBlock): LoadedUserBlock => ({
+  isText: block.isText,
+  display: block.display,
+  uncut:
+    block.isText &&
+    block.uncut.length > block.display.length &&
+    mayContainT3PromptInstructions(block.uncut)
+      ? { text: block.uncut, parts: [[block.display.length, block.uncut.length]] }
+      : undefined,
+});
+
+const mergeLoadedUserTextBlock = (
+  previous: LoadedUserBlock,
+  block: IncomingHistoryBlock,
+): LoadedUserBlock => {
+  const display = `${previous.display}${block.display}`;
+  const uncutBefore = previous.uncut;
+  const uncut: UncutUserText | undefined =
+    uncutBefore !== undefined || block.uncut.length > block.display.length
+      ? {
+          text: `${uncutBefore?.text ?? previous.display}${block.uncut}`,
+          parts: [
+            ...(uncutBefore?.parts ?? [[previous.display.length, previous.display.length]]),
+            [block.display.length, block.uncut.length],
+          ],
+        }
+      : undefined;
+  return {
+    isText: true,
+    display,
+    uncut: uncut !== undefined && mayContainT3PromptInstructions(uncut.text) ? uncut : undefined,
+  };
+};
+
+const appendLoadedUserBlocks = (
+  previousBlocks: ReadonlyArray<LoadedUserBlock>,
+  incoming: ReadonlyArray<IncomingHistoryBlock>,
+): ReadonlyArray<LoadedUserBlock> => {
+  const next = [...previousBlocks];
+  for (const block of incoming) {
+    const last = next.at(-1);
+    if (block.isText && last?.isText) {
+      next[next.length - 1] = mergeLoadedUserTextBlock(last, block);
+    } else {
+      next.push(makeLoadedUserBlock(block));
+    }
+  }
+  return next;
+};
 
 const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number => {
   let shown = 0;
@@ -2749,11 +2811,19 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
   return recovered === uncut.text ? shown : boundedContentText(recovered);
 };
 
+const unwrapLoadedUserBlocks = (blocks: ReadonlyArray<LoadedUserBlock>): string =>
+  blocks
+    .flatMap((block) => {
+      const shown = block.isText ? unwrapLoadedUserText(block.display, block.uncut) : block.display;
+      return shown.length === 0 ? [] : [shown];
+    })
+    .join("\n");
+
 const emptySnapshotState = (): SnapshotMessageState => ({
   order: [],
   messages: new Map(),
   reasoningIds: new Set(),
-  uncutUserText: new Map(),
+  loadedUserBlocks: new Map(),
   loadingRole: null,
   loadingMessageId: null,
   loadingIndex: 0,
@@ -4445,6 +4515,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Ref.update(snapshot, (current) => {
             const key = String(message.id);
             if (!current.messages.has(key)) current.order.push(key);
+            current.loadedUserBlocks.delete(key);
             current.messages.set(key, message);
             return current;
           });
@@ -7726,12 +7797,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (
             notification: EffectAcpSchema.SessionNotification,
             role: "user" | "assistant" | "thought",
-            blocks: ReadonlyArray<{ readonly display: string; readonly uncut: string }>,
+            blocks: ReadonlyArray<IncomingHistoryBlock>,
             replace = false,
           ) {
-            const text = blocks.map((block) => block.display).join("\n");
-            const uncutText = blocks.map((block) => block.uncut).join("\n");
-            if (text.length === 0 && !replace) return;
+            if (!replace && blocks.every((block) => block.display.length === 0)) return;
+            const text = role === "user" ? "" : blocks.map((block) => block.display).join("\n");
             const now = yield* DateTime.now;
             yield* Ref.update(snapshot, (current) => {
               const update = notification.update;
@@ -7758,27 +7828,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const previous = current.messages.get(key);
               if (previous === undefined) current.order.push(key);
               if (role === "user") {
-                const uncutBefore = replace ? undefined : current.uncutUserText.get(key);
-                const shownBefore = replace ? "" : (previous?.text ?? "");
-                const parts = blocks.flatMap((block, index) => [
-                  ...(index === 0 ? [] : [[1, 1] as const]),
-                  [block.display.length, block.uncut.length] as const,
-                ]);
-                const uncut: UncutUserText | undefined =
-                  uncutBefore !== undefined || uncutText.length > text.length
-                    ? {
-                        text: `${uncutBefore?.text ?? shownBefore}${uncutText}`,
-                        parts: [
-                          ...(uncutBefore?.parts ?? [[shownBefore.length, shownBefore.length]]),
-                          ...parts,
-                        ],
-                      }
-                    : undefined;
-                if (uncut !== undefined && mayContainT3PromptInstructions(uncut.text)) {
-                  current.uncutUserText.set(key, uncut);
-                } else {
-                  current.uncutUserText.delete(key);
-                }
+                const nextBlocks = replace
+                  ? blocks.map(makeLoadedUserBlock)
+                  : appendLoadedUserBlocks(current.loadedUserBlocks.get(key) ?? [], blocks);
+                current.loadedUserBlocks.set(key, nextBlocks);
               }
               current.messages.set(key, {
                 createdBy: previous?.createdBy ?? (role === "user" ? "user" : "agent"),
@@ -7788,7 +7841,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 runId: null,
                 nodeId: null,
                 role: role === "user" ? "user" : "assistant",
-                text: replace ? text : `${previous?.text ?? ""}${text}`,
+                text: role === "user" ? "" : replace ? text : `${previous?.text ?? ""}${text}`,
                 attachments: [],
                 streaming: false,
                 createdAt: previous?.createdAt ?? now,
@@ -8406,6 +8459,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : "assistant",
                 [
                   {
+                    isText: update.content.type === "text",
                     display: text,
                     uncut: update.content.type === "text" ? update.content.text : text,
                   },
@@ -8422,7 +8476,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const display = acpContentBlockDisplayText(content);
               return display === undefined
                 ? []
-                : [{ display, uncut: content.type === "text" ? content.text : display }];
+                : [
+                    {
+                      isText: content.type === "text",
+                      display,
+                      uncut: content.type === "text" ? content.text : display,
+                    },
+                  ];
             });
             yield* appendLoadedHistory(
               notification,
@@ -14678,11 +14738,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const messages = state.order.flatMap((key) => {
                     const message = state.messages.get(key);
                     if (message === undefined) return [];
+                    const userBlocks =
+                      message.role === "user" ? state.loadedUserBlocks.get(key) : undefined;
                     const normalized =
                       message.role === "user"
                         ? {
                             ...message,
-                            text: unwrapLoadedUserText(message.text, state.uncutUserText.get(key)),
+                            text:
+                              userBlocks !== undefined
+                                ? unwrapLoadedUserBlocks(userBlocks)
+                                : stripT3PromptInstructions(message.text),
                           }
                         : message;
                     return normalized.text.trim().length === 0 &&
