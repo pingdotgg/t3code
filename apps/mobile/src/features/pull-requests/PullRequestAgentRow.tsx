@@ -1,7 +1,7 @@
 import type { PullRequestDetail } from "@t3tools/contracts";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestCardRow } from "./PullRequestControls";
-import type { PullRequestAgentTask } from "./pullRequestAgentTasks";
+import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 import type { PullRequestParams } from "./usePullRequestDiff";
 
@@ -17,7 +17,7 @@ export function PullRequestAgentRow(props: {
   const row = (
     <PullRequestCardRow
       title={props.title ?? action.title}
-      icon="sparkles"
+      icon="hammer"
       accessibilityLabel={props.title ?? action.title}
       menu={agent.chooseThread && !action.attributes.disabled}
       onPress={

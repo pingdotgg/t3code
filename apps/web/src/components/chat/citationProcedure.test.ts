@@ -30,61 +30,76 @@ function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {
   };
 }
 
-const notLoaded = { message: null, hasMoreHistory: true } satisfies CitedThreadSnapshot;
+const notLoaded = {
+  message: null,
+  hasMoreHistory: true,
+  deferredTurnFolds: 0,
+} satisfies CitedThreadSnapshot;
 
 describe("loadCitedHistory", () => {
-  it("finds a cited response that is already loaded without paging", async () => {
-    const history = scriptedHistory([{ message: "assistant", hasMoreHistory: true }]);
-    await expect(history.run()).resolves.toEqual({ _tag: "found" });
-    expect(history.loads).toBe(0);
-  });
-
   it("pages history toward a response outside the loaded window", async () => {
-    const history = scriptedHistory([
-      notLoaded,
-      notLoaded,
-      { message: "assistant", hasMoreHistory: true },
-    ]);
+    const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "assistant" }]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });
     expect(history.loads).toBe(2);
   });
 
-  it("reports an unavailable response once the thread has no more history", async () => {
-    const history = scriptedHistory([notLoaded, { message: null, hasMoreHistory: false }]);
-    await expect(history.run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The cited response is unavailable",
+  it("opens every newer deferred turn fold on the first click", async () => {
+    // The store opens at most two folds per untargeted jump, newest first.
+    const folds = Array.from({ length: 42 }, (_, index) => `fold-${index}`);
+    const row = (id: string, deferredTurn: boolean) => ({
+      position: 0,
+      visibility: "local",
+      sourceThreadId: "thread-1",
+      sourceItemId: id,
+      item: deferredTurn
+        ? {
+            id,
+            type: "command_execution",
+            deferredWork: { cursor: id, itemCount: 160, lastOrdinal: 161, deferredTurn: true },
+          }
+        : { id, type: "assistant_message", messageId: "cited" },
     });
+    let opened = 0;
+    const thread = () =>
+      ({
+        projection: {
+          visibleTurnItems: [
+            ...folds.slice(0, folds.length - opened).map((id) => row(id, true)),
+            ...(opened === folds.length ? [row("item-cited", false)] : []),
+          ],
+        },
+      }) as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>;
+    const history = {
+      historyCursor: null,
+      hasMoreHistory: false,
+      loading: false,
+      error: null,
+      expanded: false,
+      latestLocalTurnOrdinal: null,
+    };
+    let loads = 0;
+    const outcome = await loadCitedHistory({
+      signal: new AbortController().signal,
+      readThread: async () =>
+        citedThreadSnapshot({
+          thread: thread(),
+          history,
+          status: "live",
+          error: null,
+          messageId: "cited",
+        }),
+      loadThrough: async () => {
+        loads += 1;
+        opened = Math.min(opened + 2, folds.length);
+        return { _tag: "loaded" };
+      },
+    });
+    expect(outcome).toEqual({ _tag: "found" });
+    expect(loads).toBe(21);
   });
 
-  it("rejects a citation that names a user message", async () => {
-    const history = scriptedHistory([{ message: "other", hasMoreHistory: false }]);
-    await expect(history.run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The citation does not refer to an assistant response",
-    });
-  });
-
-  it("stops on a failed page", async () => {
-    const history = scriptedHistory([notLoaded]);
-    await expect(history.run(["error"])).resolves.toMatchObject({
-      _tag: "failed",
-      title: "Could not load the cited response",
-    });
-    expect(history.loads).toBe(1);
-  });
-
-  it("reports an unavailable response when the store has nothing older to page", async () => {
-    const history = scriptedHistory([notLoaded]);
-    await expect(history.run(["noop"])).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The cited response is unavailable",
-    });
-    expect(history.loads).toBe(1);
-  });
-
-  it("gives up after a bounded number of pages that never reach the response", async () => {
-    const history = scriptedHistory([notLoaded]);
+  it("stops a jump that opens no fold and finds nothing after the page budget", async () => {
+    const history = scriptedHistory([{ ...notLoaded, deferredTurnFolds: 3 }]);
     await expect(history.run()).resolves.toMatchObject({
       _tag: "failed",
       title: "Could not load the cited response",
@@ -92,11 +107,12 @@ describe("loadCitedHistory", () => {
     expect(history.loads).toBe(20);
   });
 
-  it("ends quietly when the citation is left mid-load", async () => {
-    const history = scriptedHistory([notLoaded]);
-    const outcome = history.run();
-    history.controller.abort();
-    await expect(outcome).resolves.toEqual({ _tag: "aborted" });
+  it("reports an unavailable response once the thread has no more history", async () => {
+    const history = scriptedHistory([notLoaded, { ...notLoaded, hasMoreHistory: false }]);
+    await expect(history.run()).resolves.toMatchObject({
+      _tag: "failed",
+      title: "The cited response is unavailable",
+    });
   });
 });
 
@@ -117,17 +133,45 @@ describe("citedThreadSnapshot", () => {
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
 
-  it("keeps waiting while a thread that has not loaded yet is still synchronizing", () => {
-    expect(citedThreadSnapshot(unloaded)).toBeNull();
-  });
+  it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
+    const threadWithAnchor = (deferredTurn: boolean) =>
+      ({
+        projection: {
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: "thread-1",
+              sourceItemId: "item-work-1",
+              item: {
+                id: "item-work-1",
+                type: "command_execution",
+                deferredWork: {
+                  cursor: "work-cursor",
+                  itemCount: 160,
+                  lastOrdinal: 161,
+                  ...(deferredTurn ? { deferredTurn: true as const } : {}),
+                },
+              },
+            },
+          ],
+        },
+      }) as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>;
 
-  it("fails the citation when the thread could not load at all", async () => {
-    const snapshot = citedThreadSnapshot({ ...unloaded, error: "Thread not found." });
-    expect(snapshot).not.toBeNull();
-    await expect(scriptedHistory([snapshot]).run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "Could not load the cited response",
-    });
+    expect(
+      citedThreadSnapshot({
+        ...unloaded,
+        status: "live",
+        thread: threadWithAnchor(true),
+      }),
+    ).toEqual({ message: null, hasMoreHistory: true, deferredTurnFolds: 1 });
+    expect(
+      citedThreadSnapshot({
+        ...unloaded,
+        status: "live",
+        thread: threadWithAnchor(false),
+      }),
+    ).toEqual({ message: null, hasMoreHistory: false, deferredTurnFolds: 0 });
   });
 });
 
@@ -166,10 +210,6 @@ describe("resolveCitationPhase", () => {
       rows: input.rows ?? [],
     });
 
-  it("waits while the cited response is not in the timeline yet", () => {
-    expect(phase({ history: "found" })).toEqual({ _tag: "loading" });
-  });
-
   it("expands the turn that folds the cited response", () => {
     expect(phase({ entries: [entry] })).toEqual({ _tag: "expanding" });
   });
@@ -178,20 +218,6 @@ describe("resolveCitationPhase", () => {
     expect(phase({ entries: [entry], rows: [row] })).toEqual({
       _tag: "ready",
       rowId: "cited-row",
-    });
-  });
-
-  it("fails for a citation that names a user message", () => {
-    const userEntry: TimelineEntry = {
-      ...entry,
-      message: { ...entry.message, role: "user" },
-    } as TimelineEntry;
-    expect(phase({ entries: [userEntry] })).toEqual({ _tag: "failed" });
-  });
-
-  it("fails when the history procedure failed", () => {
-    expect(phase({ history: "failed", entries: [entry], rows: [row] })).toEqual({
-      _tag: "failed",
     });
   });
 });

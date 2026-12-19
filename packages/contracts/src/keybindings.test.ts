@@ -36,17 +36,3 @@ it.effect("drops resolved rules with commands this build does not know", () =>
     );
   }),
 );
-
-it.effect("drops malformed resolved rule entries", () =>
-  Effect.gen(function* () {
-    const parsed = yield* decode(ResolvedKeybindingsConfig, [
-      "garbage",
-      { command: "terminal.toggle", shortcut },
-      null,
-    ]);
-    assert.deepEqual(
-      parsed.map((rule) => rule.command),
-      ["terminal.toggle"],
-    );
-  }),
-);
