@@ -1,9 +1,11 @@
 import { useAuth, useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
   type ConnectMcpApprovalCall,
   ConnectMcpApprovalUnavailableError,
+  isConnectMcpApprovalPending,
 } from "@t3tools/client-runtime/state/connectMcpApproval";
 import { type AuthMcpApprovalDetails, EnvironmentId } from "@t3tools/contracts";
 import * as Result from "effect/Result";
@@ -42,6 +44,12 @@ function connectTransport(
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
     const result = await runConnectMcpApproval(environmentId, call);
     if (Result.isFailure(result)) {
+      if (isConnectMcpApprovalPending(result.failure) && result.failure.i18nMessage !== undefined) {
+        return {
+          kind: "error",
+          message: resolveMarkedText(result.failure.i18nMessage, await getMessages()),
+        };
+      }
       return {
         kind: "error",
         message: isUnavailable(result.failure)
