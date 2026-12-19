@@ -106,7 +106,7 @@ export default mergeConfig(
       entry: packBootstrap
         ? ["src/bin.ts"]
         : packExecutable
-          ? ["src/binMain.ts"]
+          ? { binMain: "src/binMain.ts", serviceLauncher: "src/cli/serviceLauncher.ts" }
           : ["src/bin.ts", "src/claude-history-worker.ts"],
       outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
@@ -142,7 +142,8 @@ export default mergeConfig(
         // alwaysBundle=false has no opinion; neverBundle must retain transitive native acceleration.
         alwaysBundle: shouldBundleCliDependency,
         neverBundle: (id: string) =>
-          (packBootstrap && id === "./binMain.ts") || isExternalCliDependency(id),
+          (packBootstrap && (id === "./binMain.ts" || id === "./cli/serviceLauncher.ts")) ||
+          isExternalCliDependency(id),
         onlyBundle: false,
       },
       banner: {
