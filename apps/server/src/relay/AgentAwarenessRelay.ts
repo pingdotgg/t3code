@@ -25,7 +25,6 @@ import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +39,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
@@ -223,6 +223,7 @@ const decodePendingRemovals = Schema.decodeUnknownOption(PendingRemovalsJson);
 const encodePendingRemovals = Schema.encodeEffect(PendingRemovalsJson);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
+const RELAY_UNAVAILABLE_PAUSE_SECONDS = 60;
 
 function sanitizeRelayAgentActivityState(
   state: RelayAgentActivityState | null,
@@ -550,8 +551,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
-  // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
-  const heldCompletions = new Set<ThreadId>();
+  const heldOutcomeRunIds = new Map<ThreadId, AgentAwarenessThread["latestRunId"]>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const publishRetries = new Map<
     ThreadId,
@@ -569,30 +569,28 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // A not_authorized rejection is permanent for this credential; relinking stores a new one.
   let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-  // The relay limits publishes per environment, so a 429 pauses every thread. Threads that change
-  // during the pause publish their latest state once when it ends.
-  let publishPausedUntilMs = 0;
-  const pausedThreads = new Set<ThreadId>();
+  type PublishPause = { readonly url: string; readonly threads: Set<ThreadId> };
+  let publishPause: PublishPause | undefined;
+  const resumePublishing = Effect.fnUntraced(function* (pause: PublishPause) {
+    if (publishPause !== pause) return;
+    publishPause = undefined;
+    yield* Effect.forEach(pause.threads, (id) => enqueueTopLevelPublish(id), { discard: true });
+  });
   const pausePublishing = Effect.fnUntraced(function* (
     threadId: ThreadId,
+    status: 429 | 503,
     retryAfterSeconds: number,
   ) {
-    pausedThreads.add(threadId);
     yield* cancelPublishRetry(threadId);
-    const now = yield* Clock.currentTimeMillis;
-    if (now < publishPausedUntilMs) return;
-    publishPausedUntilMs = now + retryAfterSeconds * 1_000;
-    yield* Effect.logWarning("T3 Connect is rate limiting agent activity; pausing publishes", {
+    if (publishedRelayConfig === undefined) return;
+    const pause = { url: publishedRelayConfig.url, threads: new Set([threadId]) };
+    publishPause = pause;
+    yield* Effect.logWarning("Pausing agent activity publishes for this environment", {
+      status,
       retryAfterSeconds,
     });
     yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          const threads = [...pausedThreads];
-          pausedThreads.clear();
-          return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
-        }),
-      ),
+      Effect.andThen(resumePublishing(pause)),
       Effect.forkIn(scope),
     );
   });
@@ -600,7 +598,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
-    heldCompletions.clear();
+    heldOutcomeRunIds.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
@@ -637,6 +635,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       publishedRelayConfig.issuer !== relayConfig.issuer ||
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
+      if (publishPause !== undefined && publishPause.url !== relayConfig.url) {
+        yield* resumePublishing(publishPause);
+      }
       yield* resetPublishedConnection;
       publishedRelayConfig = relayConfig;
     }
@@ -717,12 +718,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       snapshot.waitRequestId,
       threadShell?.latestRunId,
     );
-    if (
-      (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
-      !relayMayHoldRow
-    ) {
+    const terminal = snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed";
+    if (terminal && !relayMayHoldRow) {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
+    const hasHeldOutcome = heldOutcomeRunIds.get(threadId) === (threadShell?.latestRunId ?? null);
+    const childWaitHidesOutcome = hasHeldOutcome && snapshot.subagentWait !== null;
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
@@ -730,12 +731,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
       !heartbeatDue &&
-      // A held completion settled after an earlier clear still has to alert.
-      !(snapshot.state === null && heldCompletions.has(threadId))
+      !(snapshot.state === null && hasHeldOutcome)
     ) {
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
-      heldCompletions.delete(threadId);
+      if (!childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
       yield* setPendingRemoval(threadId, false);
       yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
         environmentId,
@@ -754,8 +754,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       snapshot.state.phase === "failed";
     const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
     if (isTerminalOrRemoved && relayMayHoldRow) yield* setPendingRemoval(threadId, true);
+    if (!requiresConfirmation) publishConfirmDeadlines.delete(threadId);
+    if (terminal) heldOutcomeRunIds.set(threadId, threadShell?.latestRunId ?? null);
+    else if (snapshot.state !== null && !childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
+    if (publishPause !== undefined) {
+      publishPause.threads.add(threadId);
+      if (!requiresConfirmation || publishConfirmDeadlines.has(threadId)) return;
+    }
     if (requiresConfirmation) {
-      if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
       const deadline = publishConfirmDeadlines.get(threadId);
       if (deadline === undefined) {
@@ -780,11 +786,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         statePhase: snapshot.state?.phase ?? null,
         shell: describeThreadShellForAwareness(thread),
       });
-      // Settled during the hold, not resumed: alert the current completion, then clear the card
-      // on a new window. Only settlement may hide it; queued or silent runs also project to null.
+      // Only settlement can hide a pending alert. Queued and silent runs also project to null.
       const unsettled =
         snapshot.state === null &&
-        heldCompletions.has(threadId) &&
+        hasHeldOutcome &&
         Option.isSome(thread) &&
         thread.value.settledOverride === "settled"
           ? resolveAgentAwarenessRelayPublishSnapshot({
@@ -794,28 +799,26 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               pendingSubagentRequest: null,
             })
           : null;
-      if (unsettled?.state?.phase === "completed") {
-        const completion = unsettled.state;
+      if (unsettled?.state?.phase === "completed" || unsettled?.state?.phase === "failed") {
+        const outcome = unsettled.state;
+        yield* setPendingRemoval(threadId, true);
         yield* publishState({
           projectId: unsettled.projectId,
-          state: completion,
+          state: outcome,
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
-        heldCompletions.delete(threadId);
+        heldOutcomeRunIds.delete(threadId);
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(
             threadId,
-            agentAwarenessPublishIdentity(completion, null, threadShell?.latestRunId),
+            agentAwarenessPublishIdentity(outcome, null, threadShell?.latestRunId),
           ),
         );
         yield* schedulePublishConfirm(threadId);
         return;
       }
-    } else {
-      publishConfirmDeadlines.delete(threadId);
-      heldCompletions.delete(threadId);
     }
 
     if (snapshot.reason === "thread-not-found") {
@@ -858,7 +861,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       childWait.child.alert = { requestId: childWait.requestId, updatedAt: state.updatedAt };
     }
     publishConfirmDeadlines.delete(threadId);
-    heldCompletions.delete(threadId);
+    if (!childWaitHidesOutcome) heldOutcomeRunIds.delete(threadId);
     if (isHeartbeatPhase(state?.phase)) {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {
@@ -946,15 +949,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    publishPause?.threads.delete(threadId);
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;
       retry.timer = undefined;
       yield* Fiber.interrupt(timer);
-    }
-    if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
-      pausedThreads.add(threadId);
-      return yield* cancelPublishRetry(threadId);
     }
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
@@ -974,7 +974,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           ).pipe(Effect.andThen(cancelPublishRetries));
         }
         if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
-          return pausePublishing(threadId, error.value.retryAfterSeconds);
+          return pausePublishing(threadId, 429, error.value.retryAfterSeconds);
+        }
+        if (
+          Option.isSome(error) &&
+          HttpClientError.isHttpClientError(error.value) &&
+          error.value.response?.status === 503
+        ) {
+          return pausePublishing(threadId, 503, RELAY_UNAVAILABLE_PAUSE_SECONDS);
         }
         return Effect.logWarning("agent activity publish failed", {
           threadId,
