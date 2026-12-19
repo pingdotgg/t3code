@@ -625,3 +625,31 @@ it("refreshes inline review pagination when comment count or cursor changes", as
     .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
     .toBeVisible();
 });
+
+it("places the plus right after the file count while more diff pages remain", async () => {
+  const { environmentId } = setup({ paged: true });
+  mocks.shortPages = true;
+  deliverViewedPaths(new Set(["late.ts"]));
+  const partialDetail: PullRequestDetailView = {
+    ...detail,
+    changedFiles: 0,
+    capabilities: { ...detail.capabilities, viewedFiles: "environment" },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={partialDetail}
+      detail={partialDetail}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />,
+    { container },
+  );
+
+  await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
+});
