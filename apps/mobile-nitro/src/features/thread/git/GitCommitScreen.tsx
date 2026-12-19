@@ -156,7 +156,7 @@ export function GitCommitScreen() {
           featureBranch,
           ...(commitMessage ? { commitMessage } : {}),
           ...(status?.refName ? { expectedBranch: status.refName } : {}),
-          ...(excluded.size > 0 ? { filePaths: selected.map((file) => file.path) } : {}),
+          filePaths: selected.map((file) => file.path),
           onProgress: (event) => {
             if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;
           },
