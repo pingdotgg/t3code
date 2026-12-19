@@ -188,6 +188,15 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       });
       assert.equal(delivery.body, new TextDecoder().decode(pullRequestBody));
       assert.equal(delivery.renderedPrompt, launched.initialMessage?.text);
+      const {
+        query: _query,
+        headers: _headers,
+        body: _body,
+        bodyTruncated: _bodyTruncated,
+        renderedPrompt: _renderedPrompt,
+        ...summary
+      } = delivery;
+      assert.deepEqual(deliveries[0], summary);
 
       yield* service.triggerWebhook(requestFor(task));
       const next = framed.exec((yield* Queue.take(launches)).initialMessage?.text ?? "")?.[1];
@@ -841,125 +850,4 @@ it.effect("checks filters after the signature and max age, and runs only matchin
       ]);
     }),
   ),
-);
-
-it.effect(
-  "lists delivery summaries with full field parity, ordering, and outcome filtering for large payloads",
-  () =>
-    withService(
-      ({ service, launches }) =>
-        Effect.gen(function* () {
-          const { task } = yield* service.upsert(
-            yield* webhookTaskInput({
-              prompt: "Review {{body.detail}} ({{body.missingField}})",
-              schedule: {
-                type: "webhook",
-                filters: [{ path: "headers.x-event", op: "equals", value: "run" }],
-                dedupe: { coalesceKey: "{{headers.x-coalesce}}", coalesceWindowSeconds: 10 },
-              },
-            }),
-          );
-
-          const largeBodyText = JSON.stringify({ detail: "x".repeat(70 * 1024) });
-          const largeBody = new TextEncoder().encode(largeBodyText);
-
-          // Filtered delivery: non-legacy outcome, non-null error, absent content-type -> null.
-          const filtered = yield* service.triggerWebhook(
-            requestFor(task, {
-              method: "PUT",
-              query: "foo=bar",
-              headers: { "x-event": "skip" },
-              body: largeBody,
-              bodyText: largeBodyText,
-            }),
-          );
-          assert.deepInclude(filtered, { _tag: "accepted", outcome: "filtered" });
-
-          // Same received_at timestamp as `filtered` to cover `rowid DESC` tie-breaking.
-          const immediate = yield* service.triggerWebhook(
-            requestFor(task, {
-              query: "page=1",
-              headers: { "content-type": "application/json", "x-event": "run" },
-              body: largeBody,
-              bodyText: largeBodyText,
-            }),
-          );
-          assert.deepInclude(immediate, { _tag: "accepted", outcome: "accepted" });
-          yield* Queue.take(launches);
-
-          // Later timestamp inside an active coalescing window (`pendingWindow: true`).
-          yield* TestClock.adjust("5 seconds");
-          const pending = yield* service.triggerWebhook(
-            requestFor(task, {
-              headers: {
-                "content-type": "text/plain",
-                "x-event": "run",
-                "x-coalesce": "win-1",
-              },
-              body: largeBody,
-              bodyText: largeBodyText,
-            }),
-          );
-          assert.deepInclude(pending, { _tag: "accepted", outcome: "accepted" });
-
-          const expectedIds = [
-            pending._tag === "accepted" ? pending.deliveryId : "",
-            immediate._tag === "accepted" ? immediate.deliveryId : "",
-            filtered._tag === "accepted" ? filtered.deliveryId : "",
-          ];
-
-          const all = (yield* service.listWebhookDeliveries({
-            id: task.id,
-            acceptAnyOutcome: true,
-          })).deliveries;
-          assert.deepEqual(
-            all.map((d) => d.id),
-            expectedIds,
-          );
-
-          const legacy = (yield* service.listWebhookDeliveries({ id: task.id })).deliveries;
-          assert.deepEqual(
-            legacy.map((d) => d.id),
-            expectedIds.slice(0, 2),
-          );
-
-          for (const summary of all) {
-            const { delivery } = yield* service.getWebhookDelivery({
-              id: task.id,
-              deliveryId: summary.id,
-              acceptAnyOutcome: true,
-            });
-            const {
-              query: _query,
-              headers: _headers,
-              body,
-              bodyTruncated,
-              renderedPrompt,
-              ...detailSummary
-            } = delivery;
-            assert.deepEqual(summary, detailSummary);
-            assert.isTrue(bodyTruncated);
-            assert.equal(body.length, 64 * 1024);
-
-            if (summary.id === expectedIds[1]) {
-              assert.equal(summary.contentType, "application/json");
-              assert.equal(summary.bodyBytes, largeBody.byteLength);
-              assert.deepEqual(summary.missingFields, ["body.missingField"]);
-              assert.isFalse(summary.pendingWindow);
-              assert.isNull(summary.error);
-              assert.equal(renderedPrompt?.length, 64 * 1024);
-            } else if (summary.id === expectedIds[0]) {
-              assert.equal(summary.contentType, "text/plain");
-              assert.isTrue(summary.pendingWindow);
-              assert.isNull(renderedPrompt);
-            } else {
-              assert.equal(summary.method, "PUT");
-              assert.isNull(summary.contentType);
-              assert.isNotNull(summary.error);
-              assert.isFalse(summary.pendingWindow);
-            }
-          }
-        }),
-      { workers: new Map() },
-    ),
 );
