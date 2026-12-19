@@ -21,6 +21,7 @@ import {
   applyShellStreamEventsWithStatus,
   applyShellStreamThreadPatch,
   type ShellStreamEvent,
+  getShellArrayReplacementIndex,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
 } from "./shellReducer.ts";
@@ -347,6 +348,68 @@ describe("applyShellStreamEvents", () => {
     expect(multi.missingPatchTarget).toBe(true);
     expect(multi.snapshot.snapshotSequence).toBe(5);
     expect(multi.snapshot.threads[0]?.title).toBe("Applied before gap");
+  });
+
+  it("keeps the O(1) active-thread patch path when cursor heartbeats share the batch", () => {
+    const seed = { ...v2ShellSnapshot, snapshotSequence: 4, threads: [a, b] };
+    const patch = (sequence: number, threadId: typeof a.id, title: string): ShellStreamEvent => ({
+      kind: "thread.patched",
+      sequence,
+      location: "active",
+      threadId,
+      patch: { title },
+    });
+
+    const single = applyShellStreamEventsWithStatus(seed, [patch(5, a.id, "Patched")]);
+    expect(single.missingPatchTarget).toBe(false);
+    expect(single.snapshot.snapshotSequence).toBe(5);
+    expect(single.snapshot.threads[0]?.title).toBe("Patched");
+    expect(getShellArrayReplacementIndex(seed.threads, single.snapshot.threads)).toBe(0);
+
+    const leadingCursor = applyShellStreamEventsWithStatus(seed, [
+      { kind: "cursor", sequence: 5 },
+      patch(6, a.id, "Patched"),
+    ]);
+    expect(leadingCursor.missingPatchTarget).toBe(false);
+    expect(leadingCursor.snapshot.snapshotSequence).toBe(6);
+    expect(leadingCursor.snapshot.threads[0]?.title).toBe("Patched");
+    expect(getShellArrayReplacementIndex(seed.threads, leadingCursor.snapshot.threads)).toBe(0);
+
+    const trailingCursor = applyShellStreamEventsWithStatus(seed, [
+      patch(5, a.id, "Patched"),
+      { kind: "cursor", sequence: 6 },
+    ]);
+    expect(trailingCursor.snapshot.snapshotSequence).toBe(6);
+    expect(trailingCursor.snapshot.threads[0]?.title).toBe("Patched");
+    expect(getShellArrayReplacementIndex(seed.threads, trailingCursor.snapshot.threads)).toBe(0);
+
+    const multiPatch: Array<ShellStreamEvent> = [
+      { kind: "cursor", sequence: 5 },
+      patch(6, a.id, "A"),
+      patch(7, b.id, "B"),
+    ];
+    const multiPatchResult = applyShellStreamEventsWithStatus(seed, multiPatch);
+    expect(multiPatchResult.missingPatchTarget).toBe(false);
+    expect(multiPatchResult.snapshot).toEqual(multiPatch.reduce(applyShellStreamEvent, seed));
+    expect(multiPatchResult.snapshot.snapshotSequence).toBe(7);
+    expect(multiPatchResult.snapshot.threads.map((thread) => thread.title)).toEqual(["A", "B"]);
+
+    const cursorAndUpdate: Array<ShellStreamEvent> = [
+      { kind: "cursor", sequence: 5 },
+      update(6, { ...a, title: "Updated" }),
+    ];
+    expect(applyShellStreamEventsWithStatus(seed, cursorAndUpdate).snapshot).toEqual(
+      cursorAndUpdate.reduce(applyShellStreamEvent, seed),
+    );
+
+    const missingWithCursors = applyShellStreamEventsWithStatus(seed, [
+      { kind: "cursor", sequence: 5 },
+      patch(6, ThreadId.make("missing"), "Ghost"),
+      { kind: "cursor", sequence: 7 },
+    ]);
+    expect(missingWithCursors.missingPatchTarget).toBe(true);
+    expect(missingWithCursors.snapshot.snapshotSequence).toBe(5);
+    expect(missingWithCursors.snapshot.threads).toBe(seed.threads);
   });
 });
 

@@ -336,6 +336,54 @@ export function applyShellStreamEventsWithStatus(
     }
     return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
   }
+  let patchIndex = -1;
+  let patchEvent: Extract<ShellStreamEvent, { readonly kind: "thread.patched" }> | undefined;
+  let onlyCursorsAndActivePatch = true;
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!;
+    if (event.kind === "cursor") continue;
+    if (
+      patchEvent === undefined &&
+      event.kind === "thread.patched" &&
+      event.location === "active"
+    ) {
+      patchEvent = event;
+      patchIndex = index;
+      continue;
+    }
+    onlyCursorsAndActivePatch = false;
+    break;
+  }
+  if (onlyCursorsAndActivePatch && patchEvent !== undefined) {
+    let sequence = snapshot.snapshotSequence;
+    for (let index = 0; index < patchIndex; index += 1) {
+      const cursor = events[index]!;
+      if (cursor.sequence > sequence) sequence = cursor.sequence;
+    }
+    let patched: OrchestrationV2ShellSnapshot | null = null;
+    if (patchEvent.sequence > sequence) {
+      patched = applyActiveThreadPatch(snapshot, patchEvent);
+      if (patched === null) {
+        return {
+          snapshot:
+            sequence === snapshot.snapshotSequence
+              ? snapshot
+              : { ...snapshot, snapshotSequence: sequence },
+          missingPatchTarget: true,
+        };
+      }
+      sequence = patched.snapshotSequence;
+    }
+    for (let index = patchIndex + 1; index < events.length; index += 1) {
+      const cursor = events[index]!;
+      if (cursor.sequence > sequence) sequence = cursor.sequence;
+    }
+    const base = patched ?? snapshot;
+    return {
+      snapshot: sequence === base.snapshotSequence ? base : { ...base, snapshotSequence: sequence },
+      missingPatchTarget: false,
+    };
+  }
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
