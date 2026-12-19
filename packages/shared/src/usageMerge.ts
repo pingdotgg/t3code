@@ -88,10 +88,15 @@ export class CacheSavings {
       this.#hasUnknown ||= priced < cached;
       return;
     }
-    // Older summaries cannot distinguish an unsplit provider charge from a zero discount.
+    // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+    const category = bucket.categoryCostUsd;
     const known =
       bucket.unpricedRecords === 0 &&
-      (bucket.costSource === "modelPriced" || bucket.categoryCostUsd !== undefined);
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : bucket.costUsd -
+            (category.input + category.cacheRead + category.cacheWrite + category.output) <
+          1e-5);
     this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
     this.#hasUnknown ||= !known;
   }

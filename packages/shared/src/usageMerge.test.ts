@@ -105,6 +105,12 @@ describe("mergeUsage", () => {
       cacheSavingsUsd: 2,
       cacheSavingsStatus: "partial",
     });
+
+    const split = { input: 4, cacheRead: 1, cacheWrite: 1, output: 4 };
+    expect(costs(bucket({ categoryCostUsd: split })).cacheSavingsStatus).toBe("complete");
+    // An older server's mixed bucket: model-priced records split by category beside an unsplit charge.
+    const mixed = bucket({ categoryCostUsd: { ...split, output: 1 } });
+    expect(costs(mixed).cacheSavingsStatus).toBe("partial");
   });
 
   it("counts a shared transcript directory once", () => {
