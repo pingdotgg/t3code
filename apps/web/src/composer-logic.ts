@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
+import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -47,6 +48,35 @@ export function isPathSuggestionCurrent(
 
 export function formatAssistantCitationForComposer(citation: AssistantCitation, comment = "") {
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
+}
+
+/**
+ * Plain Enter while recording finishes dictation and sends nothing, whatever the send shortcut.
+ * Cmd or Ctrl+Enter is a deliberate send, so like the send button it finishes and sends.
+ * A software keyboard's Enter is told apart as in composerSubmissionIntentForKey and left alone.
+ */
+export function enterFinishesDictation(input: {
+  event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
+  phase: VoiceInputPhase;
+  isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
+}): boolean {
+  const { event } = input;
+  const isSoftwareKeyboardEnter =
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
+  return (
+    input.phase === "recording" &&
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.repeat &&
+    !isSoftwareKeyboardEnter
+  );
 }
 
 export function composerSubmissionIntentForKey(input: {

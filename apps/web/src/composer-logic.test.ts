@@ -13,6 +13,7 @@ import {
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
   detectComposerTrigger,
+  enterFinishesDictation,
   expandCollapsedComposerCursor,
 } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
@@ -212,6 +213,79 @@ describe("composerSubmissionIntentForKey", () => {
         }),
       ).toBe(expected);
     }
+  });
+});
+
+describe("enterFinishesDictation", () => {
+  const enter = {
+    key: "Enter",
+    code: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
+  const noKeyboard = { isSoftwareKeyboardOpen: false, hasSoftwareKeyboard: false };
+  const submit = {
+    keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    context: {},
+    platform: "Linux",
+    ...noKeyboard,
+    isDraftThread: false,
+    prompt: "fix the footer",
+  };
+
+  it.each(["enter", "mod-enter", "mod-enter-multiline"] as const)(
+    "finishes the recording without sending on plain Enter with %s to send",
+    (sendShortcut) => {
+      expect(enterFinishesDictation({ event: enter, phase: "recording", ...noKeyboard })).toBe(
+        true,
+      );
+      // The caller stops recording and returns before it resolves a submission.
+      expect(composerSubmissionIntentForKey({ ...submit, event: enter, sendShortcut })).toBe(
+        sendShortcut === "mod-enter" ? null : "foreground",
+      );
+    },
+  );
+
+  it.each(["transcribing", "post-processing"] as const)(
+    "lets a second Enter while %s submit, queued behind the transcript",
+    (phase) => {
+      expect(enterFinishesDictation({ event: enter, phase, ...noKeyboard })).toBe(false);
+      expect(composerSubmissionIntentForKey({ ...submit, event: enter })).toBe("foreground");
+    },
+  );
+
+  it.each([
+    ["an IME confirmation", { keyCode: 229 }, noKeyboard],
+    ["a composing key", { isComposing: true }, noKeyboard],
+    ["a held key repeat", { repeat: true }, noKeyboard],
+    ["Shift+Enter", { shiftKey: true }, noKeyboard],
+    ["Alt+Enter", { altKey: true }, noKeyboard],
+    // A deliberate send: like the send button, it finishes and sends in one go.
+    ["Cmd+Enter", { metaKey: true }, noKeyboard],
+    ["Ctrl+Enter", { ctrlKey: true }, noKeyboard],
+    ["the open on-screen keyboard's Enter", {}, { ...noKeyboard, isSoftwareKeyboardOpen: true }],
+    [
+      "an on-screen keyboard's Enter with no physical key behind it",
+      { code: "" },
+      { ...noKeyboard, hasSoftwareKeyboard: true },
+    ],
+  ] as const)("leaves %s alone while recording", (_label, overrides, keyboard) => {
+    expect(
+      enterFinishesDictation({
+        event: { ...enter, ...overrides },
+        phase: "recording",
+        ...keyboard,
+      }),
+    ).toBe(false);
+  });
+
+  it("still finishes on an injected Enter where there is no software keyboard", () => {
+    // Dictation and macro tools on a computer send Enter with an empty `code`; theirs counts.
+    expect(
+      enterFinishesDictation({ event: { ...enter, code: "" }, phase: "recording", ...noKeyboard }),
+    ).toBe(true);
   });
 });
 
