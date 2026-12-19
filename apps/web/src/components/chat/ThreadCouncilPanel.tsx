@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { CouncilSessionId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon, RefreshCwIcon } from "lucide-react";
+import { ExternalLinkIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
@@ -29,6 +30,7 @@ export function ThreadCouncilPanel(props: {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
 }) {
+  const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
   const canOperate = useAtomValue(councilAsk.permissionAtom(props.environmentId));
@@ -54,6 +56,26 @@ export function ThreadCouncilPanel(props: {
       data-thread-council-panel
       actions={
         <>
+          <SharedTooltipTrigger
+            render={
+              <ThreadDetailsControl
+                size="icon-xs"
+                variant="ghost"
+                part="icon"
+                panel
+                aria-label={gt`Open council live room`}
+                onClick={() =>
+                  void navigate({
+                    to: "/council",
+                    search: { env: props.environmentId, project: props.projectId },
+                  })
+                }
+              >
+                <ExternalLinkIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              </ThreadDetailsControl>
+            }
+            label={<T>Open council live room</T>}
+          />
           <SharedTooltipTrigger
             render={
               <ThreadDetailsControl

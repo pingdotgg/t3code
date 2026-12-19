@@ -482,6 +482,145 @@ function SessionApprovalControls(props: {
   );
 }
 
+export function CouncilSessionBody(props: {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: CouncilSessionSnapshot;
+  readonly onUpdated: () => void;
+}) {
+  const m = useMessages();
+  const { snapshot } = props;
+  const participantRoleById = new Map(
+    snapshot.participants.map((participant) => [participant.participantId, participant.role]),
+  );
+
+  return (
+    <div className="space-y-4">
+      {snapshot.session.failureReason ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive-foreground">
+          {snapshot.session.failureReason}
+        </div>
+      ) : null}
+
+      <SessionApprovalControls
+        environmentId={props.environmentId}
+        snapshot={snapshot}
+        onUpdated={props.onUpdated}
+      />
+
+      <div className="space-y-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">
+          <T>Participants</T>
+        </h4>
+        <div className="space-y-1">
+          {snapshot.participants.map((participant) => (
+            <div
+              key={participant.participantId}
+              className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-xs"
+            >
+              <div className="min-w-0 truncate">
+                <span className="font-medium">
+                  {m(COUNCIL_PARTICIPANT_ROLE_LABELS[participant.role])}
+                </span>
+                {participant.modelId ? (
+                  <span className="ml-1.5 font-mono text-2xs text-muted-foreground">
+                    {participant.modelId}
+                  </span>
+                ) : null}
+              </div>
+              <Badge size="sm" variant="outline">
+                {m(COUNCIL_PARTICIPANT_STATUS_LABELS[participant.status])}
+              </Badge>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">
+          <T>Transcript</T>
+        </h4>
+        {snapshot.messages.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            <T>No messages recorded yet.</T>
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {snapshot.messages.map((message) => {
+              const role = participantRoleById.get(message.participantId);
+              return (
+                <div
+                  key={message.messageId}
+                  className="rounded-md border border-border/60 p-2.5 text-xs"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {role ? m(COUNCIL_PARTICIPANT_ROLE_LABELS[role]) : message.participantId}
+                    </span>
+                    <span>
+                      <T>
+                        Round <Var>{message.round}</Var>
+                      </T>
+                    </span>
+                  </div>
+                  <div className="whitespace-pre-wrap break-words text-foreground">
+                    {message.content}
+                  </div>
+                  <MessageMetadataDetails message={message} />
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {snapshot.findings.length > 0 ? (
+        <div className="space-y-1.5">
+          <h4 className="text-xs font-medium text-muted-foreground">
+            <T>Findings</T>
+          </h4>
+          <div className="space-y-2">
+            {snapshot.findings.map((finding) => (
+              <div
+                key={finding.findingId}
+                className="rounded-md border border-border/60 p-2.5 text-xs"
+              >
+                <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    size="sm"
+                    variant={
+                      finding.severity === "high"
+                        ? "error"
+                        : finding.severity === "medium"
+                          ? "warning"
+                          : "outline"
+                    }
+                  >
+                    {m(COUNCIL_FINDING_SEVERITY_LABELS[finding.severity])}
+                  </Badge>
+                  <Badge size="sm" variant="secondary">
+                    {m(COUNCIL_FINDING_DISPOSITION_LABELS[finding.disposition])}
+                  </Badge>
+                  {finding.path ? (
+                    <span className="font-mono text-2xs text-muted-foreground">{finding.path}</span>
+                  ) : null}
+                </div>
+                <div className="whitespace-pre-wrap text-foreground">{finding.evidence}</div>
+                {finding.proposedFix ? (
+                  <div className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                    <T>
+                      Proposed fix: <Var>{finding.proposedFix}</Var>
+                    </T>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function CouncilSessionDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly sessionId: CouncilSessionId | null;
@@ -500,13 +639,6 @@ export function CouncilSessionDialog(props: {
     m,
   );
   const snapshot = snapshotQuery.data;
-
-  const participantRoleById = new Map(
-    (snapshot?.participants ?? []).map((participant) => [
-      participant.participantId,
-      participant.role,
-    ]),
-  );
 
   const handleUpdated = () => {
     snapshotQuery.refresh();
@@ -549,136 +681,11 @@ export function CouncilSessionDialog(props: {
             </p>
           ) : null}
           {snapshot ? (
-            <div className="space-y-4">
-              {snapshot.session.failureReason ? (
-                <div className="rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-xs text-destructive-foreground">
-                  {snapshot.session.failureReason}
-                </div>
-              ) : null}
-
-              <SessionApprovalControls
-                environmentId={props.environmentId}
-                snapshot={snapshot}
-                onUpdated={handleUpdated}
-              />
-
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-medium text-muted-foreground">
-                  <T>Participants</T>
-                </h4>
-                <div className="space-y-1">
-                  {snapshot.participants.map((participant) => (
-                    <div
-                      key={participant.participantId}
-                      className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-xs"
-                    >
-                      <div className="min-w-0 truncate">
-                        <span className="font-medium">
-                          {m(COUNCIL_PARTICIPANT_ROLE_LABELS[participant.role])}
-                        </span>
-                        {participant.modelId ? (
-                          <span className="ml-1.5 font-mono text-2xs text-muted-foreground">
-                            {participant.modelId}
-                          </span>
-                        ) : null}
-                      </div>
-                      <Badge size="sm" variant="outline">
-                        {m(COUNCIL_PARTICIPANT_STATUS_LABELS[participant.status])}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <h4 className="text-xs font-medium text-muted-foreground">
-                  <T>Transcript</T>
-                </h4>
-                {snapshot.messages.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    <T>No messages recorded yet.</T>
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {snapshot.messages.map((message) => {
-                      const role = participantRoleById.get(message.participantId);
-                      return (
-                        <div
-                          key={message.messageId}
-                          className="rounded-md border border-border/60 p-2.5 text-xs"
-                        >
-                          <div className="mb-1 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                            <span className="font-medium text-foreground">
-                              {role
-                                ? m(COUNCIL_PARTICIPANT_ROLE_LABELS[role])
-                                : message.participantId}
-                            </span>
-                            <span>
-                              <T>
-                                Round <Var>{message.round}</Var>
-                              </T>
-                            </span>
-                          </div>
-                          <div className="whitespace-pre-wrap break-words text-foreground">
-                            {message.content}
-                          </div>
-                          <MessageMetadataDetails message={message} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {snapshot.findings.length > 0 ? (
-                <div className="space-y-1.5">
-                  <h4 className="text-xs font-medium text-muted-foreground">
-                    <T>Findings</T>
-                  </h4>
-                  <div className="space-y-2">
-                    {snapshot.findings.map((finding) => (
-                      <div
-                        key={finding.findingId}
-                        className="rounded-md border border-border/60 p-2.5 text-xs"
-                      >
-                        <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                          <Badge
-                            size="sm"
-                            variant={
-                              finding.severity === "high"
-                                ? "error"
-                                : finding.severity === "medium"
-                                  ? "warning"
-                                  : "outline"
-                            }
-                          >
-                            {m(COUNCIL_FINDING_SEVERITY_LABELS[finding.severity])}
-                          </Badge>
-                          <Badge size="sm" variant="secondary">
-                            {m(COUNCIL_FINDING_DISPOSITION_LABELS[finding.disposition])}
-                          </Badge>
-                          {finding.path ? (
-                            <span className="font-mono text-2xs text-muted-foreground">
-                              {finding.path}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="whitespace-pre-wrap text-foreground">
-                          {finding.evidence}
-                        </div>
-                        {finding.proposedFix ? (
-                          <div className="mt-1 whitespace-pre-wrap text-muted-foreground">
-                            <T>
-                              Proposed fix: <Var>{finding.proposedFix}</Var>
-                            </T>
-                          </div>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <CouncilSessionBody
+              environmentId={props.environmentId}
+              snapshot={snapshot}
+              onUpdated={handleUpdated}
+            />
           ) : null}
         </DialogPanel>
         <DialogFooter>
