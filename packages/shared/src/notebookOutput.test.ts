@@ -24,6 +24,9 @@ it.each([
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
+  ["web: FAIL\u0085api: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["web: FAIL\u001bEapi: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["10%\r20%\u0085done\u001b[K\n", "20%\ndone\n"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
   (input, expected) => {
