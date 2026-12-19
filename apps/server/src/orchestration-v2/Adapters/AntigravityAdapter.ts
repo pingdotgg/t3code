@@ -366,9 +366,21 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.tap((started) => {
             const resumed =
               input.resumeSessionId !== undefined && started.sessionId === input.resumeSessionId;
-            if (resumed) untouchedSessionIds.delete(started.sessionId);
-            else untouchedSessionIds.add(started.sessionId);
-            return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
+            if (resumed) {
+              untouchedSessionIds.delete(started.sessionId);
+              return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
+            }
+            untouchedSessionIds.add(started.sessionId);
+            return Scope.addFinalizer(
+              scope,
+              Effect.sync(() => {
+                untouchedSessionIds.delete(started.sessionId);
+              }),
+            ).pipe(
+              Effect.andThen(
+                options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void,
+              ),
+            );
           }),
         ),
       } satisfies typeof runtime;
