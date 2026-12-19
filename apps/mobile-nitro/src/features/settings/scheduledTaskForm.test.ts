@@ -79,6 +79,8 @@ describe("scheduleDraftForTask", () => {
 describe("scheduleFromDraft", () => {
   it("rejects an empty day selection rather than silently scheduling every day", () => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, weekdays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, dayMode: "month", monthDays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, limitMonths: true, months: [] })).toBeNull();
   });
 
   it.each([

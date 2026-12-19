@@ -40,11 +40,18 @@ export function nextScheduledRunAt(
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
-  const weekdays =
-    schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  const fromWeekday = DateTime.toParts(from).weekDay;
-  for (let offset = -1; offset <= 7; offset += 1) {
-    if (weekdays !== null && !weekdays.has((fromWeekday + offset + 7) % 7)) continue;
+  const weekdays = selection(schedule.weekdays);
+  const monthDays = selection(schedule.monthDays);
+  const months = selection(schedule.months);
+  const { year, month, day } = DateTime.toParts(from);
+  // Step through calendar days in UTC, where no DST gap can push a day onto the next one.
+  const fromDay = DateTime.makeUnsafe({ year, month, day });
+  for (let offset = -1; offset <= MAX_LOOKAHEAD_DAYS; offset += 1) {
+    const targetDay = DateTime.add(fromDay, { days: offset });
+    const parts = DateTime.toParts(targetDay);
+    if (months !== null && !months.has(parts.month)) continue;
+    if (weekdays !== null && !weekdays.has(parts.weekDay)) continue;
+    if (monthDays !== null && !matchesMonthDay(monthDays, targetDay)) continue;
     // Set day and time together so the zone resolves once, for the final wall time: an
     // intermediate time in a DST gap could shift the weekday, and keeping the offset of
     // `from` would pick the repeated fall-back hour twice.
@@ -58,9 +65,47 @@ export function nextScheduledRunAt(
   return null;
 }
 
-function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
-  const unique = [...new Set(weekdays ?? [])].toSorted((x, y) => x - y);
-  if (unique.length === 0 || unique.length === 7) return "daily";
+// One month filter can put the next run a year away, and a weekday filter can
+// push it up to six days further.
+const MAX_LOOKAHEAD_DAYS = 366 + 6;
+
+function selection(values: ReadonlyArray<number> | undefined): ReadonlySet<number> | null {
+  return values && values.length > 0 ? new Set(values) : null;
+}
+
+function matchesMonthDay(monthDays: ReadonlySet<number>, date: DateTime.DateTime): boolean {
+  const { day } = DateTime.toParts(date);
+  if (monthDays.has(day)) return true;
+  // A day the month doesn't have runs on its last day, so 31 means "month end".
+  const lastDay = DateTime.toParts(DateTime.endOf(date, "month")).day;
+  return day === lastDay && [...monthDays].some((monthDay) => monthDay > lastDay);
+}
+
+type FixedTimeSchedule = Extract<ScheduledTaskSchedule, { readonly type: "fixed_time" }>;
+
+/**
+ * Omitted month days and months keep the stored ones, so a client that predates them can re-save
+ * a task without clearing them. An empty list clears, and chosen weekdays replace month days.
+ */
+export function withStoredCalendar(
+  schedule: FixedTimeSchedule,
+  stored: ScheduledTaskSchedule | undefined,
+): FixedTimeSchedule {
+  const { monthDays: inputMonthDays, months: inputMonths, ...rest } = schedule;
+  const previous = stored?.type === "fixed_time" ? stored : undefined;
+  const monthDays = inputMonthDays ?? (schedule.weekdays?.length ? undefined : previous?.monthDays);
+  const months = inputMonths ?? previous?.months;
+  return {
+    ...rest,
+    ...(monthDays?.length ? { monthDays } : {}),
+    ...(months?.length ? { months } : {}),
+  };
+}
+
+/** Normalizes a selection where none and all mean the same thing: no filter. */
+function selectionKey(values: ReadonlyArray<number> | undefined, all: number): string {
+  const unique = [...new Set(values ?? [])].toSorted((x, y) => x - y);
+  if (unique.length === 0 || unique.length === all) return "all";
   return unique.join(",");
 }
 
@@ -81,7 +126,9 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
     bTime !== null &&
     aTime.hour === bTime.hour &&
     aTime.minute === bTime.minute &&
-    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+    selectionKey(a.weekdays, 7) === selectionKey(b.weekdays, 7) &&
+    selectionKey(a.monthDays, 31) === selectionKey(b.monthDays, 31) &&
+    selectionKey(a.months, 12) === selectionKey(b.months, 12)
   );
 }
 

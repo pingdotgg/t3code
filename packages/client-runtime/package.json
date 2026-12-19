@@ -188,6 +188,10 @@
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
     },
+    "./scheduled-task-schedule": {
+      "types": "./src/scheduledTaskSchedule.ts",
+      "default": "./src/scheduledTaskSchedule.ts"
+    },
     "./scheduled-task-send-mode": {
       "types": "./src/scheduledTaskSendMode.ts",
       "default": "./src/scheduledTaskSendMode.ts"
