@@ -89,8 +89,12 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   if (!limits) return [provider];
   const probe = probes.get(limits.windows);
   if (probe === undefined) return [provider];
-  const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
   const blockedAt = usageBlockedUpdateTimes.get(limits.windows);
+  const probeLimits =
+    probe && blockedAt && blockedAt > probe.checkedAt && !limits.usageBlocked && probe.usageBlocked
+      ? (({ usageBlocked: _cleared, ...rest }) => rest)(probe)
+      : probe;
+  const reports: UsageReport[] = probeLimits ? [{ ...provider, usageLimits: probeLimits }] : [];
   for (const [checkedAt, windows] of Map.groupBy(
     planUsageWindows(provider.driver, limits.windows),
     (w) => updateTimes.get(w),
@@ -105,6 +109,21 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
           ...(blockedAt === checkedAt && limits.usageBlocked ? { usageBlocked: true } : {}),
         },
       });
+  }
+  if (
+    blockedAt &&
+    (!probe || blockedAt > probe.checkedAt) &&
+    !reports.some((report) => report.usageLimits?.checkedAt === blockedAt)
+  ) {
+    reports.push({
+      ...provider,
+      partial: true,
+      usageLimits: {
+        checkedAt: blockedAt,
+        windows: [],
+        ...(limits.usageBlocked ? { usageBlocked: true } : {}),
+      },
+    });
   }
   return reports;
 }

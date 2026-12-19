@@ -125,47 +125,34 @@ describe("resolveThreadDetailsLimits", () => {
     });
   });
 
-  it("shows blocked Codex instances as 100% used with no reset countdown", () => {
-    const codexId = ProviderInstanceId.make("codex");
-    const blockedCodex: ServerProvider = {
-      ...claudeInstance({
-        checkedAt,
-        windows: [
-          {
-            id: "primary",
-            kind: "session",
-            label: "Session",
-            usedPercent: 0,
-            windowDurationMins: 300,
-            resetsAt: "2026-10-30T13:17:00.000Z",
-          },
-          {
-            id: "secondary",
-            kind: "weekly",
-            label: "Weekly",
-            usedPercent: 100,
-            windowDurationMins: 10_080,
-            resetsAt: "2026-11-03T12:00:00.000Z",
-          },
-        ],
-        usageBlocked: true,
-      }),
-      instanceId: codexId,
+  it("normalizes a blocked own-snapshot fallback when deduplicated out of the report", () => {
+    const fresherId = ProviderInstanceId.make("codex-a");
+    const blockedId = ProviderInstanceId.make("codex-b");
+    const fresher: ServerProvider = {
+      ...claudeInstance({ ...limitsAt(10), checkedAt: "2026-10-30T11:59:30.000Z" }),
+      instanceId: fresherId,
       driver: codex,
-      auth: { status: "authenticated" },
+      auth: { status: "authenticated", email: "team@example.com" },
     };
-    const resolved = resolveThreadDetailsLimits(codexId, "gpt-5.4", [blockedCodex], [], now);
-    expect(resolved?.kind).toBe("instance");
-    if (resolved?.kind !== "instance") return;
-    expect(
-      resolved.limits.windows.map((w) => ({
-        id: w.id,
-        usedPercent: w.usedPercent,
-        resetsAt: w.resetsAt,
-      })),
-    ).toEqual([
-      { id: "primary", usedPercent: 100, resetsAt: undefined },
-      { id: "secondary", usedPercent: 100, resetsAt: undefined },
-    ]);
+    const blockedFallback: ServerProvider = {
+      ...fresher,
+      instanceId: blockedId,
+      usageLimits: { checkedAt, windows: [], usageBlocked: true },
+    };
+    const resolved = resolveThreadDetailsLimits(
+      blockedId,
+      "gpt-5.4",
+      [fresher, blockedFallback],
+      [],
+      now,
+    );
+    expect(resolved).toEqual({
+      kind: "instance",
+      limits: {
+        checkedAt,
+        windows: [{ id: "blocked", kind: "other", label: "Usage", usedPercent: 100 }],
+        usageBlocked: true,
+      },
+    });
   });
 });

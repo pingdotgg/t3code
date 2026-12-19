@@ -1,6 +1,11 @@
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+  usageReports,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -100,6 +105,50 @@ describe("applyUsageLimitsUpdate", () => {
       checkedAt: "2026-09-03T12:00:07.000Z",
       windows: [session, weekly],
     });
+
+    const baseProvider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    expect(
+      usageReports({ ...baseProvider, usageLimits: blocked }).map((r) => ({
+        partial: r.partial ?? false,
+        checkedAt: r.usageLimits?.checkedAt,
+        usageBlocked: r.usageLimits?.usageBlocked,
+      })),
+    ).toEqual([
+      { partial: false, checkedAt, usageBlocked: undefined },
+      { partial: true, checkedAt: "2026-09-03T12:00:05.000Z", usageBlocked: true },
+    ]);
+    expect(
+      usageReports({ ...baseProvider, usageLimits: unblocked }).map((r) => ({
+        partial: r.partial ?? false,
+        checkedAt: r.usageLimits?.checkedAt,
+        usageBlocked: r.usageLimits?.usageBlocked,
+      })),
+    ).toEqual([
+      { partial: false, checkedAt, usageBlocked: undefined },
+      { partial: true, checkedAt: "2026-09-03T12:00:07.000Z", usageBlocked: undefined },
+    ]);
+    const clearedFromBlockedProbe = applyUsageLimitsUpdate({
+      previous: { ...published, usageBlocked: true },
+      checkedAt: "2026-09-03T12:00:08.000Z",
+      update: { windows: [], usageBlocked: false },
+    });
+    expect(
+      usageReports({ ...baseProvider, usageLimits: clearedFromBlockedProbe }).every(
+        (r) => r.usageLimits?.usageBlocked === undefined,
+      ),
+    ).toBe(true);
   });
 });
 

@@ -1505,10 +1505,9 @@ function failureResetAt(
 ) {
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
-  return (
-    activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
-    (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
-  );
+  const active = activeCodexUsageLimit(snapshot, text?.failedAt);
+  if (active !== undefined) return active.resetAt;
+  return text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone);
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
@@ -6006,7 +6005,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             .pipe(Effect.timeout("10 seconds"));
           const base = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
           const read =
-            response.ordinaryUsageAllowed === undefined
+            response.ordinaryUsageAllowed == null
               ? base
               : { ...base, ordinaryUsageAllowed: response.ordinaryUsageAllowed };
           // A notification that landed during the read is newer than it.

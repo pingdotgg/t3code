@@ -194,7 +194,9 @@ export function codexRateLimitsToUpdate(
       ? isCodexWorkspaceBlocked(snapshot)
       : undefined;
   const usageBlockedChanged =
-    nextBlocked !== undefined && nextBlocked !== isCodexWorkspaceBlocked(previous);
+    nextBlocked !== undefined &&
+    (previous?.rateLimitReachedType === undefined ||
+      nextBlocked !== isCodexWorkspaceBlocked(previous));
   if (windows.length === 0 && !usageBlockedChanged) return undefined;
   return {
     windows,
@@ -230,7 +232,7 @@ export function mergeCodexRateLimits(
     ...(update.rateLimitReachedType !== undefined
       ? { rateLimitReachedType: update.rateLimitReachedType }
       : {}),
-    ...(update.ordinaryUsageAllowed !== undefined
+    ...(update.ordinaryUsageAllowed != null
       ? { ordinaryUsageAllowed: update.ordinaryUsageAllowed }
       : {}),
     ...(update.primary !== undefined ? { primary: update.primary } : {}),

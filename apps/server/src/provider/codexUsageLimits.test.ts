@@ -221,9 +221,9 @@ describe("codexRateLimitsToUpdate", () => {
       limitId: "codex",
       rateLimitReachedType: "workspace_owner_credits_depleted",
     };
-    expect(
-      codexRateLimitsToUpdate({ limitId: "codex", rateLimitReachedType: null }),
-    ).toBeUndefined();
+    const healthy = { limitId: "codex", rateLimitReachedType: null };
+    expect(codexRateLimitsToUpdate(healthy)).toEqual({ windows: [], usageBlocked: false });
+    expect(codexRateLimitsToUpdate(healthy, healthy)).toBeUndefined();
     expect(
       codexRateLimitsToUpdate({
         limitId: "codex_bengalfox",
@@ -232,9 +232,7 @@ describe("codexRateLimitsToUpdate", () => {
     ).toBeUndefined();
     expect(codexRateLimitsToUpdate(blocked)).toEqual({ windows: [], usageBlocked: true });
     expect(codexRateLimitsToUpdate(blocked, blocked)).toBeUndefined();
-    expect(
-      codexRateLimitsToUpdate({ limitId: "codex", rateLimitReachedType: null }, blocked),
-    ).toEqual({
+    expect(codexRateLimitsToUpdate(healthy, blocked)).toEqual({
       windows: [],
       usageBlocked: false,
     });
@@ -289,6 +287,14 @@ describe("mergeCodexRateLimits", () => {
         primary: { usedPercent: 3, resetsAt: 1_800_000_000, windowDurationMins: 300 },
       }),
     ).toBe(main);
+    const denied = { limitId: "codex", ordinaryUsageAllowed: false };
+    expect(mergeCodexRateLimits(denied, { limitId: "codex", ordinaryUsageAllowed: null })).toEqual(
+      denied,
+    );
+    expect(mergeCodexRateLimits(denied, { limitId: "codex", ordinaryUsageAllowed: true })).toEqual({
+      limitId: "codex",
+      ordinaryUsageAllowed: true,
+    });
   });
 });
 

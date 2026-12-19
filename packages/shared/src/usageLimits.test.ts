@@ -1141,6 +1141,21 @@ describe("pooled account columns", () => {
       { id: "primary", usedPercent: 100, resetsAt: undefined },
       { id: "secondary", usedPercent: 100, resetsAt: undefined },
     ]);
+
+    const emptyBlockedLimits = {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [],
+      usageBlocked: true,
+    };
+    const emptyBlockedInstance = provider({ usageLimits: emptyBlockedLimits });
+    expect(
+      collectProviderUsageLimits(emptyBlockedInstance.instanceId, [emptyBlockedInstance], [], now)
+        ?.accounts[0]?.limits.windows,
+    ).toEqual([{ id: "blocked", kind: "other", label: "Usage", usedPercent: 100 }]);
+    const [emptyPool] = collectLimitPools([{ ...blockedCodex, limits: emptyBlockedLimits }], now);
+    expect(
+      emptyPool?.windows.map((row) => [row.id, row.remainingPercent, row.resets.length]),
+    ).toEqual([["other", 0, 0]]);
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
