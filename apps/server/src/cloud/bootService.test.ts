@@ -33,6 +33,13 @@ import {
 } from "./serviceProtocol.ts";
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+/** The processes a PowerShell script ends, as `[pid, start ticks]` pairs. */
+const endedProcesses = (script: string) =>
+  Array.from(
+    /^\$targets = @\(([\d, ]*)\);/.exec(script)?.[1]?.matchAll(/(\d+), (\d+)/g) ?? [],
+    (pair) => [Number(pair[1]), pair[2]],
+  );
 
 const windowsTaskOptions = {
   userId: "PC\\theo",
@@ -105,8 +112,15 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     lingerStartsManager: boolean;
     enabled: boolean;
     active: boolean;
-    /** A Windows launcher: it holds its lock until its task ends. */
+    /** A Windows launcher: it holds its lock until its task, or its console host, ends. */
     launcher?: { readonly close: () => void };
+    /** This user's headless console hosts; ending the one marked `hostsLauncher` ends `launcher`. */
+    consoleHosts?: ReadonlyArray<{
+      readonly pid: number;
+      readonly startTicks: string;
+      readonly commandLine: string;
+      readonly hostsLauncher?: boolean;
+    }>;
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
   } = {
@@ -165,7 +179,19 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           control.task.enabled = input.args.includes("/ENABLE");
         }
         if (input.args[0] === "/Delete") delete control.task;
-        if (input.args[0] === "/End") control.launcher?.close();
+        if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
+      }
+      if (
+        !failed &&
+        input.command === POWERSHELL &&
+        endedProcesses(input.args[3] ?? "").some(([pid, startTicks]) =>
+          control.consoleHosts?.some(
+            (host) =>
+              host.hostsLauncher === true && host.pid === pid && host.startTicks === startTicks,
+          ),
+        )
+      ) {
+        control.launcher?.close();
       }
       if (
         !failed &&
@@ -225,7 +251,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                       ? control.enabled
                         ? "enabled\n"
                         : "disabled\n"
-                      : "",
+                      : input.command === POWERSHELL &&
+                          input.args[3]?.includes("Get-CimInstance Win32_Process") === true
+                        ? (control.consoleHosts ?? [])
+                            .map((host) => `${host.pid} ${host.startTicks} ${host.commandLine}`)
+                            .join("\r\n")
+                        : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
@@ -1162,6 +1193,78 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
+    }),
+  );
+
+  // regression: #60378
+  it.effect("stops a Windows launcher that outlived its task by ending its console host", () =>
+    Effect.gen(function* () {
+      const { service, invocations, control } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const action = /<Command>([^<]*)<\/Command>\s*<Arguments>([^<]*)<\/Arguments>/.exec(
+        control.task?.xml ?? "",
+      );
+      const unescape = (text: string) =>
+        text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+      const consoleHost = `"${unescape(action?.[1] ?? "")}" ${unescape(action?.[2] ?? "")}`;
+      const home = `"${plan.baseDir}"`;
+      expect(consoleHost).toContain(`"__service-launcher" "--base-dir" ${home}`);
+      const orphan = () => {
+        const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+        launcher.exec("BEGIN EXCLUSIVE");
+        control.launcher = launcher;
+        // Deleted while its launcher runs, as when re-registering a task created elevated.
+        delete control.task;
+        invocations.length = 0;
+      };
+      const ended = () =>
+        invocations
+          .filter((input) => input.command === POWERSHELL)
+          .flatMap((input) => endedProcesses(input.args[3] ?? ""));
+      control.consoleHosts = [
+        // Windows paths ignore case; the task may have spelled the home differently.
+        {
+          pid: 4100,
+          startTicks: "639333013382429680",
+          commandLine: consoleHost.replaceAll(plan.baseDir, plan.baseDir.toUpperCase()),
+          hostsLauncher: true,
+        },
+        {
+          pid: 4200,
+          startTicks: "639333013382429690",
+          commandLine: consoleHost.replace(home, `"${plan.baseDir}2"`),
+        },
+        {
+          pid: 4300,
+          startTicks: "639333013382429700",
+          commandLine: consoleHost.replace("__service-launcher", "serve"),
+        },
+        {
+          pid: 4400,
+          startTicks: "639333013382429710",
+          commandLine: consoleHost.replace(/--headless "[^"]*"/, '--headless "C:\\tools\\log.exe"'),
+        },
+      ];
+
+      orphan();
+      yield* service.install();
+      expect(ended()).toEqual([[4100, "639333013382429680"]]);
+      expect(control.task).toMatchObject({ enabled: true });
+
+      // A repair stops the orphan, then registers the deleted task again to start it.
+      orphan();
+      expect(yield* service.withStopped(Effect.succeed("repaired"))).toBe("repaired");
+      expect(ended()).toEqual([[4100, "639333013382429680"]]);
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(invocations.at(-1)?.args).toEqual(["/Run", "/TN", "t3code-PC-theo"]);
+
+      // A launcher its task stops needs no search.
+      const running = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      running.exec("BEGIN EXCLUSIVE");
+      control.launcher = running;
+      invocations.length = 0;
+      yield* service.install();
+      expect(invocations.some((input) => input.command === POWERSHELL)).toBe(false);
     }),
   );
 

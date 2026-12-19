@@ -91,6 +91,42 @@ function quoteSystemdValue(value: string): string {
 /** Windows paths cannot contain `"`; only backslashes before the closing quote need doubling. */
 const quoteWindowsArgument = (value: string) => `"${value.replace(/(\\+)$/, "$1$1")}"`;
 
+/**
+ * Prints this user's headless console hosts as `<pid> <start time in UTC ticks> <command line>`.
+ * An elevated caller also sees other users' processes, which are not its to end.
+ */
+const LIST_CONSOLE_HOSTS =
+  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter \"Name = 'conhost.exe'\" | Where-Object { $_.CommandLine -like '*--headless *' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $me } | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.CreationDate.ToUniversalTime().Ticks, ($_.CommandLine -replace '[\\r\\n]', ' ') }";
+
+type ListedProcess = readonly [pid: string, startTicks: string];
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The console hosts in a `LIST_CONSOLE_HOSTS` listing that a task started to run a pinned runtime
+ * from `versionsDir` as the launcher for `baseDir`.
+ */
+function launcherConsoleHosts(
+  listing: string,
+  home: { readonly baseDir: string; readonly versionsDir: string },
+): ReadonlyArray<ListedProcess> {
+  // Windows paths ignore case, and a unit rewritten while its launcher runs may spell them anew.
+  const launcher = new RegExp(
+    `--headless "${escapeRegExp(home.versionsDir)}[\\\\/][^"\\\\/]+[\\\\/]t3\\.exe" "__service-launcher" "--base-dir" ${escapeRegExp(quoteWindowsArgument(home.baseDir))}( |$)`,
+    "i",
+  );
+  return listing.split(/\r?\n/).flatMap((line): ReadonlyArray<ListedProcess> => {
+    const host = /^(\d+) (\d+) (.*)$/.exec(line);
+    return host?.[1] !== undefined && host[2] !== undefined && launcher.test(host[3] ?? "")
+      ? [[host[1], host[2]]]
+      : [];
+  });
+}
+
+/** Ends each process unless its PID now names a newer one, holding a handle from check to kill. */
+const endListedProcesses = (processes: ReadonlyArray<ListedProcess>) =>
+  `$targets = @(${processes.flat().join(", ")}); for ($i = 0; $i -lt $targets.Count; $i += 2) { $p = Get-Process -Id $targets[$i] -ErrorAction SilentlyContinue; if ($null -ne $p -and $null -ne $p.Handle -and [Math]::Abs($p.StartTime.ToUniversalTime().Ticks - $targets[$i + 1]) -lt 10000) { $p.Kill(); $targets[$i] } }`;
+
 export interface BootServicePlan {
   readonly program: ReadonlyArray<string>;
   readonly baseDir: string;
@@ -486,6 +522,8 @@ export interface WindowsSession {
 interface WindowsTaskSteps {
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
+  /** Enables the task, registering it again if it was deleted. */
+  readonly enable: Effect.Effect<void, BootServiceCommandError>;
   /** Ends the task and waits for its launcher to exit; Task Scheduler does not wait. */
   readonly stopLauncher: Effect.Effect<void, BootServiceCommandError>;
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
@@ -529,11 +567,7 @@ function schtasksManager(input: {
     // Registration also enables the task.
     activate: [register, run],
     restart: [
-      {
-        step: "enabling the scheduled task",
-        command: schtasks,
-        args: ["/Change", ...task, "/ENABLE"],
-      },
+      { step: "enabling the scheduled task", run: input.steps.enable },
       { ...run, step: "restarting the service after a failed update" },
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
@@ -958,17 +992,21 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
+  const launcherBaseDir = (unit: Option.Option<string>) =>
+    Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir;
   const launcherLockPath = (unit: Option.Option<string>) =>
-    serviceLauncherLockPath(
-      Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir,
-    );
+    serviceLauncherLockPath(launcherBaseDir(unit));
   const windowsTask = ["/TN", windowsSession.taskName];
   const schtasks = schtasksPath(windowsSession.systemRoot);
-  /** Runs a command that changes the task; a task that is not registered has nothing to change. */
+  /**
+   * Runs a command that changes the task. A task that is not registered has nothing to change,
+   * unless `registerIfMissing`: then the installed unit registers it again.
+   */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
     verb: string,
     flag: string,
+    registerIfMissing = false,
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
@@ -982,7 +1020,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.mapError(toError));
-    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) return;
+    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) {
+      if (registerIfMissing) {
+        yield* runStep("registering the scheduled task", schtasks, [
+          "/Create",
+          "/XML",
+          unitPath,
+          ...windowsTask,
+          "/F",
+        ]);
+      }
+      return;
+    }
     return yield* new BootServiceCommandError({
       step,
       exitCode: Number(changed.code),
@@ -1038,13 +1087,39 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
     );
   });
+  const runPowerShell = (script: string) =>
+    runner.run({
+      command: `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+      args: ["-NoProfile", "-NonInteractive", "-Command", script],
+      timeout: Duration.seconds(10),
+    });
+  /**
+   * A task deleted while its launcher ran no longer reaches that launcher, so `/End` leaves it
+   * holding the lock. Ending its console host is what `/End` would have done.
+   */
+  const endOrphanedLauncherConsoles = Effect.fn("cloud.boot_service.end_orphaned_launcher")(
+    function* (baseDir: string) {
+      const listed = yield* runPowerShell(LIST_CONSOLE_HOSTS);
+      if (listed.code !== 0) return;
+      const hosts = launcherConsoleHosts(listed.stdout, {
+        baseDir,
+        versionsDir: pinnedRuntimeVersionsDir(path, baseDir),
+      });
+      if (hosts.length > 0) yield* runPowerShell(endListedProcesses(hosts));
+    },
+    Effect.ignore(),
+  );
   // Ending the task closes the launcher's console, which the launcher takes as its SIGTERM.
   // Task Scheduler then reports the task stopped at once, so the lock says when it really is.
   const stopWindowsLauncher = Effect.gen(function* () {
     const unit = yield* readUnit().pipe(Effect.option);
+    const lockPath = launcherLockPath(unit);
     yield* runner.run({ command: schtasks, args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
+    if (yield* Effect.promise(() => serviceLauncherIsRunning(lockPath).catch(() => false))) {
+      yield* endOrphanedLauncherConsoles(launcherBaseDir(unit));
+    }
     yield* Effect.tryPromise({
-      try: (signal) => waitForServiceLauncherExit(launcherLockPath(unit), signal),
+      try: (signal) => waitForServiceLauncherExit(lockPath, signal),
       catch: (cause) =>
         new BootServiceCommandError({ step: "stopping the installed service", cause }),
     });
@@ -1067,6 +1142,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               session: windowsSession,
               steps: {
                 disable: disableWindowsTask,
+                // A repair can stop a launcher whose task was deleted; starting it again needs one.
+                enable: changeWindowsTask(
+                  "enabling the scheduled task",
+                  "/Change",
+                  "/ENABLE",
+                  true,
+                ),
                 stopLauncher: stopWindowsLauncher,
                 remove: changeWindowsTask("removing the scheduled task", "/Delete", "/F"),
               },
