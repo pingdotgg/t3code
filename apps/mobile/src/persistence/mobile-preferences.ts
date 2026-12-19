@@ -36,6 +36,10 @@ import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
+import {
+  isThreadFeedPosition,
+  type ThreadFeedPosition,
+} from "../features/threads/thread-feed-scroll-position";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
@@ -223,6 +227,8 @@ export interface Preferences {
   readonly showAgentStartedThreads?: boolean;
   /** The client `botEnvironmentId` setting: whose bot this device shows. Unset follows the primary. */
   readonly botEnvironmentId?: EnvironmentId;
+  /** Per thread key, where a feed that remembers its position was left before its end. */
+  readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -339,6 +345,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListTab?: ThreadListTab;
     showAgentStartedThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
+    threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -595,6 +602,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isEnvironmentId(parsed.botEnvironmentId)) {
     preferences.botEnvironmentId = parsed.botEnvironmentId;
+  }
+  if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
+    preferences.threadFeedPositions = Object.fromEntries(
+      Object.entries(parsed.threadFeedPositions).filter((entry) => isThreadFeedPosition(entry[1])),
+    );
   }
   if (Array.isArray(parsed.threadSearchHistory)) {
     preferences.threadSearchHistory = readSearchQueryHistory(parsed.threadSearchHistory);

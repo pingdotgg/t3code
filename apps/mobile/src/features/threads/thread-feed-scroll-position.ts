@@ -61,3 +61,34 @@ export function resolveThreadFeedReflowAnchor(
   }
   return undefined;
 }
+
+/** Where a reader left a feed: its first visible row, and how far the viewport's top is into it. */
+export interface ThreadFeedPosition {
+  readonly rowId: string;
+  readonly offsetWithinRow: number;
+}
+
+export function isThreadFeedPosition(value: unknown): value is ThreadFeedPosition {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "rowId" in value &&
+    typeof value.rowId === "string" &&
+    value.rowId.length > 0 &&
+    "offsetWithinRow" in value &&
+    typeof value.offsetWithinRow === "number" &&
+    Number.isFinite(value.offsetWithinRow)
+  );
+}
+
+/**
+ * The position to remember for a feed: null at the end, where it reopens following new messages,
+ * and undefined while the list has no row to name, which keeps what was remembered.
+ */
+export function resolveThreadFeedPosition(
+  state: Pick<ReturnType<LegendListRef["getState"]>, "isAtEnd" | "isFollowingEnd">,
+  anchor: ReturnType<LegendListRef["anchorVisibleContent"]>,
+): ThreadFeedPosition | null | undefined {
+  if (state.isAtEnd || state.isFollowingEnd) return null;
+  return anchor && { rowId: anchor.key, offsetWithinRow: Math.round(anchor.offset) };
+}

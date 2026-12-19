@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  resolveThreadFeedPosition,
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
 } from "./thread-feed-scroll-position";
@@ -55,5 +56,21 @@ describe("resolveThreadFeedReflowAnchor", () => {
 
   it("finds no anchor when the reading line is past the visible rows", () => {
     expect(resolveThreadFeedReflowAnchor(rows, state, 2150)).toBeUndefined();
+  });
+});
+
+describe("resolveThreadFeedPosition", () => {
+  const anchor = { key: "row", offset: 41.6 };
+
+  it("forgets the row at the end, so the feed reopens following new messages", () => {
+    expect(resolveThreadFeedPosition({ isAtEnd: true, isFollowingEnd: false }, anchor)).toBeNull();
+    expect(resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: true }, anchor)).toBeNull();
+    expect(resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false }, anchor)).toEqual({
+      rowId: "row",
+      offsetWithinRow: 42,
+    });
+    expect(
+      resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false }, undefined),
+    ).toBeUndefined();
   });
 });
