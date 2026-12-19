@@ -7,6 +7,12 @@ import {
   rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
+import {
+  sandboxReviewEnvironment,
+  explicitApprovalDisposition,
+  explicitApprovalOptions,
+  explicitAnswerableOptions,
+} from "./explicitApproval.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
@@ -188,6 +194,7 @@ function makeAcpRegistryRuntime(
           Effect.provide(context),
         );
       }
+      const reviewEnvironment = sandboxReviewEnvironment(options.settings);
       const resolved = yield* catalog
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -204,11 +211,11 @@ function makeAcpRegistryRuntime(
           ...runtimeInput,
           clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
           spawn:
-            processEnvironment === undefined
+            processEnvironment === undefined && reviewEnvironment === undefined
               ? resolved.spawn
               : {
                   ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
+                  env: { ...resolved.spawn.env, ...processEnvironment, ...reviewEnvironment },
                 },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
@@ -468,6 +475,13 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             runtimeCoordinator.withForegroundStartup(startupKey, effect),
         }),
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
+    ...(options.settings.requireExplicitToolApproval
+      ? {
+          permissionDisposition: explicitApprovalDisposition,
+          approvalOptions: explicitApprovalOptions,
+          answerablePermissionOptions: explicitAnswerableOptions,
+        }
+      : {}),
   };
   return yield* makeAcpAdapter({
     instanceId: options.instanceId,

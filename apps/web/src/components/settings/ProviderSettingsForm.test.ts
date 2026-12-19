@@ -18,6 +18,16 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("shows sandbox review settings only for local ACP commands", () => {
+    const acp = providerClients.get(ProviderDriverKind.make("acpRegistry"))!;
+    const keys = (source: string) =>
+      deriveProviderSettingsFields(acp, { source }).map((f) => f.key);
+    for (const field of ["sandboxDecisionModel", "sandboxReviewModel", "sandboxReviewPolicy"]) {
+      expect(keys("local")).toContain(field);
+      expect(keys("registry")).not.toContain(field);
+    }
+  });
+
   it("links the Bitbucket API token description to token creation with the required scopes", () => {
     const settingsSchema = sourceControlClients.get("bitbucket").settings;
     if (settingsSchema === undefined) throw new Error("Bitbucket has no settings schema");

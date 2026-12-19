@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 export const AcpRegistryDistributionPreference = Schema.Literals(["auto", "binary", "npx", "uvx"]);
 export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPreference.Type;
 
+const ReviewId = TrimmedString.check(Schema.isPattern(/^(?:[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127})?$/));
+
 export const AcpRegistrySettings = makeProviderSettingsSchema(
   {
     source: Schema.Literals(["registry", "local"]).pipe(
@@ -45,6 +47,42 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    requireExplicitToolApproval: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Always ask for tool approval",
+        description:
+          "Require a user response when this agent requests tool permission, including in full-access mode.",
+        providerSettingsForm: { hidden: true },
+      }),
+    ),
+    sandboxDecisionModel: ReviewId.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Sandbox decision model",
+        description:
+          "Decision model ID for a compatible local sandbox broker. Leave blank for its default.",
+        providerSettingsForm: { clearWhenEmpty: "omit" },
+      }),
+    ),
+    sandboxReviewModel: ReviewId.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Sandbox review LLM",
+        description:
+          "Review model ID for a compatible local sandbox broker. Leave blank for its default.",
+        providerSettingsForm: { clearWhenEmpty: "omit" },
+      }),
+    ),
+    sandboxReviewPolicy: ReviewId.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Sandbox rules",
+        description:
+          "Enter a policy ID registered with the local broker. Leave blank for its default.",
+        providerSettingsForm: { clearWhenEmpty: "omit" },
+      }),
+    ),
     authMethodId: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -64,7 +102,15 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["source", "agentId", "commandPath", "authMethodId"],
+    order: [
+      "source",
+      "agentId",
+      "commandPath",
+      "sandboxDecisionModel",
+      "sandboxReviewModel",
+      "sandboxReviewPolicy",
+      "authMethodId",
+    ],
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;

@@ -440,44 +440,55 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("continues an agy permission request after the prompt settles", () =>
-    Effect.gen(function* () {
-      const reg = yield* openRegistryHarness({
-        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
-        runtime: { initializeResult: AGY_INIT, onPrompt: () => Effect.succeed(END_TURN) },
-      });
-      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
-      const permFiber = yield* reg
-        .controller()
-        .requestPermission({
-          sessionId: ROOT,
-          toolCall: {
-            toolCallId: "late-command",
-            title: "Run command",
-            kind: "execute",
-            status: "pending",
+  it.effect.each([
+    { runtimeMode: "approval-required", requireExplicitToolApproval: false },
+    { runtimeMode: "full-access", requireExplicitToolApproval: true },
+  ] as const)(
+    "continues an agy permission request after the prompt settles (%j)",
+    ({ runtimeMode, requireExplicitToolApproval }) =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "/root/.local/bin/agy",
+            commandArgs: ["acp"],
+            requireExplicitToolApproval,
           },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        })
-        .pipe(Effect.forkScoped);
-      yield* Queue.take(reg.offered);
-      assert.lengthOf(reg.offers, 1);
-      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
-      const cont = yield* reg.thread.startTurn("test prompt", reg.continuation);
-      const request = yield* cont.awaitRequest();
-      yield* TestClock.adjust("5 seconds");
-      yield* cont.respond({ requestId: request.id, decision: "accept" });
-      assert.deepEqual(yield* Fiber.join(permFiber), {
-        outcome: { outcome: "selected", optionId: "allow" },
-      });
-      yield* TestClock.adjust("10 seconds");
-      yield* emit(reg.controller(), u.chunk("Command approved."), u.usage(100, 1000));
-      yield* reg.awaitMarker("reply ended");
-      assert.equal(reg.harness.assistantText(cont), "Command approved.");
-      assert.lengthOf(reg.harness.terminals(), 1);
-      yield* TestClock.adjust("3 seconds");
-      assert.equal((yield* cont.awaitTerminal()).status, "completed");
-    }).pipe(Effect.provide(layerTest)),
+          runtimeMode,
+          runtime: { initializeResult: AGY_INIT, onPrompt: () => Effect.succeed(END_TURN) },
+        });
+        assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
+        const permFiber = yield* reg
+          .controller()
+          .requestPermission({
+            sessionId: ROOT,
+            toolCall: {
+              toolCallId: "late-command",
+              title: "Run command",
+              kind: "execute",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped);
+        yield* Queue.take(reg.offered);
+        assert.lengthOf(reg.offers, 1);
+        yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* reg.thread.startTurn("test prompt", reg.continuation);
+        const request = yield* cont.awaitRequest();
+        yield* TestClock.adjust("5 seconds");
+        yield* cont.respond({ requestId: request.id, decision: "accept" });
+        assert.deepEqual(yield* Fiber.join(permFiber), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* emit(reg.controller(), u.chunk("Command approved."), u.usage(100, 1000));
+        yield* reg.awaitMarker("reply ended");
+        assert.equal(reg.harness.assistantText(cont), "Command approved.");
+        assert.lengthOf(reg.harness.terminals(), 1);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   describe("the agent's own pickers", () => {
