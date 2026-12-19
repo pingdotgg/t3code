@@ -405,7 +405,7 @@ const imageProps = {
     position: absolute;
     top: 3px;
     bottom: 3px;
-    left: 3px;
+    inset-inline-start: 3px;
     width: calc(50% - 3px);
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
@@ -415,6 +415,10 @@ const imageProps = {
   .download-page[data-channel="nightly"] .channel-thumb {
     transform: translateX(100%);
     background: rgba(255, 255, 255, 0.16);
+  }
+
+  :global([dir="rtl"]) .download-page[data-channel="nightly"] .channel-thumb {
+    transform: translateX(-100%);
   }
 
   .channel-toggle button {

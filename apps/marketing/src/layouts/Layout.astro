@@ -558,7 +558,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   .nav-lang-menu {
     position: absolute;
     top: calc(100% + 6px);
-    right: 0;
+    inset-inline-end: 0;
     min-width: 200px;
     padding: 6px;
     list-style: none;
@@ -688,10 +688,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
       padding: 0 8px;
     }
 
-    /* The trigger sits near the left on narrow screens, so the menu opens rightward. */
+    /* The trigger sits near the leading edge on narrow screens, so the menu opens toward the trailing one. */
     .nav-lang-menu {
-      right: auto;
-      left: 0;
+      inset-inline: 0 auto;
     }
 
     .footer {

@@ -889,8 +889,10 @@ const mobileEndorsementRows = [
     background: linear-gradient(270deg, var(--bg), transparent);
   }
 
+  /* The marquee keyframes assume a left-anchored track, so the row stays LTR on RTL pages. */
   .endorsement-row {
     overflow: hidden;
+    direction: ltr;
   }
 
   .endorsement-track {
