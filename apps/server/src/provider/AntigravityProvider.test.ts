@@ -687,6 +687,53 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect(
+    "a model first listed after the catalog probe still gets a default thinking level",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const thinking = (currentValue: string) =>
+          ({
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            type: "select",
+            currentValue,
+            options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+        const models = (currentValue: string) =>
+          ({
+            ...modelConfig,
+            currentValue,
+            options: [
+              { value: "neon", name: "Neon" },
+              { value: "helium", name: "Helium" },
+            ],
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+
+        // A new thread lists helium, which no catalog probe has seen, then the user switches
+        // to it and sends a message.
+        yield* harness.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-new-model",
+              configOptions: [models("neon"), thinking("high")],
+            },
+          },
+          "/workspace",
+        );
+        yield* harness.provider.onConfigOptionsUpdated([models("helium"), thinking("medium")]);
+
+        const helium = (yield* harness.provider.snapshot.getSnapshot).models.find(
+          (model) => model.slug === "helium",
+        );
+        expect(helium?.capabilities?.optionDescriptors?.[0]).toMatchObject({ id: "thought_level" });
+        expect(helium?.capabilities?.optionDescriptors?.[0]).toHaveProperty("currentValue");
+      }),
+  );
+
   it.effect("retains known account metadata when a local health check fails", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
