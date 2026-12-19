@@ -252,7 +252,8 @@ function AudioChip(props: AudioPreviewProps) {
               const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
               if (!delta) return;
               event.preventDefault();
-              player.currentTime = Math.max(0, Math.min(total, player.currentTime + delta));
+              // Step from the shown position: a finished recording shows its start.
+              player.currentTime = Math.max(0, Math.min(total, position + delta));
               setElapsed(player.currentTime);
             }}
             onChange={(event) => {
