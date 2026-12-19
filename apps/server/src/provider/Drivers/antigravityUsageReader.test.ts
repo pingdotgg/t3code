@@ -304,6 +304,37 @@ describe("readAntigravityUsage", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("prices Antigravity stacked suffix variants at the base model", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      yield* seedDatabase(path.join(dir, "tiered-high.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            0,
+            new Uint8Array(protoBytes(1, protoText(19, "gemini-4-hydrogen-tiered-high"))),
+          ]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(protoBytes(9, protoNumber(2, 10))),
+          ]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      const table = parseRateTable({
+        "gemini-4-hydrogen": { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 },
+      });
+      const priced = records(result).map((record) => priceUsage(table, record));
+      assert.deepStrictEqual(
+        priced.map(({ costSource }) => costSource),
+        ["modelPriced"],
+      );
+      assert.closeTo(priced[0]!.costUsd, 15e-6, 1e-12);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
