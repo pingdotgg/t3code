@@ -46,6 +46,7 @@ const makeSweep = Effect.gen(function* () {
           .handleStopEvent(
             event.threadId as ThreadId,
             (event.payload.runId ?? null) as RunId | null,
+            { terminal: false },
           )
           .pipe(
             Effect.andThen(due.invalidate),
@@ -58,12 +59,14 @@ const makeSweep = Effect.gen(function* () {
         event.type === "run.updated" &&
         (event.payload.status === "interrupted" || event.payload.status === "cancelled")
       ) {
-        return continuity.handleStopEvent(event.threadId as ThreadId, event.payload.id).pipe(
-          Effect.andThen(due.invalidate),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("continuity.stop-event-failed", { cause }),
-          ),
-        );
+        return continuity
+          .handleStopEvent(event.threadId as ThreadId, event.payload.id, { terminal: true })
+          .pipe(
+            Effect.andThen(due.invalidate),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("continuity.stop-event-failed", { cause }),
+            ),
+          );
       }
       if (
         event.type === "run.updated" &&
