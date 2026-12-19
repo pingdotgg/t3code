@@ -294,7 +294,7 @@ interface RightPanelStoreState {
   activateSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
-  closeSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
+  closeSurface: (ref: ScopedThreadRef, surfaceId: string, inPopout?: boolean) => void;
   closeSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[]) => void;
   closeOtherSurfaces: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
@@ -1518,15 +1518,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
-      closeSurface: (ref, surfaceId) =>
+      closeSurface: (ref, surfaceId, inPopout) =>
         set((state) =>
           closeAction(state, scopedThreadKey(ref), (current) => {
             const closed = current.surfaces.find((surface) => surface.id === surfaceId);
-            if (current.surfaces.length !== 1 || !closed || !showsExplorer(closed)) {
+            // A pop-out hides conversation tabs, so the last tab it shows may not be the last stored.
+            const shown = inPopout
+              ? current.surfaces.filter((surface) => !isConversationSurface(surface))
+              : current.surfaces;
+            if (shown.length !== 1 || !closed || !showsExplorer(closed)) {
               return withoutSurfaces(current, new Set([surfaceId]));
             }
             const files = { ...singletonSurface("files"), selectedPath: closed.relativePath };
-            return { ...current, surfaces: [files], activeSurfaceId: files.id };
+            return {
+              ...current,
+              surfaces: current.surfaces.map((surface) => (surface === closed ? files : surface)),
+              activeSurfaceId: files.id,
+            };
           }),
         ),
       closeSurfaces: (ref, surfaceIds) => {

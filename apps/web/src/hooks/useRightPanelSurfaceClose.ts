@@ -127,7 +127,7 @@ export function useRightPanelSurfaceClose(input: {
     // Only closing a single tab keeps the file explorer; bulk closes still collapse the panel.
     const closingIds = closingSurfaces.map((surface) => surface.id);
     const [onlyId] = closingIds;
-    if (single && onlyId !== undefined) store.closeSurface(threadRef, onlyId);
+    if (single && onlyId !== undefined) store.closeSurface(threadRef, onlyId, view !== window);
     else store.closeSurfaces(threadRef, closingIds);
     // The active tab's session closes last so reopening restores it first.
     const releaseOrder = closingSurfaces.toSorted(

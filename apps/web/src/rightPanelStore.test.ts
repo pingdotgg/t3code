@@ -627,6 +627,18 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).isOpen,
     ).toBe(false);
 
+    useRightPanelStore.getState().openThread(refA, ThreadId.make("side-chat"));
+    useRightPanelStore.getState().openFile(refA, "README.md");
+    useRightPanelStore.getState().closeSurface(refA, "file:README.md", true);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "files",
+      surfaces: [{ kind: "thread" }, { id: "files", selectedPath: "README.md" }],
+    });
+    useRightPanelStore.getState().closeAllSurfaces(refA);
+
     setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, false, Schema.Boolean);
     try {
       useRightPanelStore.getState().openFile(refA, "README.md");
