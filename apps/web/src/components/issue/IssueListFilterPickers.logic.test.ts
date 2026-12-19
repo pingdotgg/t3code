@@ -53,4 +53,13 @@ describe("issueFilterAssigneeChoices", () => {
       KNOWN_ASSIGNEES[1],
     ]);
   });
+
+  it("lists every loaded label, not just the first few", () => {
+    const labels = Array.from({ length: 120 }, (_, index) => ({
+      name: `label-${index}`,
+      description: null,
+      color: null,
+    }));
+    expect(issueFilterLabelChoices(labels, [], "")).toHaveLength(120);
+  });
 });

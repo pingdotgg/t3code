@@ -1,7 +1,5 @@
 import { foldSearchText } from "@t3tools/shared/path";
 
-const VISIBLE_CHOICES = 30;
-
 export interface IssueLabelChoice {
   readonly name: string;
   readonly description?: string | null;
@@ -36,9 +34,7 @@ export function issueFilterLabelChoices(
       .map((name) => ({ name, description: null, color: null })),
     ...known,
   ];
-  return combined
-    .filter((label) => matchesIssueFilterQuery(needle, label.name, label.description))
-    .slice(0, VISIBLE_CHOICES);
+  return combined.filter((label) => matchesIssueFilterQuery(needle, label.name, label.description));
 }
 
 export function issueFilterAssigneeChoices(
@@ -53,7 +49,5 @@ export function issueFilterAssigneeChoices(
       : []),
     ...known,
   ];
-  return combined
-    .filter((actor) => matchesIssueFilterQuery(needle, actor.login, actor.name))
-    .slice(0, VISIBLE_CHOICES);
+  return combined.filter((actor) => matchesIssueFilterQuery(needle, actor.login, actor.name));
 }
