@@ -25678,19 +25678,61 @@
     ],
     " Restore archived threads in Settings → Archive."
   ],
-  "4b6172890cda1538": [
-    "Archived ",
+  "db31012bb4a6e7ea": "Połączenie zostało przerwane.",
+  "7f915be588985bc5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "one": ["Nie zarchiwizowano maksymalnie ", ["count"], " wątku."],
+        "few": ["Nie zarchiwizowano maksymalnie ", ["count"], " wątków."],
+        "many": ["Nie zarchiwizowano maksymalnie ", ["count"], " wątków."],
+        "other": ["Nie zarchiwizowano maksymalnie ", ["count"], " wątku."]
+      }
+    ]
+  ],
+  "65d33e344d8ff609": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek nie został zarchiwizowany."],
+        "few": [["count"], " wątki nie zostały zarchiwizowane."],
+        "many": [["count"], " wątków nie zostało zarchiwizowanych."],
+        "other": [["count"], " wątku nie zarchiwizowano."]
+      }
+    ]
+  ],
+  "d7168085c40678f4": [
+    "Zarchiwizowano ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek"],
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątków"]
       }
     ],
-    ", but another environment failed"
+    ", ale w ",
+    ["environment"],
+    " wystąpił błąd"
   ],
-  "f2326310d961b93b": "Failed to archive older threads",
+  "f318075b3fa226a7": ["Nie udało się zarchiwizować wątków w ", ["environment"]],
+  "6fa17d8847740204": [
+    "Zatrzymano po zarchiwizowaniu ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku"],
+        "few": [["count"], " wątków"],
+        "many": [["count"], " wątków"],
+        "other": [["count"], " wątku"]
+      }
+    ]
+  ],
   "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
   "2cf8c7d6f8692bdb": "Awaiting commit",
   "da1a0ddf8f0d5cea": "Awaiting push",
@@ -25723,6 +25765,7 @@
     ]
   ],
   "9d675686afab38bc": "Will archive",
+  "9e0e71048f2e77ca": "Zarchiwizowane",
   "d0ff4099e6940fbe": [
     "Also archive “",
     {
@@ -25740,6 +25783,7 @@
   "0bd329de7750c1c2": "This thread cannot be archived right now.",
   "22842290546b5d97": "Not included from this scope:",
   "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "aba7e8025f1ab49b": "Zatrzymywanie…",
   "2d7cdf1c5ee9f0aa": "Archiving…",
   "c6e1d4f94545dc5a": "Archive",
   "cc53b5d390836046": ["Ton wiadomości bota: ", ["emotion"]],

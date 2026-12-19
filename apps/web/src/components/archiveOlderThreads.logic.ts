@@ -1,5 +1,11 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
 import { resolveSettledThreadTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -7,12 +13,16 @@ import {
   ProjectId,
   type EnvironmentId,
   type OrchestrationV2ArchiveOlderAnchorStatus,
+  type OrchestrationV2ArchiveOlderThreadsInput,
   type OrchestrationV2ArchiveOlderThreadsResult,
   type OrchestrationV2ArchiveOlderThreadsSkipped,
   type OrchestrationV2ArchiveOlderThreadsTarget,
   type ScopedProjectRef,
   type ThreadId,
 } from "@t3tools/contracts";
+
+/** Threads per call to a server that takes `limit`; Stop waits for at most one such call. */
+export const ARCHIVE_OLDER_BATCH_SIZE = 100;
 
 export type ArchiveOlderSection = "settled" | "active";
 
@@ -33,6 +43,8 @@ export interface ArchiveOlderEnvironmentTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly ownsAnchor: boolean;
+  /** The server takes `limit`, so a run can stop between its calls. */
+  readonly batches: boolean;
   readonly target: OrchestrationV2ArchiveOlderThreadsTarget;
 }
 
@@ -109,11 +121,33 @@ export interface AggregatedArchiveOlderPreview {
   readonly anchorStatus: OrchestrationV2ArchiveOlderAnchorStatus;
 }
 
-export interface AggregatedArchiveOlderExecution {
+export interface ArchiveOlderEnvironmentRun {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
   readonly archivedCount: number;
   readonly skipped: OrchestrationV2ArchiveOlderThreadsSkipped;
   readonly anchorArchived: boolean;
+  /**
+   * Planned threads the run did not archive because it stopped or failed first. After a failure
+   * the failed call may have archived some of them, so this is an upper bound.
+   */
+  readonly leftCount: number;
+  readonly failure: ArchiveOlderRunFailure | null;
+}
+
+export interface ArchiveOlderRunFailure {
+  /** The reply was lost with the connection, as when the server went offline. */
+  readonly connectionLost: boolean;
+  readonly error: unknown;
+}
+
+export interface ArchiveOlderRunSummary {
+  readonly archivedCount: number;
+  readonly leftCount: number;
+  readonly skipped: OrchestrationV2ArchiveOlderThreadsSkipped;
+  readonly anchorArchived: boolean;
   readonly archivedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly failures: ReadonlyArray<ArchiveOlderRunFailure & { readonly label: string }>;
 }
 
 function groupNoProjectKeysByEnvironment(
@@ -178,6 +212,7 @@ function partitionEnvironments(input: {
       environmentId,
       label,
       ownsAnchor: environmentId === input.anchorEnvironmentId,
+      batches: config.environment.capabilities.threadBulkArchiveBatches === true,
       target: input.buildTarget(environmentId),
     });
   }
@@ -409,42 +444,107 @@ export function aggregateArchiveOlderPreview(
   };
 }
 
-export function aggregateArchiveOlderExecution(
-  entries: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly result: OrchestrationV2ArchiveOlderThreadsResult;
-  }>,
-  skippedFromUntouched: ReadonlyArray<OrchestrationV2ArchiveOlderThreadsSkipped> = [],
-): AggregatedArchiveOlderExecution {
-  let archivedCount = 0;
-  let running = 0;
-  let delegatedTasks = 0;
-  let pinned = 0;
-  let unavailable = 0;
-  let anchorArchived = false;
-  const archivedEnvironmentIds: EnvironmentId[] = [];
+const NO_SKIPS: OrchestrationV2ArchiveOlderThreadsSkipped = {
+  running: 0,
+  delegatedTasks: 0,
+  pinned: 0,
+  unavailable: 0,
+};
 
-  for (const { environmentId, result } of entries) {
-    archivedCount += result.archivedCount;
-    running += result.skipped.running;
-    delegatedTasks += result.skipped.delegatedTasks;
-    pinned += result.skipped.pinned;
-    unavailable += result.skipped.unavailable;
-    if (result.anchorArchived) anchorArchived = true;
-    if (result.archivedCount > 0) archivedEnvironmentIds.push(environmentId);
-  }
-  for (const skipped of skippedFromUntouched) {
-    running += skipped.running;
-    delegatedTasks += skipped.delegatedTasks;
-    pinned += skipped.pinned;
-    unavailable += skipped.unavailable;
-  }
-
+function addSkipped(
+  a: OrchestrationV2ArchiveOlderThreadsSkipped,
+  b: OrchestrationV2ArchiveOlderThreadsSkipped,
+): OrchestrationV2ArchiveOlderThreadsSkipped {
   return {
+    running: a.running + b.running,
+    delegatedTasks: a.delegatedTasks + b.delegatedTasks,
+    pinned: a.pinned + b.pinned,
+    unavailable: a.unavailable + b.unavailable,
+  };
+}
+
+/**
+ * A server that takes `limit` gets one call per batch and stops between calls, so its counts stay
+ * exact; its calls never take `stop`, so an interrupted one lost its connection. An older server
+ * archives in one call that `stop` interrupts, and a dry run afterwards counts what is left.
+ */
+export async function runArchiveOlderEnvironment(options: {
+  readonly env: ArchiveOlderEnvironmentTarget;
+  readonly includeAnchor: boolean;
+  readonly plannedCount: number;
+  readonly stop: AbortSignal;
+  readonly call: (
+    input: OrchestrationV2ArchiveOlderThreadsInput,
+    signal: AbortSignal | undefined,
+  ) => Promise<AtomCommandResult<OrchestrationV2ArchiveOlderThreadsResult, unknown>>;
+  readonly onProgress: (archivedCount: number) => void;
+}): Promise<ArchiveOlderEnvironmentRun> {
+  const { env, plannedCount, stop } = options;
+  const firstTarget = options.includeAnchor ? { ...env.target, includeAnchor: true } : env.target;
+  let archivedCount = 0;
+  let skipped = NO_SKIPS;
+  let anchorArchived = false;
+  let target: OrchestrationV2ArchiveOlderThreadsTarget | undefined = firstTarget;
+  const finish = (failure: ArchiveOlderRunFailure | null): ArchiveOlderEnvironmentRun => ({
+    environmentId: env.environmentId,
+    label: env.label,
     archivedCount,
-    skipped: { running, delegatedTasks, pinned, unavailable },
+    skipped,
     anchorArchived,
-    archivedEnvironmentIds,
+    leftCount: target === undefined ? 0 : Math.max(0, plannedCount - archivedCount),
+    failure,
+  });
+  const fail = (result: AtomCommandResult<unknown, unknown> & { readonly _tag: "Failure" }) =>
+    finish({
+      connectionLost: isAtomCommandOutcomeUnknown(result),
+      error: squashAtomCommandFailure(result),
+    });
+
+  while (target !== undefined && !stop.aborted) {
+    const result = await options.call(
+      env.batches
+        ? { dryRun: false, target, limit: ARCHIVE_OLDER_BATCH_SIZE }
+        : { dryRun: false, target },
+      env.batches ? undefined : stop,
+    );
+    if (result._tag === "Failure") {
+      if (env.batches || !stop.aborted || !isAtomCommandInterrupted(result)) return fail(result);
+      const recount = await options.call({ dryRun: true, target: firstTarget }, undefined);
+      if (recount._tag === "Failure") return fail(recount);
+      const stillPlanned =
+        recount.value.eligibleCount +
+        (options.includeAnchor && recount.value.anchorStatus === "eligible" ? 1 : 0);
+      archivedCount = Math.max(0, plannedCount - stillPlanned);
+      anchorArchived = options.includeAnchor && recount.value.anchorStatus === "unavailable";
+      return finish(null);
+    }
+    archivedCount += result.value.archivedCount;
+    skipped = addSkipped(skipped, result.value.skipped);
+    anchorArchived ||= result.value.anchorArchived;
+    target = result.value.next;
+    options.onProgress(archivedCount);
+  }
+  return finish(null);
+}
+
+export function summarizeArchiveOlderRun(
+  runs: ReadonlyArray<ArchiveOlderEnvironmentRun>,
+  skippedFromUntouched: ReadonlyArray<OrchestrationV2ArchiveOlderThreadsSkipped> = [],
+): ArchiveOlderRunSummary {
+  return {
+    archivedCount: runs.reduce((total, run) => total + run.archivedCount, 0),
+    leftCount: runs.reduce((total, run) => total + run.leftCount, 0),
+    skipped: [...runs.map((run) => run.skipped), ...skippedFromUntouched].reduce(
+      addSkipped,
+      NO_SKIPS,
+    ),
+    anchorArchived: runs.some((run) => run.anchorArchived),
+    archivedEnvironmentIds: runs
+      .filter((run) => run.archivedCount > 0)
+      .map((run) => run.environmentId),
+    failures: runs.flatMap((run) =>
+      run.failure === null ? [] : [{ label: run.label, ...run.failure }],
+    ),
   };
 }
 

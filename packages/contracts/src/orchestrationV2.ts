@@ -4878,6 +4878,8 @@ export type OrchestrationV2ArchiveOlderThreadsTarget =
 export const OrchestrationV2ArchiveOlderThreadsInput = Schema.Struct({
   dryRun: Schema.Boolean,
   target: OrchestrationV2ArchiveOlderThreadsTarget,
+  /** Takes at most this many older threads, in sidebar order, and returns `next` for the rest. A dry run ignores it. */
+  limit: Schema.optionalKey(PositiveInt),
 });
 export type OrchestrationV2ArchiveOlderThreadsInput =
   typeof OrchestrationV2ArchiveOlderThreadsInput.Type;
@@ -4910,6 +4912,8 @@ export const OrchestrationV2ArchiveOlderThreadsResult = Schema.Struct({
   /** Present when `target.anchorThreadId` was provided. */
   anchorStatus: Schema.optionalKey(OrchestrationV2ArchiveOlderAnchorStatus),
   anchorArchived: Schema.Boolean,
+  /** With `limit`: the target that continues after this call, absent when nothing is left. */
+  next: Schema.optionalKey(OrchestrationV2ArchiveOlderThreadsTarget),
 });
 export type OrchestrationV2ArchiveOlderThreadsResult =
   typeof OrchestrationV2ArchiveOlderThreadsResult.Type;
