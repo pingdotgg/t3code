@@ -1594,6 +1594,34 @@ html[data-theme-id] [data-chat-header] {
   color: var(--contrast-toolbar-foreground);
 }
 
+/* Breadcrumbs read their roles from custom properties so the chat header can
+   borrow its surface's foreground instead of the page palette. */
+[data-slot="workspace-breadcrumb"] {
+  --breadcrumb-foreground: var(--foreground);
+  --breadcrumb-muted: var(--muted-foreground);
+  --breadcrumb-icon: var(--icon-muted);
+}
+
+[data-slot="workspace-breadcrumb"][data-tone="toolbar"] {
+  --breadcrumb-foreground: var(--toolbar-foreground);
+  --breadcrumb-muted: color-mix(in oklab, var(--toolbar-foreground) 70%, var(--toolbar-background));
+  --breadcrumb-icon: color-mix(in oklab, var(--toolbar-foreground) 50%, var(--toolbar-background));
+}
+
+html[data-theme-id] [data-slot="workspace-breadcrumb"][data-tone="toolbar"] {
+  --breadcrumb-foreground: var(--contrast-toolbar-foreground);
+  --breadcrumb-muted: color-mix(
+    in oklab,
+    var(--contrast-toolbar-foreground) 70%,
+    var(--toolbar-background)
+  );
+  --breadcrumb-icon: color-mix(
+    in oklab,
+    var(--contrast-toolbar-foreground) 50%,
+    var(--toolbar-background)
+  );
+}
+
 html[data-theme-id] [data-chat-header] [data-slot="button"],
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"],
 html[data-theme-id] [data-chat-header] [data-toolbar-control] {

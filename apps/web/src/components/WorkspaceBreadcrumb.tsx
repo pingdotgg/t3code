@@ -6,11 +6,23 @@ interface WorkspaceBreadcrumbProps {
   readonly ariaLabel: string;
   readonly children: ReactNode;
   readonly className?: string;
+  /** "toolbar" follows the surface's own foreground roles instead of the page's. */
+  readonly tone?: "default" | "toolbar";
 }
 
-export function WorkspaceBreadcrumb({ ariaLabel, children, className }: WorkspaceBreadcrumbProps) {
+export function WorkspaceBreadcrumb({
+  ariaLabel,
+  children,
+  className,
+  tone = "default",
+}: WorkspaceBreadcrumbProps) {
   return (
-    <nav aria-label={ariaLabel} className={cn("min-w-0", className)}>
+    <nav
+      aria-label={ariaLabel}
+      data-slot="workspace-breadcrumb"
+      data-tone={tone}
+      className={cn("min-w-0", className)}
+    >
       <ol className="m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3">
         {children}
       </ol>
@@ -49,7 +61,7 @@ export function WorkspaceBreadcrumbItem({
       aria-current={current ? "page" : undefined}
       className={cn(
         "flex min-w-0 items-center font-medium",
-        current ? "text-foreground" : "shrink-0 text-muted-foreground",
+        current ? "text-(--breadcrumb-foreground)" : "shrink-0 text-(--breadcrumb-muted)",
         className,
       )}
     >
@@ -66,7 +78,10 @@ export function WorkspaceBreadcrumbSeparator({
   readonly children?: ReactNode;
 }) {
   return (
-    <li aria-hidden="true" className={cn("flex shrink-0 items-center text-icon-muted", className)}>
+    <li
+      aria-hidden="true"
+      className={cn("flex shrink-0 items-center text-(--breadcrumb-icon)", className)}
+    >
       {children}
     </li>
   );
