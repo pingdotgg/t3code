@@ -53,8 +53,11 @@ export type FloatingBotBubble =
     }
   | {
       readonly kind: "error";
+      /** The first of the merged errors, so a repeat updates the bubble in place. */
       readonly id: string;
       readonly message: string;
+      /** How many times in a row the error came, with no other bubble in between. */
+      readonly count: number;
     };
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
@@ -214,11 +217,13 @@ export function deriveFloatingBotBubbles(input: {
         createdAt,
       });
     } else if (item.type === "error") {
-      bubbles.push({
-        kind: "error",
-        id: item.id,
-        message: item.failure.message || m(msg("Turn failed")),
-      });
+      const message = item.failure.message || m(msg("Turn failed"));
+      const previous = bubbles.at(-1);
+      if (previous?.kind === "error" && previous.message === message) {
+        bubbles[bubbles.length - 1] = { ...previous, count: previous.count + 1 };
+      } else {
+        bubbles.push({ kind: "error", id: item.id, message, count: 1 });
+      }
     }
   }
 
