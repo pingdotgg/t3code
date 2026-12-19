@@ -24,6 +24,7 @@ const isPrereleaseZedPath = (filePath: string) => {
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
+  openidea: ["OpenIDEA"],
   // `Antigravity.app` is the separate Hub, not the IDE.
   antigravity: ["Antigravity IDE"],
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
@@ -162,6 +163,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
+          ...(editor.id === "openidea"
+            ? [
+                path.join(contents, "MacOS", command),
+                path.join(contents, "Resources/bin", command),
+              ]
+            : []),
           ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
@@ -207,6 +214,9 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
             ? "Microsoft VS Code Insiders"
             : editor.label;
       for (const root of roots) {
+        if (editor.id === "openidea") {
+          candidates.push(path.join(root, name, `${command}.exe`));
+        }
         candidates.push(
           path.join(root, name, "resources/app/bin", `${command}.cmd`),
           path.join(root, name, "resources/app/bin/code.cmd"),
