@@ -1,9 +1,14 @@
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as KeepAwake from "../background/KeepAwake.ts";
+import { ServerConfig } from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { machineHasWork, workLease } from "./providerMaintenanceCommandCoordinator.ts";
@@ -12,33 +17,64 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const DAY_MS = 86_400_000;
 
-/** Per installation: its latest release, when it may next be installed, and attempts so far. */
-export type SeenReleases = Map<string, { version: string; installAt: number; attempts: number }>;
+const Release = Schema.Struct({
+  version: Schema.String,
+  firstSeenAt: Schema.Number,
+  attempts: Schema.Number,
+  retryAt: Schema.NullOr(Schema.Number),
+});
+const decodeReleases = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Release]))),
+);
 
 export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   machineBusy: Effect.Effect<boolean>,
-  seen: SeenReleases,
+  filePath: string,
 ) {
   const settings = yield* Settings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
-  const isEligible = Effect.gen(function* () {
-    const current = yield* settings.getSettings;
-    return (
-      current.autoUpdateProviders &&
-      current.enableProviderUpdateChecks &&
-      !(yield* KeepAwake.hasProviderWork) &&
-      // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
-      !(yield* machineBusy)
-    );
+  const isIdle = Effect.gen(function* () {
+    // Other T3 servers on this machine run the same CLIs and publish their work as a lease.
+    return !(yield* KeepAwake.hasProviderWork) && !(yield* machineBusy);
   }).pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
     Effect.orElseSucceed(() => false),
   );
-  if (!(yield* isEligible)) return;
+  const isEligible = Effect.fn("ProviderAutoUpdate.isEligible")(
+    function* (release: typeof Release.Type) {
+      const current = yield* settings.getSettings;
+      return (
+        current.autoUpdateProviders &&
+        current.enableProviderUpdateChecks &&
+        (release.attempts > 0 ||
+          (yield* Clock.currentTimeMillis) >=
+            release.firstSeenAt + current.providerUpdateDelayHours * 3_600_000) &&
+        (yield* isIdle)
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+  const current = yield* settings.getSettings;
+  if (!current.autoUpdateProviders || !current.enableProviderUpdateChecks) return;
+  const idle = yield* isIdle;
+  const fs = yield* FileSystem.FileSystem;
+  const seen = new Map(
+    yield* fs.readFileString(filePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed("[]"),
+      ),
+      Effect.flatMap(decodeReleases),
+      Effect.catchTags({ SchemaError: () => Effect.succeed([] as const) }),
+    ),
+  );
+  const save = () => writeFileStringAtomically({ filePath, contents: JSON.stringify([...seen]) });
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const runner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
   const now = yield* Clock.currentTimeMillis;
-  for (const { instanceId } of yield* registry.refresh()) {
+  // While busy, remember releases found by regular probes without launching more probes.
+  const providers = yield* idle ? registry.refresh() : registry.getProviders;
+  for (const { instanceId } of providers) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
     const latest = next?.versionAdvisory?.latestVersion;
@@ -57,37 +93,56 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
       ) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
-      seen.delete(installation);
+      if (seen.delete(installation)) yield* save();
       continue;
     }
-    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
-    // is installed: one pulled or marked broken in that time never is. Whenever the latest release
-    // changes, or comes back, its day starts again. A failed install is retried once, a day later.
-    let release = seen.get(installation);
-    if (release?.version !== latest) {
-      release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
+    const previous = seen.get(installation);
+    const release =
+      previous?.version === latest
+        ? previous
+        : {
+            version: latest,
+            firstSeenAt: now,
+            attempts: 0,
+            retryAt: 0,
+          };
+    if (release !== previous) {
       seen.set(installation, release);
+      yield* save();
     }
-    if (now < release.installAt || release.attempts >= 2) continue;
-    if (!(yield* isEligible)) return;
+    if (release.attempts >= 2) continue;
+    // A crash or failed completion write leaves no known finish time. Wait a full day from recovery.
+    if (release.retryAt === null) {
+      seen.set(installation, { ...release, retryAt: now + DAY_MS });
+      yield* save();
+      continue;
+    }
+    if (!idle || now < release.retryAt || !(yield* isEligible(release))) continue;
+    // Reserve the attempt before running the installer so a failed write cannot grant extra retries.
+    const attempt = { ...release, attempts: release.attempts + 1, retryAt: null };
+    seen.set(installation, attempt);
+    yield* save();
     const finishedAt = next.updateState?.finishedAt;
     yield* runner
       .updateProvider({
         provider: next.driver,
         instanceId,
-        // Only the release that waited out its day. An installer that names no version before
+        // Only the release checked by this sweep. An installer that names no version before
         // installing is trusted with the one checked here.
         canStart: (version) =>
           version === null || version.replace(/^v/, "") === latest.replace(/^v/, "")
-            ? isEligible
+            ? isEligible(release)
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);
     // A dropped update puts back the state it replaced, so only a finished attempt counts.
     const after = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
-    if (after?.updateState?.finishedAt !== finishedAt) {
-      release.attempts += 1;
-      release.installAt = now + DAY_MS;
+    if (after?.updateState?.finishedAt === finishedAt) {
+      seen.set(installation, release);
+      yield* save();
+    } else if (attempt.attempts === 1) {
+      seen.set(installation, { ...attempt, retryAt: (yield* Clock.currentTimeMillis) + DAY_MS });
+      yield* save();
     }
   }
 });
@@ -107,11 +162,12 @@ export const layer = Layer.effectDiscard(
         Effect.forever,
       ),
     ).pipe(forkParked);
-    const seen: SeenReleases = new Map();
+    const path = yield* Path.Path;
+    const filePath = path.join((yield* ServerConfig).stateDir, "provider-auto-updates.json");
     // The first pass waits out startup's provider probes; later ones run every 30 minutes.
     yield* Effect.sleep("5 minutes").pipe(
       Effect.andThen(
-        sweep(machineHasWork(), seen).pipe(
+        sweep(machineHasWork(), filePath).pipe(
           Effect.catchCause((cause) => Effect.logWarning("Provider auto-update failed", { cause })),
           Effect.andThen(Effect.sleep("30 minutes")),
           Effect.forever,

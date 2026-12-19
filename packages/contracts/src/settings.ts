@@ -1502,6 +1502,9 @@ export const ServerSettings = Schema.Struct({
   }).pipe(Schema.withDecodingDefault(Effect.succeed({ mode: "off" as const }))),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  providerUpdateDelayHours: Schema.Literals([0, 12, 24]).pipe(
+    Schema.withDecodingDefault(Effect.succeed(0 as const)),
+  ),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
@@ -2321,6 +2324,7 @@ export const ServerSettingsPatch = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
+  providerUpdateDelayHours: Schema.optionalKey(Schema.Literals([0, 12, 24])),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
@@ -2531,6 +2535,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
+      key === "providerUpdateDelayHours" ||
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers"
     ) {

@@ -96,6 +96,7 @@ import {
   EmptyTitle,
 } from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -589,6 +590,15 @@ export function EnvironmentProviderSettings({
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const supportsUpdateDelay = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.providerUpdateDelay === true,
+  );
+  const updateDelays = [
+    { value: 0, label: gt`Immediately` },
+    { value: 12, label: gt`12 hours` },
+    { value: 24, label: gt`24 hours` },
+  ] as const;
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -1197,6 +1207,36 @@ export function EnvironmentProviderSettings({
             />
           }
         />
+        {supportsUpdateDelay ? (
+          <SettingsRow
+            {...searchableSetting("provider-update-delay")}
+            settingKeys={["providerUpdateDelayHours"]}
+            description={gt`Wait this long after T3 Code first detects a new version. The wait continues across restarts.`}
+            control={
+              <Select
+                items={updateDelays}
+                value={settings.providerUpdateDelayHours}
+                disabled={readOnly || !canManageProviders}
+                onValueChange={(value) => {
+                  if (value !== null) updateSettings({ providerUpdateDelayHours: value });
+                }}
+              >
+                <div className="w-full sm:w-56">
+                  <SelectTrigger size="sm" aria-label={gt`Automatic update delay`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                </div>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {updateDelays.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ) : null}
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={

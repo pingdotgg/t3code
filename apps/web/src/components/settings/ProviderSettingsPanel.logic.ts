@@ -1,3 +1,4 @@
+import type { EnvironmentPresentation } from "../../state/environments";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
@@ -22,6 +23,13 @@ export function isProviderSettingsEnvironmentAvailable(input: {
   readonly hasServerConfig: boolean;
 }): boolean {
   return input.connectionPhase === "connected" && input.hasServerConfig;
+}
+
+export function supportsProviderUpdateDelay(environment: EnvironmentPresentation) {
+  return (
+    environment.connection.phase === "connected" &&
+    environment.serverConfig?.environment.capabilities.providerUpdateDelay === true
+  );
 }
 
 export function compareProviderEnvironmentBaseOrder(

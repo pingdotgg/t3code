@@ -14,6 +14,7 @@ import {
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
 import { useEnvironments } from "../state/environments";
+import { supportsProviderUpdateDelay } from "../components/settings/ProviderSettingsPanel.logic";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
@@ -47,7 +48,7 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
 }
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
-  const { scope, connectedEnvironments } = useSettingsScope();
+  const { scope, connectedEnvironments, environment: selectedEnvironment } = useSettingsScope();
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
@@ -73,7 +74,17 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           ),
       }
     : null;
+  const providerDelayAvailability = searchTarget?.providerUpdateDelayOnly
+    ? {
+        eligibleEnvironmentIds: environments
+          .filter(supportsProviderUpdateDelay)
+          .map((environment) => environment.environmentId),
+        isTargetAvailable:
+          selectedEnvironment !== null && supportsProviderUpdateDelay(selectedEnvironment),
+      }
+    : null;
   const targetAvailability =
+    providerDelayAvailability ??
     agentFeedbackAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)

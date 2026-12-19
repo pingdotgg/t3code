@@ -343,7 +343,7 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("auto-updates a day-old release when idle and retries a failure once", () => {
+  it.effect("keeps CLI update delays and retries across restarts", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -383,15 +383,22 @@ describe("providerMaintenanceRunner", () => {
         Ref.getAndUpdate(eligibilityReads, (reads) => reads + 1),
         Ref.get(busyFromRead),
       ]).pipe(Effect.map(([busy, read, busyFrom]) => busy || read >= busyFrom));
-      const sweep = ProviderAutoUpdate.sweep(machineBusy, new Map()).pipe(
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const filePath = (yield* Path.Path).join(directory, "updates.json");
+      const sweep = ProviderAutoUpdate.sweep(machineBusy, filePath).pipe(
         Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
         Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
       );
       yield* sweep;
-      yield* settings.updateSettings({ autoUpdateProviders: true });
-      // Seeing the release starts its one-day wait.
+      yield* settings.updateSettings({ autoUpdateProviders: true, providerUpdateDelayHours: 24 });
+      // A background probe already found the release while another server was busy.
+      yield* Ref.set(otherServerBusy, true);
       yield* sweep;
-      yield* TestClock.adjust("1 day");
+      yield* Ref.set(otherServerBusy, false);
+      yield* TestClock.adjust("12 hours");
+      yield* sweep;
+      assert.deepStrictEqual(installed, []);
+      yield* settings.updateSettings({ providerUpdateDelayHours: 12 });
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
         VALUES ('run-1', 'thread-1', 1, 'codex', 'waiting', '2026-12-01', '{}')`;
@@ -405,7 +412,27 @@ describe("providerMaintenanceRunner", () => {
       assert.deepStrictEqual(installed, []);
 
       yield* Ref.set(otherServerBusy, false);
-      yield* sweep;
+      // A failed atomic write must not leave an uncounted install behind.
+      const fs = yield* FileSystem.FileSystem;
+      const failWriteAfter = (installs: number) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          rename: (from, to) =>
+            fs.rename(
+              from,
+              to === filePath && installed.length === installs ? filePath + "/missing" : to,
+            ),
+        });
+      const failedSave = (installs: number) =>
+        sweep.pipe(
+          Effect.provideService(FileSystem.FileSystem, failWriteAfter(installs)),
+          Effect.exit,
+        );
+      assert.isTrue(Exit.isFailure(yield* failedSave(0)));
+      assert.deepStrictEqual(installed, []);
+      // If the completion write fails, restart the cooldown when the next sweep recovers it.
+      assert.isTrue(Exit.isFailure(yield* failedSave(1)));
+      yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent"]);
       assert.strictEqual((yield* registry.getProviders)[1]?.updateState?.status, "failed");
@@ -425,7 +452,7 @@ describe("providerMaintenanceRunner", () => {
       yield* sweep;
       assert.deepStrictEqual(installed, ["native-agent", "native-agent"]);
 
-      // A newer release waits its own day, and the older release's failure is not its retry.
+      // A newer release waits its own delay, and the older release's failure is not its retry.
       const advise = (latestVersion: string) =>
         Ref.update(providersRef, (providers) =>
           providers.map((provider) =>
@@ -450,7 +477,7 @@ describe("providerMaintenanceRunner", () => {
       yield* TestClock.adjust("1 day");
       yield* sweep;
       assert.strictEqual(installed.length, 4);
-      // The older release coming back as the latest starts its day again.
+      // The older release coming back as the latest starts its delay again.
       yield* advise("1.0.0");
       yield* TestClock.adjust("1 day");
       yield* sweep;
@@ -476,9 +503,15 @@ describe("providerMaintenanceRunner", () => {
       yield* runner.updateProvider({ ...target, canStart: () => Effect.succeed(false) });
       assert.strictEqual(installed.length, 4);
       assert.strictEqual((yield* registry.getProviders)[0]?.updateState?.status, "failed");
+      yield* settings.updateSettings({ providerUpdateDelayHours: 0 });
+      yield* advise("1.2.0");
+      yield* sweep;
+      assert.strictEqual(installed.length, 5);
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
+          NodeServices.layer,
           SqlitePersistence.layerMemory,
           Settings.ServerSettingsService.layerTest(),
           ProviderInstallationGate.layer,
