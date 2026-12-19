@@ -487,6 +487,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
+  council_ask: tool(["Ask", "Asking", "Asked", "a Council reviewer"], "delegate"),
+  council_backforth: tool(["Run", "Running", "Ran", "a Council debate"], "delegate"),
+  council_get_session: tool(["Read", "Reading", "Read", "a Council session"], "thread-read"),
+  council_list_sessions: tool(["List", "Listing", "Listed", "Council sessions"], "thread-list"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;
 

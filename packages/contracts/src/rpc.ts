@@ -458,6 +458,31 @@ import {
   TextGeneratorError,
 } from "./settings.ts";
 import {
+  CouncilAskInput,
+  CouncilAskResult,
+  CouncilBackforthInput,
+  CouncilBackforthResult,
+  CouncilChangeNotice,
+  CouncilEvent,
+  CouncilGetSessionInput,
+  CouncilHandoffInput,
+  CouncilHandoffResult,
+  CouncilListEventsInput,
+  CouncilListSessionsInput,
+  CouncilLoopApprovePlanInput,
+  CouncilLoopApprovePlanResult,
+  CouncilLoopResolveInput,
+  CouncilLoopResolveResult,
+  CouncilLoopStartInput,
+  CouncilLoopStartResult,
+  CouncilRequestError,
+  CouncilResolveHandoffInput,
+  CouncilResolveHandoffResult,
+  CouncilSession,
+  CouncilSessionSnapshot,
+  CouncilSubscribeInput,
+} from "./council.ts";
+import {
   WorkflowAnswerInput,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
@@ -713,6 +738,18 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  councilAsk: "council.ask",
+  councilBackforth: "council.backforth",
+  councilHandoff: "council.handoff",
+  councilResolveHandoff: "council.resolveHandoff",
+  councilLoopStart: "council.loopStart",
+  councilLoopApprovePlan: "council.loopApprovePlan",
+  councilLoopResolve: "council.loopResolve",
+  councilGetSession: "council.getSession",
+  councilListSessions: "council.listSessions",
+  councilListEvents: "council.listEvents",
+  councilSubscribe: "council.subscribe",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
@@ -2613,6 +2650,73 @@ const WsWorkflowsGetRpc = Rpc.make(WS_METHODS.workflowsGet, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilAskRpc = Rpc.make(WS_METHODS.councilAsk, {
+  payload: CouncilAskInput,
+  success: CouncilAskResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilBackforthRpc = Rpc.make(WS_METHODS.councilBackforth, {
+  payload: CouncilBackforthInput,
+  success: CouncilBackforthResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilHandoffRpc = Rpc.make(WS_METHODS.councilHandoff, {
+  payload: CouncilHandoffInput,
+  success: CouncilHandoffResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilResolveHandoffRpc = Rpc.make(WS_METHODS.councilResolveHandoff, {
+  payload: CouncilResolveHandoffInput,
+  success: CouncilResolveHandoffResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilLoopStartRpc = Rpc.make(WS_METHODS.councilLoopStart, {
+  payload: CouncilLoopStartInput,
+  success: CouncilLoopStartResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilLoopApprovePlanRpc = Rpc.make(WS_METHODS.councilLoopApprovePlan, {
+  payload: CouncilLoopApprovePlanInput,
+  success: CouncilLoopApprovePlanResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilLoopResolveRpc = Rpc.make(WS_METHODS.councilLoopResolve, {
+  payload: CouncilLoopResolveInput,
+  success: CouncilLoopResolveResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilGetSessionRpc = Rpc.make(WS_METHODS.councilGetSession, {
+  payload: CouncilGetSessionInput,
+  success: CouncilSessionSnapshot,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilListSessionsRpc = Rpc.make(WS_METHODS.councilListSessions, {
+  payload: CouncilListSessionsInput,
+  success: Schema.Array(CouncilSession),
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilListEventsRpc = Rpc.make(WS_METHODS.councilListEvents, {
+  payload: CouncilListEventsInput,
+  success: Schema.Array(CouncilEvent),
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilSubscribeRpc = Rpc.make(WS_METHODS.councilSubscribe, {
+  payload: CouncilSubscribeInput,
+  success: CouncilChangeNotice,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsWorkflowsAboutRpc = Rpc.make(WS_METHODS.workflowsAbout, {
   payload: WorkflowRunsAboutInput,
   success: WorkflowRunsAbout,
@@ -2870,6 +2974,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsCouncilAskRpc,
+  WsCouncilBackforthRpc,
+  WsCouncilHandoffRpc,
+  WsCouncilResolveHandoffRpc,
+  WsCouncilLoopStartRpc,
+  WsCouncilLoopApprovePlanRpc,
+  WsCouncilLoopResolveRpc,
+  WsCouncilGetSessionRpc,
+  WsCouncilListSessionsRpc,
+  WsCouncilListEventsRpc,
+  WsCouncilSubscribeRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

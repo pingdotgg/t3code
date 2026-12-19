@@ -7461,6 +7461,7 @@
   "6e63446be265174c": "Otwórz zgłoszenia",
   "c239ef746faef305": "Użyj T3 Code w innej aplikacji (MCP)",
   "c4a57796810f295b": "Otwórz przepływy pracy",
+  "2582deef3745a9f1": "Open council live",
   "cb786d50180baabf": "Otwórz użycie",
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
   "b67bb846c01caafa": "Przejdź do poprzedniego obszaru workspace",
@@ -8665,6 +8666,12 @@
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
+  "884737b158d1e142": "All modes",
+  "4a65917bd10b850f": "Council navigation",
+  "0eb5e0fdc7917abf": "Project filter",
+  "485cb4ab8ea1e05d": "Mode filter",
+  "09604d96fc15381e": "Filter council sessions",
+  "b7bdea6dd803ddef": "Council",
   "7f1ecb85ce32596b": "Nie udało się skopiować gałęzi",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
@@ -9301,7 +9308,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9310,7 +9321,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9319,7 +9334,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9328,7 +9347,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -11230,6 +11253,7 @@
   "5a0125dd9241cdec": "Wczytywanie…",
   "292cccd1075abd6e": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",
   "893bb44a7b9c9094": "Odśwież",
+  "b1052658279360fa": "Close",
   "9c1ae7fa9c9b2d0d": "Wcześniejsze kroki nie są widoczne.",
   "19074843c7d134dc": "Brak transkrypcji.",
   "fa0f26ad5ff3153c": "Otwórz",
@@ -11543,6 +11567,13 @@
       "v": "v"
     }
   ],
+  "be2737f38221fad0": "Council",
+  "d0b5f526131bf4bb": "Open council live room",
+  "63b180383c4b4079": "Refresh council sessions",
+  "8513485666793396": "New council session",
+  "309243a35ea640c0": "Open council live room",
+  "f642d2364373622c": "Refresh council sessions",
+  "bfa5770b2f6c5957": "No council sessions yet.",
   "6cfcdea92cfd773f": "Kontrola wersji",
   "913eaa8bec3d6292": "Aby podnieść blok, naciśnij Spację lub Enter. Przesuwaj go strzałkami, upuść Spacją lub Enterem, a anuluj Escape.",
   "aef65e1ba59f67a4": ["Podniesiono: ", ["item"], "."],
@@ -12427,6 +12458,7 @@
   "4a5b2fa42b4f00e5": "Gałąź i pull request",
   "aa3c0b142e86e0b7": "Zmiany",
   "89b47ad6c14843e3": "Serwery",
+  "06833f96c818bacc": "Council",
   "bc3eb65b3b8e1dd9": "Pochodzenie",
   "ae019410a77801db": "Zadania agenta",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
@@ -13265,6 +13297,153 @@
   "a7f7db481296601d": "Zainstalowane",
   "010a240f0d18e933": "Wersje nie zostały sprawdzone.",
   "ba30007427030d21": "Brak",
+  "e5ed0d957c3b8313": "Could not start council session",
+  "5f57f3ac58f21b31": "Mode",
+  "c3597c75b2acc2d0": "Short summary",
+  "2b6ddd686745cdb5": "What should the council evaluate?",
+  "b3e7d2ca9c89210c": "Describe the change to plan and build",
+  "7183c9128b366d76": "Reviewer model",
+  "7207ba7741d27216": "Share the current hypothesis or answer",
+  "e08db8f564243497": "Host model",
+  "5f854b54b82224a5": "Third participant (optional)",
+  "a4750a3eb36ba966": "Auto-generated",
+  "d9b857b09327f9b7": "Builder model",
+  "fc1167b91971fe05": "Host review model (optional)",
+  "9e587f71b046ef83": "Planner model",
+  "6420acdad7a31497": "Plan reviewer model",
+  "f8062a85094114b9": "New council session",
+  "08289061382cd32f": "Run an independent review, debate, isolated hand-off, or gated loop from this thread.",
+  "a10b30890e450f41": "Mode",
+  "3ac8ed47fe50bd34": "Title",
+  "6cb24609520cffac": "Question",
+  "fd7ec0819b7570e9": "Task",
+  "228fd1eca1ed4825": "No enabled provider models are available on this environment yet.",
+  "5bf2e2796d8988ee": "Host context (optional)",
+  "caa6d3333aca5283": "Max rounds (1 to 10)",
+  "a6cd4c24e054da4a": "Base ref",
+  "5cab12a31fc5ea09": "Branch (optional)",
+  "9e727bdd8c1fe911": "Cancel",
+  "d767248f5efc3505": "Starting...",
+  "d3f6164f8c060c3e": "Start session",
+  "7400d8e8051a4f91": "Ask",
+  "5ba422bf26bb246e": "Back & forth",
+  "edaf2bd05bcc2fb8": "Hand-off",
+  "eefdc5a28e3ae2e9": "Loop",
+  "b764f76eaaf135c5": "Created",
+  "2acf9b1c291eb3ee": "Running",
+  "6432153acaaddcd5": "Waiting approval",
+  "5d89885726fb1c26": "Completed",
+  "2df35da8d14b52ec": "Failed",
+  "1ff2c52dfc150fb2": "Cancelled",
+  "96cab9fefabbcb8f": "Host",
+  "1d9191820b3f8c4b": "Reviewer",
+  "97f8d5b018042045": "Builder",
+  "1b1b9140a74ced20": "Inspector",
+  "734313a64d08b117": "Pending",
+  "469461bb87e619be": "Ready",
+  "488d53abfe52802d": "Running",
+  "bdbc1b2eaeb30d14": "Completed",
+  "53dd3f7b476ac017": "Failed",
+  "505b0d8df9a85c4f": "Cancelled",
+  "ea420a8d9b37048d": "High",
+  "a811ae2066fb76a9": "Medium",
+  "6c9df7269623dcaf": "Low",
+  "a8aaeba6275eec98": "Pending",
+  "bc8b11536cd41e2c": "Accepted",
+  "549b77e0dde04409": "Rejected",
+  "5d8e35d922881d36": "Deferred",
+  "d944e3c14210962d": "Could not record decision",
+  "d520174721efb51a": "Inspector model",
+  "70ecae5a030c360b": "Optional rationale for the audit trail",
+  "df15bdfd52568a3e": "Council session",
+  "4edb551e8e04b910": [
+    "Worktree: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4d0911e09a00b9f5": [
+    "Branch: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6237faec93facdd6": [
+    "Plan SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b17c56f10316ebac": [
+    "Inspection SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a54535696eef89d7": [
+    "Diff vs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " in status)"
+  ],
+  "46e1a6a79fb92cb6": "Plan approval required",
+  "023ce5679ec59534": "Final approval required",
+  "1ac2147a936edddc": "Approving binds the exact plan SHA-256 and runs the builder in an isolated worktree.",
+  "dfafccc7aee43eba": "Approving records your decision and leaves the isolated worktree intact for manual merging.",
+  "4843197086b35b89": "Builder model",
+  "28248912d2e4d171": "Inspector model",
+  "f64eea65e0a78be4": "Decision note (optional)",
+  "179c0fd538701895": "Reject",
+  "5004d978e375ad8b": "Approve",
+  "5124d063dfd14a35": "Reject plan",
+  "2cd91261d56234e4": "Running...",
+  "6039af975e8536f6": "Approve and build",
+  "fb9bfa42025402cc": "Reject",
+  "9fc215610b1683d1": "Approve",
+  "1f3ea39543699266": [
+    "Revision ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Event",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6727c7ff2dfbede6": "Inspecting session state and approvals.",
+  "1e23687c6f76d20f": "Loading session...",
+  "fc6dd56e74518530": "Participants",
+  "4efc7c2df15d2082": "Transcript",
+  "1fd4ad96403cb1ef": "No messages recorded yet.",
+  "e735841035e77cc2": [
+    "Round ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "953ff0247ec876db": "Findings",
+  "ec5832523df91070": [
+    "Proposed fix: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "4c34950054e6bfaf": "Skala szarości",
   "4616108b82f69568": "Czerwony / zielony (protanopia)",
   "1d1ad81fc523bcc6": "Zielony / czerwony (deuteranopia)",
@@ -14775,7 +14954,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16628,7 +16817,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17407,7 +17603,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -19567,6 +19768,20 @@
   "8e73b883d41d4102": "Wył.",
   "f6a91589456cca50": "Zatwierdzone",
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
+  "2543655df54b5176": "Active",
+  "a65ad03dda72be9a": "All",
+  "e01db77175a5af79": [
+    "Environment ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is offline."
+  ],
+  "370096d651fc05c4": "Connect to an environment to inspect Council sessions.",
+  "81198102b891d72c": "No projects in this environment yet.",
+  "2ec9265b7067c86e": "No council sessions match the current filters.",
+  "860da18ff54159a5": "Select a council session to inspect its transcript and approvals.",
   "f1e5c1be1ac92361": "Zatwierdź",
   "fcb5f3c4d4753326": "To połączenie nie może zatwierdzać poleceń. Użyj klienta, który może korzystać z terminala.",
   "8e312c92e9aaa529": "Wybierz projekt, aby zarządzać jego nazwą, ikoną, checkoutami i akcjami.",
@@ -25432,8 +25647,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25457,11 +25685,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

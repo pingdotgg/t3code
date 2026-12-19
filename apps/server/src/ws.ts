@@ -55,6 +55,7 @@ import {
   ProviderDriverKind,
   type RpcScopeAuthorization,
   type ScheduledTaskListResult,
+  CouncilRequestError,
   WorkflowRequestError,
   AuthSessionId,
   ClientConnectionMethod,
@@ -173,6 +174,11 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as CouncilStore from "./council/CouncilStore.ts";
+import * as CouncilAskService from "./council/CouncilAskService.ts";
+import * as CouncilBackforthService from "./council/CouncilBackforthService.ts";
+import * as CouncilHandoffService from "./council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "./council/CouncilLoopService.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -3379,6 +3385,18 @@ const layerWsRpc = (
         // The service's messages are built from its own attributes, so they are safe to send.
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
           new WorkflowRequestError({ message: error.message });
+        const councilStore = yield* CouncilStore.CouncilStore;
+        const councilAsk = yield* CouncilAskService.CouncilAskService;
+        const councilBackforth = yield* CouncilBackforthService.CouncilBackforthService;
+        const councilHandoff = yield* CouncilHandoffService.CouncilHandoffService;
+        const councilLoop = yield* CouncilLoopService.CouncilLoopService;
+        const toCouncilRequestError = (
+          error:
+            | CouncilAskService.CouncilServiceError
+            | CouncilBackforthService.CouncilBackforthServiceError
+            | CouncilHandoffService.CouncilHandoffServiceError
+            | CouncilLoopService.CouncilLoopServiceError,
+        ) => new CouncilRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -3925,6 +3943,33 @@ const layerWsRpc = (
           [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
           [WS_METHODS.workflowsGet]: (input) =>
             workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+          [WS_METHODS.councilAsk]: (input) =>
+            councilAsk.ask(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilBackforth]: (input) =>
+            councilBackforth.run(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilHandoff]: (input) =>
+            councilHandoff.run(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilResolveHandoff]: (input) =>
+            councilHandoff.resolve(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopStart]: (input) =>
+            councilLoop.start(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopApprovePlan]: (input) =>
+            councilLoop.approvePlan(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilLoopResolve]: (input) =>
+            councilLoop.resolve(input).pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilGetSession]: (input) =>
+            councilStore
+              .getSessionSnapshot(input.sessionId)
+              .pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilListSessions]: (input) =>
+            councilStore
+              .listSessions(input.projectId, input.options)
+              .pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilListEvents]: (input) =>
+            councilStore
+              .listEvents(input.sessionId, input.afterSequence)
+              .pipe(Effect.mapError(toCouncilRequestError)),
+          [WS_METHODS.councilSubscribe]: (input) => councilStore.subscribeChanges(input),
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>

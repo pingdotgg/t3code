@@ -6724,6 +6724,7 @@
   "6e63446be265174c": "Abrir issues",
   "c239ef746faef305": "Usar T3 Code en otra app (MCP)",
   "c4a57796810f295b": "Abrir flujos de trabajo",
+  "2582deef3745a9f1": "Open council live",
   "cb786d50180baabf": "Abrir uso",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
@@ -7895,6 +7896,12 @@
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "c09ae2eda0c0bdb5": "Esta conexión no puede cambiar uno o más de los hilos seleccionados.",
   "b80b9f86f2172c46": "Todos los proyectos",
+  "884737b158d1e142": "All modes",
+  "4a65917bd10b850f": "Council navigation",
+  "0eb5e0fdc7917abf": "Project filter",
+  "485cb4ab8ea1e05d": "Mode filter",
+  "09604d96fc15381e": "Filter council sessions",
+  "b7bdea6dd803ddef": "Council",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
@@ -8403,7 +8410,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8412,7 +8423,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10222,6 +10237,7 @@
   "5a0125dd9241cdec": "Cargando…",
   "292cccd1075abd6e": "El proveedor no tiene registro de qué subagentes inició esta llamada.",
   "893bb44a7b9c9094": "Actualizar",
+  "b1052658279360fa": "Close",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
   "19074843c7d134dc": "Aún no hay transcripción.",
   "fa0f26ad5ff3153c": "Abrir",
@@ -10529,6 +10545,13 @@
       "v": "v"
     }
   ],
+  "be2737f38221fad0": "Council",
+  "d0b5f526131bf4bb": "Open council live room",
+  "63b180383c4b4079": "Refresh council sessions",
+  "8513485666793396": "New council session",
+  "309243a35ea640c0": "Open council live room",
+  "f642d2364373622c": "Refresh council sessions",
+  "bfa5770b2f6c5957": "No council sessions yet.",
   "6cfcdea92cfd773f": "Control de versiones",
   "913eaa8bec3d6292": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "aef65e1ba59f67a4": [["item"], " seleccionado."],
@@ -11381,6 +11404,7 @@
   "4a5b2fa42b4f00e5": "Rama y pull request",
   "aa3c0b142e86e0b7": "Cambios",
   "89b47ad6c14843e3": "Servidores",
+  "06833f96c818bacc": "Council",
   "bc3eb65b3b8e1dd9": "Linaje",
   "ae019410a77801db": "Tareas del agente",
   "8adb8d5bf0dd8021": "Carga del equipo",
@@ -12194,6 +12218,153 @@
   "a7f7db481296601d": "Instaladas",
   "010a240f0d18e933": "No se han comprobado las versiones.",
   "ba30007427030d21": "Ninguno",
+  "e5ed0d957c3b8313": "Could not start council session",
+  "5f57f3ac58f21b31": "Mode",
+  "c3597c75b2acc2d0": "Short summary",
+  "2b6ddd686745cdb5": "What should the council evaluate?",
+  "b3e7d2ca9c89210c": "Describe the change to plan and build",
+  "7183c9128b366d76": "Reviewer model",
+  "7207ba7741d27216": "Share the current hypothesis or answer",
+  "e08db8f564243497": "Host model",
+  "5f854b54b82224a5": "Third participant (optional)",
+  "a4750a3eb36ba966": "Auto-generated",
+  "d9b857b09327f9b7": "Builder model",
+  "fc1167b91971fe05": "Host review model (optional)",
+  "9e587f71b046ef83": "Planner model",
+  "6420acdad7a31497": "Plan reviewer model",
+  "f8062a85094114b9": "New council session",
+  "08289061382cd32f": "Run an independent review, debate, isolated hand-off, or gated loop from this thread.",
+  "a10b30890e450f41": "Mode",
+  "3ac8ed47fe50bd34": "Title",
+  "6cb24609520cffac": "Question",
+  "fd7ec0819b7570e9": "Task",
+  "228fd1eca1ed4825": "No enabled provider models are available on this environment yet.",
+  "5bf2e2796d8988ee": "Host context (optional)",
+  "caa6d3333aca5283": "Max rounds (1 to 10)",
+  "a6cd4c24e054da4a": "Base ref",
+  "5cab12a31fc5ea09": "Branch (optional)",
+  "9e727bdd8c1fe911": "Cancel",
+  "d767248f5efc3505": "Starting...",
+  "d3f6164f8c060c3e": "Start session",
+  "7400d8e8051a4f91": "Ask",
+  "5ba422bf26bb246e": "Back & forth",
+  "edaf2bd05bcc2fb8": "Hand-off",
+  "eefdc5a28e3ae2e9": "Loop",
+  "b764f76eaaf135c5": "Created",
+  "2acf9b1c291eb3ee": "Running",
+  "6432153acaaddcd5": "Waiting approval",
+  "5d89885726fb1c26": "Completed",
+  "2df35da8d14b52ec": "Failed",
+  "1ff2c52dfc150fb2": "Cancelled",
+  "96cab9fefabbcb8f": "Host",
+  "1d9191820b3f8c4b": "Reviewer",
+  "97f8d5b018042045": "Builder",
+  "1b1b9140a74ced20": "Inspector",
+  "734313a64d08b117": "Pending",
+  "469461bb87e619be": "Ready",
+  "488d53abfe52802d": "Running",
+  "bdbc1b2eaeb30d14": "Completed",
+  "53dd3f7b476ac017": "Failed",
+  "505b0d8df9a85c4f": "Cancelled",
+  "ea420a8d9b37048d": "High",
+  "a811ae2066fb76a9": "Medium",
+  "6c9df7269623dcaf": "Low",
+  "a8aaeba6275eec98": "Pending",
+  "bc8b11536cd41e2c": "Accepted",
+  "549b77e0dde04409": "Rejected",
+  "5d8e35d922881d36": "Deferred",
+  "d944e3c14210962d": "Could not record decision",
+  "d520174721efb51a": "Inspector model",
+  "70ecae5a030c360b": "Optional rationale for the audit trail",
+  "df15bdfd52568a3e": "Council session",
+  "4edb551e8e04b910": [
+    "Worktree: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4d0911e09a00b9f5": [
+    "Branch: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6237faec93facdd6": [
+    "Plan SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b17c56f10316ebac": [
+    "Inspection SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a54535696eef89d7": [
+    "Diff vs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " in status)"
+  ],
+  "46e1a6a79fb92cb6": "Plan approval required",
+  "023ce5679ec59534": "Final approval required",
+  "1ac2147a936edddc": "Approving binds the exact plan SHA-256 and runs the builder in an isolated worktree.",
+  "dfafccc7aee43eba": "Approving records your decision and leaves the isolated worktree intact for manual merging.",
+  "4843197086b35b89": "Builder model",
+  "28248912d2e4d171": "Inspector model",
+  "f64eea65e0a78be4": "Decision note (optional)",
+  "179c0fd538701895": "Reject",
+  "5004d978e375ad8b": "Approve",
+  "5124d063dfd14a35": "Reject plan",
+  "2cd91261d56234e4": "Running...",
+  "6039af975e8536f6": "Approve and build",
+  "fb9bfa42025402cc": "Reject",
+  "9fc215610b1683d1": "Approve",
+  "1f3ea39543699266": [
+    "Revision ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Event",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6727c7ff2dfbede6": "Inspecting session state and approvals.",
+  "1e23687c6f76d20f": "Loading session...",
+  "fc6dd56e74518530": "Participants",
+  "4efc7c2df15d2082": "Transcript",
+  "1fd4ad96403cb1ef": "No messages recorded yet.",
+  "e735841035e77cc2": [
+    "Round ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "953ff0247ec876db": "Findings",
+  "ec5832523df91070": [
+    "Proposed fix: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "4c34950054e6bfaf": "Escala de grises",
   "4616108b82f69568": "Rojo / verde (protanopía)",
   "1d1ad81fc523bcc6": "Verde / rojo (deuteranopía)",
@@ -13631,7 +13802,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15288,7 +15469,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15321,10 +15509,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -16017,7 +16219,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -18096,6 +18307,20 @@
   "8e73b883d41d4102": "Desactivado",
   "f6a91589456cca50": "Aprobado",
   "c92657bb7f2293ff": "Necesita aprobación",
+  "2543655df54b5176": "Active",
+  "a65ad03dda72be9a": "All",
+  "e01db77175a5af79": [
+    "Environment ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is offline."
+  ],
+  "370096d651fc05c4": "Connect to an environment to inspect Council sessions.",
+  "81198102b891d72c": "No projects in this environment yet.",
+  "2ec9265b7067c86e": "No council sessions match the current filters.",
+  "860da18ff54159a5": "Select a council session to inspect its transcript and approvals.",
   "f1e5c1be1ac92361": "Aprobar",
   "fcb5f3c4d4753326": "Esta conexión no puede aprobar comandos. Usa un cliente que pueda usar el terminal.",
   "8e312c92e9aaa529": "Elige un proyecto para gestionar su nombre, icono, checkouts y acciones.",
@@ -23729,8 +23954,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -23754,11 +23992,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",

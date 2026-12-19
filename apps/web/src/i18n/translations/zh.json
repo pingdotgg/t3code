@@ -6101,6 +6101,7 @@
   "6e63446be265174c": "打开 issue",
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
+  "2582deef3745a9f1": "Open council live",
   "cb786d50180baabf": "打开用量",
   "43bf8f748f083289": "聚焦下一个工作区区域",
   "b67bb846c01caafa": "聚焦上一个工作区区域",
@@ -7236,6 +7237,12 @@
   "9fc9c45ad6a9bd17": "无法执行会话操作",
   "c09ae2eda0c0bdb5": "此连接无法修改选中的部分会话。",
   "b80b9f86f2172c46": "所有项目",
+  "884737b158d1e142": "All modes",
+  "4a65917bd10b850f": "Council navigation",
+  "0eb5e0fdc7917abf": "Project filter",
+  "485cb4ab8ea1e05d": "Mode filter",
+  "09604d96fc15381e": "Filter council sessions",
+  "b7bdea6dd803ddef": "Council",
   "7f1ecb85ce32596b": "复制分支名失败",
   "373e4ba119612e4e": "复制会话 ID 失败",
   "98fc8937fe327596": "会话标题不能为空",
@@ -7670,7 +7677,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -9391,6 +9402,7 @@
   "5a0125dd9241cdec": "加载中…",
   "292cccd1075abd6e": "提供方没有记录这次调用启动了哪些子智能体。",
   "893bb44a7b9c9094": "刷新",
+  "b1052658279360fa": "Close",
   "9c1ae7fa9c9b2d0d": "更早的步骤未显示。",
   "19074843c7d134dc": "暂无记录。",
   "fa0f26ad5ff3153c": "打开",
@@ -9688,6 +9700,13 @@
       "v": "v"
     }
   ],
+  "be2737f38221fad0": "Council",
+  "d0b5f526131bf4bb": "Open council live room",
+  "63b180383c4b4079": "Refresh council sessions",
+  "8513485666793396": "New council session",
+  "309243a35ea640c0": "Open council live room",
+  "f642d2364373622c": "Refresh council sessions",
+  "bfa5770b2f6c5957": "No council sessions yet.",
   "6cfcdea92cfd773f": "版本控制",
   "913eaa8bec3d6292": "要拿起区块，请按空格键或回车键。用方向键移动，按空格键或回车键放下，按 Esc 取消。",
   "aef65e1ba59f67a4": ["已拿起", ["item"], "。"],
@@ -10505,6 +10524,7 @@
   "4a5b2fa42b4f00e5": "分支与 PR",
   "aa3c0b142e86e0b7": "更改",
   "89b47ad6c14843e3": "服务器",
+  "06833f96c818bacc": "Council",
   "bc3eb65b3b8e1dd9": "会话关系",
   "ae019410a77801db": "智能体任务",
   "8adb8d5bf0dd8021": "机器负载",
@@ -11252,6 +11272,153 @@
   "a7f7db481296601d": "已安装",
   "010a240f0d18e933": "尚未检查版本。",
   "ba30007427030d21": "无",
+  "e5ed0d957c3b8313": "Could not start council session",
+  "5f57f3ac58f21b31": "Mode",
+  "c3597c75b2acc2d0": "Short summary",
+  "2b6ddd686745cdb5": "What should the council evaluate?",
+  "b3e7d2ca9c89210c": "Describe the change to plan and build",
+  "7183c9128b366d76": "Reviewer model",
+  "7207ba7741d27216": "Share the current hypothesis or answer",
+  "e08db8f564243497": "Host model",
+  "5f854b54b82224a5": "Third participant (optional)",
+  "a4750a3eb36ba966": "Auto-generated",
+  "d9b857b09327f9b7": "Builder model",
+  "fc1167b91971fe05": "Host review model (optional)",
+  "9e587f71b046ef83": "Planner model",
+  "6420acdad7a31497": "Plan reviewer model",
+  "f8062a85094114b9": "New council session",
+  "08289061382cd32f": "Run an independent review, debate, isolated hand-off, or gated loop from this thread.",
+  "a10b30890e450f41": "Mode",
+  "3ac8ed47fe50bd34": "Title",
+  "6cb24609520cffac": "Question",
+  "fd7ec0819b7570e9": "Task",
+  "228fd1eca1ed4825": "No enabled provider models are available on this environment yet.",
+  "5bf2e2796d8988ee": "Host context (optional)",
+  "caa6d3333aca5283": "Max rounds (1 to 10)",
+  "a6cd4c24e054da4a": "Base ref",
+  "5cab12a31fc5ea09": "Branch (optional)",
+  "9e727bdd8c1fe911": "Cancel",
+  "d767248f5efc3505": "Starting...",
+  "d3f6164f8c060c3e": "Start session",
+  "7400d8e8051a4f91": "Ask",
+  "5ba422bf26bb246e": "Back & forth",
+  "edaf2bd05bcc2fb8": "Hand-off",
+  "eefdc5a28e3ae2e9": "Loop",
+  "b764f76eaaf135c5": "Created",
+  "2acf9b1c291eb3ee": "Running",
+  "6432153acaaddcd5": "Waiting approval",
+  "5d89885726fb1c26": "Completed",
+  "2df35da8d14b52ec": "Failed",
+  "1ff2c52dfc150fb2": "Cancelled",
+  "96cab9fefabbcb8f": "Host",
+  "1d9191820b3f8c4b": "Reviewer",
+  "97f8d5b018042045": "Builder",
+  "1b1b9140a74ced20": "Inspector",
+  "734313a64d08b117": "Pending",
+  "469461bb87e619be": "Ready",
+  "488d53abfe52802d": "Running",
+  "bdbc1b2eaeb30d14": "Completed",
+  "53dd3f7b476ac017": "Failed",
+  "505b0d8df9a85c4f": "Cancelled",
+  "ea420a8d9b37048d": "High",
+  "a811ae2066fb76a9": "Medium",
+  "6c9df7269623dcaf": "Low",
+  "a8aaeba6275eec98": "Pending",
+  "bc8b11536cd41e2c": "Accepted",
+  "549b77e0dde04409": "Rejected",
+  "5d8e35d922881d36": "Deferred",
+  "d944e3c14210962d": "Could not record decision",
+  "d520174721efb51a": "Inspector model",
+  "70ecae5a030c360b": "Optional rationale for the audit trail",
+  "df15bdfd52568a3e": "Council session",
+  "4edb551e8e04b910": [
+    "Worktree: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4d0911e09a00b9f5": [
+    "Branch: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "6237faec93facdd6": [
+    "Plan SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b17c56f10316ebac": [
+    "Inspection SHA-256: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a54535696eef89d7": [
+    "Diff vs ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " in status)"
+  ],
+  "46e1a6a79fb92cb6": "Plan approval required",
+  "023ce5679ec59534": "Final approval required",
+  "1ac2147a936edddc": "Approving binds the exact plan SHA-256 and runs the builder in an isolated worktree.",
+  "dfafccc7aee43eba": "Approving records your decision and leaves the isolated worktree intact for manual merging.",
+  "4843197086b35b89": "Builder model",
+  "28248912d2e4d171": "Inspector model",
+  "f64eea65e0a78be4": "Decision note (optional)",
+  "179c0fd538701895": "Reject",
+  "5004d978e375ad8b": "Approve",
+  "5124d063dfd14a35": "Reject plan",
+  "2cd91261d56234e4": "Running...",
+  "6039af975e8536f6": "Approve and build",
+  "fb9bfa42025402cc": "Reject",
+  "9fc215610b1683d1": "Approve",
+  "1f3ea39543699266": [
+    "Revision ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Event",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "6727c7ff2dfbede6": "Inspecting session state and approvals.",
+  "1e23687c6f76d20f": "Loading session...",
+  "fc6dd56e74518530": "Participants",
+  "4efc7c2df15d2082": "Transcript",
+  "1fd4ad96403cb1ef": "No messages recorded yet.",
+  "e735841035e77cc2": [
+    "Round ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "953ff0247ec876db": "Findings",
+  "ec5832523df91070": [
+    "Proposed fix: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "4c34950054e6bfaf": "灰度",
   "4616108b82f69568": "红 / 绿（红色盲）",
   "1d1ad81fc523bcc6": "绿 / 红（绿色盲）",
@@ -12623,7 +12790,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -14178,7 +14355,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14204,8 +14388,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14849,7 +15049,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -16833,6 +17041,20 @@
   "8e73b883d41d4102": "关闭",
   "f6a91589456cca50": "已批准",
   "c92657bb7f2293ff": "待批准",
+  "2543655df54b5176": "Active",
+  "a65ad03dda72be9a": "All",
+  "e01db77175a5af79": [
+    "Environment ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is offline."
+  ],
+  "370096d651fc05c4": "Connect to an environment to inspect Council sessions.",
+  "81198102b891d72c": "No projects in this environment yet.",
+  "2ec9265b7067c86e": "No council sessions match the current filters.",
+  "860da18ff54159a5": "Select a council session to inspect its transcript and approvals.",
   "f1e5c1be1ac92361": "批准",
   "fcb5f3c4d4753326": "此连接无法批准命令。请使用可以使用终端的客户端。",
   "8e312c92e9aaa529": "选择一个项目，管理其名称、图标、工作副本和操作。",
@@ -22002,8 +22224,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22018,8 +22256,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22093,8 +22347,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22118,9 +22386,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

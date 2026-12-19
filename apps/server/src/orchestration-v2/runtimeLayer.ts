@@ -71,6 +71,11 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
+import * as CouncilStore from "../council/CouncilStore.ts";
+import * as CouncilAskService from "../council/CouncilAskService.ts";
+import * as CouncilBackforthService from "../council/CouncilBackforthService.ts";
+import * as CouncilHandoffService from "../council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "../council/CouncilLoopService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -324,6 +329,34 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerCouncilAskProvided = CouncilAskService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(CouncilStore.layer, layerThreadLaunchProvided, layerThreadManagementProvided),
+  ),
+);
+const layerCouncilBackforthProvided = CouncilBackforthService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(CouncilStore.layer, layerThreadLaunchProvided, layerThreadManagementProvided),
+  ),
+);
+const layerCouncilHandoffProvided = CouncilHandoffService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      CouncilStore.layer,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ).pipe(Layer.provideMerge(GitVcsDriver.layer)),
+  ),
+);
+const layerCouncilLoopProvided = CouncilLoopService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      CouncilStore.layer,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ).pipe(Layer.provideMerge(GitVcsDriver.layer)),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -451,6 +484,11 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
+  CouncilStore.layer,
+  layerCouncilAskProvided,
+  layerCouncilBackforthProvided,
+  layerCouncilHandoffProvided,
+  layerCouncilLoopProvided,
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),

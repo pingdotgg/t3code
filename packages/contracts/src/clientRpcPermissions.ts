@@ -98,6 +98,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsCancel]: AuthOrchestrationOperateScope,
+  // Launching an independent Council reviewer spends provider quota and starts an agent turn.
+  [WS_METHODS.councilAsk]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilBackforth]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilHandoff]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilResolveHandoff]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopApprovePlan]: AuthOrchestrationOperateScope,
+  [WS_METHODS.councilLoopResolve]: AuthOrchestrationOperateScope,
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,

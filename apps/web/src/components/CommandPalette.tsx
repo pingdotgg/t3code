@@ -75,6 +75,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  MessagesSquareIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
@@ -2116,6 +2117,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:council",
+    searchTerms: ["council", "review", "debate", "handoff", "loop", "approvals", "live"],
+    title: gt`Open council live`,
+    icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/council" });
+    },
+  });
 
   actionItems.push({
     kind: "action",
