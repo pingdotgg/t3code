@@ -9,6 +9,13 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
+import {
+  keepMediaBytes,
+  keptMediaBytes,
+  keptMediaUri,
+  type MediaReuseSource,
+  remintForReuse,
+} from "./mediaReuse.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -96,6 +103,8 @@ export function ExternalFilePreview(props: {
 export interface UrlMediaInfo {
   readonly name: string;
   readonly mimeType?: string | undefined;
+  /** A host file: each action mints its URL again and reuses bytes kept for an unchanged file. */
+  readonly reuse?: MediaReuseSource | undefined;
 }
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
@@ -159,13 +168,19 @@ export async function saveMediaUrlToLibrary(
   if (libraryKind === null || mimeType === null) return false;
   const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
+  const fileName = fileNameWithExtension(media.name, mimeType);
   try {
-    await saveToMediaLibrary(
-      url,
-      mimeType,
-      fileNameWithExtension(media.name, mimeType),
-      toastMessage,
-    );
+    let source = url;
+    const minted = media.reuse === undefined ? null : await remintForReuse(media.reuse);
+    if (minted !== null) {
+      source =
+        minted.key === undefined
+          ? minted.url
+          : (keptMediaUri(minted.key) ??
+            (await downloadAndKeep(minted.url, minted.key, fileName)) ??
+            minted.url);
+    }
+    await saveToMediaLibrary(source, mimeType, fileName, toastMessage);
     impactHaptic();
     if (Platform.OS === "ios") {
       clearTimeout(savedToastTimer);
@@ -188,6 +203,30 @@ export async function saveMediaUrlToLibrary(
       error instanceof Error ? error.message : resolve(msg("Try again.")),
     );
     return false;
+  }
+}
+
+/** Downloads a body small enough to share and keeps it; undefined leaves Save to stream the URL. */
+async function downloadAndKeep(
+  url: string,
+  key: string,
+  fileName: string,
+): Promise<string | undefined> {
+  const controller = new AbortController();
+  try {
+    const response = await platformFetch(url, { signal: controller.signal });
+    const contentLength = Number(response.headers.get("content-length") ?? "0");
+    if (!response.ok || (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES)) {
+      controller.abort();
+      void response.body?.cancel?.().catch(() => {});
+      return undefined;
+    }
+    const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
+      controller.abort(),
+    );
+    return bytes === null ? undefined : await keepMediaBytes(key, bytes, fileName);
+  } catch {
+    return undefined;
   }
 }
 
@@ -251,6 +290,29 @@ async function readBoundedResponseBytes(
   return bytes.byteLength > maxBytes ? null : bytes;
 }
 
+/** The body to share, or null once it went as a link instead because it is too large. */
+async function downloadForShare(
+  url: string,
+  controller: AbortController,
+  resolve: MessageResolver,
+): Promise<Uint8Array | null> {
+  const response = await platformFetch(url, { signal: controller.signal });
+  if (!response.ok)
+    throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES) {
+    controller.abort();
+    void response.body?.cancel?.().catch(() => {});
+    await confirmShareLinkForLargeVideo(url, resolve);
+    return null;
+  }
+  const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
+    controller.abort(),
+  );
+  if (bytes === null) await confirmShareLinkForLargeVideo(url, resolve);
+  return bytes;
+}
+
 export async function shareMediaUrl(
   url: string,
   media: UrlMediaInfo | undefined,
@@ -264,23 +326,13 @@ export async function shareMediaUrl(
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
-    const response = await platformFetch(url, { signal: controller.signal });
-    if (!response.ok)
-      throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
-    const contentLength = Number(response.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES) {
-      controller.abort();
-      void response.body?.cancel?.().catch(() => {});
-      await confirmShareLinkForLargeVideo(url, resolve);
-      return;
-    }
-    const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
-      controller.abort(),
-    );
-    if (bytes === null) {
-      await confirmShareLinkForLargeVideo(url, resolve);
-      return;
-    }
+    const minted = media.reuse === undefined ? null : await remintForReuse(media.reuse);
+    const target = minted?.url ?? url;
+    const bytes =
+      (minted?.key === undefined ? null : await keptMediaBytes(minted.key)) ??
+      (await downloadForShare(target, controller, resolve));
+    if (bytes === null) return;
+    if (minted?.key !== undefined) void keepMediaBytes(minted.key, bytes, fileName);
     const shared = await shareFile(bytes, shareFileNameForPlatform(fileName));
     // On iOS `false` also means the user dismissed the share sheet; on Android it only reports failure.
     if (!shared && Platform.OS === "android") {

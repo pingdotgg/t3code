@@ -47,7 +47,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -68,6 +68,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { keepMediaBytes, keptMediaBytes, remintForReuse } from "../files/mediaReuse.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -648,13 +649,18 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: fullPath,
+      void remintForReuse({
+        environmentId: threadRef.environmentId,
+        resource: { _tag: "media-file", threadId: threadRef.threadId, path: fullPath },
       })
-        .then(async (url) => {
-          if (url === null) return;
+        .then(async (minted) => {
+          if (minted === null) return;
+          const { url, key } = minted;
+          const kept = key === undefined ? null : await keptMediaBytes(key);
+          if (kept !== null) {
+            await shareFile(kept, fileBasename(fullPath));
+            return;
+          }
           // The file itself, not its link: a share target wants the document.
           const download = new AbortController();
           const response = await fetch(url, { signal: download.signal });
@@ -670,7 +676,9 @@ function runLinkMenuAction(
             shareUrl(url);
             return;
           }
-          await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (key !== undefined) void keepMediaBytes(key, bytes, fileBasename(fullPath));
+          await shareFile(bytes, fileBasename(fullPath));
         })
         .catch(() => undefined);
       return;
@@ -1250,7 +1258,15 @@ function EnvironmentVideoEmbed(props: {
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
     <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
-      <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
+      <VideoFilePreview
+        url={url}
+        inline
+        media={{
+          name: props.name,
+          mimeType: props.mimeType,
+          reuse: { environmentId: props.environmentId, resource: props.resource },
+        }}
+      />
       <ImageCaption alt={props.alt} />
     </View>
   );

@@ -130,6 +130,11 @@ export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
 ): Promise<string | null> {
+  return (await refreshAssetUrlState(environmentId, resource))?.url ?? null;
+}
+
+/** {@link refreshAssetUrl} with what the server knows of the file, such as its revision. */
+export async function refreshAssetUrlState(environmentId: EnvironmentId, resource: AssetResource) {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -142,5 +147,5 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
 }
