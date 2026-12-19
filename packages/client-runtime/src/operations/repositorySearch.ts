@@ -7,8 +7,14 @@ import {
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
 
-const DIRECT_URL_SCHEME = /^(?:https?|ssh|git):\/\//i;
-const DIRECT_REPOSITORY_PATH = /^[^\s/]+(?:\/[^\s/]+)+$/;
+const DIRECT_URL_SCHEME = /^(?:https?|ssh|git):\/\/[^\s/]+/i;
+const DIRECT_REPOSITORY_PATH = /^[^\s/:]+(?:\/[^\s/:]+)+$/;
+// SCP clone URLs either carry an explicit user (`git@host:owner/repo`) or a dotted/bracketed host
+// (`github.com:owner/repo`, `[::1]:owner/repo`) followed by a `/`-delimited path, so search
+// qualifiers like `org:acme`, `user:SHKinsem`, `is:private`, or `repo:owner/name` are never treated
+// as clone URLs.
+const STRICT_SCP_CLONE_URL =
+  /^(?:[^@/\s]+@(\[[^\]@/\s]+\]|[^:/\s[\]]+)|(\[[^\]@/\s]+\]|[^:/\s[\]]+\.[^:/\s[\]]+)):(?!\/\/)([^\s]*\/[^\s]+)$/;
 
 export interface RankedRepositoryMatch {
   readonly repository: SourceControlRepositorySummary;
@@ -16,16 +22,42 @@ export interface RankedRepositoryMatch {
   readonly exact: boolean;
 }
 
+export interface RepositoryQueryTarget {
+  readonly host: string | null;
+  readonly path: string;
+}
+
 export function isRemoteCloneUrl(input: string): boolean {
   const trimmed = input.trim();
-  return DIRECT_URL_SCHEME.test(trimmed) || isScpLikeCloneUrl(trimmed);
+  if (trimmed.length === 0 || /\s/.test(trimmed)) {
+    return false;
+  }
+  if (DIRECT_URL_SCHEME.test(trimmed)) {
+    return true;
+  }
+  return isScpLikeCloneUrl(trimmed) && STRICT_SCP_CLONE_URL.test(trimmed);
+}
+
+function extractCloneUrlHost(url: string): string | null {
+  if (DIRECT_URL_SCHEME.test(url)) {
+    const parsed = URL.parse(url);
+    return parsed?.host ? parsed.host.toLowerCase() : null;
+  }
+  const scp = STRICT_SCP_CLONE_URL.exec(url);
+  const rawHost = scp?.[1] ?? scp?.[2] ?? null;
+  return rawHost ? rawHost.toLowerCase() : null;
+}
+
+function repositoryHost(repository: Pick<SourceControlRepositorySummary, "url">): string | null {
+  const parsed = URL.parse(repository.url);
+  return parsed?.host ? parsed.host.toLowerCase() : null;
 }
 
 /**
- * Extracts `owner/repo` (or nested `group/subgroup/repo`) from a direct path or clone URL.
- * Returns null for free-text keyword queries such as `"plan puzzle"`.
+ * Extracts optional `host` and `owner/repo` (or nested `group/subgroup/repo`) from a direct path
+ * or clone URL. Returns null for free-text keyword queries or search qualifiers.
  */
-export function extractRepositoryPathFromQuery(input: string): string | null {
+export function extractRepositoryTargetFromQuery(input: string): RepositoryQueryTarget | null {
   const trimmed = input.trim();
   if (trimmed.length === 0 || /\s/.test(trimmed)) {
     return null;
@@ -36,13 +68,35 @@ export function extractRepositoryPathFromQuery(input: string): string | null {
     const firstSlash = withHost.indexOf("/");
     if (firstSlash < 0) return null;
     const repoPath = withHost.slice(firstSlash + 1).replace(/\/+$/, "");
-    return repoPath.includes("/") ? repoPath : null;
+    if (!repoPath.includes("/")) return null;
+    return {
+      host: extractCloneUrlHost(trimmed) ?? withHost.slice(0, firstSlash).toLowerCase(),
+      path: repoPath,
+    };
   }
   if (!DIRECT_REPOSITORY_PATH.test(trimmed)) {
     return null;
   }
   const normalized = trimmed.replace(/\.git$/i, "").replace(/\/+$/, "");
-  return DIRECT_REPOSITORY_PATH.test(normalized) ? normalized : null;
+  if (!DIRECT_REPOSITORY_PATH.test(normalized)) {
+    return null;
+  }
+  const segments = normalized.split("/");
+  if (segments.length >= 3 && segments[0]!.includes(".")) {
+    return {
+      host: segments[0]!.toLowerCase(),
+      path: segments.slice(1).join("/"),
+    };
+  }
+  return { host: null, path: normalized };
+}
+
+/**
+ * Extracts `owner/repo` (or nested `group/subgroup/repo`) from a direct path or clone URL.
+ * Returns null for free-text keyword queries such as `"plan puzzle"`.
+ */
+export function extractRepositoryPathFromQuery(input: string): string | null {
+  return extractRepositoryTargetFromQuery(input)?.path ?? null;
 }
 
 /**
@@ -126,7 +180,9 @@ export function rankRepositories(
     }));
   }
 
-  const extractedPath = extractRepositoryPathFromQuery(trimmed);
+  const extractedTarget = extractRepositoryTargetFromQuery(trimmed);
+  const extractedPath = extractedTarget?.path ?? null;
+  const queryHost = extractedTarget?.host ?? null;
   const normalizedQuery = foldSearchQuery(trimmed);
   const pathQuery = extractedPath ? foldSearchQuery(extractedPath) : "";
   const separatorFoldedQuery = foldSearchQuery(trimmed.replace(/[-_/.]+/g, " "));
@@ -144,13 +200,19 @@ export function rankRepositories(
   const ranked = rankSearchItems<SourceControlRepositorySummary, InternalRepositoryScore>(
     repositories,
     (repository, options) => {
+      const repoHost = repositoryHost(repository);
+      if (queryHost !== null && repoHost !== null && repoHost !== queryHost) {
+        return null;
+      }
+
       const nameWithOwner = repository.nameWithOwner;
       const lowerFullName = nameWithOwner.toLowerCase();
       const slashIndex = nameWithOwner.lastIndexOf("/");
       const repoName = slashIndex >= 0 ? nameWithOwner.slice(slashIndex + 1) : nameWithOwner;
       const description = repository.description?.trim() ?? "";
+      const hostAllowsExact = queryHost === null || (repoHost !== null && repoHost === queryHost);
 
-      if (lowerFullName === exactFullTarget) {
+      if (hostAllowsExact && lowerFullName === exactFullTarget) {
         return {
           score: 2.0,
           quality: 2.0,
@@ -160,7 +222,7 @@ export function rankRepositories(
         };
       }
 
-      if (repoName.toLowerCase() === exactNameTarget) {
+      if (hostAllowsExact && repoName.toLowerCase() === exactNameTarget) {
         const start = slashIndex >= 0 ? slashIndex + 1 : 0;
         return {
           score: 1.8,

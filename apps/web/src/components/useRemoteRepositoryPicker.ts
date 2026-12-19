@@ -5,10 +5,12 @@ import {
   rankRepositories,
   type RankedRepositoryMatch,
 } from "@t3tools/client-runtime/operations/projects";
-import type {
-  EnvironmentId,
-  SourceControlProviderKind,
-  SourceControlRepositorySummary,
+import {
+  SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT,
+  SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type SourceControlProviderKind,
+  type SourceControlRepositorySummary,
 } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useMessages } from "gt-react";
@@ -22,10 +24,11 @@ import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { errorMessage } from "./CommandPalette.logic";
 
-const REPOSITORY_PRELOAD_LIMIT = 100;
+const REPOSITORY_PRELOAD_LIMIT = SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT;
 const REPOSITORY_REMOTE_SEARCH_LIMIT = 25;
 const REMOTE_SEARCH_DEBOUNCE_MS = 300;
 const REMOTE_SEARCH_MIN_QUERY_LENGTH = 2;
+const REMOTE_SEARCH_MAX_QUERY_LENGTH = SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH;
 
 export interface UseRemoteRepositoryPickerInput {
   readonly enabled: boolean;
@@ -38,7 +41,7 @@ export interface UseRemoteRepositoryPickerInput {
 
 interface PreloadState {
   readonly contextKey: string;
-  readonly status: "loading" | "ready" | "unsupported" | "error";
+  readonly status: "idle" | "loading" | "ready" | "unsupported" | "error";
   readonly repositories: ReadonlyArray<SourceControlRepositorySummary>;
   readonly error: string | null;
 }
@@ -46,7 +49,7 @@ interface PreloadState {
 interface RemoteSearchState {
   readonly contextKey: string;
   readonly query: string;
-  readonly status: "loading" | "ready" | "unsupported" | "error";
+  readonly status: "cancelled" | "loading" | "ready" | "unsupported" | "error";
   readonly repositories: ReadonlyArray<SourceControlRepositorySummary>;
   readonly error: string | null;
 }
@@ -88,6 +91,14 @@ export function useRemoteRepositoryPicker(
     input.enabled && input.environmentId !== null && input.provider !== null
       ? `${input.environmentId}\u0000${input.provider}\u0000${input.accountKey ?? ""}`
       : null;
+  const [previousContextKey, setPreviousContextKey] = useState<string | null>(contextKey);
+  if (previousContextKey !== contextKey) {
+    setPreviousContextKey(contextKey);
+    setRemoteSearchState(null);
+    if (contextKey === null) {
+      setPreloadState(null);
+    }
+  }
   const trimmedQuery = input.query.trim();
 
   const clearDebounceTimer = useStableCallback(() => {
@@ -119,7 +130,15 @@ export function useRemoteRepositoryPicker(
       });
       if (requestId !== preloadRequestRef.current) return;
       if (result._tag === "Failure") {
-        if (isAtomCommandInterrupted(result)) return;
+        if (isAtomCommandInterrupted(result)) {
+          setPreloadState({
+            contextKey: targetContextKey,
+            status: "idle",
+            repositories: [],
+            error: null,
+          });
+          return;
+        }
         setPreloadState({
           contextKey: targetContextKey,
           status: "error",
@@ -153,7 +172,8 @@ export function useRemoteRepositoryPicker(
       contextKey === null ||
       input.environmentId === null ||
       input.provider === null ||
-      targetQuery.length === 0
+      targetQuery.length === 0 ||
+      targetQuery.length > REMOTE_SEARCH_MAX_QUERY_LENGTH
     ) {
       return;
     }
@@ -175,7 +195,16 @@ export function useRemoteRepositoryPicker(
     });
     if (requestId !== searchRequestRef.current) return;
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
+      if (isAtomCommandInterrupted(result)) {
+        setRemoteSearchState({
+          contextKey,
+          query: targetQuery,
+          status: "cancelled",
+          repositories: [],
+          error: null,
+        });
+        return;
+      }
       setRemoteSearchState({
         contextKey,
         query: targetQuery,
@@ -239,6 +268,7 @@ export function useRemoteRepositoryPicker(
     contextKey !== null &&
     activePreload?.status === "ready" &&
     trimmedQuery.length >= REMOTE_SEARCH_MIN_QUERY_LENGTH &&
+    trimmedQuery.length <= REMOTE_SEARCH_MAX_QUERY_LENGTH &&
     !isRemoteCloneUrl(trimmedQuery) &&
     localMatches.length === 0 &&
     activeRemoteSearch === null;
@@ -275,7 +305,10 @@ export function useRemoteRepositoryPicker(
     remoteUnique.length > 0 ? rankRemoteSearchRepositories(remoteUnique, trimmedQuery) : [];
 
   const supportsCatalog =
-    contextKey === null || activePreload === null || activePreload.status === "loading"
+    contextKey === null ||
+    activePreload === null ||
+    activePreload.status === "loading" ||
+    activePreload.status === "idle"
       ? null
       : activePreload.status !== "unsupported" && activeRemoteSearch?.status !== "unsupported";
 
@@ -288,6 +321,7 @@ export function useRemoteRepositoryPicker(
     contextKey !== null &&
     supportsCatalog !== false &&
     trimmedQuery.length > 0 &&
+    trimmedQuery.length <= REMOTE_SEARCH_MAX_QUERY_LENGTH &&
     !isRemoteCloneUrl(trimmedQuery) &&
     !isSearchingRemote &&
     !remoteSearchSettled;

@@ -576,6 +576,9 @@ it("keeps direct owner/repo lookup working even when preloading fails", async ()
   await page.getByText("GitHub repository", { exact: true }).click();
 
   await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect
+    .element(page.getByText("Enter a repository path and press Enter to look it up."))
+    .toBeVisible();
 
   await userEvent.fill(page.getByRole("combobox"), "SHKinsem/plan-puzzle");
   await userEvent.keyboard("{Enter}");
@@ -587,4 +590,227 @@ it("keeps direct owner/repo lookup working even when preloading fails", async ()
     }),
   );
   await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/plan-puzzle");
+});
+
+it("disables Enter and submit button while remote search is in-flight or settled with zero results", async () => {
+  setup(undefined, makeSourceControlDiscovery());
+  scopes.offeredProviders = { github: true };
+  scopes.listRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      account: "SHKinsem",
+      host: "github.com",
+      repositories: [makeRepositorySummary("SHKinsem/t3code")],
+    },
+  });
+
+  const remoteSearch = Promise.withResolvers<{
+    readonly _tag: "Success";
+    readonly value: SourceControlRepositorySearchResult;
+  }>();
+  scopes.searchRepositories.mockImplementation(() => remoteSearch.promise);
+
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("SHKinsem/t3code")).toBeVisible();
+
+  // Wait for the 300ms debounced auto-search (also verifies qualifier queries like `org:acme puzzle`).
+  await userEvent.fill(page.getByRole("combobox"), "org:acme puzzle");
+  await vi.waitFor(() =>
+    expect(scopes.searchRepositories).toHaveBeenCalledWith({
+      environmentId,
+      input: { provider: githubProvider, query: "org:acme puzzle", limit: 25 },
+    }),
+  );
+
+  // While remote search is loading, submit button must be disabled and Enter must not call lookupRepository.
+  await expect.element(page.getByRole("button", { name: /Search \(Enter\)/ })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.lookupRepository).not.toHaveBeenCalled();
+
+  // Once remote search settles with 0 results, submit button remains disabled and Enter must not call lookupRepository.
+  await act(async () => {
+    remoteSearch.resolve({ _tag: "Success", value: { supported: true, repositories: [] } });
+    await remoteSearch.promise;
+  });
+  await expect
+    .element(
+      page.getByText(
+        "No matching repositories found. Enter owner/repo or a Git URL to look it up.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Lookup \(Enter\)/ })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.lookupRepository).not.toHaveBeenCalled();
+});
+
+it("falls back to the first matching repository on Enter after triggering the highlighted remote-search row", async () => {
+  setup(undefined, makeSourceControlDiscovery());
+  scopes.offeredProviders = { github: true };
+  scopes.listRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      account: "SHKinsem",
+      host: "github.com",
+      repositories: [makeRepositorySummary("SHKinsem/plan-puzzle")],
+    },
+  });
+  scopes.searchRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      repositories: [makeRepositorySummary("community/plan-puzzle-extra")],
+    },
+  });
+
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("SHKinsem/plan-puzzle")).toBeVisible();
+
+  await userEvent.fill(page.getByRole("combobox"), "plan puzzle");
+  await expect.element(page.getByRole("option", { name: /SHKinsem\/plan-puzzle/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Search GitHub for/ })).toBeVisible();
+
+  // Highlight the second row ("Search GitHub for …") and press Enter so that row disappears.
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  await vi.waitFor(() => expect(scopes.searchRepositories).toHaveBeenCalledTimes(1));
+  await expect
+    .element(page.getByRole("option", { name: /community\/plan-puzzle-extra/ }))
+    .toBeVisible();
+
+  // Pressing Enter now must select the first repository instead of calling lookupRepository.
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/plan-puzzle");
+  expect(scopes.lookupRepository).not.toHaveBeenCalled();
+});
+
+it("keeps direct lookup at the top when pasting a cross-host URL with the same owner/repo", async () => {
+  setup(undefined, makeSourceControlDiscovery());
+  scopes.offeredProviders = { github: true };
+  scopes.listRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      account: "SHKinsem",
+      host: "github.com",
+      repositories: [makeRepositorySummary("acme/app")],
+    },
+  });
+  scopes.lookupRepository.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      provider: githubProvider,
+      nameWithOwner: "acme/app",
+      url: "https://ghe.corp.com/acme/app",
+      sshUrl: "git@ghe.corp.com:acme/app.git",
+    },
+  });
+
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("acme/app")).toBeVisible();
+
+  const gheUrl = "https://ghe.corp.com/acme/app.git";
+  await userEvent.fill(page.getByRole("combobox"), gheUrl);
+  await expect
+    .element(page.getByRole("option", { name: /Look up https:\/\/ghe\.corp\.com\/acme\/app\.git/ }))
+    .toBeVisible();
+
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(scopes.lookupRepository).toHaveBeenCalledWith({
+      environmentId,
+      input: { provider: githubProvider, repository: gheUrl },
+    }),
+  );
+  await expect.element(page.getByText("https://ghe.corp.com/acme/app")).toBeVisible();
+});
+
+it("clears prior remote search state when navigating Back and re-entering the same provider", async () => {
+  setup(undefined, makeSourceControlDiscovery());
+  scopes.offeredProviders = { github: true };
+  scopes.listRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      account: "SHKinsem",
+      host: "github.com",
+      repositories: [makeRepositorySummary("SHKinsem/t3code")],
+    },
+  });
+  scopes.searchRepositories
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Temporary search outage")),
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { supported: true, repositories: [makeRepositorySummary("org/fresh-hit")] },
+    });
+
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("SHKinsem/t3code")).toBeVisible();
+
+  await userEvent.fill(page.getByRole("combobox"), "missing repo");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Temporary search outage")).toBeVisible();
+
+  // Navigate Back to source selection via Escape, then re-enter GitHub repository.
+  await userEvent.keyboard("{Escape}");
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("SHKinsem/t3code")).toBeVisible();
+
+  // Re-typing the same query must not replay the stale error from the previous visit.
+  await userEvent.fill(page.getByRole("combobox"), "missing repo");
+  await expect.element(page.getByText("Temporary search outage")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(scopes.searchRepositories).toHaveBeenCalledTimes(2));
+  await expect.element(page.getByRole("option", { name: /org\/fresh-hit/ })).toBeVisible();
+});
+
+it("resets remote search loading state when a search request is interrupted", async () => {
+  setup(undefined, makeSourceControlDiscovery());
+  scopes.offeredProviders = { github: true };
+  scopes.listRepositories.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      supported: true,
+      account: "SHKinsem",
+      host: "github.com",
+      repositories: [makeRepositorySummary("SHKinsem/t3code")],
+    },
+  });
+  scopes.searchRepositories
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.interrupt(),
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { supported: true, repositories: [makeRepositorySummary("org/retried-hit")] },
+    });
+
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("GitHub repository", { exact: true }).click();
+  await expect.element(page.getByText("SHKinsem/t3code")).toBeVisible();
+
+  await userEvent.fill(page.getByRole("combobox"), "interrupted query");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.searchRepositories).toHaveBeenCalledTimes(1));
+
+  // Loading state must clear so the user can retry searching immediately.
+  await expect
+    .element(page.getByRole("option", { name: /Search GitHub for “interrupted query”/ }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.searchRepositories).toHaveBeenCalledTimes(2));
+  await expect.element(page.getByRole("option", { name: /org\/retried-hit/ })).toBeVisible();
 });

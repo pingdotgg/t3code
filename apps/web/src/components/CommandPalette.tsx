@@ -546,10 +546,10 @@ function OpenCommandPaletteDialog(props: {
   const highlightClearedRef = useRef(viewStack.length > 0);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
   const remountSelectionRef = useRef<PendingInputSelection | null>(null);
-  function clearTypedHighlight(): void {
+  const clearTypedHighlight = useStableCallback((): void => {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
-  }
+  });
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) =>
     settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
@@ -3237,6 +3237,7 @@ function OpenCommandPaletteDialog(props: {
                       icon: <SearchIcon className={ITEM_ICON_CLASS} />,
                       keepOpen: true,
                       run: async () => {
+                        clearTypedHighlight();
                         await remoteRepositoryPicker.triggerRemoteSearch(trimmedRepositoryQuery);
                       },
                     },
@@ -3325,12 +3326,20 @@ function OpenCommandPaletteDialog(props: {
     : "Enter";
   const activeRemoteRepositoryItem =
     addProjectCloneFlow?.step === "repository"
-      ? findHighlightedCommandPaletteItem(
-          displayedGroups,
-          highlightedItemValue ??
-            (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
-        )
+      ? (findHighlightedCommandPaletteItem(displayedGroups, highlightedItemValue) ??
+        (autoHighlightsFirstRow
+          ? findHighlightedCommandPaletteItem(displayedGroups, resultRows.itemValues[0] ?? null)
+          : null))
       : null;
+  const canFallbackToDirectRepositoryLookup =
+    addProjectCloneFlow?.step === "repository" &&
+    trimmedRepositoryQuery.length > 0 &&
+    !remoteRepositoryPicker.isSearchingRemote &&
+    (remoteProjectProvider === null ||
+      remoteRepositoryPicker.supportsCatalog === false ||
+      (remoteRepositoryPicker.preloadError !== null &&
+        !remoteRepositoryPicker.remoteSearchSettled) ||
+      isDirectRemoteRepositoryQuery);
   const remoteProjectButtonLabel = addProjectCloneFlow
     ? addProjectCloneFlow.source === "url"
       ? gt`Continue`
@@ -3339,12 +3348,14 @@ function OpenCommandPaletteDialog(props: {
         : activeRemoteRepositoryItem !== null &&
             activeRemoteRepositoryItem.value !== "remote-repo:lookup-direct"
           ? gt`Select`
-          : gt`Lookup`
+          : remoteRepositoryPicker.isSearchingRemote
+            ? gt`Search`
+            : gt`Lookup`
     : null;
   const isRemoteProjectPending = isRemoteProjectLookingUp || isRemoteProjectCloning;
   const canSubmitRemoteProjectFlow =
     addProjectCloneFlow?.step === "repository" &&
-    (activeRemoteRepositoryItem !== null || query.trim().length > 0) &&
+    (activeRemoteRepositoryItem !== null || canFallbackToDirectRepositoryLookup) &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
     !isRemoteProjectPending;
   const fileManagerName = getLocalFileManagerName(navigator.platform, messages);
@@ -3468,7 +3479,9 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       event.preventDefault();
-      void submitAddProjectCloneFlow();
+      if (canFallbackToDirectRepositoryLookup) {
+        void submitAddProjectCloneFlow();
+      }
       return;
     }
 
@@ -3799,7 +3812,7 @@ function OpenCommandPaletteDialog(props: {
         onSubmit={() => {
           if (activeRemoteRepositoryItem) {
             executeItem(activeRemoteRepositoryItem);
-          } else {
+          } else if (canFallbackToDirectRepositoryLookup) {
             void submitAddProjectCloneFlow();
           }
         }}
@@ -4009,6 +4022,7 @@ function OpenCommandPaletteDialog(props: {
                             remoteRepositoryPicker.remoteSearchSettled
                           ? gt`No matching repositories found. Enter owner/repo or a Git URL to look it up.`
                           : remoteRepositoryPicker.supportsCatalog === true &&
+                              remoteRepositoryPicker.preloadError === null &&
                               query.trim().length === 0 &&
                               !remoteRepositoryPicker.hasPreloadedRepositories
                             ? gt`No recent repositories found. Search by keyword or enter a repository path.`

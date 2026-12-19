@@ -1,9 +1,16 @@
-import { SourceControlProviderKind, type SourceControlRepositorySummary } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  SourceControlRepositoryListInput,
+  SourceControlRepositorySearchInput,
+  type SourceControlRepositorySummary,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   deduplicateRepositories,
   extractRepositoryPathFromQuery,
+  extractRepositoryTargetFromQuery,
   isDirectRepositoryQuery,
   isRemoteCloneUrl,
   rankRemoteSearchRepositories,
@@ -138,6 +145,73 @@ describe("repositorySearch", () => {
     expect(isDirectRepositoryQuery("https://github.com/SHKinsem/plan-puzzle")).toBe(true);
     expect(isDirectRepositoryQuery("plan puzzle")).toBe(false);
     expect(isDirectRepositoryQuery("puzzle")).toBe(false);
+  });
+
+  it("does not misclassify GitHub search qualifiers as SCP clone URLs or direct repository paths", () => {
+    const qualifiers = [
+      "org:acme",
+      "org:acme puzzle",
+      "user:SHKinsem",
+      "is:private",
+      "in:name puzzle",
+      "language:typescript topic:cli",
+      "repo:SHKinsem/plan-puzzle",
+      "org:acme/team",
+    ];
+    for (const query of qualifiers) {
+      expect(isRemoteCloneUrl(query), `isRemoteCloneUrl(${query})`).toBe(false);
+      expect(isDirectRepositoryQuery(query), `isDirectRepositoryQuery(${query})`).toBe(false);
+      expect(
+        extractRepositoryTargetFromQuery(query),
+        `extractRepositoryTargetFromQuery(${query})`,
+      ).toBeNull();
+    }
+
+    expect(isRemoteCloneUrl("git@github.com:SHKinsem/plan-puzzle.git")).toBe(true);
+    expect(isRemoteCloneUrl("git@ghe.corp.com:acme/app.git")).toBe(true);
+    expect(isRemoteCloneUrl("git@corp-ssh-alias:acme/app")).toBe(true);
+    expect(isRemoteCloneUrl("github.com:SHKinsem/plan-puzzle.git")).toBe(true);
+    expect(isRemoteCloneUrl("https://ghe.corp.com/acme/app.git")).toBe(true);
+    expect(isRemoteCloneUrl("ssh://git@ghe.corp.com:2222/acme/app.git")).toBe(true);
+    expect(isRemoteCloneUrl("https://github.com/SHKinsem/plan-puzzle extra")).toBe(false);
+  });
+
+  it("never marks a repository on another host as an exact match for a pasted clone URL", () => {
+    const repositories = [
+      makeRepo("acme/app", { description: "Public GitHub repo" }),
+      makeRepo("SHKinsem/plan-puzzle"),
+    ];
+
+    // Cross-host HTTPS, SCP, and host-prefixed paths must not match github.com/acme/app.
+    expect(rankRepositories(repositories, "https://ghe.corp.com/acme/app.git")).toEqual([]);
+    expect(rankRepositories(repositories, "git@ghe.corp.com:acme/app.git")).toEqual([]);
+    expect(rankRepositories(repositories, "ghe.corp.com/acme/app")).toEqual([]);
+
+    // Same-host URLs and hostless owner/repo still match github.com/acme/app as exact.
+    const sameHostHttps = rankRepositories(repositories, "https://github.com/acme/app.git");
+    expect(sameHostHttps[0]?.repository.nameWithOwner).toBe("acme/app");
+    expect(sameHostHttps[0]?.exact).toBe(true);
+
+    const sameHostSsh = rankRepositories(repositories, "git@github.com:acme/app.git");
+    expect(sameHostSsh[0]?.repository.nameWithOwner).toBe("acme/app");
+    expect(sameHostSsh[0]?.exact).toBe(true);
+
+    const hostless = rankRepositories(repositories, "acme/app");
+    expect(hostless[0]?.repository.nameWithOwner).toBe("acme/app");
+    expect(hostless[0]?.exact).toBe(true);
+  });
+
+  it("enforces schema upper bounds on repository search query length and list/search limits", () => {
+    const decodeSearch = Schema.decodeUnknownOption(SourceControlRepositorySearchInput);
+    const decodeList = Schema.decodeUnknownOption(SourceControlRepositoryListInput);
+
+    expect(decodeSearch({ provider: "github", query: "a".repeat(256), limit: 100 })._tag).toBe(
+      "Some",
+    );
+    expect(decodeSearch({ provider: "github", query: "a".repeat(257) })._tag).toBe("None");
+    expect(decodeSearch({ provider: "github", query: "puzzle", limit: 101 })._tag).toBe("None");
+    expect(decodeList({ provider: "github", limit: 100 })._tag).toBe("Some");
+    expect(decodeList({ provider: "github", limit: 101 })._tag).toBe("None");
   });
 
   it("deduplicates incoming remote repositories and retains non-name remote matches", () => {

@@ -77,10 +77,15 @@ export const SourceControlRepositoryLookupInput = Schema.Struct({
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
+export const SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT = 100;
+export const SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH = 256;
+
 export const SourceControlRepositoryListInput = Schema.Struct({
   provider: SourceControlProviderKind,
   cwd: Schema.optional(TrimmedNonEmptyString),
-  limit: Schema.optional(PositiveInt),
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT)),
+  ),
 });
 export type SourceControlRepositoryListInput = typeof SourceControlRepositoryListInput.Type;
 
@@ -94,9 +99,13 @@ export type SourceControlRepositoryListResult = typeof SourceControlRepositoryLi
 
 export const SourceControlRepositorySearchInput = Schema.Struct({
   provider: SourceControlProviderKind,
-  query: TrimmedNonEmptyString,
+  query: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(SOURCE_CONTROL_REPOSITORY_SEARCH_QUERY_MAX_LENGTH),
+  ),
   cwd: Schema.optional(TrimmedNonEmptyString),
-  limit: Schema.optional(PositiveInt),
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(SOURCE_CONTROL_REPOSITORY_LIST_MAX_LIMIT)),
+  ),
 });
 export type SourceControlRepositorySearchInput = typeof SourceControlRepositorySearchInput.Type;
 

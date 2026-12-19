@@ -48,12 +48,14 @@ import { sourceControlInstallHintText } from "../contractLabels.ts";
 export {
   deduplicateRepositories,
   extractRepositoryPathFromQuery,
+  extractRepositoryTargetFromQuery,
   isDirectRepositoryQuery,
   isRemoteCloneUrl,
   rankRemoteSearchRepositories,
   rankRepositories,
   repositoryIdentityKey,
   type RankedRepositoryMatch,
+  type RepositoryQueryTarget,
 } from "./repositorySearch.ts";
 
 export type AddProjectRemoteSource = SourceControlProviderKind | "url";
