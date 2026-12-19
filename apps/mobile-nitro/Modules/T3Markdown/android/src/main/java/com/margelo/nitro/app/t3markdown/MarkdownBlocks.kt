@@ -300,6 +300,8 @@ internal class RenderedDocument(val segments: List<MarkdownSegment>, val missing
 
 /** What a document's views tell the hybrid view; one instance per document view. */
 internal class MarkdownCallbacks {
+  var citeLabel = ""
+  var onCite: ((String, Int, Int) -> Unit)? = null
   var onLinkClick: ((String) -> Unit)? = null
   var onLinkLongClick: ((url: String, anchor: View, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
@@ -786,6 +788,20 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
    * Text is drawn from a shared layout, which cannot hold a selection. A long press lays a
    * selectable `TextView` of the same text over that run, for as long as the selection lasts.
    */
+  fun citationText(selected: View? = null, onOffset: (Int) -> Unit = {}): String = buildString {
+    segments.forEachIndexed { index, segment ->
+      val part = when (segment) {
+        is TextSegment -> segment.text
+        is CodeSegment -> segment.code
+        is TableSegment -> return@forEachIndexed
+      }
+      if (part.isEmpty()) return@forEachIndexed
+      if (isNotEmpty()) append('\n')
+      if (selected != null && getChildAt(index) === selected) onOffset(length)
+      append(part)
+    }
+  }
+
   private fun beginSelection(host: MarkdownTextView, segment: TextSegment, style: MarkdownStyle, x: Float, y: Float) {
     endSelection()
     if (host.parent !== this || host.width <= 0) return
@@ -804,7 +820,20 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     }
     view.setText(segment.text, TextView.BufferType.SPANNABLE)
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
-      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        if (callbacks.onCite != null) {
+          menu.add(callbacks.citeLabel).setOnMenuItemClickListener {
+            if (view.hasSelection()) {
+              var offset = -1
+              val text = citationText(host) { offset = it }
+              if (offset >= 0) callbacks.onCite?.invoke(text, offset + view.selectionStart, offset + view.selectionEnd)
+            }
+            mode.finish()
+            true
+          }
+        }
+        return true
+      }
 
       override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
 

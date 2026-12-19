@@ -793,6 +793,17 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
+static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> delegate)
+{
+  for (UIView *view in views) {
+    if ([view isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+      ((EnrichedMarkdownInternalText *)view).textView.delegate = delegate;
+    } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+      T3VisitQuoteText(((ENRMBlockquoteContainerView *)view).segmentViews, delegate);
+    }
+  }
+}
+
 - (void)attachSegmentView:(UIView *)view
 {
   __weak T3NitroMarkdownView *weakSelf = self;
@@ -830,6 +841,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       quote.config = _config;
     }
     quote.accessibilityLabels = T3MarkdownAccessibilityLabels();
+    T3VisitQuoteText(quote.segmentViews, self);
     quote.dynamicProps = _dynamicBlockProps;
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
@@ -877,6 +889,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     codeBlock.onCopyPress = nil;
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
     ENRMBlockquoteContainerView *quote = (ENRMBlockquoteContainerView *)view;
+    T3VisitQuoteText(quote.segmentViews, nil);
     quote.onLinkPress = nil;
     quote.onImagePress = nil;
     quote.onCopyPress = nil;
@@ -1087,6 +1100,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             }
                             [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                       taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+                            T3VisitQuoteText(view.segmentViews, strongSelf);
                             [strongSelf animateBlockViewIfNeeded:view];
                             return view;
                           }
@@ -1098,6 +1112,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             }
                             [quote applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                        taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+                            T3VisitQuoteText(quote.segmentViews, strongSelf);
                           }]];
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockSlot
@@ -1362,6 +1377,33 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   return _linkMenus;
 }
 
+static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text, UITextView *selected, NSUInteger *offset)
+{
+  for (UIView *view in views) {
+    if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
+      T3AppendCitationText(((ENRMBlockquoteContainerView *)view).segmentViews, text, selected, offset);
+      continue;
+    }
+    UITextView *leaf = [view isKindOfClass:[EnrichedMarkdownInternalText class]]
+                           ? ((EnrichedMarkdownInternalText *)view).textView : nil;
+    NSString *part = leaf.text;
+    if ([view conformsToProtocol:@protocol(ENRMRenderedTextProviding)]) {
+      part = ((id<ENRMRenderedTextProviding>)view).renderedText;
+    }
+    if (!part.length) continue;
+    if (text.length) [text appendString:@"\n"];
+    if (selected && leaf == selected) *offset = text.length;
+    [text appendString:part];
+  }
+}
+
+- (NSString *)citationText
+{
+  NSMutableString *text = [NSMutableString string];
+  T3AppendCitationText(_segmentViews, text, nil, NULL);
+  return text;
+}
+
 - (UIMenu *)textView:(UITextView *)textView
     editMenuForTextInRange:(NSRange)range
           suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions API_AVAILABLE(ios(16.0))
@@ -1383,7 +1425,23 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       .copyImageUrlPluralTemplates = nil,
   };
   NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
-  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
+  NSArray<UIAction *> *actions = nil;
+  if (_onCite && range.length > 0) {
+    __weak UITextView *selected = textView;
+    __weak T3NitroMarkdownView *weakSelf = self;
+    UIAction *cite = [UIAction actionWithTitle:_citeLabel image:[UIImage systemImageNamed:@"quote.bubble"]
+                                    identifier:nil handler:^(__unused UIAction *action) {
+      T3NitroMarkdownView *owner = weakSelf;
+      UITextView *leaf = selected;
+      if (!owner.onCite || !leaf || !NSEqualRanges(leaf.selectedRange, range)) return;
+      NSMutableString *text = [NSMutableString string];
+      NSUInteger offset = NSNotFound;
+      T3AppendCitationText(owner->_segmentViews, text, leaf, &offset);
+      if (offset != NSNotFound) owner.onCite(text, offset + range.location, offset + NSMaxRange(range));
+    }];
+    actions = @[ cite ];
+  }
+  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, actions,
                                    menuConfig, nil);
 }
 
