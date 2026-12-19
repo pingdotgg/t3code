@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -19,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
@@ -867,4 +869,46 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+it.effect("starts the agent when both branch name attempts fail", () =>
+  withGitRepo("launch-branch-name-fails-", ({ repo }) =>
+    Effect.gen(function* () {
+      const firstStarted = yield* Deferred.make<void>();
+      let attempts = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () =>
+          ++attempts === 1
+            ? Deferred.succeed(firstStarted, undefined).pipe(
+                Effect.andThen(Effect.sleep("15 seconds")),
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({ operation: "generateBranchName", detail: "first" }),
+                  ),
+                ),
+              )
+            : Effect.fail(
+                new TextGenerationError({ operation: "generateBranchName", detail: "second" }),
+              ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:branch-name-fails",
+            thread: "thread:branch-name-fails",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        yield* TestClock.adjust("10 seconds");
+        yield* TestClock.adjust("5 seconds");
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(attempts, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
