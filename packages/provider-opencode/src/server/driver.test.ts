@@ -286,6 +286,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           }>
         ).filter((skill) => skill.id !== "plum"),
       });
+      // A real skill file under a top-level /builtin directory keeps its path.
+      const allSkills = OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body.replace(
+        "/work/.opencode/",
+        "/builtin/work/.opencode/",
+      );
       const http = HttpClient.make((request) => {
         const path = new URL(request.url).pathname;
         const json = (body: string) =>
@@ -318,9 +323,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":
             return Deferred.isDone(scanEnded).pipe(
-              Effect.flatMap((done) =>
-                json(done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/skill"].body : builtinSkills),
-              ),
+              Effect.flatMap((done) => json(done ? allSkills : builtinSkills)),
             );
           default:
             return Effect.die(`Unexpected request: ${path}`);
@@ -336,6 +339,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.include(
         skills.map((skill) => skill.name),
         "plum",
+      );
+      assert.deepEqual(
+        skills.map((skill) => skill.path),
+        ["skill://opencode", "/builtin/work/.opencode/skills/plum/SKILL.md", "skill://report"],
       );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
