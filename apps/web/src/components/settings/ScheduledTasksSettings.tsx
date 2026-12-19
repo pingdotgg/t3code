@@ -478,14 +478,18 @@ export function ScheduledTasksSettings(target: {
     if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
-  const closeEditor = () => {
+  const closeEditor = async () => {
     setEditor(null);
     if (target.taskId === undefined) return;
-    void navigate({
+    await navigate({
       to: "/settings/scheduled-tasks",
       search: ({ taskId: _closed, ...rest }) => rest,
       replace: true,
     });
+    // The thread pencil is behind Settings. Focus the row after navigation so it scrolls into view.
+    if (editor?.task?.id === target.taskId && editor.environmentId === linkedEnvironmentId) {
+      document.getElementById(taskActionsId(editor.environmentId, editor.task.id))?.focus();
+    }
   };
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
@@ -936,6 +940,10 @@ function ScheduledTaskRowsSkeleton() {
   );
 }
 
+function taskActionsId(environmentId: EnvironmentId, taskId: ScheduledTaskId) {
+  return `scheduled-task-actions-${environmentId}:${taskId}`;
+}
+
 function ScheduledTaskRow({
   environmentId,
   task,
@@ -1047,6 +1055,7 @@ function ScheduledTaskRow({
           />
           <Menu>
             <MenuTrigger
+              id={taskActionsId(environmentId, task.id)}
               render={
                 <Button
                   size="icon-sm"
