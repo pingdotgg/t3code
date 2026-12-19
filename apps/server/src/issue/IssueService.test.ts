@@ -675,7 +675,7 @@ describe("IssueService with a standalone tracker", () => {
       const partly = yield* (yield* refusing(["second"])).list({ state: "open" });
       expect(partly).toMatchObject({
         trackers: [{ configured: true }],
-        errors: [{ projectId: "home" }],
+        errors: [{ projectId: "home", reason: "unauthenticated" }],
       });
       const continued = yield* (yield* refusing(["second"])).list({
         state: "open",

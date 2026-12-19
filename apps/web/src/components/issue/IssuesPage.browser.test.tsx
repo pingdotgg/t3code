@@ -174,6 +174,41 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 }
 
 describe("IssuesPage selection", () => {
+  it("links only authentication failures to settings on the affected machine", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    const answer = issuePage("7", "Update the getting started guide", "next");
+    setupState.registry.set(answers, [
+      [
+        environmentId,
+        {
+          ...answer,
+          errors: [
+            {
+              projectId: ProjectId.make("project-1"),
+              projectTitle: "Docs",
+              message: "GitHub authentication is unavailable. Sign in and retry.",
+              reason: "unauthenticated",
+            },
+            {
+              projectId: ProjectId.make("project-2"),
+              projectTitle: "Website",
+              message: "GitHub API rate limit exceeded.",
+            },
+          ],
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "Open settings" }))
+      .toHaveAttribute("href", "/settings/source-control?machine=env-1");
+  });
+
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);

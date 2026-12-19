@@ -575,6 +575,7 @@ const make = Effect.gen(function* () {
                 ? `${project.project.title} (${project.scope})`
                 : project.project.title,
               message: trackerDetail(page.failure),
+              ...(page.failure.reason === "unauthenticated" ? { reason: page.failure.reason } : {}),
             });
             return;
           }
