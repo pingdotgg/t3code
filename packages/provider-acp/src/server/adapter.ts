@@ -7987,11 +7987,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   new Set([update.toolCallId]),
                 );
               } else if (active === null && postSettleContinuationEnabled) {
-                yield* Ref.update(unassignedEndedDetachedAwaitedIds, (current) => {
-                  const next = new Set(current);
-                  next.add(update.toolCallId);
-                  return next;
-                });
+                yield* Ref.update(unassignedEndedDetachedAwaitedIds, (current) =>
+                  new Set(current).add(update.toolCallId),
+                );
               }
             }
           }
