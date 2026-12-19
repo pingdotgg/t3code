@@ -71,8 +71,13 @@ export function deriveBlockedOnThreadWait(input: {
       continue;
     }
     if (item.type !== "dynamic_tool") return false;
+    const nativeSleep =
+      item.nativeItemRef?.driver === "codex" &&
+      item.toolName === "clock.sleep" &&
+      item.toolSource === undefined;
     const tool = resolveT3McpToolId(item.toolName);
     if (
+      !nativeSleep &&
       tool !== "t3_thread_wait" &&
       !(
         tool === "delegate_task" &&
