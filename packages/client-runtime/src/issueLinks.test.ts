@@ -111,6 +111,35 @@ describe("resolveIssueLinkTarget", () => {
     ]).toEqual(["p2", "p1"]);
   });
 
+  it("reads a Jira link through the project bound to its project key", () => {
+    const jira = IssueTrackerKind.make("jira");
+    const trackers = {
+      trackers: [
+        {
+          tracker: jira,
+          displayName: "Jira",
+          host: "atlassian.net",
+          scopeNoun: "project",
+          credential: { label: "API token", helpUrl: null },
+          connected: true,
+          account: "alex",
+          detail: null,
+          workspace: "acme.atlassian.net",
+          scopes: [],
+        },
+      ],
+      bindings: { [ProjectId.make("p2")]: { tracker: jira, scope: "HELP" } },
+    };
+    const url = "https://acme.atlassian.net/browse/HELP-42";
+    expect(resolveIssueLinkTarget({ url, projects, trackers })?.ref).toEqual({
+      projectId: "p2",
+      tracker: "jira",
+      host: "atlassian.net",
+      scope: "HELP",
+      key: "HELP-42",
+    });
+  });
+
   it.each([
     "https://github.com.evil.example/acme/web/issues/7",
     "https://github.com/acme/web/pull/7",
@@ -122,6 +151,7 @@ describe("resolveIssueLinkTarget", () => {
 describe("mayContainStandaloneIssueLink", () => {
   it.each([
     ["[issue](https://linear.app/acme/issue/WEB-17)", true],
+    ["[issue](https://acme.atlassian.net/browse/HELP-42)", true],
     ["[issue](https://github.com/acme/web/issues/7)", false],
   ])("classifies %s as %s", (text, expected) => {
     expect(mayContainStandaloneIssueLink(text)).toBe(expected);

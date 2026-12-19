@@ -5,11 +5,7 @@ import {
   type IssueTrackerConnectionList,
   type RepositoryIdentity,
 } from "@t3tools/contracts";
-import {
-  LINEAR_HOST,
-  LINEAR_KIND,
-  parseLinearIssueUrl,
-} from "@t3tools/issue-tracker-linear/shared/issueUrl";
+import { builtInStandaloneIssueLinkDefinitions } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -62,12 +58,17 @@ function parseIssueLink(
 }
 
 function parseStandaloneIssueLink(url: string) {
+  let parsed: URL;
   try {
-    const link = parseLinearIssueUrl(new URL(url));
-    return link === null ? null : { tracker: LINEAR_KIND, link };
+    parsed = new URL(url);
   } catch {
     return null;
   }
+  for (const definition of builtInStandaloneIssueLinkDefinitions) {
+    const link = definition.parseIssueUrl(parsed);
+    if (link !== null) return { tracker: definition.kind, link };
+  }
+  return null;
 }
 
 /** Whether `url` is a standalone tracker's issue link, which only bindings can resolve. */
@@ -75,14 +76,11 @@ export function isStandaloneIssueLink(url: string): boolean {
   return parseStandaloneIssueLink(url) !== null;
 }
 
-const LINEAR_LINK_HINT_PATTERN = new RegExp(
-  `${LINEAR_HOST.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?::\\d*)?/`,
-  "i",
-);
-
 /** A cheap pre-check, so text without such a link never asks for the bindings. */
 export function mayContainStandaloneIssueLink(text: string): boolean {
-  return LINEAR_LINK_HINT_PATTERN.test(text);
+  return builtInStandaloneIssueLinkDefinitions.some((definition) =>
+    definition.mayContainIssueUrl(text),
+  );
 }
 
 /**
