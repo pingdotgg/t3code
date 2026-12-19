@@ -402,6 +402,65 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("does not write an issue to the first of two assignees with the same name", () =>
+    Effect.gen(function* () {
+      const alex = (id: string) => ({ ...user(id, "Alex Lee"), emailAddress: `${id}@acme.test` });
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/createmeta/ENG/issuetypes": () => ({
+          issueTypes: [{ id: "3", name: "Task" }],
+        }),
+        "GET /rest/api/3/user/assignable/search": ({ query }) =>
+          query.get("startAt") === "0" ? [alex("alex-1"), alex("alex-2"), THEO] : [],
+        "POST /rest/api/3/issue": () => ({ id: "9", key: "ENG-9" }),
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      const named = { ...target, assignees: ["alex lee"] };
+      const created = yield* api
+        .create({ ...named, title: "Check build", body: "", labels: [] })
+        .pipe(Effect.result);
+      const updated = yield* api.update({ ...named, key: "ENG-7" }).pipe(Effect.result);
+      expect(requests.filter((r) => r.method === "POST" || r.method === "PUT")).toEqual([]);
+      for (const result of [created, updated]) {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { detail: expect.stringContaining("account ID") },
+        });
+      }
+      for (const [name, id] of [
+        ["alex-2", "alex-2"],
+        ["Alex-2@acme.test", "alex-2"],
+        ["theo", THEO.accountId],
+      ] as const) {
+        yield* api.update({ ...target, key: "ENG-7", assignees: [name] });
+        expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { accountId: id } } });
+      }
+    }),
+  );
+
+  it.effect("checks names beyond a truncated catalogue before assigning a visible namesake", () =>
+    Effect.gen(function* () {
+      const first = user("alex-1", "Alex Lee");
+      const second = user("alex-2", "Alex Lee");
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/user/assignable/search": ({ query }) => {
+          if (query.has("query")) return query.get("startAt") === "0" ? [first, second] : [];
+          const start = Number(query.get("startAt"));
+          return Array.from({ length: 100 }, (_, i) =>
+            start + i === 0 ? first : user(`account-${start + i}`, `Person ${start + i}`),
+          );
+        },
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      const refused = yield* api
+        .update({ ...target, key: "ENG-7", assignees: ["Alex Lee"] })
+        .pipe(Effect.flip);
+      expect(refused.detail).toContain("account ID");
+      expect(requests.some((request) => request.method === "PUT")).toBe(false);
+    }),
+  );
+
   it.effect("refuses to rewrite a description markdown would lose part of", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
