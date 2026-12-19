@@ -51,6 +51,8 @@ type ShortcutInput = {
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
+  /** Escape with no recording to discard; true when it was used, such as to stop a reading. */
+  escape?: () => boolean;
 };
 
 // Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
@@ -217,7 +219,12 @@ export function useDictationShortcut(input: ShortcutInput) {
           held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")
             ? speech
             : backgroundVoiceInput();
-        if (!recording) return;
+        if (!recording) {
+          if (!current.current.escape?.()) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         recording.cancel();
