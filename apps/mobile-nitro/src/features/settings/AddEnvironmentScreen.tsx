@@ -59,6 +59,7 @@ export function AddEnvironmentScreen() {
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const routeFor = params?.routeFor;
   const linkedPairingUrl = params?.pairingUrl ?? "";
+  const [activeRouteFor, setActiveRouteFor] = useState(routeFor);
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
@@ -80,8 +81,14 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
-  // A second link over the open form replaces its params; refill from it.
-  if (linkedPairingUrl !== prefilledFrom) {
+  // Reset when a reused route switches targets; a second link over the same target refills it.
+  if (routeFor !== activeRouteFor) {
+    setActiveRouteFor(routeFor);
+    setPrefilledFrom(linkedPairingUrl);
+    fill(parsePairingUrl(linkedPairingUrl));
+    setScannerPaused(signInFirst);
+    setError(null);
+  } else if (linkedPairingUrl !== prefilledFrom) {
     setPrefilledFrom(linkedPairingUrl);
     if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
