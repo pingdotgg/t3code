@@ -61,6 +61,8 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
+// Planned Desktop/service update restarts finish within a minute; older shutdown resends come from a normal quit.
+const MAX_USER_RESEND_AGE_MS = 5 * 60 * 1_000;
 
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
@@ -493,12 +495,17 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-        // Shutdown leaves an unclaimed resend after the worker stops. Without that intent,
-        // startup is recovering a crash and a user prompt still needs explicit review.
+        // Shutdown leaves a recent unclaimed resend after the worker stops. Without that intent,
+        // startup is recovering a crash or a stale quit and a user prompt still needs explicit review.
         if (
           trigger === "startup" &&
           retryableMessageIds.has(run.userMessageId) &&
-          !earlierResends.some((effect) => effect.status === "pending" && effect.attemptCount === 0)
+          !earlierResends.some(
+            (effect) =>
+              effect.status === "pending" &&
+              effect.attemptCount === 0 &&
+              DateTime.toEpochMillis(now) - Date.parse(effect.createdAt) <= MAX_USER_RESEND_AGE_MS,
+          )
         )
           continue;
         // A prompt whose start keeps crashing the server would otherwise be sent forever.
