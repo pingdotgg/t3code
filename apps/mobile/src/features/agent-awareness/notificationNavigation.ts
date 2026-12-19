@@ -6,6 +6,7 @@ import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
+import { threadHasLiveFeed } from "./threadLiveFeed";
 
 let deepLinkOnScreen: string | null = null;
 
@@ -25,7 +26,9 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
     handleNotification: (notification) =>
-      Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
+      Promise.resolve(
+        foregroundNotificationBehavior(notification, deepLinkOnScreen, threadHasLiveFeed),
+      ),
   });
 
   const handleResponse = (response: Notifications.NotificationResponse): void => {
