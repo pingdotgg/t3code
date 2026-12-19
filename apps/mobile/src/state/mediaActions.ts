@@ -21,13 +21,14 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
-import { useRefreshAssetUrl } from "./assets";
+import { useRefreshAssetUrlSuccess } from "./assets";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
 import { environmentSession } from "./session";
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
+  hostFileReuseKey,
   shareLocalAttachment,
 } from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
@@ -72,7 +73,7 @@ export function useMediaActions(
   const canReadMedia =
     hostEnvironmentId === null ||
     (fileSession.error === null && fileSession.data !== null && allowsHostMedia(fileSession.data));
-  const refresh = useRefreshAssetUrl(
+  const refresh = useRefreshAssetUrlSuccess(
     source && "environmentId" in source ? source.environmentId : null,
     source && "resource" in source ? source.resource : null,
   );
@@ -128,12 +129,17 @@ export function useMediaActions(
   };
 
   const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
-    const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : await refresh();
+    const refreshed = "uri" in source ? null : await refresh();
+    const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : (refreshed?.url ?? null);
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
     if (uri === null) {
       throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
     }
-    return uri;
+    const reuseKey =
+      "environmentId" in source
+        ? hostFileReuseKey(source.environmentId, source.resource, refreshed?.fileRevision)
+        : undefined;
+    return { uri, reuseKey };
   };
 
   const share = () =>
@@ -146,15 +152,16 @@ export function useMediaActions(
         if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
         return;
       }
-      const uri = await hostUri(source, signal);
-      if (uri === null) return;
+      const host = await hostUri(source, signal);
+      if (host === null) return;
       const input = {
         attachment: { name: source.name, mimeType: source.mimeType },
         signal,
         sourceIdentifier: source.sourceIdentifier,
       };
-      if (/^(file|content):/i.test(uri)) await shareLocalAttachment({ ...input, uri });
-      else await downloadAndShareAttachment({ ...input, url: uri });
+      if (/^(file|content):/i.test(host.uri))
+        await shareLocalAttachment({ ...input, uri: host.uri });
+      else await downloadAndShareAttachment({ ...input, url: host.uri, reuseKey: host.reuseKey });
     });
 
   const localMediaFile = async (
@@ -163,14 +170,15 @@ export function useMediaActions(
     allowInlineImage = false,
   ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
-    const uri = await hostUri(source, signal);
-    if (uri === null) return null;
-    if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
+    const host = await hostUri(source, signal);
+    if (host === null) return null;
+    if (/^(file|content):/i.test(host.uri)) return { uri: host.uri, dispose: () => {} };
     return downloadAttachmentForPreview({
-      url: uri,
+      url: host.uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
       allowInlineImage,
+      reuseKey: host.reuseKey,
     });
   };
 

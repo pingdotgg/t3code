@@ -1,4 +1,4 @@
-import type { ChatFileAttachment } from "@t3tools/contracts";
+import type { AssetResource, ChatFileAttachment } from "@t3tools/contracts";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
@@ -225,12 +225,80 @@ export async function openAttachmentInViewer(input: {
   }
 }
 
-/** The caller owns this cached file until disposal, unless it has been shared with another app. */
+type CachedAttachmentFile = Awaited<ReturnType<typeof createCachedAttachmentFile>>;
+
+const REUSABLE_DOWNLOAD_BUDGET_BYTES = 512 * 1024 * 1024;
+const reusableDownloads = new Map<string, { cached: CachedAttachmentFile; size: number }>();
+
+/** Copies a body downloaded earlier for the same key, or returns false when there is none. */
+async function copyReusableDownload(key: string, target: CachedAttachmentFile["file"]) {
+  const entry = reusableDownloads.get(key);
+  if (!entry) return false;
+  reusableDownloads.delete(key);
+  try {
+    await entry.cached.file.copy(target);
+  } catch (error) {
+    entry.cached.preview.dispose();
+    console.warn("[attachment-downloads] could not reuse a downloaded file", error);
+    try {
+      if (target.exists) target.delete();
+    } catch {}
+    return false;
+  }
+  if (reusableDownloads.has(key)) entry.cached.preview.dispose();
+  else reusableDownloads.set(key, entry);
+  return true;
+}
+
+async function keepReusableDownload(
+  key: string,
+  source: CachedAttachmentFile["file"],
+  attachment: AttachmentFileMetadata,
+) {
+  const size = source.size ?? 0;
+  if (size > REUSABLE_DOWNLOAD_BUDGET_BYTES) return;
+  let cached: CachedAttachmentFile | undefined;
+  try {
+    cached = await createCachedAttachmentFile(attachment);
+    await source.copy(cached.file);
+  } catch (error) {
+    cached?.preview.dispose();
+    console.warn("[attachment-downloads] could not keep a downloaded file", error);
+    return;
+  }
+  reusableDownloads.get(key)?.cached.preview.dispose();
+  reusableDownloads.set(key, { cached, size });
+  let total = 0;
+  for (const entry of reusableDownloads.values()) total += entry.size;
+  for (const [oldestKey, oldest] of reusableDownloads) {
+    if (total <= REUSABLE_DOWNLOAD_BUDGET_BYTES) break;
+    reusableDownloads.delete(oldestKey);
+    oldest.cached.preview.dispose();
+    total -= oldest.size;
+  }
+}
+
+/** A media file's revision is its stat identity, so it changes whenever its bytes may have. */
+export function hostFileReuseKey(
+  environmentId: string,
+  resource: AssetResource,
+  fileRevision: string | undefined,
+) {
+  return resource._tag === "media-file" && fileRevision !== undefined
+    ? `${environmentId}\n${fileRevision}`
+    : undefined;
+}
+
+/**
+ * The caller owns this cached file until disposal, unless it has been shared with another app.
+ * Pass `reuseKey` (which must change whenever the bytes do) to reuse an earlier download.
+ */
 export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  readonly reuseKey?: string | undefined;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
@@ -257,8 +325,14 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
-    } else {
+    } else if (
+      input.reuseKey === undefined ||
+      !(await copyReusableDownload(input.reuseKey, cached.file))
+    ) {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+      if (input.reuseKey !== undefined && !input.signal.aborted) {
+        await keepReusableDownload(input.reuseKey, cached.file, input.attachment);
+      }
     }
     if (input.signal.aborted) {
       cached.preview.dispose();
@@ -285,6 +359,7 @@ export async function downloadAndShareAttachment(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly sourceIdentifier?: string;
+  readonly reuseKey?: string | undefined;
 }): Promise<void> {
   if ((await availableSharing(input.signal)) === null) return;
   const file = await downloadAttachmentForPreview(input);

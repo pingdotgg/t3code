@@ -161,6 +161,25 @@ describe("attachment preview files", () => {
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses one download per file revision across save and share", async () => {
+    const signal = new AbortController().signal;
+    const video = { ...input, attachment: { name: "render.mp4", mimeType: "video/mp4" }, signal };
+    const save = async (reuseKey: string) =>
+      (await downloadAttachmentForPreview({ ...video, reuseKey }))?.dispose();
+
+    await save("environment\nrevision-1");
+    await downloadAndShareAttachment({ ...video, reuseKey: "environment\nrevision-1" });
+    await save("environment\nrevision-1");
+    expect(mocks.download).toHaveBeenCalledOnce();
+    expect(mocks.share).toHaveBeenCalledWith(
+      expect.stringMatching(/\/render\.mp4$/),
+      expect.any(Object),
+    );
+
+    await save("environment\nrevision-2");
+    expect(mocks.download).toHaveBeenCalledTimes(2);
+  });
+
   it("copies a local original before sharing without downloading or deleting the source", async () => {
     const uri = "file:///documents/draft/report.pdf";
     await shareLocalAttachment({

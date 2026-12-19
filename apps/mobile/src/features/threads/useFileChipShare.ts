@@ -14,6 +14,7 @@ import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
+  hostFileReuseKey,
 } from "../../lib/attachmentDownload";
 import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { assetEnvironment } from "../../state/assets";
@@ -56,11 +57,16 @@ export function useFileChipShare(
       const url =
         result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
       if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
+      const reuseKey =
+        result._tag === "Success"
+          ? hostFileReuseKey(environmentId, source.resource, result.value.fileRevision)
+          : undefined;
       if (mode === "save-to-library") {
         const file = await downloadAttachmentForPreview({
           url,
           attachment: source,
           signal: request.signal,
+          reuseKey,
         });
         if (!file) return;
         const saved = request.signal.aborted
@@ -84,6 +90,7 @@ export function useFileChipShare(
         attachment: source,
         signal: request.signal,
         sourceIdentifier,
+        reuseKey,
       });
     })()
       .catch((error: unknown) => {

@@ -43,8 +43,10 @@ vi.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
 }));
 vi.mock("../state/assets", () => ({
-  useRefreshAssetUrl: (environmentId: string, resource: unknown) => () =>
-    state.refresh(environmentId, resource),
+  useRefreshAssetUrlSuccess: (environmentId: string, resource: unknown) => async () => {
+    const url: string | null = await state.refresh(environmentId, resource);
+    return url === null ? null : { url, fileRevision: "revision-1" };
+  },
 }));
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
@@ -66,6 +68,8 @@ vi.mock("../state/atom-registry", () => ({
 vi.mock("./attachmentDownload", () => ({
   downloadAndShareAttachment: state.download,
   downloadAttachmentForPreview: state.downloadPreview,
+  hostFileReuseKey: (environmentId: string, _resource: unknown, fileRevision?: string) =>
+    fileRevision && `${environmentId}:${fileRevision}`,
   shareLocalAttachment: state.shareLocal,
 }));
 vi.mock("./saveToMediaLibrary", () => ({
@@ -173,7 +177,10 @@ it("saves a host image from its downloaded file, then removes the file", async (
   await disposed.promise;
 
   expect(state.downloadPreview).toHaveBeenCalledWith(
-    expect.objectContaining({ url: "https://host.test/image.png" }),
+    expect.objectContaining({
+      url: "https://host.test/image.png",
+      reuseKey: `${environmentId}:revision-1`,
+    }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
 });
