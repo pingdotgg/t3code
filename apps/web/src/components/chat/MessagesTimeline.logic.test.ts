@@ -3255,6 +3255,229 @@ it("leaves the idle gap before a delegated task wakes the thread out of the work
   expect(fold).toMatchObject({ label: expect.not.stringMatching(/\d+h/) });
 });
 
+it("deduplicates same-run steered and matched failed or cancelled delegated notifications", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const user = (id: string, run: string, second: number): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "user",
+      text: id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const subagent = (
+    id: string,
+    run: string,
+    second: number,
+    status: "failed" | "cancelled" | "completed",
+  ): TimelineEntry => ({
+    kind: "event",
+    id: `child-${id}`,
+    createdAt: time(second),
+    projectedItem: {
+      item: {
+        type: "subagent",
+        origin: "app_owned",
+        runId: RunId.make(run),
+        subagentId: NodeId.make(id),
+        status,
+      },
+    } as never,
+  });
+  const notice = (
+    id: string,
+    run: string,
+    second: number,
+    source: { kind: "delegated_task"; taskIds: string[] } | { kind: "monitor" },
+    outcome: "completed" | "failed" | "cancelled" | "updated",
+  ): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: id,
+      tone: outcome === "failed" ? "error" : "info",
+      itemType: "notification",
+      projectedItem: {
+        item: {
+          type: "notification",
+          runId: RunId.make(run),
+          source,
+          outcome,
+        },
+      } as never,
+    },
+  });
+  const subagentIds = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
+    rows.flatMap((row) =>
+      row.kind === "event" && row.projectedItem.item.type === "subagent"
+        ? (row.subagents ?? [row.projectedItem]).map((entry) =>
+            entry.item.type === "subagent" ? entry.item.subagentId : "",
+          )
+        : [],
+    );
+
+  // Same-run steered failure and completion notifications (matching the 6-row duplicate bug).
+  const sameRunEntries: TimelineEntry[] = [
+    user("prompt", "initial", 0),
+    subagent("task-1", "initial", 1, "failed"),
+    notice("steer-1", "initial", 2, { kind: "delegated_task", taskIds: ["task-1"] }, "failed"),
+    subagent("task-2", "initial", 3, "failed"),
+    notice("steer-2", "initial", 4, { kind: "delegated_task", taskIds: ["task-2"] }, "failed"),
+    subagent("task-3", "initial", 5, "completed"),
+    notice("steer-3", "initial", 6, { kind: "delegated_task", taskIds: ["task-3"] }, "completed"),
+    notice(
+      "question-wake",
+      "initial",
+      7,
+      { kind: "delegated_task", taskIds: ["task-3"] },
+      "updated",
+    ),
+    notice("monitor-wake", "initial", 8, { kind: "monitor" }, "updated"),
+  ];
+  for (const mode of ["working", "collapsed", "expanded"] as const) {
+    const isWorking = mode === "working";
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: sameRunEntries,
+      latestRun: {
+        runId: RunId.make("initial"),
+        status: isWorking ? "running" : "completed",
+        startedAt: time(0),
+        completedAt: isWorking ? null : time(10),
+      },
+      isWorking,
+      activeTurnStartedAt: time(0),
+      expandedRunIds: mode === "expanded" ? new Set([RunId.make("initial")]) : new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const ids = rows.map((row) => row.id);
+    for (const hidden of ["steer-1", "steer-2", "steer-3"]) {
+      expect(ids, mode).not.toContain(hidden);
+    }
+    expect(ids, mode).toContain("question-wake");
+    expect(ids, mode).toContain("monitor-wake");
+    expect(subagentIds(rows), mode).toEqual(
+      mode === "collapsed" ? ["task-1", "task-2"] : ["task-1", "task-2", "task-3"],
+    );
+    if (isWorking) {
+      const steeredOnlyIds = deriveMessagesTimelineRows({
+        timelineEntries: sameRunEntries.slice(0, 7),
+        latestRun: {
+          runId: RunId.make("initial"),
+          status: "running",
+          startedAt: time(0),
+          completedAt: null,
+        },
+        isWorking: true,
+        activeTurnStartedAt: time(0),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => row.id);
+      expect(steeredOnlyIds.indexOf("working-indicator-row")).toBeLessThan(
+        steeredOnlyIds.indexOf("child-task-1"),
+      );
+    }
+  }
+
+  // Merged separate-run failed/cancelled wakes stay hidden when settled (collapsed and expanded).
+  const mergedWakeEntries: TimelineEntry[] = [
+    user("prompt", "initial", 0),
+    subagent("task-fail", "initial", 1, "failed"),
+    subagent("task-stop", "initial", 2, "cancelled"),
+    notice("wake-fail", "wake-1", 10, { kind: "delegated_task", taskIds: ["task-fail"] }, "failed"),
+    notice(
+      "wake-stop",
+      "wake-2",
+      20,
+      { kind: "delegated_task", taskIds: ["task-stop"] },
+      "cancelled",
+    ),
+  ];
+  for (const expanded of [false, true]) {
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: mergedWakeEntries,
+      latestRun: {
+        runId: RunId.make("wake-2"),
+        status: "completed",
+        startedAt: time(20),
+        completedAt: time(25),
+      },
+      isWorking: false,
+      expandedRunIds: expanded ? new Set([RunId.make("initial")]) : new Set(),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const ids = rows.map((row) => row.id);
+    expect(ids).not.toContain("wake-fail");
+    expect(ids).not.toContain("wake-stop");
+    expect(subagentIds(rows)).toEqual(expanded ? ["task-fail", "task-stop"] : ["task-fail"]);
+  }
+
+  // Unmerged active/failed separate-run wake hides when its failed launching card stays visible,
+  // while an intervening prompt keeps a later wake visible.
+  const activeWakeRows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      user("prompt", "initial", 0),
+      subagent("task-fail", "initial", 1, "failed"),
+      notice(
+        "wake-active",
+        "wake-1",
+        10,
+        { kind: "delegated_task", taskIds: ["task-fail"] },
+        "failed",
+      ),
+    ],
+    latestRun: {
+      runId: RunId.make("wake-1"),
+      status: "running",
+      startedAt: time(10),
+      completedAt: null,
+    },
+    isWorking: true,
+    activeTurnStartedAt: time(10),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(activeWakeRows.map((row) => row.id)).not.toContain("wake-active");
+  expect(subagentIds(activeWakeRows)).toEqual(["task-fail"]);
+
+  const separatedWakeRows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      user("prompt", "initial", 0),
+      subagent("task-fail", "initial", 1, "failed"),
+      user("later", "other", 5),
+      notice(
+        "wake-later",
+        "wake-1",
+        10,
+        { kind: "delegated_task", taskIds: ["task-fail"] },
+        "failed",
+      ),
+    ],
+    latestRun: {
+      runId: RunId.make("wake-1"),
+      status: "running",
+      startedAt: time(10),
+      completedAt: null,
+    },
+    isWorking: true,
+    activeTurnStartedAt: time(10),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  expect(separatedWakeRows.map((row) => row.id)).toContain("wake-later");
+});
+
 it("keeps the working header in place across worktree setup handoff", () => {
   const snapshot: WorktreeSetupSnapshot = {
     threadId: ThreadId.make("thread-setup"),
