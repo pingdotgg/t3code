@@ -3115,7 +3115,7 @@ html[data-floating-bot-window="true"] body {
           transparent 48%,
           rgb(255 255 255 / 4%) 100%
         ),
-        color-mix(in srgb, var(--background) 26%, transparent);
+        color-mix(in srgb, var(--background) var(--floating-bot-glass-tint, 26%), transparent);
       box-shadow: none;
 
       @variant dark {
@@ -3126,7 +3126,7 @@ html[data-floating-bot-window="true"] body {
             transparent 48%,
             rgb(255 255 255 / 2%) 100%
           ),
-          color-mix(in srgb, var(--card) 24%, transparent);
+          color-mix(in srgb, var(--card) var(--floating-bot-glass-tint, 24%), transparent);
       }
 
       &.floating-bot-bubble-user {
@@ -3149,7 +3149,7 @@ html[data-floating-bot-window="true"] body {
         --floating-bot-island-bg: color-mix(
           in srgb,
           var(--error) 18%,
-          color-mix(in srgb, var(--background) 28%, transparent)
+          color-mix(in srgb, var(--background) var(--floating-bot-glass-tint, 28%), transparent)
         );
         --floating-bot-island-border: color-mix(in srgb, var(--error) 40%, transparent);
 
@@ -3157,7 +3157,7 @@ html[data-floating-bot-window="true"] body {
           --floating-bot-island-bg: color-mix(
             in srgb,
             var(--error) 24%,
-            color-mix(in srgb, var(--card) 26%, transparent)
+            color-mix(in srgb, var(--card) var(--floating-bot-glass-tint, 26%), transparent)
           );
         }
       }
@@ -3231,6 +3231,15 @@ html[data-floating-bot-window="true"] body {
     );
     -webkit-mask-image: var(--floating-bot-feed-mask);
     mask-image: var(--floating-bot-feed-mask);
+  }
+
+  /*
+   * Bubbles that scroll behind the dock lie in the web layer above the native glass, which cannot
+   * blur them, and a backdrop-filter over the transparent window leaves their text sharp. The dock
+   * thickens its tint instead, so its own text stays clear.
+   */
+  [data-floating-bot-feed-dock][data-covering] {
+    --floating-bot-glass-tint: 55%;
   }
 
   /*
