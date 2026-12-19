@@ -2,6 +2,7 @@ import * as NodeEvents from "node:events";
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
   DesktopPreviewFindResultEvent,
@@ -220,7 +221,7 @@ const managerLayer = (
         ? layerFileSystem
         : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
     ),
-    Layer.provideMerge(Path.layer),
+    Layer.provideMerge(artifacts === undefined ? Path.layer : NodePath.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
   );
@@ -2490,7 +2491,7 @@ describe("PreviewManager", () => {
         manager: PreviewManager.PreviewManager["Service"],
         dir: string,
         fs: FileSystem.FileSystem,
-      ) => Effect.Effect<A, E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>,
+      ) => Effect.Effect<A, E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner | Path.Path>,
       wrapFileSystem: (fs: FileSystem.FileSystem) => FileSystem.FileSystem = (fs) => fs,
     ) =>
       Effect.gen(function* () {
@@ -2560,7 +2561,7 @@ describe("PreviewManager", () => {
           });
 
           const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
-          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+          const name = (yield* Path.Path).basename(moved.path);
           yield* fs.writeFileString(`${outside}/${name}`, "secret");
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
           yield* fs.symlink(outside, `${dir}/artifacts`);

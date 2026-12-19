@@ -580,7 +580,7 @@ it.live(
             });
             const fullSettled = yield* preparationSettled(full.threadId);
             assert.equal(fullSettled.runs[0]?.status, "starting");
-            assert.equal(yield* readRan, "create\n");
+            assert.equal((yield* readRan).trimEnd(), "create");
             assert.equal(fixture.setupCalls.length, 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));

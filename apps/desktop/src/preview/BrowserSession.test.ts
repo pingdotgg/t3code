@@ -190,7 +190,7 @@ describe("BrowserSession", () => {
         // Like Electron, only a `persist:` partition has storage on disk.
         storagePath:
           storage.root !== "" && partition.startsWith("persist:")
-            ? `${storage.root}/Partitions/${partition}`
+            ? `${storage.root}/Partitions/${partition.slice("persist:".length)}`
             : null,
         getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
         setPermissionRequestHandler: vi.fn(),
