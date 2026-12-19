@@ -100,8 +100,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v18.txt");
-        expect(NodeFS.readFileSync(path + "-v18.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v19.txt");
+        expect(NodeFS.readFileSync(path + "-v19.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -591,7 +591,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "(a+b ())^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v23.txt" : "-v22.txt");
+        const current = path + (word ? "-v25.txt" : "-v22.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -648,9 +648,26 @@ describe("DocumentText", () => {
         {
           ext: "docx",
           parts: {
+            "word/numbering.xml":
+              '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+              '<w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☐"/></w:lvl></w:abstractNum>' +
+              '<w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num>' +
+              '<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="☒"/></w:lvl></w:lvlOverride></w:num>' +
+              "</w:numbering>",
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/></Relationships>',
+            "word/footnotes.xml":
+              '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Archive draft.</w:t></w:r></w:p><w:p><w:r>' +
+              picture('<wp:docPr descr="North pier: 12 m"/>') +
+              '</w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r>' +
+              picture('<wp:docPr descr="South pier: 8 m"/>') +
+              "</w:r></w:p></w:footnote></w:footnotes>",
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="urn:wps" xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>' +
               '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Review</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Publish</w:t></w:r></w:p>' +
+              '<w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>' +
               "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
@@ -701,6 +718,8 @@ describe("DocumentText", () => {
           },
           expected: [
             "## Report & totals",
+            "☒ Review\n☐ Publish",
+            "☒ [Note: Archive draft.\nNorth pier: 12 m][Note: South pier: 8 m]",
             "North\t12 34",
             "Fee $700",
             "Callout box",
@@ -1027,6 +1046,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "x vs x vs y");
             NodeFS.writeFileSync(path + "-v19.txt", "sinx vs sinx");
             NodeFS.writeFileSync(path + "-v21.txt", "H2O vs H₂O");
+            NodeFS.writeFileSync(path + "-v23.txt", "Review\nPublish");
+            NodeFS.writeFileSync(path + "-v24.txt", "The note lost its chart.");
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
@@ -1090,16 +1111,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v14.txt", "Isotope: 6 14 C.");
             NodeFS.writeFileSync(path + "-v16.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯.");
             NodeFS.writeFileSync(path + "-v17.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
+            NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
           }
           const sidecar =
             item.ext === "odt"
               ? path + "-v9.txt"
               : item.ext === "docx"
-                ? path + "-v23.txt"
+                ? path + "-v25.txt"
                 : item.ext === "pptx"
                   ? path + "-v22.txt"
                   : item.ext === "epub"
-                    ? path + "-v18.txt"
+                    ? path + "-v19.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1219,6 +1241,33 @@ describe("DocumentText", () => {
       expect(extracted).toContain("/orders returns the current customer’s orders");
       expect(extracted).toContain("See the revised wiring diagram in diagrams/flow.png");
       expect(extracted).not.toContain("photo.png");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps task list checkboxes in EPUB text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "tasks.epub");
+      // Pandoc writes a Markdown task list as checkbox inputs, which the book shows ticked or not.
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">tasks</dc:identifier><dc:title>Tasks</dc:title><dc:language>en</dc:language></metadata>' +
+          '<manifest><item id="ch" href="text/ch001.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        "EPUB/text/ch001.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tasks</title></head><body>' +
+          '<ul class="task-list"><li><label><input type="checkbox" />Book the venue</label></li>' +
+          '<li><label><input type="checkbox" checked="" />Send invites</label></li></ul>' +
+          '<p>Agree <input type="text" value="x" /> and <input type="radio" /><input type="checkbox" style="visibility: hidden" /> stay as before.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\n☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+      );
     }).pipe(Effect.provide(layer)),
   );
 });
