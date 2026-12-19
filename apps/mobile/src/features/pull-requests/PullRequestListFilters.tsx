@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
@@ -6,6 +7,8 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import {
   DEFAULT_PR_LIST_CONTROLS,
+  findPullRequestProjectGroup,
+  pullRequestProjectGroups,
   distinctIgnoringCase,
   includesIgnoringCase,
   toggledPullRequestLabels,
@@ -88,13 +91,14 @@ export function usePullRequestListFilters(props: {
   readonly labels: readonly string[];
   /** Dot colors by lowercased label name, for the labels that have one. */
   readonly labelColors: Readonly<Record<string, string>>;
-  readonly projects: readonly { id: string; title: string; environmentId: string }[];
+  readonly projects: readonly EnvironmentProject[];
   /** Opens a picker that searches the host, for a label or author no loaded row carries. */
   readonly onSearch: (kind: "labels" | "authors") => void;
 }) {
   const { value } = props;
   const m = useMessages();
-  const projects = useProjectsInSidebarOrder(props.projects);
+  const projects = pullRequestProjectGroups(useProjectsInSidebarOrder(props.projects));
+  const selectedProject = findPullRequestProjectGroup(projects, value);
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
   const select = (event: string) => {
@@ -133,9 +137,7 @@ export function usePullRequestListFilters(props: {
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
       case "project": {
-        const project = projects.find(
-          (project) => JSON.stringify([project.environmentId, project.id]) === next,
-        );
+        const project = projects.find((project) => project.key === next)?.representative;
         props.onChange({
           ...value,
           projectId: project?.id,
@@ -228,21 +230,14 @@ export function usePullRequestListFilters(props: {
     },
     {
       id: "projects",
-      title:
-        projects.find(
-          (project) =>
-            project.id === value.projectId && project.environmentId === value.projectEnvironmentId,
-        )?.title ?? m(msg({ context: "filter menu" })`Project`),
+      title: selectedProject?.label ?? m(msg({ context: "filter menu" })`Project`),
       subactions: choices(
         "project",
         Object.fromEntries([
           ["", m(msg("All projects"))],
-          ...projects.map((project) => [
-            JSON.stringify([project.environmentId, project.id]),
-            project.title,
-          ]),
+          ...projects.map((project) => [project.key, project.label]),
         ]),
-        value.projectId ? JSON.stringify([value.projectEnvironmentId, value.projectId]) : "",
+        selectedProject?.key ?? "",
       ),
     },
     {

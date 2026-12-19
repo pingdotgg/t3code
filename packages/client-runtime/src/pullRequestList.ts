@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
@@ -277,6 +278,7 @@ export function filterPullRequestList<
   localSearchHosts: ReadonlySet<string>,
   connectedEnvironmentIds?: ReadonlySet<string>,
   coveredRepositories?: ReadonlyMap<string, ReadonlySet<string>>,
+  projectRefs?: readonly ScopedProjectRef[],
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
@@ -289,9 +291,18 @@ export function filterPullRequestList<
   const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
-    if (controls.projectId && entry.projectId !== controls.projectId) return false;
-    if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
-      return false;
+    if (projectRefs) {
+      if (
+        !projectRefs.some(
+          (ref) => ref.projectId === entry.projectId && ref.environmentId === entry.environmentId,
+        )
+      )
+        return false;
+    } else {
+      if (controls.projectId && entry.projectId !== controls.projectId) return false;
+      if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
+        return false;
+    }
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
     // A row read as another account on its host names that account.
     const viewer = entry.viewer ?? viewers[viewerKey];
