@@ -6,7 +6,7 @@ import type { RightPanelSurface } from "../../rightPanelStore";
  * Bound mounted Office previews kept alive across right-panel tab switches.
  * Each preview can hold a layout worker whose memory is only freed on termination.
  */
-export const MAX_CACHED_OFFICE_SURFACES = 3;
+const MAX_CACHED_OFFICE_SURFACES = 3;
 
 export type OfficeFileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
