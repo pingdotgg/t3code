@@ -15099,6 +15099,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return false;
         });
 
+        // Includes wakeups, session crons, and owed or buffered wakes that die with the process
+        // even though they do not refuse explicit model or mode changes.
+        const liveProcessHoldsPendingWork = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+        ) {
+          return (
+            (yield* liveProcessRunsBackgroundWork(live)) ||
+            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
+            sessionCronsByNativeThread.has(live.nativeThreadId) ||
+            (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0 ||
+            (yield* holdsBufferedWake(
+              live.nativeThreadId,
+              (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [],
+            ))
+          );
+        });
+
         const claudeProjectsDir = Effect.gen(function* () {
           const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
           return path.join(
@@ -15361,16 +15378,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list alone must not end background work, including a finished task
-          // whose notification has not arrived yet; a later process picks the folders up.
+          // A changed folder list alone must not end background work, including scheduled jobs
+          // or a finished task whose notification has not arrived yet; a later process picks them up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.queryPolicyKeyWithoutWorkspace === queryPolicyKeyWithoutWorkspace &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+            (yield* liveProcessHoldsPendingWork(existing))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           let replaceStaleProcess = false;
@@ -15384,13 +15400,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             resumeSessionAt === undefined
           ) {
             // Decided before the transcript read: with no pending wakeup then, none can fire during it.
-            const keepsWork =
-              (yield* liveProcessRunsBackgroundWork(existing)) ||
-              scheduledWakeupsByNativeThread.has(nativeThreadId) ||
-              (yield* holdsBufferedWake(
-                nativeThreadId,
-                (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
-              ));
+            const keepsWork = yield* liveProcessHoldsPendingWork(existing);
             if (yield* liveProcessMissedTranscriptMessages(existing)) {
               if (keepsWork) {
                 yield* Effect.logWarning(
