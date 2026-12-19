@@ -1,18 +1,17 @@
-// oxlint-disable effecttsgo/node-builtin-import -- a one-off generator script, not app code.
-// Writes the custom glyphs src/ui/Icon.tsx draws in place of SF Symbols as bundled SVGs (React
-// Nitro has no runtime SVG), from the same artwork apps/mobile uses: the Tabler icons its iOS
-// AppSymbol swaps in, its BrowserAppIcon, and the Pierre file icons of its file tree and file
-// links (apps/mobile/scripts/sync-pierre-file-icons.mjs, here as vectors). Run after one changes:
-//   vp run app-icons
-import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
+#!/usr/bin/env node
+// Nitro can't draw SVG at runtime. Bundle mobile's glyphs and file icons with vp run app-icons.
 import * as NodeModule from "node:module";
-import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { T3_FILE_ICON_SPRITE } from "@t3tools/shared/fileTreeIcons";
-
-const mobile = NodePath.join(import.meta.dirname, "../../mobile");
-const requireFromMobile = NodeModule.createRequire(NodePath.join(mobile, "package.json"));
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
+import { Command } from "effect/cli";
 
 // apps/mobile/src/components/ui/AppSymbol.tsx's CUSTOM_ICONS, plus the glyph names this app
 // already used for them.
@@ -32,14 +31,13 @@ const TABLER_GLYPHS: Record<string, string> = {
 
 type SvgNode = readonly [string, Record<string, string>];
 
-function tablerIcon(component: string): {
+function tablerIcon(
+  component: string,
+  source: string,
+): {
   readonly kind: "outline" | "filled";
   readonly nodes: ReadonlyArray<SvgNode>;
 } {
-  const source = NodeFS.readFileSync(
-    requireFromMobile.resolve(`@tabler/icons-react-native/${component}`),
-    "utf8",
-  );
   const match = source.match(
     /createReactNativeComponent(?:\.default)?\("(outline|filled)", [^[]*(\[.*\])\);/,
   );
@@ -63,11 +61,6 @@ const filledSvg = (nodes: ReadonlyArray<SvgNode>) =>
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="#000000" stroke="none">' +
   nodes.map(element).join("") +
   "</svg>\n";
-
-const tablerSvg = (component: string, strokeWidth = 2) => {
-  const icon = tablerIcon(component);
-  return icon.kind === "filled" ? filledSvg(icon.nodes) : strokeSvg(icon.nodes, strokeWidth);
-};
 
 // apps/mobile/src/features/threads/BrowserAppIcon.tsx.
 const BROWSER_APP: ReadonlyArray<SvgNode> = [
@@ -107,146 +100,184 @@ function fileSvg(symbol: { body: string; viewBox: string }, color: string): stri
   );
 }
 
-const pierreScript = NodeFS.readFileSync(
-  NodePath.join(mobile, "scripts/sync-pierre-file-icons.mjs"),
-  "utf8",
-);
-const colors = scriptObject(pierreScript, "colors");
-const customIcons = scriptObject(pierreScript, "customIcons");
-const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
-  NodeURL.pathToFileURL(NodePath.join(mobile, "node_modules/@pierre/trees/dist/index.js")).href
-);
-const builtInSprite = trees.getBuiltInSpriteSheet("complete");
+const quote = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
-const directory = NodePath.join(import.meta.dirname, "../src/ui/icons");
-// Environment machine glyphs drawn as on web, from the artwork scripts/pierre-symbols.ts uses.
-const MACHINE_GLYPHS = Object.entries({
-  "machine.linux": "IconLinux",
-  "machine.mini-pc": "IconMiniPc",
-}).map(([name, icon]) => ({
-  name,
-  icon,
-  svg: NodeFS.readFileSync(
-    NodePath.join(directory, "pierre-custom", icon, "outline-24px.svg"),
-    "utf8",
-  )
-    .replace("<svg ", '<svg width="24" height="24" ')
-    .replaceAll("currentColor", "#000000"),
-}));
-NodeFS.rmSync(NodePath.join(directory, "files"), { recursive: true, force: true });
-for (const file of NodeFS.readdirSync(directory)) {
-  if (/^(tabler|machine)-.*\.svg$/.test(file)) {
-    NodeFS.unlinkSync(NodePath.join(directory, file));
-  }
-}
-NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
-
-const glyphImports: string[] = [];
-const glyphEntries: string[] = [];
-const writeGlyph = (name: string, file: string, svg: string) => {
-  const identifier = `glyph_${file.replace(/[^A-Za-z0-9]/g, "_")}`;
-  if (!glyphImports.some((line) => line.includes(` ${identifier} `))) {
-    NodeFS.writeFileSync(NodePath.join(directory, `${file}.svg`), svg);
-    glyphImports.push(`import ${identifier} from "./${file}.svg";`);
-  }
-  glyphEntries.push(`  ${JSON.stringify(name)}: ${identifier},`);
-};
-for (const [name, component] of Object.entries(TABLER_GLYPHS).toSorted(([a], [b]) =>
-  a.localeCompare(b),
-)) {
-  const file = component
-    .replace(/^Icon/, "")
-    .replace(/(?<=[a-z])(?=[A-Z])/g, "-")
-    .toLowerCase();
-  writeGlyph(name, `tabler-${file}`, tablerSvg(component, 2));
-}
-writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
-for (const glyph of MACHINE_GLYPHS) {
-  writeGlyph(glyph.name, `machine-${glyph.icon.replace(/^Icon/, "").toLowerCase()}`, glyph.svg);
-}
-
-// Android draws SF Symbols with Pierre icons instead: scripts/pierre-symbols.ts.
-
-const fileImports: string[] = [];
-const fileEntries: string[] = [];
-const builtInTokens = [...builtInSprite.matchAll(/<symbol id="file-tree-builtin-([^"]+)"/g)].map(
-  (match) => match[1]!,
-);
-const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].toSorted();
-for (const token of tokens) {
-  const symbol =
-    customIcons[token] !== undefined
-      ? spriteSymbol(T3_FILE_ICON_SPRITE, customIcons[token])
-      : spriteSymbol(builtInSprite, `file-tree-builtin-${token}`);
-  NodeFS.writeFileSync(
-    NodePath.join(directory, "files", `${token}.svg`),
-    fileSvg(symbol, colors[token] ?? colors.default!),
+export const generateAppIcons = Effect.fn("generateAppIcons")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mobile = path.join(import.meta.dirname, "../../mobile");
+  const requireFromMobile = NodeModule.createRequire(path.join(mobile, "package.json"));
+  const pierreScript = yield* fs.readFileString(
+    path.join(mobile, "scripts/sync-pierre-file-icons.mjs"),
   );
-  fileImports.push(`import file_${token} from "./files/${token}.svg";`);
-  fileEntries.push(`  ${token}: file_${token},`);
-}
+  const colors = scriptObject(pierreScript, "colors");
+  const customIcons = scriptObject(pierreScript, "customIcons");
+  const treesUrl = yield* path.toFileUrl(
+    path.join(mobile, "node_modules/@pierre/trees/dist/index.js"),
+  );
+  const trees: { getBuiltInSpriteSheet: (set: string) => string } = yield* Effect.promise(
+    () => import(treesUrl.href),
+  );
+  const builtInSprite = trees.getBuiltInSpriteSheet("complete");
 
-// Nitro UI's bundler files each imported image in the asset catalog under a hash of its bytes
-// (nitro-ui-bundler readImageAsset); native views that draw icons themselves load them by it.
-const vectorAssetName = (svg: string) =>
-  `nitro_image_${NodeCrypto.createHash("sha256").update("svg").update(svg).digest("hex")}`;
-const bitmapAssetName = (path: string) => {
-  const hash = NodeCrypto.createHash("sha256").update("png");
-  const stem = path.replace(/\.png$/u, "");
-  for (const scale of [1, 2, 3]) {
-    for (const candidate of [`${stem}@${scale}x.png`, ...(scale === 1 ? [path] : [])]) {
-      if (!NodeFS.existsSync(candidate)) continue;
-      const data = NodeFS.readFileSync(candidate);
-      hash.update(`${scale}:${data.length}:`).update(data);
+  const directory = path.join(import.meta.dirname, "../src/ui/icons");
+  // Environment machine glyphs drawn as on web, from the artwork scripts/pierre-symbols.ts uses.
+  const machines = [];
+  for (const [name, icon] of Object.entries({
+    "machine.linux": "IconLinux",
+    "machine.mini-pc": "IconMiniPc",
+  })) {
+    const svg = yield* fs.readFileString(
+      path.join(directory, "pierre-custom", icon, "outline-24px.svg"),
+    );
+    machines.push({
+      name,
+      icon,
+      svg: svg
+        .replace("<svg ", '<svg width="24" height="24" ')
+        .replaceAll("currentColor", "#000000"),
+    });
+  }
+  const files = path.join(directory, "files");
+  yield* fs.remove(files, { recursive: true, force: true });
+  for (const file of yield* fs.readDirectory(directory)) {
+    if (/^(tabler|machine)-.*\.svg$/.test(file)) {
+      yield* fs.remove(path.join(directory, file));
     }
   }
-  return `nitro_image_${hash.digest("hex")}`;
-};
-const fileAssetEntries = tokens.map(
-  (token) =>
-    `  ${token}: ${JSON.stringify(vectorAssetName(NodeFS.readFileSync(NodePath.join(directory, "files", `${token}.svg`), "utf8")))},`,
-);
+  yield* fs.makeDirectory(files, { recursive: true });
 
-// apps/mobile's composer chip icons (contextChipIcons.generated.ts), imported in place.
-const chipDirectory = NodePath.join(mobile, "assets/context-chip-icons");
-const chipFiles = NodeFS.readdirSync(chipDirectory)
-  .filter((file) => file.endsWith(".png") && !/@[23]x\.png$/u.test(file))
-  .toSorted();
-const chipImports = chipFiles.map(
-  (file) =>
-    `import chip_${file.replace(/\.png$/u, "").replace(/[^A-Za-z0-9]/g, "_")} from "../../../../mobile/assets/context-chip-icons/${file}";`,
-);
-const chipEntries = chipFiles.map((file) => {
-  const name = file.replace(/\.png$/u, "");
-  return `  ${JSON.stringify(name)}: { image: chip_${name.replace(/[^A-Za-z0-9]/g, "_")}, asset: ${JSON.stringify(bitmapAssetName(NodePath.join(chipDirectory, file)))} },`;
+  const glyphImports: string[] = [];
+  const glyphEntries: string[] = [];
+  const writeGlyph = Effect.fn("writeGlyph")(function* (name: string, file: string, svg: string) {
+    const identifier = `glyph_${file.replace(/[^A-Za-z0-9]/g, "_")}`;
+    if (!glyphImports.some((line) => line.includes(` ${identifier} `))) {
+      yield* fs.writeFileString(path.join(directory, `${file}.svg`), svg);
+      glyphImports.push(`import ${identifier} from "./${file}.svg";`);
+    }
+    glyphEntries.push(`  ${quote(name)}: ${identifier},`);
+  });
+  for (const [name, component] of Object.entries(TABLER_GLYPHS).toSorted(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const file = component
+      .replace(/^Icon/, "")
+      .replace(/(?<=[a-z])(?=[A-Z])/g, "-")
+      .toLowerCase();
+    const source = yield* fs.readFileString(
+      requireFromMobile.resolve(`@tabler/icons-react-native/${component}`),
+    );
+    const icon = tablerIcon(component, source);
+    yield* writeGlyph(
+      name,
+      `tabler-${file}`,
+      icon.kind === "filled" ? filledSvg(icon.nodes) : strokeSvg(icon.nodes, 2),
+    );
+  }
+  yield* writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
+  for (const glyph of machines) {
+    yield* writeGlyph(
+      glyph.name,
+      `machine-${glyph.icon.replace(/^Icon/, "").toLowerCase()}`,
+      glyph.svg,
+    );
+  }
+
+  // Android draws SF Symbols with Pierre icons instead: scripts/pierre-symbols.ts.
+
+  // Nitro UI's bundler files each imported image in the asset catalog under a hash of its bytes
+  // (nitro-ui-bundler readImageAsset); native views that draw icons themselves load them by it.
+  const digest = yield* Digest.Digest;
+  const assetName = (bytes: Uint8Array) =>
+    digest.digestHex(Digest.sha256, bytes).pipe(Effect.map((hash) => `nitro_image_${hash}`));
+  const fileAssetEntries: string[] = [];
+  const fileImports: string[] = [];
+  const fileEntries: string[] = [];
+  const builtInTokens = [...builtInSprite.matchAll(/<symbol id="file-tree-builtin-([^"]+)"/g)].map(
+    (match) => match[1]!,
+  );
+  const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].toSorted();
+  for (const token of tokens) {
+    const symbol =
+      customIcons[token] !== undefined
+        ? spriteSymbol(T3_FILE_ICON_SPRITE, customIcons[token])
+        : spriteSymbol(builtInSprite, `file-tree-builtin-${token}`);
+    const svg = fileSvg(symbol, colors[token] ?? colors.default!);
+    yield* fs.writeFileString(path.join(files, `${token}.svg`), svg);
+    const asset = yield* assetName(Buffer.from(`svg${svg}`));
+    fileAssetEntries.push(`  ${token}: ${quote(asset)},`);
+    fileImports.push(`import file_${token} from "./files/${token}.svg";`);
+    fileEntries.push(`  ${token}: file_${token},`);
+  }
+
+  const bitmapAssetName = Effect.fn("bitmapAssetName")(function* (file: string) {
+    const chunks: Uint8Array[] = [Buffer.from("png")];
+    const stem = file.replace(/\.png$/u, "");
+    for (const scale of [1, 2, 3]) {
+      for (const candidate of [`${stem}@${scale}x.png`, ...(scale === 1 ? [file] : [])]) {
+        if (!(yield* fs.exists(candidate))) continue;
+        const data = yield* fs.readFile(candidate);
+        chunks.push(Buffer.from(`${scale}:${data.length}:`), data);
+      }
+    }
+    return yield* assetName(Buffer.concat(chunks));
+  });
+
+  // apps/mobile's composer chip icons (contextChipIcons.generated.ts), imported in place.
+  const chipDirectory = path.join(mobile, "assets/context-chip-icons");
+  const chipFiles = (yield* fs.readDirectory(chipDirectory))
+    .filter((file) => file.endsWith(".png") && !/@[23]x\.png$/u.test(file))
+    .toSorted();
+  const chipImports = chipFiles.map(
+    (file) =>
+      `import chip_${file.replace(/\.png$/u, "").replace(/[^A-Za-z0-9]/g, "_")} from "../../../../mobile/assets/context-chip-icons/${file}";`,
+  );
+  const chipEntries = [];
+  for (const file of chipFiles) {
+    const name = file.replace(/\.png$/u, "");
+    const asset = yield* bitmapAssetName(path.join(chipDirectory, file));
+    chipEntries.push(
+      `  ${quote(name)}: { image: chip_${name.replace(/[^A-Za-z0-9]/g, "_")}, asset: ${quote(asset)} },`,
+    );
+  }
+  yield* fs.writeFileString(
+    path.join(directory, "chipIcons.ts"),
+    "// Generated by scripts/app-icons.ts.\n" +
+      'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
+      chipImports.join("\n") +
+      "\n\n/** apps/mobile's chip glyphs and provider logos, with the asset name native chips load. */\n" +
+      "export const chipIcons: Record<string, { readonly image: ImageLoader; readonly asset: string }> = {\n" +
+      chipEntries.join("\n") +
+      "\n};\n\n" +
+      "/** `fileIcons`' asset names, for native views that draw file icons themselves. */\n" +
+      "export const fileIconAssets: Record<string, string> = {\n" +
+      fileAssetEntries.join("\n") +
+      "\n};\n",
+  );
+
+  yield* fs.writeFileString(
+    path.join(directory, "index.ts"),
+    "// Generated by scripts/app-icons.ts.\n" +
+      'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
+      [...glyphImports, ...fileImports].join("\n") +
+      "\n\n/** Monochrome glyphs by the SF Symbol-style names apps/mobile gives them; drawn as a tinted mask. */\n" +
+      "export const glyphIcons: Record<string, ImageLoader> = {\n" +
+      glyphEntries.join("\n") +
+      "\n};\n\n" +
+      "/** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */\n" +
+      "export const fileIcons: Record<string, ImageLoader> = {\n" +
+      fileEntries.join("\n") +
+      "\n};\n",
+  );
+  yield* Console.log(
+    `Wrote ${glyphImports.length} glyphs and ${tokens.length} file icons to ${directory}`,
+  );
 });
-NodeFS.writeFileSync(
-  NodePath.join(directory, "chipIcons.ts"),
-  "// Generated by scripts/app-icons.ts.\n" +
-    'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
-    chipImports.join("\n") +
-    "\n\n/** apps/mobile's chip glyphs and provider logos, with the asset name native chips load. */\n" +
-    "export const chipIcons: Record<string, { readonly image: ImageLoader; readonly asset: string }> = {\n" +
-    chipEntries.join("\n") +
-    "\n};\n\n" +
-    "/** `fileIcons`' asset names, for native views that draw file icons themselves. */\n" +
-    "export const fileIconAssets: Record<string, string> = {\n" +
-    fileAssetEntries.join("\n") +
-    "\n};\n",
-);
 
-NodeFS.writeFileSync(
-  NodePath.join(directory, "index.ts"),
-  "// Generated by scripts/app-icons.ts.\n" +
-    'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
-    [...glyphImports, ...fileImports].join("\n") +
-    "\n\n/** Monochrome glyphs by the SF Symbol-style names apps/mobile gives them; drawn as a tinted mask. */\n" +
-    "export const glyphIcons: Record<string, ImageLoader> = {\n" +
-    glyphEntries.join("\n") +
-    "\n};\n\n" +
-    "/** Pierre file icons in their own colors, by `resolveMarkdownFileIcon` token. */\n" +
-    "export const fileIcons: Record<string, ImageLoader> = {\n" +
-    fileEntries.join("\n") +
-    "\n};\n",
-);
-console.log(`Wrote ${glyphImports.length} glyphs and ${tokens.length} file icons to ${directory}`);
+if (import.meta.main) {
+  const command = Command.make("app-icons", {}, () => generateAppIcons());
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+    NodeRuntime.runMain,
+  );
+}

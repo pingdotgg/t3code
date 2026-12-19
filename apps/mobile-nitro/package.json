@@ -46,6 +46,7 @@
     "react": "catalog:"
   },
   "devDependencies": {
+    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@pierre/icons": "catalog:",
     "@types/react": "catalog:",
