@@ -406,12 +406,14 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y>\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
-    ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
+    ).toBe(
+      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+    );
   });
 
   it("links a change request's references and resolves its root-relative media", () => {
