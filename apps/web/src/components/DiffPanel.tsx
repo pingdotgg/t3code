@@ -1310,7 +1310,8 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      if (!latestTurn) return;
+      selectTurn(latestTurn.runId);
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
@@ -1383,11 +1384,13 @@ export default function DiffPanel({
                   </DropdownMenuRadioItem>
                 </>
               )}
-              <DropdownMenuRadioItem value="latest" closeOnClick>
-                <span>
-                  <T>Latest turn</T>
-                </span>
-              </DropdownMenuRadioItem>
+              {latestTurn !== undefined ? (
+                <DropdownMenuRadioItem value="latest" closeOnClick>
+                  <span>
+                    <T>Latest turn</T>
+                  </span>
+                </DropdownMenuRadioItem>
+              ) : null}
             </DropdownMenuRadioGroup>
             {orderedTurnDiffSummaries.length > 0 ? (
               <DropdownMenuSub>
