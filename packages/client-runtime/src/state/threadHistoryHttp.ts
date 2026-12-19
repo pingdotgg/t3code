@@ -30,22 +30,34 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
+  const useCompactQuery = input.prepared.descriptor?.capabilities.compactWireQuery === true;
   const endpoint = {
     params: { threadId: input.threadId },
-    query: {
-      cursor: input.cursor,
-      dedupeBodies: "1",
-      compactIds: "1",
-      compactItemFields: "1",
-      compactItemBodies: "1",
-      ...(input.view === undefined
-        ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
-        : {}),
-      ...(input.detach === true ? { detach: "1" } : {}),
-      ...(input.view === undefined ? {} : { view: input.view }),
-      ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
-      ...(input.throughStart === true ? { throughStart: "1" as const } : {}),
-    },
+    query: useCompactQuery
+      ? {
+          v: "2" as const,
+          cursor: input.cursor,
+          ...(input.view === undefined && input.deferTurns === false ? { deferTurns: "0" } : {}),
+          ...(input.detach === true ? { detach: "1" } : {}),
+          ...(input.view === undefined ? {} : { view: input.view }),
+          ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
+          ...(input.throughStart === true ? { throughStart: "1" as const } : {}),
+        }
+      : {
+          cursor: input.cursor,
+          dedupeBodies: "1",
+          compactIds: "1",
+          compactItemFields: "1",
+          compactRecords: "1",
+          compactItemBodies: "1",
+          ...(input.view === undefined
+            ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
+            : {}),
+          ...(input.detach === true ? { detach: "1" } : {}),
+          ...(input.view === undefined ? {} : { view: input.view }),
+          ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
+          ...(input.throughStart === true ? { throughStart: "1" as const } : {}),
+        },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,

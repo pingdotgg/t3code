@@ -331,6 +331,7 @@ export const make = Effect.gen(function* () {
       agentFeedback: true,
       agentRules: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
+      compactWireQuery: true,
     },
   };
 

@@ -4766,6 +4766,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** The client expands compact turn-item fields, records, delta timestamps, and compact `text-delta` tuples. */
+  compactWire: Schema.optionalKey(Schema.Boolean),
   /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
   /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
@@ -4810,6 +4812,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
     compactItemFields: IdTableMarker,
+    compactRecords: IdTableMarker,
   }),
   () => "projection",
 );
@@ -4839,6 +4842,7 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
     compactItemFields: IdTableMarker,
+    compactRecords: IdTableMarker,
   }),
   () => null,
 );
@@ -4901,6 +4905,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
     updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
     mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
     done: Schema.optionalKey(Schema.Literal(true)),
+    compactDelta: IdTableMarker,
   }),
   Schema.Struct({
     kind: Schema.Literal("text-delta"),
@@ -4912,6 +4917,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
     occurredAt: Schema.DateTimeUtc,
     updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
     done: Schema.optionalKey(Schema.Literal(true)),
+    compactDelta: IdTableMarker,
   }),
   Schema.Struct({
     kind: Schema.Literal("text-delta"),
@@ -4923,6 +4929,7 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
     chunk: Schema.String,
     occurredAt: Schema.DateTimeUtc,
     mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    compactDelta: IdTableMarker,
   }),
 ]);
 export type OrchestrationV2ThreadTextDelta = typeof OrchestrationV2ThreadTextDelta.Type;
@@ -4945,6 +4952,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       snapshotHash: Schema.optionalKey(Schema.String),
       idTable: IdTableMarker,
       compactItemFields: IdTableMarker,
+      compactRecords: IdTableMarker,
     }),
     Schema.Struct({
       kind: Schema.Literal("event"),

@@ -83,7 +83,7 @@ const decompressSyncFor = (encoding: "zstd" | "br" | "gzip", body: Buffer) => {
 };
 
 describe("HTTP compression and SSE stream delivery", () => {
-  it.effect("negotiates zstd ahead of br and gzip and respects the 512 B minSize threshold", () =>
+  it.effect("negotiates br ahead of zstd and gzip and respects the 512 B minSize threshold", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const largeJson = JSON.stringify({
@@ -120,8 +120,8 @@ describe("HTTP compression and SSE stream delivery", () => {
         const baseUrl = `http://127.0.0.1:${address.port}`;
 
         for (const [acceptEncoding, expectedEncoding] of [
-          ["zstd, br, gzip, deflate", "zstd"],
-          ["br, gzip, deflate", "br"],
+          ["zstd, br, gzip, deflate", "br"],
+          ["zstd, gzip, deflate", "zstd"],
           ["gzip, deflate", "gzip"],
         ] as const) {
           const response = yield* rawGet(`${baseUrl}/large`, {
@@ -183,7 +183,7 @@ describe("HTTP compression and SSE stream delivery", () => {
 
           const request = NodeHttp.get(url, {
             agent: false,
-            headers: { "accept-encoding": "zstd, br, gzip" },
+            headers: { "accept-encoding": "identity" },
           });
           yield* Effect.addFinalizer(() => Effect.sync(() => request.destroy()));
 
@@ -228,6 +228,97 @@ describe("HTTP compression and SSE stream delivery", () => {
           yield* Queue.end(events);
           const rest = yield* Stream.runCollect(Stream.fromQueue(receivedFrames));
           expect(rest).toEqual([]);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["zstd", "br", "gzip"] as const)(
+    "compresses SSE with %s while keeping no-transform and flushing each event before EOF",
+    (encoding) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const EventPayload = Schema.Struct({ seq: Schema.Number, text: Schema.String });
+          const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(EventPayload));
+          const events = yield* Queue.unbounded<typeof EventPayload.Type, Cause.Done>();
+
+          const layerRoutes = Layer.mergeAll(
+            HttpRouter.add(
+              "GET",
+              "/events",
+              Effect.sync(() => eventStreamResponse(Stream.fromQueue(events), encodeEvent)),
+            ),
+            ServerHttp.layerHttpCompression,
+          ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+
+          const services = yield* Layer.build(
+            HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+              Layer.provideMerge(NodeHttpServer.layerTest),
+            ),
+          );
+          const address = Context.get(services, HttpServer.HttpServer).address;
+          if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP address");
+          const url = `http://127.0.0.1:${address.port}/events`;
+
+          const receivedFrames = yield* Queue.unbounded<string, Cause.Done>();
+          const first = { seq: 1, text: "incremental-sse-chunk ".repeat(24) };
+          yield* Queue.offer(events, first);
+
+          const request = NodeHttp.get(url, {
+            agent: false,
+            headers: { "accept-encoding": encoding },
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => request.destroy()));
+
+          const response = yield* Effect.tryPromise({
+            try: () =>
+              new Promise<NodeHttp.IncomingMessage>((resolve, reject) => {
+                request.once("response", resolve);
+                request.once("error", reject);
+              }),
+            catch: (cause) => new HttpCompressionTestError({ cause }),
+          });
+          expect(response.statusCode).toBe(200);
+          expect(response.headers["content-encoding"]).toBe(encoding);
+          expect(response.headers["cache-control"]).toBe("no-store, no-transform");
+          expect(response.headers["x-accel-buffering"]).toBe("no");
+          expect(response.headers.vary?.toLowerCase()).toContain("accept-encoding");
+
+          let compressedBytes = 0;
+          response.on("data", (chunk: Buffer) => {
+            compressedBytes += chunk.byteLength;
+          });
+          const decompressor = decompressStreamFor(encoding);
+          let buffer = "";
+          decompressor.on("data", (chunk: Buffer) => {
+            buffer += chunk.toString("utf8");
+            for (;;) {
+              const delimiter = buffer.indexOf("\n\n");
+              if (delimiter === -1) break;
+              const frame = buffer.slice(0, delimiter);
+              buffer = buffer.slice(delimiter + 2);
+              if (!frame.startsWith(":")) {
+                Queue.offerUnsafe(receivedFrames, frame);
+              }
+            }
+          });
+          decompressor.once("end", () => {
+            Queue.endUnsafe(receivedFrames);
+          });
+          response.pipe(decompressor);
+
+          expect(yield* Queue.take(receivedFrames)).toBe(`data: ${JSON.stringify(first)}`);
+
+          const second = { seq: 2, text: "still-open" };
+          yield* Queue.offer(events, second);
+          expect(yield* Queue.take(receivedFrames)).toBe(`data: ${JSON.stringify(second)}`);
+
+          yield* Queue.end(events);
+          const rest = yield* Stream.runCollect(Stream.fromQueue(receivedFrames));
+          expect(rest).toEqual([]);
+          const rawBytes =
+            Buffer.byteLength(`data: ${JSON.stringify(first)}\n\n`) +
+            Buffer.byteLength(`data: ${JSON.stringify(second)}\n\n`);
+          expect(compressedBytes).toBeLessThan(rawBytes);
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

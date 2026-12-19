@@ -171,7 +171,13 @@ const browserTestProject = {
     browser: {
       enabled: true,
       headless: true,
-      provider: playwright(),
+      // On headless macOS (no active display), Chromium's out-of-process GPU process stalls rAF.
+      provider: playwright(
+        // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite config runs at Node startup outside Effect runtime
+        process.platform === "darwin"
+          ? { launchOptions: { args: ["--in-process-gpu"] } }
+          : undefined,
+      ),
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
       commands: {

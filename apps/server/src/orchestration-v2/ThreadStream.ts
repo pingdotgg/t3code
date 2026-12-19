@@ -70,6 +70,7 @@ export function boundedSnapshotResponseFields(input: {
   readonly compactIds: boolean;
   readonly compactItemBodies?: boolean;
   readonly compactItemFields?: boolean;
+  readonly compactRecords?: boolean;
 }) {
   const { bounded } = input;
   const capped = capProjectionCheckpointFilesForWire(bounded.projection);
@@ -89,6 +90,7 @@ export function boundedSnapshotResponseFields(input: {
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
     ...(input.compactItemFields ? { compactItemFields: true as const } : {}),
+    ...(input.compactRecords ? { compactRecords: true as const } : {}),
   };
 }
 
@@ -100,6 +102,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactIds?: boolean;
   readonly compactItemBodies?: boolean;
   readonly compactItemFields?: boolean;
+  readonly compactRecords?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly detachedPrompt?: DetachedPrompt | undefined;
 }): ThreadSnapshotStreamItem {
@@ -119,6 +122,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       compactIds: input.compactIds === true,
       compactItemBodies: input.compactItemBodies === true,
       compactItemFields: input.compactItemFields === true,
+      compactRecords: input.compactRecords === true,
     }),
   };
 }
@@ -406,9 +410,12 @@ function matchPlanDelta(
   } as const;
 }
 
-function makeLiveTextDeltaBatchEncoder(): (
+function makeLiveTextDeltaBatchEncoder(options?: {
+  readonly compactDeltas?: boolean;
+}): (
   items: Arr.NonEmptyReadonlyArray<OrchestrationV2ThreadStreamItem>,
 ) => Arr.NonEmptyReadonlyArray<OrchestrationV2ThreadStreamItem> {
+  const compactDeltaMarker = options?.compactDeltas === true ? { compactDelta: true as const } : {};
   const messages = new Map<MessageId, OrchestrationV2ConversationMessage>();
   const turnItems = new Map<TurnItemId, StreamableTextTurnItem>();
   const plans = new Map<PlanId, StreamableProposedPlan>();
@@ -546,6 +553,7 @@ function makeLiveTextDeltaBatchEncoder(): (
                 ? {}
                 : { mirrorUpdatedAt: mirror.updatedAt }),
               ...(matched.done ? { done: true as const } : {}),
+              ...compactDeltaMarker,
             };
             out.push(delta);
             index += 1;
@@ -565,6 +573,7 @@ function makeLiveTextDeltaBatchEncoder(): (
             ? {}
             : { updatedAt: matched.updatedAt }),
           ...(matched.done ? { done: true as const } : {}),
+          ...compactDeltaMarker,
         };
         out.push(delta);
         continue;
@@ -611,6 +620,7 @@ function makeLiveTextDeltaBatchEncoder(): (
               ...(sameInstant(mirror.updatedAt, occurredAt)
                 ? {}
                 : { mirrorUpdatedAt: mirror.updatedAt }),
+              ...compactDeltaMarker,
             };
             out.push(delta);
             index += 1;
@@ -626,6 +636,7 @@ function makeLiveTextDeltaBatchEncoder(): (
           offset: matched.offset,
           chunk: matched.chunk,
           occurredAt: matched.occurredAt,
+          ...compactDeltaMarker,
         };
         out.push(delta);
         continue;
@@ -650,6 +661,7 @@ function makeLiveTextDeltaBatchEncoder(): (
             ? {}
             : { updatedAt: matched.updatedAt }),
           ...(matched.done ? { done: true as const } : {}),
+          ...compactDeltaMarker,
         };
         out.push(delta);
         continue;
@@ -670,11 +682,12 @@ function isNonEmpty<A>(items: ReadonlyArray<A>): items is Arr.NonEmptyReadonlyAr
  */
 export function withLiveTextDeltas<E, R>(
   stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+  options?: { readonly compactDeltas?: boolean },
 ): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> {
   return Stream.fromPull(
     Effect.gen(function* () {
       const pull = yield* Stream.toPull(stream);
-      const encodeBatch = makeLiveTextDeltaBatchEncoder();
+      const encodeBatch = makeLiveTextDeltaBatchEncoder(options);
       return Effect.map(pull, encodeBatch);
     }),
   ).pipe(Stream.scoped);

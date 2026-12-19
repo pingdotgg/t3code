@@ -14,12 +14,13 @@ import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
 import type { RpcServer } from "effect/rpc";
 
-const MAX_PENDING_CHUNKS = 8;
+const MAX_PENDING_CHUNKS = 16;
+const MAX_BYTE_WINDOW_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
 // Charge an envelope so tiny events cannot bypass the byte budget.
 const EVENT_OVERHEAD = 128;
-const isFull = (sizes: number[]) =>
-  sizes.length >= MAX_PENDING_CHUNKS ||
+const isFull = (sizes: number[], bytes: boolean) =>
+  sizes.length >= (bytes ? MAX_BYTE_WINDOW_PENDING_CHUNKS : MAX_PENDING_CHUNKS) ||
   sizes.reduce((total, size) => total + size, 0) >= MAX_PENDING_BYTES;
 // Terminal output is small chunks, so its window also caps bytes (and stays 1-for-1 on Ack).
 // The other streams window by count only: sizing a multi-MB thread snapshot would serialize it twice.
@@ -28,6 +29,7 @@ const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.subscribeServerConfig,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+  ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
 ]);
 
 const byteLengthOf = (value: unknown) => (typeof value === "string" ? Buffer.byteLength(value) : 0);
@@ -120,10 +122,10 @@ export function withOutputWindow(
           } else if (message._tag === "Ack") {
             const window = windowFor(clientId, String(message.requestId));
             if (window) {
-              const wasFull = isFull(window.sizes);
+              const wasFull = isFull(window.sizes, window.bytes);
               // Byte-windowed streams stay 1-for-1 on Ack so large chunks cannot over-credit the 64 KiB cap.
               window.sizes.splice(0, window.bytes ? 1 : ackWindow);
-              if (!wasFull || isFull(window.sizes)) return Effect.void;
+              if (!wasFull || isFull(window.sizes, window.bytes)) return Effect.void;
             }
           }
           return write(clientId, message);
@@ -139,7 +141,7 @@ export function withOutputWindow(
           const requestId = String(response.requestId);
           const pushAndAck = (window: Window) => {
             window.sizes.push(window.bytes ? chunkSize(response.values) : 0);
-            if (!isFull(window.sizes)) {
+            if (!isFull(window.sizes, window.bytes)) {
               return send.pipe(
                 Effect.andThen(() =>
                   receive(clientId, {

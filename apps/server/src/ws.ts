@@ -1477,8 +1477,9 @@ function readSettingsClient(url: URL) {
 function shouldUseBoundedThreadSnapshot(input: {
   readonly acceptBoundedSnapshot?: boolean;
   readonly acceptDeferredWork?: boolean;
+  readonly compactWire?: boolean;
 }): boolean {
-  return input.acceptBoundedSnapshot === true;
+  return (input.acceptBoundedSnapshot ?? input.compactWire === true) === true;
 }
 
 // Keep telemetry per socket; several client types can connect simultaneously.
@@ -1587,6 +1588,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactTurnItems?: boolean;
       readonly acceptDedupedBodies?: boolean;
       readonly acceptCompactIds?: boolean;
+      readonly compactWire?: boolean;
       readonly acceptTextDeltas?: boolean;
       readonly acceptCompactItemBodies?: boolean;
       readonly acceptPrunedOffWindowMessages?: boolean;
@@ -1595,15 +1597,23 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     preloadAdapter?: ProviderRegistry.ProviderRegistry["Service"]["preloadAdapter"],
   ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-    const dedupeBodies = input.acceptDedupedBodies === true;
-    const textDeltas = input.acceptTextDeltas === true;
-    const compactItemBodies = input.acceptCompactItemBodies === true;
+    const v2 = input.compactWire === true;
+    const requestCompletionMarker = input.requestCompletionMarker ?? v2;
+    const acceptBoundedSnapshot = input.acceptBoundedSnapshot ?? v2;
+    const acceptDeferredWork = input.acceptDeferredWork ?? v2;
+    const acceptDeferredTurns = input.acceptDeferredTurns ?? v2;
+    const acceptCompactTurnItems = input.acceptCompactTurnItems ?? v2;
+    const dedupeBodies = input.acceptDedupedBodies ?? v2;
+    const acceptCompactIds = input.acceptCompactIds ?? v2;
+    const textDeltas = input.acceptTextDeltas ?? v2;
+    const compactItemBodies = input.acceptCompactItemBodies ?? v2;
     const pruneOffWindowMessages =
-      input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
+      acceptBoundedSnapshot && (input.acceptPrunedOffWindowMessages ?? v2);
+    const acceptHistoryGap = input.acceptHistoryGap ?? v2;
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
-      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      const withDeltas = textDeltas ? withLiveTextDeltas(stream, { compactDeltas: v2 }) : stream;
       const compacted = compactItemBodies
         ? Stream.map(withDeltas, compactThreadStreamItemForWire)
         : withDeltas;
@@ -1680,9 +1690,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       liveAfterSequence: number,
     ) =>
       rpcInitialItems(
-        input.requestCompletionMarker === true
-          ? [...items, { kind: "synchronized" as const }]
-          : items,
+        requestCompletionMarker ? [...items, { kind: "synchronized" as const }] : items,
       ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
@@ -1691,14 +1699,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         useBoundedSnapshot
           ? threadManagement.getThreadSnapshotWindow(input.threadId, {
               rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-              deferWork:
-                input.acceptDeferredWork === true
-                  ? input.acceptDeferredTurns === true
-                    ? "turn"
-                    : true
-                  : false,
+              deferWork: acceptDeferredWork ? (acceptDeferredTurns ? "turn" : true) : false,
               pruneOffWindowMessages,
-              detachPrompt: input.acceptHistoryGap === true,
+              detachPrompt: acceptHistoryGap,
               userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
             })
           : threadManagement.getThreadSnapshot(input.threadId)
@@ -1718,9 +1721,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
             ...snapshot,
-            compactTurnItems: input.acceptCompactTurnItems === true,
+            compactTurnItems: acceptCompactTurnItems,
             dedupeBodies,
-            compactIds: input.acceptCompactIds === true,
+            compactIds: acceptCompactIds,
+            compactItemFields: v2,
+            compactRecords: v2,
             compactItemBodies,
             pruneOffWindowMessages,
           })

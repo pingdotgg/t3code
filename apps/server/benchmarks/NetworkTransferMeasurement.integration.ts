@@ -5,7 +5,10 @@ import * as NodeZlib from "node:zlib";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { WsRpcGroup } from "@t3tools/contracts";
 import {
+  DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_BYTE_WINDOWED_STREAMS,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
 import * as Effect from "effect/Effect";
@@ -523,6 +526,9 @@ function withFramePartsQueryParam(url: string): string {
   if (!parsed.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)) {
     parsed.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
   }
+  if (!parsed.searchParams.has(SOCKET_ACK_WINDOW_QUERY_PARAM)) {
+    parsed.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+  }
   return parsed.toString();
 }
 
@@ -533,6 +539,9 @@ function layerCountingWsRpcProtocol(input: {
   readonly frameParts?: boolean;
 }) {
   const socketUrl = input.frameParts === true ? withFramePartsQueryParam(input.url) : input.url;
+  const effectiveAckWindow = input.frameParts === true ? DEFAULT_SOCKET_ACK_WINDOW : 1;
+  const byteWindowedRequests = new Set<string>();
+  const ackedChunksByRequest = new Map<string, number>();
   const layerWebSocketConstructor = Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
     input.recorder.connect(url, protocols as string | string[] | undefined, input.cookie),
   );
@@ -546,10 +555,58 @@ function layerCountingWsRpcProtocol(input: {
           Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
         ).pipe(Layer.provide(baseSocketLayer))
       : baseSocketLayer;
-  return RpcClient.layerProtocolSocket().pipe(
-    Layer.provide(socketLayer),
-    Layer.provide(RpcSerialization.layerJson),
-  );
+  return Layer.effect(
+    RpcClient.Protocol,
+    RpcClient.makeProtocolSocket().pipe(
+      Effect.map((protocol) => ({
+        ...protocol,
+        run: (clientId, handle) =>
+          protocol.run(clientId, (message) =>
+            Effect.suspend(() => {
+              if (message._tag === "Chunk") {
+                const id = String(message.requestId);
+                if (!byteWindowedRequests.has(id) && !ackedChunksByRequest.has(id)) {
+                  ackedChunksByRequest.set(id, 0);
+                }
+              } else if (message._tag === "Exit") {
+                const id = String(message.requestId);
+                byteWindowedRequests.delete(id);
+                ackedChunksByRequest.delete(id);
+              } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
+                byteWindowedRequests.clear();
+                ackedChunksByRequest.clear();
+              }
+              return handle(message);
+            }),
+          ),
+        send: (clientId, request, transferables) =>
+          Effect.suspend(() => {
+            if (request._tag === "Request") {
+              if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
+                byteWindowedRequests.add(String(request.id));
+              }
+            } else if (request._tag === "Interrupt") {
+              const id = String(request.requestId);
+              byteWindowedRequests.delete(id);
+              ackedChunksByRequest.delete(id);
+            } else if (request._tag === "Ack") {
+              const id = String(request.requestId);
+              if (!byteWindowedRequests.has(id) && effectiveAckWindow > 1) {
+                const acked = ackedChunksByRequest.get(id);
+                if (acked === undefined) return Effect.void;
+                const next = acked + 1;
+                if (next < effectiveAckWindow) {
+                  ackedChunksByRequest.set(id, next);
+                  return Effect.void;
+                }
+                ackedChunksByRequest.set(id, 0);
+              }
+            }
+            return protocol.send(clientId, request, transferables);
+          }),
+      })),
+    ),
+  ).pipe(Layer.provide(socketLayer), Layer.provide(RpcSerialization.layerJson));
 }
 
 const makeCountingWsRpcClient = RpcClient.make(WsRpcGroup);

@@ -785,6 +785,8 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
 });
 
 export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
+  /** "2" enables all modern bounded snapshot opt-ins unless explicitly set to "0". */
+  v: Schema.optionalKey(Schema.Literal("2")),
   /** "1" defers completed work items behind Worked-for anchors. */
   deferWork: Schema.optionalKey(Schema.String),
   /** "1" (with deferWork="1") also defers folded completed turn replies, older settled subagent items, and checkpoints. */
@@ -793,6 +795,7 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
   compactItemFields: Schema.optionalKey(Schema.String),
+  compactRecords: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
   /** Omit off-window completed assistant messages from running turns. */
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
@@ -801,6 +804,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
+  /** "2" enables all modern history page opt-ins unless explicitly set to "0". */
+  v: Schema.optionalKey(Schema.Literal("2")),
   cursor: TrimmedNonEmptyString,
   throughEntryId: Schema.optional(TrimmedNonEmptyString),
   /** "1" targets the first entry in the thread. */
@@ -818,6 +823,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
   compactItemFields: Schema.optionalKey(Schema.String),
+  compactRecords: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
 });
 

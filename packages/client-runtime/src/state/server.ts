@@ -1833,7 +1833,9 @@ export function createServerEnvironmentAtoms<R, E>(
         const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
         return request(
           WS_METHODS.serverGetResourceTelemetryHistory,
-          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+          sinceTimestamp === undefined
+            ? { ...input, compactBuckets: true }
+            : { ...input, sinceTimestamp, compactBuckets: true },
         ).pipe(
           Effect.flatMap((incoming) => {
             if (incoming.incremental !== true) {
@@ -1842,7 +1844,10 @@ export function createServerEnvironmentAtoms<R, E>(
             const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
             return merged !== null
               ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
-              : request(WS_METHODS.serverGetResourceTelemetryHistory, input);
+              : request(WS_METHODS.serverGetResourceTelemetryHistory, {
+                  ...input,
+                  compactBuckets: true,
+                });
           }),
         );
       },

@@ -30,19 +30,27 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   readonly historyGap?: boolean;
   readonly timeoutMs?: number;
 }) {
+  const useCompactQuery = input.prepared.descriptor?.capabilities.compactWireQuery === true;
   const endpoint = {
     params: { threadId: input.threadId },
-    query: {
-      compactTurnItems: "1",
-      dedupeBodies: "1",
-      compactIds: "1",
-      compactItemFields: "1",
-      compactItemBodies: "1",
-      pruneOffWindowMessages: "1",
-      deferWork: "1",
-      ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
-      ...(input.historyGap === true ? { historyGap: "1" } : {}),
-    },
+    query: useCompactQuery
+      ? {
+          v: "2" as const,
+          ...(input.deferTurns === false ? { deferTurns: "0" } : {}),
+          ...(input.historyGap === true ? {} : { historyGap: "0" }),
+        }
+      : {
+          compactTurnItems: "1",
+          dedupeBodies: "1",
+          compactIds: "1",
+          compactItemFields: "1",
+          compactRecords: "1",
+          compactItemBodies: "1",
+          pruneOffWindowMessages: "1",
+          deferWork: "1",
+          ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
+          ...(input.historyGap === true ? { historyGap: "1" } : {}),
+        },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,

@@ -101,14 +101,18 @@ const streamRoute = HttpRouter.add(
     const ifSnapshotMatches = admitted.params.get("ifSnapshotMatches");
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
+      requestCompletionMarker: false,
       acceptBoundedSnapshot: true,
-      ...(admitted.params.get("compactTurnItems") === "1" ? { acceptCompactTurnItems: true } : {}),
-      ...(admitted.params.get("dedupeBodies") === "1" ? { acceptDedupedBodies: true } : {}),
-      ...(admitted.params.get("compactIds") === "1" ? { acceptCompactIds: true } : {}),
-      ...(admitted.params.get("textDeltas") === "1" ? { acceptTextDeltas: true } : {}),
-      ...(admitted.params.get("compactItemBodies") === "1"
-        ? { acceptCompactItemBodies: true }
-        : {}),
+      acceptDeferredWork: false,
+      acceptDeferredTurns: false,
+      acceptCompactTurnItems: admitted.params.get("compactTurnItems") === "1",
+      acceptDedupedBodies: admitted.params.get("dedupeBodies") === "1",
+      acceptCompactIds: admitted.params.get("compactIds") === "1",
+      compactWire: admitted.params.get("compactItemFields") === "1",
+      acceptTextDeltas: admitted.params.get("textDeltas") === "1",
+      acceptCompactItemBodies: admitted.params.get("compactItemBodies") === "1",
+      acceptPrunedOffWindowMessages: false,
+      acceptHistoryGap: false,
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(

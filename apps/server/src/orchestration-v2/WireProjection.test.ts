@@ -629,23 +629,23 @@ describe("compactItemBodies wire projection", () => {
   });
 
   it("clips settled long reasoning without splitting UTF-16 surrogate pairs and keeps live or short reasoning full", () => {
-    const emojiBoundary = `${"a".repeat(198)}😀${"b".repeat(80)}`;
+    const emojiBoundary = `${"a".repeat(118)}😀${"b".repeat(80)}`;
     const compacted = projectTurnItemForWire(makeReasoning(emojiBoundary), {
       compactItemBodies: true,
     });
     expect(compacted.type).toBe("reasoning");
     if (compacted.type !== "reasoning") return;
     expect(compacted.textOmitted).toBe(true);
-    expect(compacted.text.length).toBeLessThanOrEqual(200);
-    expect(compacted.text).toBe(`${"a".repeat(198)}…`);
+    expect(compacted.text.length).toBeLessThanOrEqual(120);
+    expect(compacted.text).toBe(`${"a".repeat(118)}…`);
     expect(decodeTurnItem(compacted)).toEqual(compacted);
     expect(projectTurnItemForWire(compacted, { compactItemBodies: true })).toBe(compacted);
 
     for (const [prefixLength, cluster] of [
-      [197, "🇺🇸"],
-      [196, "👩‍💻"],
-      [198, "e\u0301"],
-      [198, "\u1000\u102b"],
+      [117, "🇺🇸"],
+      [116, "👩‍💻"],
+      [118, "e\u0301"],
+      [118, "\u1000\u102b"],
     ] as const) {
       const graphemeCompacted = projectTurnItemForWire(
         makeReasoning(`${"a".repeat(prefixLength)}${cluster}${"b".repeat(80)}`),
@@ -678,7 +678,7 @@ describe("compactItemBodies wire projection", () => {
     expect(compactedHeaded.type).toBe("reasoning");
     if (compactedHeaded.type === "reasoning") {
       expect(compactedHeaded.textOmitted).toBe(true);
-      expect(compactedHeaded.text.length).toBeLessThanOrEqual(200);
+      expect(compactedHeaded.text.length).toBeLessThanOrEqual(120);
       expect(compactedHeaded.text.startsWith("**Analyzing cache invalidation**\n")).toBe(true);
       expect(/^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(compactedHeaded.text)?.[1]).toBe(
         "Analyzing cache invalidation",
@@ -698,25 +698,25 @@ describe("compactItemBodies wire projection", () => {
     expect(compacted.prompt).toBe("");
     expect(compacted.promptOmitted).toBe(true);
     expect(compacted.resultOmitted).toBe(true);
-    expect(compacted.result?.length).toBeLessThanOrEqual(320);
+    expect(compacted.result?.length).toBeLessThanOrEqual(140);
     expect(compacted.result?.endsWith("…")).toBe(true);
 
-    // Empty result + empty progress keeps a <=280-char prompt preview so cards retain fallback text.
+    // Empty result + empty progress keeps a <=160-char prompt preview so cards retain fallback text.
     const emptyResult = makeSubagentItem({ result: null, progress: undefined });
     const compactedFallback = projectTurnItemForWire(emptyResult, { compactItemBodies: true });
     expect(compactedFallback).toMatchObject({ promptOmitted: true });
     if (compactedFallback.type === "subagent") {
       expect(compactedFallback.prompt.length).toBeGreaterThan(0);
-      expect(compactedFallback.prompt.length).toBeLessThanOrEqual(280);
+      expect(compactedFallback.prompt.length).toBeLessThanOrEqual(160);
       expect(compactedFallback.resultOmitted).toBeUndefined();
     }
 
-    // Untitled subagents retain a <=280-char prompt preview so title fallback stays intact.
+    // Untitled subagents retain a <=160-char prompt preview so title fallback stays intact.
     const untitled = makeSubagentItem({ title: null });
     const compactedUntitled = projectTurnItemForWire(untitled, { compactItemBodies: true });
     if (compactedUntitled.type === "subagent") {
       expect(compactedUntitled.prompt.length).toBeGreaterThan(0);
-      expect(compactedUntitled.prompt.length).toBeLessThanOrEqual(280);
+      expect(compactedUntitled.prompt.length).toBeLessThanOrEqual(160);
       expect(compactedUntitled.promptOmitted).toBe(true);
     }
 
