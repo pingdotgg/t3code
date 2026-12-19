@@ -153,7 +153,7 @@ describe("checkFxProviderStatus", () => {
       const fiber = yield* check(
         {
           " status --json": status("fx login"),
-          "gateway status --json": status("fx login"),
+          "gateway status --json": status("fx login", { team: "acme-team" }),
           "gateway models --json": GATEWAY_MODELS,
           "google status --json": status("missing"),
           "codex status --json": status("missing"),
@@ -181,7 +181,7 @@ describe("checkFxProviderStatus", () => {
             model: "gpt-5.5",
             model_source: "Codex subscription",
           }),
-          "gateway status --json": status("fx login"),
+          "gateway status --json": status("fx login", { team: "acme-team" }),
           "gateway models --json": GATEWAY_MODELS,
           "google status --json": status("Google AI Ultra plan"),
           "google models --json": models(["gemini-4-neon", "gemini-3.5-flash-lite"]),
@@ -208,7 +208,11 @@ describe("checkFxProviderStatus", () => {
         "local status --json",
       ]);
       assert.equal(draft.status, "ready");
-      assert.deepEqual(draft.auth, { status: "authenticated", label: "chatgpt subscription" });
+      assert.deepEqual(draft.auth, {
+        status: "authenticated",
+        label: "chatgpt subscription",
+        workspaceId: "acme-team",
+      });
       assert.deepEqual(
         draft.models.map((model) => [model.slug, model.name, model.subProvider]),
         [

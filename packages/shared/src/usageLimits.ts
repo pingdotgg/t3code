@@ -134,6 +134,11 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "fx":
+      // fx resolves "default" per project folder, so only explicit gateway slugs use Token Pass.
+      return exhausted.find(
+        (window) => !window.id.startsWith("token_pass_") || model.startsWith("gateway:"),
+      );
     default:
       return exhausted[0];
   }
