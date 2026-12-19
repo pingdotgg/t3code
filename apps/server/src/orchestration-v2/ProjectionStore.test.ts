@@ -350,6 +350,78 @@ it.effect("reads the side chat digest without loading parent history past the ca
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("opening a thread reads its live rows without walking its history", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("live-window");
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    yield* store
+      .getThreadSnapshotWindow(threadId, { rowLimit: 4, userTurnLimit: 2, deferWork: true })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+    const liveReads = statements.filter(([query]) =>
+      /^\s*(WITH RECURSIVE retained\(node_id\)|SELECT payload_json FROM orchestration_v2_projection_(run_attempts|provider_turns|checkpoints)\b)/.test(
+        query,
+      ),
+    );
+    assert.lengthOf(liveReads, 4);
+
+    const path = "file:/live-window-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    copy.exec(`
+      INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      VALUES ('live', '${threadId}', 'live', 1, 'live', 'codex', 'provider', 'running', '{"id":"live"}');
+      INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      VALUES ('live', '${threadId}', 'provider', 'live', 'live', 20000, 'running', '{"id":"live"}');
+      INSERT INTO orchestration_v2_projection_checkpoints
+        (checkpoint_id, thread_id, scope_id, run_id, node_id, app_run_ordinal, ordinal_within_scope, status, captured_at, payload_json)
+      VALUES ('live', '${threadId}', 'scope', 'live', 'live', NULL, 20000, 'pending', '0', '{"id":"live"}'),
+        ('latest', '${threadId}', 'scope', 'latest', 'latest', 20000, 19999, 'ready', '0', '{"id":"latest"}');
+    `);
+    const measure = () =>
+      liveReads.map(([query, params]) => {
+        const statement = copy.prepare(query);
+        const rows = statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return { rows, steps: statement.stat("vmStep") };
+      });
+    const before = measure();
+    assert.deepEqual(
+      before.slice(1).map(({ rows }) => rows.map((row) => String(row.payload_json))),
+      [['{"id":"live"}'], ['{"id":"live"}'], ['{"id":"latest"}', '{"id":"live"}']],
+    );
+    copy.exec(`
+      CREATE TEMP TABLE history AS WITH RECURSIVE n(i) AS (
+        SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14000
+      ) SELECT 'old:' || i AS id, i AS ordinal FROM n;
+      INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      SELECT id, '${threadId}', id, 1, id, 'codex', 'provider', 'completed', '{}' FROM history;
+      INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      SELECT id, '${threadId}', 'provider', id, id, ordinal, 'completed', '{}' FROM history;
+      INSERT INTO orchestration_v2_projection_checkpoints
+        (checkpoint_id, thread_id, scope_id, run_id, node_id, app_run_ordinal, ordinal_within_scope, status, captured_at, payload_json)
+      SELECT id, '${threadId}', 'scope', id, id, ordinal, ordinal, 'ready', '0', '{}' FROM history;
+      ANALYZE;
+    `);
+    const after = measure();
+    assert.deepEqual(
+      after.map(({ rows }) => rows),
+      before.map(({ rows }) => rows),
+    );
+    for (const [index, { steps }] of after.entries())
+      assert.isBelow(steps, before[index]!.steps + 500);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 // 2,000 rows older than the digest must not add to its cost. `short` ends before a full page and
 // must stop at the run's first row; `mixed` selects imported rows too and needs twelve pages.
 it.effect.each([
@@ -4954,7 +5026,7 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       runOrdinal: number,
       rows: number,
       offset: number,
-      start: "user" | "notification",
+      start: "user" | "agent" | "notification",
       noticeAt?: number,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
@@ -5007,12 +5079,12 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
         runId,
         occurredAt: at,
         payload:
-          start === "user"
+          start !== "notification"
             ? {
                 ...item(0),
                 type: "user_message",
-                createdBy: "user",
-                creationSource: "web",
+                createdBy: start,
+                creationSource: start === "user" ? "web" : "server",
                 messageId: userMessageId,
                 inputIntent: "turn_start",
                 text: `Prompt ${runId}`,
@@ -5100,6 +5172,45 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       `turn-item:${continuedRunId}:0`,
     );
     assert.isUndefined(wake.historyGapCursor);
+
+    // A turn an agent's message started is not the turn of the user prompt below it.
+    yield* turn(RunId.make("run:notification-gap:agent"), 5, 600, 3_000, "agent");
+    const promptReads: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const sent = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          promptReads.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      ),
+    );
+    assert.isUndefined(sent.historyGapCursor);
+    assert.notInclude(
+      sent.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      `turn-item:${continuedRunId}:0`,
+    );
+    // The lookup stops at that message. It never walks the messages agents sent before it
+    // to reach the last prompt a user wrote.
+    const promptRead = promptReads.find(([query]) => query.includes("crosses_turn"));
+    assert.isDefined(promptRead);
+    const sql = yield* SqlClient.SqlClient;
+    const path = "file:/detached-prompt-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const promptSteps = () => {
+      const statement = copy.prepare(promptRead![0]);
+      statement.all(...(promptRead![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+      return statement.stat("vmStep");
+    };
+    const before = promptSteps();
+    copy.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      SELECT 'sent:' || i, '${threadId}', 2550 + i, 'user_message', 'completed', '0',
+        json_object('createdBy', 'agent', 'inputIntent', 'turn_start') FROM n;
+    `);
+    assert.isBelow(promptSteps(), before + 500);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -469,6 +469,7 @@ const migrationEntries = [
     () => import("./Migrations/155_PendingMergeBackTransferIndex.ts"),
   ],
   [156, "RemoteDelegatedTaskIndex", () => import("./Migrations/156_RemoteDelegatedTaskIndex.ts")],
+  [157, "LiveWindowReadIndexes", () => import("./Migrations/157_LiveWindowReadIndexes.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
