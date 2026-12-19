@@ -276,6 +276,13 @@ it.effect("clamps a long error description unless the toast asks for all of it",
     // Only the ordinary error is clamped.
     yield* play.expect(Locator.className("line-clamp-4")).toHaveCount(1);
     yield* play.expect(Locator.className("line-clamp-4")).toHaveText(clamped);
+    // apps/web: Show more opens the clamped one in place; the whole one has no toggle.
+    const more = HtmlLocator.role("button", { name: "Show more" });
+    yield* play.expect(more).toHaveCount(1);
+    yield* play.click(more);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Show less" }))
+      .toHaveAttribute("aria-expanded", "true");
   }).pipe(Effect.provide(TestHost.layer())),
 );
 

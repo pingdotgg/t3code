@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import { mSource, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ToastData, ToastProvider as KitToastProvider, type ToastItem } from "effect/ui/kit";
-import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
 
 import { Button } from "./Button.ts";
 import { CopyButton } from "./CopyButton.ts";
@@ -463,6 +463,43 @@ const CLOSE_ORB =
 
 const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
 
+const LongErrorToggleMessage = UiSchema.TaggedEnum({ Toggled: {} });
+
+/**
+ * apps/web's ToastLongErrorDescription toggle: Show more lifts a long error's four-line clamp.
+ * The description is its sibling, so the open state reaches it through `aria-expanded`.
+ */
+const LongErrorToggle = Html.component({
+  name: "ToastLongErrorToggle",
+  props: Schema.Struct({ expandLabel: Schema.String, collapseLabel: Schema.String }),
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: LongErrorToggleMessage,
+  restore: false,
+}).make({
+  init: () => ({ open: false }),
+  update: { Toggled: ($) => $.evolve({ open: (open) => !open }) },
+  view: (h, model) =>
+    h.button
+      .attr("type", "button")
+      .attr("data-slot", "toast-expand")
+      .attr("aria-expanded", model.open ? "true" : "false")
+      .class(
+        "inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
+      )
+      .on("click", LongErrorToggleMessage.Toggled())
+      .children(
+        LucideIcon(h, model.open ? ChevronUp : ChevronDown, { size: 14, strokeWidth: 2.25 }).attr(
+          "class",
+          "size-3.5 shrink-0 opacity-80",
+        ),
+        model.open ? h.props.collapseLabel : h.props.expandLabel,
+      ),
+});
+
+// The description while its sibling toggle is open: scrollable instead of clamped.
+const LONG_ERROR_OPEN =
+  "[&:has([data-slot=toast-expand][aria-expanded=true])_[data-slot=toast-description]]:line-clamp-none [&:has([data-slot=toast-expand][aria-expanded=true])_[data-slot=toast-description]]:max-h-48 [&:has([data-slot=toast-expand][aria-expanded=true])_[data-slot=toast-description]]:overflow-y-auto [&:has([data-slot=toast-expand][aria-expanded=true])_[data-slot=toast-description]]:overscroll-contain [&:has([data-slot=toast-expand][aria-expanded=true])_[data-slot=toast-description]]:pr-0.5";
+
 const TYPE_ICONS = {
   error: { node: CircleAlert, tone: "text-destructive" },
   info: { node: Info, tone: "text-info" },
@@ -565,6 +602,24 @@ export const Provider = <M, C extends View.Children<M>>(
                   const copyText =
                     type === "error" && toast.description !== undefined ? toast.description : null;
                   const trailing = button !== null || copyText !== null;
+                  // apps/web: a long error clamps to four lines with Show more, unless it asked
+                  // to be shown whole.
+                  const longError =
+                    !fullDescription &&
+                    copyText !== null &&
+                    copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS;
+                  const description = (clamp: string | null) =>
+                    toastProvider
+                      .description({
+                        element: h.div
+                          .attr("data-slot", "toast-description")
+                          .class(
+                            "min-w-0 select-text wrap-break-word text-muted-foreground",
+                            clamp ?? "",
+                          ),
+                        toast,
+                      })
+                      .children(toast.description);
                   const icon = leadingIcon?.(toast) ?? null;
                   return toastProvider
                     .root({
@@ -620,20 +675,18 @@ export const Provider = <M, C extends View.Children<M>>(
                               ),
                               toast.description === undefined
                                 ? null
-                                : toastProvider
-                                    .description({
-                                      element: h.div
-                                        .attr("data-slot", "toast-description")
-                                        .class(
-                                          "min-w-0 select-text wrap-break-word text-muted-foreground",
-                                          !fullDescription &&
-                                            copyText !== null &&
-                                            copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS &&
-                                            "line-clamp-4",
-                                        ),
-                                      toast,
-                                    })
-                                    .children(toast.description),
+                                : longError
+                                  ? h.div.class("min-w-0", LONG_ERROR_OPEN).children(
+                                      description("line-clamp-4"),
+                                      LongErrorToggle(h, {
+                                        key: `expand:${toast.id}`,
+                                        props: {
+                                          expandLabel: m(msg("Show more")),
+                                          collapseLabel: m(msg("Show less")),
+                                        },
+                                      }),
+                                    )
+                                  : description(null),
                             ),
                           trailing &&
                             h.div
