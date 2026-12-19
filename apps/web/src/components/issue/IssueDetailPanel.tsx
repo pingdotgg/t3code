@@ -40,7 +40,14 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -60,6 +67,7 @@ import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
@@ -440,7 +448,46 @@ function IssueEventText({
   );
 }
 
-const issueScrollPositions = new LRUCache<number>(128, 64 * 1024);
+const CRUMBS_ROW_CLASS_NAME =
+  "col-start-1 row-start-1 flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-[opacity,transform] ease-out motion-reduce:transform-none motion-reduce:transition-none sm:text-xs";
+
+function IssueKeyLink({
+  displayKey,
+  url,
+  providerName,
+  toneClassName,
+  focusable,
+  onOpen,
+}: {
+  displayKey: string;
+  url: string;
+  providerName: string;
+  toneClassName: string;
+  focusable: boolean;
+  onOpen: (event: ReactMouseEvent) => void;
+}) {
+  const gt = useGT();
+  return (
+    <InlineButton
+      {...(focusable ? {} : { tabIndex: -1 })}
+      aria-label={gt`Open ${{ issue: displayKey }} on ${{ provider: providerName }}`}
+      render={<a href={url} target="_blank" rel="noopener noreferrer" />}
+      onClick={onOpen}
+    >
+      <span className={cn("inline-flex items-center gap-0.5", toneClassName)}>
+        {displayKey}
+        <ExternalLinkIcon aria-hidden className="size-2.5" />
+      </span>
+    </InlineButton>
+  );
+}
+
+interface IssueScrollView {
+  readonly scrollTop: number;
+  readonly condensed: boolean;
+}
+
+const issueScrollViews = new LRUCache<IssueScrollView>(128, 64 * 1024);
 
 export function IssueDetailPanel({
   environmentId,
@@ -499,20 +546,81 @@ export function IssueDetailPanel({
           detail.url,
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const foldRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  const [condensedState, setCondensedState] = useState<{
+    readonly scrollKey: string | null;
+    readonly condensed: boolean;
+  }>(() => ({
+    scrollKey,
+    condensed: scrollKey !== null && (issueScrollViews.get(scrollKey)?.condensed ?? false),
+  }));
+  const condensed =
+    editing === "title"
+      ? false
+      : condensedState.scrollKey === scrollKey
+        ? condensedState.condensed
+        : scrollKey !== null && (issueScrollViews.get(scrollKey)?.condensed ?? false);
+  // Save the target before collapse: the browser may clamp scrollTop as the viewport grows,
+  // so applying a delta afterward would compensate twice.
+  const compensationRef = useRef<{
+    scrollKey: string | null;
+    scroller: HTMLElement;
+    target: number;
+  } | null>(null);
   const editTitleButtonRef = useRef<HTMLButtonElement>(null);
   const titleFormRef = useRef<HTMLFormElement>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the scroller's scrollTop before paint after the header condenses
+  useLayoutEffect(() => {
+    const compensation = compensationRef.current;
+    if (compensation === null) return;
+    compensationRef.current = null;
+    if (
+      !condensed ||
+      compensation.scrollKey !== scrollKey ||
+      scrollRef.current !== compensation.scroller
+    )
+      return;
+    compensation.scroller.scrollTop = Math.max(0, compensation.target);
+  }, [condensed, scrollKey]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (scrollKey === null || scroller === null) return;
-    const scrollTop = issueScrollPositions.get(scrollKey) ?? 0;
-    if (scrollTop === 0) return;
+    const saved = issueScrollViews.get(scrollKey);
+    const scrollTop = saved?.scrollTop ?? 0;
+    const expandIfAtTop = () => {
+      if (scroller.scrollTop >= 4 || !issueScrollViews.get(scrollKey)?.condensed) return;
+      issueScrollViews.set(
+        scrollKey,
+        { scrollTop: scroller.scrollTop, condensed: false },
+        16 + scrollKey.length * 2,
+      );
+      setCondensedState({ scrollKey, condensed: false });
+    };
+    if (scrollTop === 0) {
+      expandIfAtTop();
+      return;
+    }
     restoringScroll.current = true;
-    return holdScrollTop(scroller, scrollTop, () => {
+    const stopHold = holdScrollTop(scroller, scrollTop, () => {
       restoringScroll.current = false;
+      expandIfAtTop();
     });
+    // If the issue already fits with no pending images, the saved offset clamped to the top.
+    const hasPendingImages = Array.from(scroller.querySelectorAll("img")).some(
+      (image) => !image.complete,
+    );
+    if (
+      scroller.scrollTop < 4 &&
+      scroller.scrollHeight <= scroller.clientHeight &&
+      !hasPendingImages
+    ) {
+      stopHold();
+      return;
+    }
+    return stopHold;
   }, [scrollKey]);
 
   if (detail === null) {
@@ -655,6 +763,12 @@ export function IssueDetailPanel({
       className={cn("size-3.5 shrink-0", currentState.toneClassName)}
     />
   );
+  const currentStateLabel = (
+    <SharedTooltipTrigger
+      render={<span className="max-w-24 truncate">{currentState.label}</span>}
+      label={currentState.label}
+    />
+  );
   const stateControl: ReactNode =
     otherStates.length > 0 ? (
       <Menu>
@@ -669,8 +783,8 @@ export function IssueDetailPanel({
           }
         >
           {currentStateIcon}
-          {currentState.label}
-          <ChevronDownIcon aria-hidden className="size-3" />
+          {currentStateLabel}
+          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
         </MenuTrigger>
         <MenuPopup align="end">
           {otherStates.map((state) => {
@@ -690,21 +804,263 @@ export function IssueDetailPanel({
     ) : (
       <span className="flex shrink-0 items-center gap-1 font-medium">
         {currentStateIcon}
-        {currentState.label}
+        {currentStateLabel}
       </span>
     );
 
+  const openIssueOnHost = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    void openLink(detail.url, { event }).catch(console.error);
+  };
+  const openedAt = <RelativeTime timestamp={detail.createdAt} />;
+  const closedAt = detail.closedAt ? <RelativeTime timestamp={detail.closedAt} /> : null;
+
   return (
     <div className="relative flex h-full min-h-0 flex-col">
+      <div className="grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 border-b border-border/60 pb-1">
+        <div className="grid h-7 min-w-0 items-center overflow-hidden pl-4">
+          <div
+            aria-hidden={condensed}
+            inert={condensed}
+            data-workspace-scroll-swap
+            className={cn(
+              CRUMBS_ROW_CLASS_NAME,
+              condensed
+                ? "pointer-events-none -translate-y-1 opacity-0 duration-100"
+                : "translate-y-0 opacity-100 delay-50 duration-150",
+            )}
+          >
+            <SharedTooltipTrigger
+              render={
+                <span className="min-w-0 truncate font-medium text-muted-foreground">
+                  {detail.scope}
+                </span>
+              }
+              label={detail.scope}
+            />
+            <IssueKeyLink
+              displayKey={detail.displayKey}
+              url={detail.url}
+              providerName={tracker.providerName}
+              toneClassName={currentState.toneClassName}
+              focusable={!condensed}
+              onOpen={openIssueOnHost}
+            />
+          </div>
+          <div
+            aria-hidden={!condensed}
+            inert={!condensed}
+            data-workspace-scroll-swap
+            className={cn(
+              CRUMBS_ROW_CLASS_NAME,
+              condensed
+                ? "translate-y-0 opacity-100 delay-50 duration-150"
+                : "pointer-events-none translate-y-1 opacity-0 duration-100",
+            )}
+          >
+            <IssueKeyLink
+              displayKey={detail.displayKey}
+              url={detail.url}
+              providerName={tracker.providerName}
+              toneClassName={currentState.toneClassName}
+              focusable={condensed}
+              onOpen={openIssueOnHost}
+            />
+            <SharedTooltipTrigger
+              render={
+                <span
+                  className="min-w-0 truncate font-medium text-foreground"
+                  dir={textDirection(detail.title)}
+                >
+                  {detail.title}
+                </span>
+              }
+              label={detail.title}
+            />
+          </div>
+        </div>
+        <div className="mr-4 flex h-7 shrink-0 select-none items-center justify-end gap-1 text-sm sm:text-xs">
+          {stateControl}
+          <IssueThreadLinks
+            key={`${environmentId}:${detail.url}`}
+            environmentId={environmentId}
+            reference={{ ...reference, host: reference.host ?? detail.host }}
+            issue={detail}
+            threadRef={threadRef}
+          />
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Refresh issue`}
+            disabled={detailQuery.isPending}
+            onClick={() =>
+              void pager.refresh(registry, () => {
+                issueEnvironment.oweDetailRefresh(registry, detailAtom);
+                return executeAtomQuery(registry, detailAtom, {
+                  refresh: true,
+                  reportFailure: false,
+                });
+              })
+            }
+          >
+            <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
+          </Button>
+        </div>
+
+        <div
+          className={cn(
+            "col-span-2 grid",
+            condensed
+              ? "grid-rows-[0fr]"
+              : "grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+          )}
+        >
+          <div
+            ref={foldRef}
+            className={cn(
+              "min-h-0 overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transform-none motion-reduce:transition-none",
+              condensed
+                ? "-translate-y-1 opacity-0 duration-100"
+                : "translate-y-0 opacity-100 delay-50",
+            )}
+            inert={condensed}
+            data-workspace-scroll-swap
+          >
+            <div className="mt-1 min-w-0 px-4 pb-2">
+              {editing === "title" ? (
+                <form
+                  ref={titleFormRef}
+                  className="flex items-center gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = titleDraft.trim();
+                    if (next.length > 0 && next !== detail.title) void save({ title: next });
+                    else cancelEditing("title");
+                  }}
+                >
+                  <Input
+                    autoFocus
+                    aria-label={gt`Issue title`}
+                    dir={textDirection(titleDraft) ?? "auto"}
+                    value={titleDraft}
+                    disabled={saving}
+                    onChange={(event) => setTitleDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      cancelEditing("title");
+                    }}
+                  />
+                  <Button type="submit" size="sm" disabled={saving}>
+                    <T>Save</T>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => cancelEditing("title")}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                </form>
+              ) : (
+                <PullRequestDetailTitleRow className="group gap-1">
+                  <SharedTooltipTrigger
+                    render={
+                      <h2
+                        className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
+                        dir={textDirection(detail.title)}
+                      >
+                        {detail.title}
+                      </h2>
+                    }
+                    label={detail.title}
+                  />
+                  {canEdit ? (
+                    <PullRequestEditButton
+                      ref={editTitleButtonRef}
+                      aria-label={gt`Edit title`}
+                      onClick={() => {
+                        setTitleDraft(detail.title);
+                        setEditing("title");
+                      }}
+                    />
+                  ) : null}
+                </PullRequestDetailTitleRow>
+              )}
+
+              <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
+                <PullRequestActorLabel actor={detail.author} />
+                <span>
+                  <T>
+                    opened <Var>{openedAt}</Var>
+                  </T>
+                </span>
+                {closedAt ? (
+                  <span>
+                    <T>
+                      closed <Var>{closedAt}</Var>
+                    </T>
+                  </span>
+                ) : null}
+                {detail.writable ? null : (
+                  <span>
+                    <T>Read-only</T>
+                  </span>
+                )}
+              </PullRequestMetaLine>
+            </div>
+          </div>
+        </div>
+
+        {detailQuery.error !== null && !detailQuery.isPending ? (
+          <div className="col-span-2 max-h-24 overflow-y-auto px-4 pt-1 pb-1">
+            <Alert variant="error">
+              <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
+              <AlertDescription>{detailQuery.error}</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
+      </div>
+
       <div
         ref={scrollRef}
         onScroll={(event) => {
-          if (scrollKey !== null && !restoringScroll.current) {
-            issueScrollPositions.set(
+          if (restoringScroll.current) return;
+          const scroller = event.currentTarget;
+          const top = scroller.scrollTop;
+          const pendingCollapse =
+            compensationRef.current !== null && compensationRef.current.scrollKey === scrollKey;
+          const effectiveCondensed = condensed || pendingCollapse;
+          let nextCondensed = effectiveCondensed;
+          let savedTop = top;
+          if (editing !== "title") {
+            const foldHeight = foldRef.current?.scrollHeight ?? 0;
+            if (effectiveCondensed) {
+              if (top < 4 && foldHeight > 0) {
+                compensationRef.current = null;
+                nextCondensed = false;
+              } else if (pendingCollapse) {
+                savedTop = Math.max(0, top - foldHeight);
+                compensationRef.current = { scrollKey, scroller, target: savedTop };
+              }
+            } else if (foldHeight > 0 && top > foldHeight + 32) {
+              savedTop = Math.max(0, top - foldHeight);
+              compensationRef.current = { scrollKey, scroller, target: savedTop };
+              nextCondensed = true;
+            }
+          }
+          if (scrollKey !== null) {
+            issueScrollViews.set(
               scrollKey,
-              event.currentTarget.scrollTop,
-              8 + scrollKey.length * 2,
+              { scrollTop: savedTop, condensed: nextCondensed },
+              16 + scrollKey.length * 2,
             );
+          }
+          if (nextCondensed !== condensed) {
+            setCondensedState({ scrollKey, condensed: nextCondensed });
           }
         }}
         className={cn(
@@ -714,140 +1070,7 @@ export function IssueDetailPanel({
         )}
         data-pull-request-summary-scroll
       >
-        <div className="px-4 pb-1">
-          <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
-            <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
-            </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
-            <span className="flex-1" />
-            {stateControl}
-            <IssueThreadLinks
-              key={`${environmentId}:${detail.url}`}
-              environmentId={environmentId}
-              reference={{ ...reference, host: reference.host ?? detail.host }}
-              issue={detail}
-              threadRef={threadRef}
-            />
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Refresh issue`}
-              disabled={detailQuery.isPending}
-              onClick={() =>
-                void pager.refresh(registry, () => {
-                  issueEnvironment.oweDetailRefresh(registry, detailAtom);
-                  return executeAtomQuery(registry, detailAtom, {
-                    refresh: true,
-                    reportFailure: false,
-                  });
-                })
-              }
-            >
-              <RefreshIcon size="sm" refreshing={detailQuery.isPending} />
-            </Button>
-          </PullRequestDetailTitleRow>
-
-          {detailQuery.error !== null && !detailQuery.isPending ? (
-            <div className="mt-2">
-              <Alert variant="error">
-                <AlertTitle>{gt`Could not refresh this issue`}</AlertTitle>
-                <AlertDescription>{detailQuery.error}</AlertDescription>
-              </Alert>
-            </div>
-          ) : null}
-
-          {editing === "title" ? (
-            <form
-              ref={titleFormRef}
-              className="mt-1 flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const next = titleDraft.trim();
-                if (next.length > 0 && next !== detail.title) void save({ title: next });
-                else cancelEditing("title");
-              }}
-            >
-              <Input
-                autoFocus
-                aria-label={gt`Issue title`}
-                dir={textDirection(titleDraft) ?? "auto"}
-                value={titleDraft}
-                disabled={saving}
-                onChange={(event) => setTitleDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  cancelEditing("title");
-                }}
-              />
-              <Button type="submit" size="sm" disabled={saving}>
-                <T>Save</T>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={saving}
-                onClick={() => cancelEditing("title")}
-              >
-                <T>Cancel</T>
-              </Button>
-            </form>
-          ) : (
-            <PullRequestDetailTitleRow className="group mt-1 gap-1">
-              <h2
-                className="min-w-0 flex-1 text-base font-semibold leading-snug"
-                dir={textDirection(detail.title)}
-              >
-                {detail.title}
-              </h2>
-              {canEdit ? (
-                <PullRequestEditButton
-                  ref={editTitleButtonRef}
-                  aria-label={gt`Edit title`}
-                  onClick={() => {
-                    setTitleDraft(detail.title);
-                    setEditing("title");
-                  }}
-                />
-              ) : null}
-            </PullRequestDetailTitleRow>
-          )}
-
-          <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
-            <span>
-              <T>
-                opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>
-              </T>
-            </span>
-            {detail.closedAt ? (
-              <span>
-                <T>
-                  closed <Var>{<RelativeTime timestamp={detail.closedAt} />}</Var>
-                </T>
-              </span>
-            ) : null}
-            {detail.writable ? null : (
-              <span>
-                <T>Read-only</T>
-              </span>
-            )}
-          </PullRequestMetaLine>
-
+        <div className="px-4">
           <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />
         </div>
 
