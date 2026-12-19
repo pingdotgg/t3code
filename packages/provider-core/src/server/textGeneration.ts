@@ -74,6 +74,7 @@ export interface ThreadTitleGenerationInput {
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
   modelSelection: ModelSelection;
+  fallbackModelSelection?: ModelSelection | undefined;
   projectId?: ProjectId | null | undefined;
 }
 
