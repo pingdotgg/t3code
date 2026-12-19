@@ -506,23 +506,28 @@ const CLAUDE_LAUNCHER_REASON_LENGTH = 300;
  * as an account switcher that refuses to start. Claude Code's own stderr can
  * hold private text, so a binary named claude or a script entry gets nothing.
  */
-export function claudeLauncherExitReason(
+function claudeLauncherExitReason(
   binaryPath: string | undefined,
   stderr: string,
 ): { readonly launcher: string; readonly reason: string } | undefined {
   const launcher = binaryPath?.split(/[\\/]/u).at(-1);
   if (
     !launcher ||
-    CLAUDE_SCRIPT_EXTENSIONS.some((ext) => launcher.endsWith(ext)) ||
+    CLAUDE_SCRIPT_EXTENSIONS.some((ext) => launcher.toLowerCase().endsWith(ext)) ||
     launcher.replace(/\.[a-z0-9]{1,4}$/iu, "").toLowerCase() === "claude"
   ) {
     return undefined;
   }
-  const reason = stderr
+  const lines = stderr
     // Launchers may color their output.
     .replace(/\u001b\[[0-9;]*m/gu, "")
     .trim()
-    .split(/\r?\n/u)
+    .split(/\r?\n/u);
+  // A tail cut to its length limit starts mid-line, so a lone line may be a fragment.
+  if (lines.length === 1 && stderr.length >= CLAUDE_STDERR_TAIL_LENGTH) {
+    return undefined;
+  }
+  const reason = lines
     .at(-1)
     ?.replace(/^Error:\s*/u, "")
     .trim()
@@ -928,9 +933,11 @@ export class ClaudeConversationNotFoundError extends Schema.TaggedError<ClaudeCo
 
 function launcherGuidance(binaryPath: string | undefined, stderr: string): string {
   const exit = claudeLauncherExitReason(binaryPath, stderr);
-  return exit === undefined
-    ? providerProcessExitGuidance(stderr)
-    : `${exit.launcher} said: ${exit.reason}`;
+  const guidance = providerProcessExitGuidance(stderr);
+  if (exit === undefined) return guidance;
+  const said = `${exit.launcher} said: ${exit.reason}`;
+  // Keep recognised recovery steps, such as the EPERM one, next to the launcher's reason.
+  return guidance === providerProcessExitGuidance("") ? said : `${said} ${guidance}`;
 }
 
 export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeStartupExitError>()(
