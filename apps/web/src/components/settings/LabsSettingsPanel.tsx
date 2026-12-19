@@ -128,6 +128,7 @@ function LabsSettings() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <VoiceLiveRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
         <SimlockHostsRow />
@@ -361,6 +362,29 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
+        />
+      }
+    />
+  );
+}
+
+function VoiceLiveRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("voice-live-beta")}
+      settingKeys={["voiceLiveEnabled"]}
+      description={gt`Hands-free voice bridge with GPT-Live for checking status, steering threads, starting work, and confirming approvals. Uses the OpenAI API key from Settings → Voice.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["voiceLiveEnabled"]}
+          checked={settings.voiceLiveEnabled}
+          onCheckedChange={(checked) => updateSettings({ voiceLiveEnabled: Boolean(checked) })}
+          aria-label={gt`Voice agent (GPT-Live)`}
         />
       }
     />

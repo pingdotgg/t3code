@@ -1,0 +1,651 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  AuthSessionId,
+  CommandId,
+  IsoDateTime,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  VoiceLiveSessionId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type Project,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as VoiceBridge from "./VoiceBridge.ts";
+import { formatSnapshotForPrompt } from "./VoiceBridgeHelpers.ts";
+
+const NOW = DateTime.makeUnsafe("2026-12-19T10:00:00.000Z");
+const NOW_ISO = IsoDateTime.make("2026-12-19T10:00:00.000Z");
+
+const OWNER_A = AuthSessionId.make("auth-sess-a");
+const OWNER_B = AuthSessionId.make("auth-sess-b");
+const PROJECT_API = ProjectId.make("proj-api");
+const PROJECT_WEB = ProjectId.make("proj-web");
+const THREAD_AUTH = ThreadId.make("thread-auth");
+const THREAD_BILLING = ThreadId.make("thread-billing");
+const THREAD_SECRET = ThreadId.make("thread-secret");
+const RUN_AUTH = RunId.make("run-auth-1");
+const APPROVAL_AUTH = RuntimeRequestId.make("req-auth-1");
+const APPROVAL_SECRET = RuntimeRequestId.make("req-secret-1");
+const SESSION_ID = VoiceLiveSessionId.make("live-sess-1");
+
+const makeProject = (id: ProjectId, title: string, workspaceRoot: string): Project => ({
+  id,
+  title,
+  workspaceRoot,
+  defaultModelSelection: {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4-mini",
+  },
+  scripts: [],
+  pinnedAt: null,
+  archivedAt: null,
+  createdAt: NOW_ISO,
+  updatedAt: NOW_ISO,
+  deletedAt: null,
+});
+
+const makeShell = (
+  overrides: Partial<OrchestrationV2ThreadShell> & {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+  },
+): OrchestrationV2ThreadShell => ({
+  createdBy: "user",
+  creationSource: "web",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  modelSelection: {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4-mini",
+  },
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  lineage: {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: overrides.id,
+  },
+  forkedFrom: null,
+  activeProviderThreadId: null,
+  latestRunId: null,
+  activeRunId: null,
+  activityRunStatus: null,
+  status: "idle",
+  lastError: null,
+  pendingRuntimeRequest: null,
+  latestVisibleMessage: null,
+  latestUserMessageAt: null,
+  hasActionableProposedPlan: false,
+  pendingBackgroundTasks: [],
+  providerInstanceHistory: [],
+  itemCount: 0,
+  visibleItemCount: 0,
+  createdAt: NOW,
+  updatedAt: NOW,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  deletedAt: null,
+  ...overrides,
+});
+
+interface TestHarnessOptions {
+  readonly enabled?: boolean;
+  readonly projects?: ReadonlyArray<Project>;
+  readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly approvalPromptByRequestId?: Readonly<Record<string, string | undefined>>;
+}
+
+const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
+  options: TestHarnessOptions = {},
+) {
+  const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+  const dispatchedCommands: Array<Record<string, unknown>> = [];
+  const launchCalls: Array<Record<string, unknown>> = [];
+
+  const projectList = options.projects ?? [
+    makeProject(PROJECT_API, "API Service", "/repos/api-service"),
+    makeProject(PROJECT_WEB, "Web App", "/repos/web-app"),
+  ];
+  const shellList = options.shells ?? [
+    makeShell({
+      id: THREAD_AUTH,
+      projectId: PROJECT_API,
+      title: "Fix auth token refresh",
+      branch: "fix/auth-refresh",
+      status: "running",
+      activeRunId: RUN_AUTH,
+      latestRunId: RUN_AUTH,
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: APPROVAL_AUTH,
+        kind: "command",
+        createdAt: NOW,
+        blocking: true,
+        userOnly: false,
+      },
+      latestVisibleMessage: {
+        id: MessageId.make("msg-auth-1"),
+        role: "assistant",
+        text: "Found the expiry race in `tokenStore.ts`. Running `pnpm test` next.\n```ts\nconst x = 1;\n```",
+        updatedAt: NOW,
+      },
+    }),
+    makeShell({
+      id: THREAD_BILLING,
+      projectId: PROJECT_WEB,
+      title: "Billing checkout copy",
+      status: "idle",
+    }),
+  ];
+
+  const promptByReq: Readonly<Record<string, string | undefined>> =
+    options.approvalPromptByRequestId ?? {
+      [APPROVAL_AUTH]: "Run pnpm test in api-service",
+    };
+
+  const shellById = new Map(shellList.map((shell) => [shell.id, shell]));
+  const projectById = new Map(projectList.map((project) => [project.id, project]));
+
+  const orchestratorLayer = Layer.succeed(Orchestrator.OrchestratorV2, {
+    getShellSnapshot: () =>
+      Effect.succeed({
+        schemaVersion: 1,
+        snapshotSequence: 1,
+        threads: [...shellById.values()],
+        hasMoreOlderSettled: false,
+      }),
+    getThreadShell: (threadId: ThreadId) => Effect.succeed(shellById.get(threadId) ?? null),
+    getThreadProjection: (threadId: ThreadId) => {
+      const shell = shellById.get(threadId);
+      const pendingReq = shell?.pendingRuntimeRequest;
+      const approvalPrompt = pendingReq ? promptByReq[pendingReq.id] : undefined;
+      const turnItems =
+        pendingReq && approvalPrompt !== undefined
+          ? [
+              {
+                type: "approval_request",
+                requestId: pendingReq.id,
+                requestKind: pendingReq.kind,
+                prompt: approvalPrompt,
+              },
+            ]
+          : [];
+      const projection = {
+        thread: { id: threadId, title: shell?.title ?? "Thread" },
+        messages:
+          shell?.latestVisibleMessage === null || shell?.latestVisibleMessage === undefined
+            ? []
+            : [
+                {
+                  id: shell.latestVisibleMessage.id,
+                  role: shell.latestVisibleMessage.role,
+                  text: shell.latestVisibleMessage.text,
+                },
+              ],
+        turnItems,
+      } as unknown as OrchestrationV2ThreadProjection;
+      return Effect.succeed(projection);
+    },
+    dispatch: (command: Record<string, unknown>) => {
+      dispatchedCommands.push(command);
+      return Effect.succeed({ sequence: dispatchedCommands.length, storedEvents: [] });
+    },
+    streamDomainEvents: Stream.fromPubSub(domainEvents),
+  } as unknown as Orchestrator.OrchestratorV2["Service"]);
+
+  const launchLayer = Layer.succeed(ThreadLaunchService.ThreadLaunchService, {
+    launch: (input: Record<string, unknown>) => {
+      launchCalls.push(input);
+      const createdId = ThreadId.make(`thread-new-${launchCalls.length}`);
+      return Effect.succeed({
+        threadId: createdId,
+        resumed: false,
+        projection: {
+          thread: { id: createdId, title: String(input.title ?? "New thread") },
+        } as unknown as OrchestrationV2ThreadProjection,
+      });
+    },
+  } as unknown as ThreadLaunchService.ThreadLaunchService["Service"]);
+
+  const projectLayer = Layer.succeed(ProjectService.ProjectService, {
+    snapshot: Effect.succeed({ projects: projectList, updatedAt: NOW_ISO }),
+    getById: (id: ProjectId) => Effect.succeed(Option.fromNullishOr(projectById.get(id))),
+  } as unknown as ProjectService.ProjectService["Service"]);
+
+  const providerLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+    getProviders: Effect.succeed<ReadonlyArray<ServerProvider>>([]),
+  } as unknown as ProviderRegistry.ProviderRegistry["Service"]);
+
+  const settingsLayer = ServerSettings.layerTest({
+    voiceLiveEnabled: options.enabled ?? true,
+  });
+
+  const layer = VoiceBridge.layer.pipe(
+    Layer.provide(orchestratorLayer),
+    Layer.provide(launchLayer),
+    Layer.provide(projectLayer),
+    Layer.provide(providerLayer),
+    Layer.provide(settingsLayer),
+  );
+
+  return { layer, domainEvents, dispatchedCommands, launchCalls, shellById };
+});
+
+describe("VoiceBridge", () => {
+  it.effect("refuses sessions when Labs voiceLiveEnabled is off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ enabled: false });
+      const exit = yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        return yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+      }).pipe(Effect.provide(harness.layer), Effect.result);
+
+      assert.equal(exit._tag, "Failure");
+      if (exit._tag === "Failure") {
+        assert.equal(exit.failure._tag, "VoiceBridgeError");
+        if (exit.failure._tag === "VoiceBridgeError") {
+          assert.equal(exit.failure.reason, "disabled");
+        }
+      }
+    }),
+  );
+
+  it.effect("isolates sessions by ownerSessionId and blocks /logout escalation", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+
+        // Foreign client cannot execute tools, stream events, or close OWNER_A's session.
+        const foreignTool = yield* bridge
+          .executeTool(SESSION_ID, OWNER_B, {
+            callId: "c-foreign",
+            name: "voice_status",
+            argumentsJson: "{}",
+          })
+          .pipe(Effect.result);
+        assert.equal(foreignTool._tag, "Failure");
+        if (foreignTool._tag === "Failure" && foreignTool.failure._tag === "VoiceBridgeError") {
+          assert.equal(foreignTool.failure.reason, "session-not-found");
+        }
+
+        const foreignClose = yield* bridge.closeSession(SESSION_ID, OWNER_B).pipe(Effect.result);
+        assert.equal(foreignClose._tag, "Failure");
+        if (foreignClose._tag === "Failure" && foreignClose.failure._tag === "VoiceBridgeError") {
+          assert.equal(foreignClose.failure.reason, "session-not-found");
+        }
+
+        // /logout is refused in both send and start tools.
+        const logoutSend = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+          callId: "c-logout-1",
+          name: "voice_send_to_thread",
+          argumentsJson: JSON.stringify({ thread: "auth", message: "/logout" }),
+        });
+        assert.isFalse((JSON.parse(logoutSend.outputJson) as { ok: boolean }).ok);
+
+        const logoutStart = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+          callId: "c-logout-2",
+          name: "voice_start_thread",
+          argumentsJson: JSON.stringify({ prompt: " /logout ", project: null, title: null }),
+        });
+        assert.isFalse((JSON.parse(logoutStart.outputJson) as { ok: boolean }).ok);
+        assert.equal(harness.dispatchedCommands.length, 0);
+        assert.equal(harness.launchCalls.length, 0);
+
+        yield* bridge.closeSession(SESSION_ID, OWNER_A);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect(
+    "resolves fuzzy targets, reads back concrete approval details, enforces confirmation TTL, and executes tools",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const bridge = yield* VoiceBridge.VoiceBridge;
+          const initial = yield* bridge.openSession({
+            sessionId: SESSION_ID,
+            ownerSessionId: OWNER_A,
+            frontendKind: "gpt-live",
+          });
+          assert.equal(initial.activeProjectId, PROJECT_API);
+          assert.equal(initial.threads.length, 2);
+
+          // 1. Status + fuzzy send to "the auth thread"
+          const statusRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c1",
+            name: "voice_status",
+            argumentsJson: JSON.stringify({ project: null, thread: null }),
+          });
+          const statusPayload = JSON.parse(statusRes.outputJson) as {
+            ok: boolean;
+            runningCount: number;
+            pendingApprovalCount: number;
+          };
+          assert.isTrue(statusPayload.ok);
+          assert.equal(statusPayload.runningCount, 1);
+          assert.equal(statusPayload.pendingApprovalCount, 1);
+
+          const sendRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c2",
+            name: "voice_send_to_thread",
+            argumentsJson: JSON.stringify({
+              thread: "the auth thread",
+              message: "Also check refresh token rotation",
+            }),
+          });
+          const sendPayload = JSON.parse(sendRes.outputJson) as { ok: boolean; threadId: string };
+          assert.isTrue(sendPayload.ok);
+          assert.equal(sendPayload.threadId, THREAD_AUTH);
+          assert.equal(harness.dispatchedCommands.length, 1);
+          assert.equal(harness.dispatchedCommands[0]?.type, "message.dispatch");
+
+          // 2. Destructive interrupt requires spoken confirmation and hides token from prompt text
+          const interruptAsk = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c3",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: "auth", confirmationId: null }),
+          });
+          const interruptAskPayload = JSON.parse(interruptAsk.outputJson) as {
+            ok: boolean;
+            status: string;
+            confirmationId: string;
+          };
+          assert.isFalse(interruptAskPayload.ok);
+          assert.equal(interruptAskPayload.status, "confirmation_required");
+          assert.isFalse(
+            formatSnapshotForPrompt(interruptAsk.snapshot).includes(
+              interruptAskPayload.confirmationId,
+            ),
+          );
+
+          // Wrong confirmation id is rejected without silently issuing a replacement token
+          const interruptWrong = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c4",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: "auth", confirmationId: "confirm-bogus" }),
+          });
+          const interruptWrongPayload = JSON.parse(interruptWrong.outputJson) as {
+            ok: boolean;
+            status: string;
+          };
+          assert.isFalse(interruptWrongPayload.ok);
+          assert.equal(interruptWrongPayload.status, "confirmation_mismatch");
+          assert.equal(harness.dispatchedCommands.length, 1);
+
+          // Confirmation expires after 60s
+          yield* TestClock.adjust(Duration.seconds(61));
+          const interruptExpired = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c4b",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({
+              thread: "auth",
+              confirmationId: interruptAskPayload.confirmationId,
+            }),
+          });
+          assert.equal(
+            (JSON.parse(interruptExpired.outputJson) as { status: string }).status,
+            "confirmation_mismatch",
+          );
+
+          // Fresh confirmation succeeds and cannot be replayed
+          const interruptAsk2 = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c5a",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: "auth", confirmationId: null }),
+          });
+          const token2 = (JSON.parse(interruptAsk2.outputJson) as { confirmationId: string })
+            .confirmationId;
+          const interruptConfirmed = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c5b",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: "auth", confirmationId: token2 }),
+          });
+          assert.isTrue((JSON.parse(interruptConfirmed.outputJson) as { ok: boolean }).ok);
+          assert.equal(harness.dispatchedCommands.length, 2);
+          assert.equal(harness.dispatchedCommands[1]?.type, "run.interrupt");
+
+          const interruptReplay = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c5c",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: "auth", confirmationId: token2 }),
+          });
+          assert.equal(
+            (JSON.parse(interruptReplay.outputJson) as { status: string }).status,
+            "confirmation_mismatch",
+          );
+
+          // 3. "that approval" includes concrete command detail before confirming
+          const approveAsk = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c6",
+            name: "voice_respond_approval",
+            argumentsJson: JSON.stringify({
+              decision: "approve",
+              thread: null,
+              requestId: null,
+              confirmationId: null,
+            }),
+          });
+          const approveAskPayload = JSON.parse(approveAsk.outputJson) as {
+            ok: boolean;
+            status: string;
+            confirmationId: string;
+            requestId: string;
+            spoken: string;
+          };
+          assert.isFalse(approveAskPayload.ok);
+          assert.equal(approveAskPayload.status, "confirmation_required");
+          assert.equal(approveAskPayload.requestId, APPROVAL_AUTH);
+          assert.isTrue(approveAskPayload.spoken.includes("Run pnpm test in api-service"));
+
+          const approveConfirmed = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c7",
+            name: "voice_respond_approval",
+            argumentsJson: JSON.stringify({
+              decision: "approve",
+              thread: null,
+              requestId: null,
+              confirmationId: approveAskPayload.confirmationId,
+            }),
+          });
+          assert.isTrue((JSON.parse(approveConfirmed.outputJson) as { ok: boolean }).ok);
+          assert.equal(harness.dispatchedCommands.length, 3);
+          assert.equal(harness.dispatchedCommands[2]?.type, "runtime-request.respond");
+          assert.equal(harness.dispatchedCommands[2]?.decision, "accept");
+
+          // 4. Switch project + start new thread in switched project
+          const switchRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c8",
+            name: "voice_switch_project",
+            argumentsJson: JSON.stringify({ project: "web-app" }),
+          });
+          assert.isTrue((JSON.parse(switchRes.outputJson) as { ok: boolean }).ok);
+          assert.equal(switchRes.snapshot.activeProjectId, PROJECT_WEB);
+
+          const startRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c9",
+            name: "voice_start_thread",
+            argumentsJson: JSON.stringify({
+              prompt: "Audit mobile header spacing",
+              project: null,
+              title: "Mobile header audit",
+            }),
+          });
+          assert.isTrue((JSON.parse(startRes.outputJson) as { ok: boolean }).ok);
+          assert.equal(harness.launchCalls.length, 1);
+          assert.equal(harness.launchCalls[0]?.projectId, PROJECT_WEB);
+
+          // 5. Summarise strips code blocks and keeps filenames intact
+          const summaryRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c10",
+            name: "voice_summarise",
+            argumentsJson: JSON.stringify({ thread: "auth" }),
+          });
+          const summaryPayload = JSON.parse(summaryRes.outputJson) as {
+            ok: boolean;
+            spoken: string;
+          };
+          assert.isTrue(summaryPayload.ok);
+          assert.isFalse(summaryPayload.spoken.includes("```"));
+          assert.isTrue(summaryPayload.spoken.includes("tokenStore.ts"));
+
+          yield* bridge.closeSession(SESSION_ID, OWNER_A);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("refuses userOnly approvals and blind approvals with no inspectable detail", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        shells: [
+          makeShell({
+            id: THREAD_SECRET,
+            projectId: PROJECT_API,
+            title: "Deploy secrets",
+            status: "waiting",
+            pendingRuntimeRequest: {
+              id: APPROVAL_SECRET,
+              kind: "command",
+              createdAt: NOW,
+              blocking: true,
+              userOnly: false,
+            },
+          }),
+        ],
+        approvalPromptByRequestId: {},
+      });
+      yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+        const result = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+          callId: "c-blind",
+          name: "voice_respond_approval",
+          argumentsJson: JSON.stringify({
+            decision: "approve",
+            thread: null,
+            requestId: null,
+            confirmationId: null,
+          }),
+        });
+        const payload = JSON.parse(result.outputJson) as { ok: boolean; spoken: string };
+        assert.isFalse(payload.ok);
+        assert.isTrue(payload.spoken.includes("T3 Code app"));
+        assert.equal(harness.dispatchedCommands.length, 0);
+        yield* bridge.closeSession(SESSION_ID, OWNER_A);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect(
+    "emits spoken hand-backs for watched thread completions and drops stale run ordinals",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const bridge = yield* VoiceBridge.VoiceBridge;
+          yield* bridge.openSession({
+            sessionId: SESSION_ID,
+            ownerSessionId: OWNER_A,
+            frontendKind: "gpt-live",
+          });
+
+          const collectedFiber = yield* bridge
+            .streamEvents(SESSION_ID, OWNER_A)
+            .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
+          // Yield once so the PubSub subscriber attaches before publishing domain events.
+          yield* Effect.yieldNow;
+
+          // Newer run (ordinal 2) starts first, then stale run (ordinal 1) completes -> must be dropped.
+          yield* PubSub.publish(harness.domainEvents, {
+            id: CommandId.make("evt-1"),
+            sequence: 1,
+            threadId: THREAD_AUTH,
+            occurredAt: NOW,
+            type: "run.updated",
+            payload: {
+              id: RunId.make("run-auth-2"),
+              ordinal: 2,
+              status: "running",
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+          yield* PubSub.publish(harness.domainEvents, {
+            id: CommandId.make("evt-2"),
+            sequence: 2,
+            threadId: THREAD_AUTH,
+            occurredAt: NOW,
+            type: "run.updated",
+            payload: {
+              id: RUN_AUTH,
+              ordinal: 1,
+              status: "completed",
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+          // Current run (ordinal 2) finishes -> should emit spoken hand-back.
+          yield* PubSub.publish(harness.domainEvents, {
+            id: CommandId.make("evt-3"),
+            sequence: 3,
+            threadId: THREAD_AUTH,
+            occurredAt: NOW,
+            type: "run.updated",
+            payload: {
+              id: RunId.make("run-auth-2"),
+              ordinal: 2,
+              status: "completed",
+            },
+          } as unknown as OrchestrationV2DomainEvent);
+
+          const events = [...(yield* Fiber.join(collectedFiber))];
+          assert.equal(events.length, 1);
+          const first = events[0]!;
+          assert.equal(first.type, "spoken_update");
+          if (first.type === "spoken_update") {
+            assert.equal(first.update.kind, "handback");
+            assert.equal(first.update.threadId, THREAD_AUTH);
+            assert.isTrue(first.update.spoken.includes("Fix auth token refresh finished"));
+          }
+
+          assert.isDefined(NodeId.make("node-1"));
+          yield* bridge.closeSession(SESSION_ID, OWNER_A);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+});

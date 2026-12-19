@@ -656,6 +656,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "voice-live-beta",
+    title: msg("Voice agent (GPT-Live)"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("beta voice agent live gpt-live hands-free bridge earbuds realtime")],
+  },
+  {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "/settings/labs",
