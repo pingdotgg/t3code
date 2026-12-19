@@ -425,6 +425,17 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["gawk: my app/sum.awk:3: x = (", "my app/sum.awk:3", "my app/sum.awk:3"],
+    ["gawk: /tmp/my app/sum.awk:3: x = (", "/tmp/my app/sum.awk:3", "/tmp/my app/sum.awk:3"],
+    ["mawk: my app/m.awk: line 1: missing ) near end of line", "my app/m.awk", "my app/m.awk:1"],
+  ])("opens the spaced program path of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
   it("links nothing in an awk error about an inline program", () => {
     expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
   });
