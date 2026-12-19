@@ -3,6 +3,8 @@ import type {
   ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import * as BigDecimal from "effect/BigDecimal";
+import * as Option from "effect/Option";
 
 import { unknownRecord } from "./clientPolicy.ts";
 
@@ -178,14 +180,29 @@ function typedAnswer(
       if (typeof answer === "boolean") return answer;
       return answer === "true" ? true : answer === "false" ? false : undefined;
     case "number": {
+      const input = typeof answer === "string" ? answer.trim() : answer;
       const parsed =
-        typeof answer === "number"
-          ? answer
-          : typeof answer === "string" && answer.trim().length > 0
-            ? Number(answer.trim())
+        typeof input === "number"
+          ? input
+          : typeof input === "string" && input.length > 0
+            ? Number(input)
             : Number.NaN;
       if (!Number.isFinite(parsed)) return undefined;
-      return field.integer && !Number.isInteger(parsed) ? undefined : parsed;
+      if (!field.integer) return parsed;
+      if (!Number.isInteger(parsed)) return undefined;
+      if (typeof input === "string" && input !== String(parsed)) {
+        // Check the number as JSON will print it, not just the rounded double.
+        const exact = /^0[xob]/i.test(input)
+          ? Option.some(BigDecimal.fromBigInt(BigInt(input)))
+          : BigDecimal.fromString(input);
+        if (
+          Option.isNone(exact) ||
+          !BigDecimal.equals(exact.value, BigDecimal.fromNumberUnsafe(parsed))
+        ) {
+          return undefined;
+        }
+      }
+      return parsed;
     }
     case "choice":
       return typeof answer === "string" && field.values.has(answer) ? answer : undefined;
