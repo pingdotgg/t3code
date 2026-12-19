@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { formatCpuPercent, formatCpuTime } from "./ResourceTelemetryDiagnostics.logic";
+import {
+  formatCpuPercent,
+  formatCpuTime,
+  formatDurationMicros,
+  formatDurationSeconds,
+} from "./ResourceTelemetryDiagnostics.logic";
 
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
 vi.mock("../../i18n/runtime", async (importOriginal) => ({
@@ -35,5 +40,18 @@ describe("formatCpuTime", () => {
     expect(formatCpuTime(12)).toBe("12s");
     expect(formatCpuTime(59.97)).toBe("1m");
     expect(formatCpuTime(5_400)).toBe("1.50h");
+  });
+});
+
+describe("duration formatters", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatDurationMicros(1_500)).toBe("1,50 ms");
+    expect(formatDurationSeconds(2.25)).toBe("2,25");
+  });
+
+  it("drops whole-number decimals", () => {
+    expect(formatDurationMicros(2_000)).toBe("2 ms");
+    expect(formatDurationMicros(1_999_999)).toBe("2 s");
   });
 });

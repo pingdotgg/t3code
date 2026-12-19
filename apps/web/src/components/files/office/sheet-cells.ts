@@ -1,6 +1,7 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import type { XlsxAnchor } from "@betteroffice/xlsx";
 import {
+  extendTo,
   normalizeRange,
   selectionAt,
   type CellAddr,
@@ -157,6 +158,11 @@ export function settleMerges(
   return selectionAt(mergeFocus(cell, landed, hidden));
 }
 
+/** Extends a selection to a cell, as a drag or Shift+click does; a cell in the anchor's merged cell selects just it. */
+export function extendSelection(from: Selection, cell: CellAddr, merges: readonly CellRange[]) {
+  return sameMerge(from.anchor, cell, merges) ? selectionAt(from.anchor) : extendTo(from, cell);
+}
+
 /**
  * One Shift+Arrow step of a range along the axis it moved. A step the merged cells swallow (the covered range does not
  * change) goes past the covered edge when growing, or back to the farthest focus that drops a merged cell when
@@ -231,10 +237,11 @@ export function skipHidden(
   selection: Selection,
   hidden: HiddenSpans,
   merges: readonly CellRange[],
+  bounds: CellAddr = lastCell,
 ): Selection {
   const focus = {
-    row: clear(from.row, selection.focus.row, hidden.rows, lastCell.row),
-    col: clear(from.col, selection.focus.col, hidden.columns, lastCell.col),
+    row: clear(from.row, selection.focus.row, hidden.rows, bounds.row),
+    col: clear(from.col, selection.focus.col, hidden.columns, bounds.col),
   };
 
   if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;

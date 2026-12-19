@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-global-process-runtime -- This bootstrap runs before dependencies are installed. */
-// @effect-diagnostics globalDate:off globalFetch:off - bootstrap has no Effect dependencies.
-// @effect-diagnostics nodeBuiltinImport:off - standalone collector installed outside the checkout.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-fetch -- bootstrap has no Effect dependencies.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone collector installed outside the checkout.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -263,16 +263,18 @@ async function drainTelemetry(
     return false;
   }
   try {
-    const files = NodeFS.readdirSync(queue)
-      .filter((file) => file.endsWith(".json"))
-      .sort(
-        (a, b) =>
-          NodeFS.statSync(NodePath.join(queue, a)).mtimeMs -
-          NodeFS.statSync(NodePath.join(queue, b)).mtimeMs,
-      );
+    const files = NodeFS.readdirSync(queue).filter((file) => file.endsWith(".json"));
     // Bound disk use while offline. Unsent events retry on the next invocation.
-    for (const file of files.slice(0, Math.max(0, files.length - 2000)))
-      NodeFS.rmSync(NodePath.join(queue, file), { force: true });
+    if (files.length > 2000) {
+      const oldest = files
+        .map((file) => {
+          const path = NodePath.join(queue, file);
+          return { path, mtime: NodeFS.statSync(path).mtimeMs };
+        })
+        .sort((a, b) => a.mtime - b.mtime);
+      for (const { path } of oldest.slice(0, files.length - 2000))
+        NodeFS.rmSync(path, { force: true });
+    }
     const credentialsFile = NodePath.join(home, ".config/t3-task-cache/credentials.json");
     const credentials = NodeFS.existsSync(credentialsFile)
       ? JSON.parse(NodeFS.readFileSync(credentialsFile, "utf8"))
