@@ -1877,29 +1877,8 @@ export const makeClaudeQueryRunner = (
         resumeSessionAt = claudeResumeSessionAt(history) ?? resumeSessionAt;
       }
       const environment = sdkOptions.env ?? hostEnvironment;
-      const settings = sdkOptions.settings;
-      const settingsOverridesGitConfig =
-        typeof settings === "object" &&
-        settings !== null &&
-        hasDefinedEnvKey(settings.env, "GIT_CONFIG_COUNT", platform);
-      // Only touch --settings when it defines GIT_CONFIG_COUNT itself, so user/project settings.json
-      // entries aren't clobbered when no --settings override is needed.
       const queryOptions = {
         ...sdkOptions,
-        ...(settingsOverridesGitConfig
-          ? {
-              settings: {
-                ...settings,
-                env: {
-                  ...settings.env,
-                  ...gitMaintenanceEnv(
-                    mergeProcessEnv(environment, settings.env, platform),
-                    platform,
-                  ),
-                },
-              },
-            }
-          : {}),
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
           ...environment,
