@@ -48,4 +48,16 @@ describe("resolveT3McpSummaryAction", () => {
     );
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
   });
+
+  it.each(["set", "list", "delete"])(
+    "keeps panel and Home Screen widget %s calls apart",
+    (verb) => {
+      expect(resolveT3McpSummaryAction(`mcp__t3-code__t3_panel_widget_${verb}`, {})).toBe(
+        `panel-widget-${verb}`,
+      );
+      expect(resolveT3McpSummaryAction(`mcp__t3-code__t3_widget_${verb}`, {})).toBe(
+        `widget-${verb}`,
+      );
+    },
+  );
 });

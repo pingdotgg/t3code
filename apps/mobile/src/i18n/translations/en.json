@@ -14274,6 +14274,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a panel widget ", ["count"], " time"],
+        "other": ["Set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a panel widget ", ["count"], " time"],
+        "other": ["Tried to set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed panel widgets ", ["count"], " time"],
+        "other": ["Listed panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list panel widgets ", ["count"], " time"],
+        "other": ["Tried to list panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a panel widget ", ["count"], " time"],
+        "other": ["Deleted panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a panel widget ", ["count"], " time"],
+        "other": ["Tried to delete panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
   "c2b9464a71145c2c": "Choose a widget",
   "25bccb6a4e3571f5": "That thread didn't load. Check that its environment is connected.",
   "159da61a487ae4d0": ["Sent to ", ["title"], "."],

@@ -14364,6 +14364,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en panelwidget ", ["count"], " gång"],
+        "other": ["Ställde in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade panelwidgetar ", ["count"], " gång"],
+        "other": ["Listade panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista panelwidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en panelwidget ", ["count"], " gång"],
+        "other": ["Tog bort panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "c2b9464a71145c2c": "Välj en widget",
   "25bccb6a4e3571f5": "Tråden lästes inte in. Kontrollera att dess miljö är ansluten.",
   "159da61a487ae4d0": ["Skickat till ", ["title"], "."],

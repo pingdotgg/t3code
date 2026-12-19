@@ -15627,6 +15627,78 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "many": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "one": ["Ustawiono widżet panelu ", ["count"], " raz"],
+        "other": ["Ustawiono widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano ustawić widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano ustawić widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Wyświetlono listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "many": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "one": ["Usunięto widżet panelu ", ["count"], " raz"],
+        "other": ["Usunięto widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano usunąć widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano usunąć widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
   "c2b9464a71145c2c": "Wybierz widżet",
   "25bccb6a4e3571f5": "Nie udało się wczytać tego wątku. Sprawdź, czy jego środowisko jest połączone.",
   "159da61a487ae4d0": ["Wysłano do ", ["title"], "."],

@@ -23788,6 +23788,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Panel-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Panel-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Panel-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Panel-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Panel-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Panel-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
   "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],

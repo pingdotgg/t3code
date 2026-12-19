@@ -52,4 +52,18 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 0,
     });
   });
+
+  it.each([
+    ["panel-widget-set", "Set a panel widget 1 time", "Tried to set panel widgets 2 times"],
+    ["panel-widget-list", "Listed panel widgets 1 time", "Tried to list panel widgets 2 times"],
+    [
+      "panel-widget-delete",
+      "Deleted a panel widget 1 time",
+      "Tried to delete panel widgets 2 times",
+    ],
+  ] as const)("names panel widgets for %s", (action, done, tried) => {
+    const failed: T3ToolSummaryCall = { input: {}, output: undefined, outcome: "failed" };
+    expect(summarizeT3ToolCalls(action, [completed({})]).label).toBe(done);
+    expect(summarizeT3ToolCalls(action, [failed, failed]).label).toBe(tried);
+  });
 });

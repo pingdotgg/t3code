@@ -23717,6 +23717,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configuró un widget del panel ", ["count"], " vez"],
+        "other": ["Configuró widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó configurar un widget del panel ", ["count"], " vez"],
+        "other": ["Intentó configurar widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listó los widgets del panel ", ["count"], " vez"],
+        "other": ["Listó los widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó listar los widgets del panel ", ["count"], " vez"],
+        "other": ["Intentó listar los widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Eliminó un widget del panel ", ["count"], " vez"],
+        "other": ["Eliminó widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó eliminar un widget del panel ", ["count"], " vez"],
+        "other": ["Intentó eliminar widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
   "f50e3d0a2b067ba7": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de T3 Code para teléfonos podrá añadir este widget.",
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],

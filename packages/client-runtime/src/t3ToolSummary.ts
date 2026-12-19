@@ -1666,6 +1666,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "panel-widget-set": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Set a panel widget ${{ count }} time`,
+                other: part`Set panel widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to set a panel widget ${{ count }} time`,
+                other: part`Tried to set panel widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "panel-widget-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed panel widgets ${{ count }} time`,
+                other: part`Listed panel widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list panel widgets ${{ count }} time`,
+                other: part`Tried to list panel widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "panel-widget-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted a panel widget ${{ count }} time`,
+                other: part`Deleted panel widgets ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete a panel widget ${{ count }} time`,
+                other: part`Tried to delete panel widgets ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-set": {
       const count = selected.length;
       label = done

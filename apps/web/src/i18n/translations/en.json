@@ -23409,6 +23409,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a panel widget ", ["count"], " time"],
+        "other": ["Set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a panel widget ", ["count"], " time"],
+        "other": ["Tried to set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed panel widgets ", ["count"], " time"],
+        "other": ["Listed panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list panel widgets ", ["count"], " time"],
+        "other": ["Tried to list panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a panel widget ", ["count"], " time"],
+        "other": ["Deleted panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a panel widget ", ["count"], " time"],
+        "other": ["Tried to delete panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Home Screen widget",
   "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
   "a0a40e4f3b7652dd": [["label"], " entries"],

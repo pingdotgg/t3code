@@ -23825,6 +23825,66 @@
       }
     ]
   ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget du panneau défini ", ["count"], " fois"],
+        "other": ["Widgets du panneau définis ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de définir un widget du panneau ", ["count"], " fois"],
+        "other": ["Tentative de définir des widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widgets du panneau listés ", ["count"], " fois"],
+        "other": ["Widgets du panneau listés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les widgets du panneau ", ["count"], " fois"],
+        "other": ["Tentative de lister les widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Widget du panneau supprimé ", ["count"], " fois"],
+        "other": ["Widgets du panneau supprimés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer un widget du panneau ", ["count"], " fois"],
+        "other": ["Tentative de supprimer des widgets du panneau ", ["count"], " fois"]
+      }
+    ]
+  ],
   "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
   "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
