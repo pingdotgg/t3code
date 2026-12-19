@@ -199,7 +199,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
   const selectedPath = inspector?.selectedPath ?? null;
   const onSelectPath = inspector?.onSelectPath;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const parsed = withoutTestFiles(diff.parsed, hideTests);
+  const parsed = useMemo(() => withoutTestFiles(diff.parsed, hideTests), [diff.parsed, hideTests]);
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
