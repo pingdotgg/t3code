@@ -3084,6 +3084,19 @@ describe("AcpAdapter", () => {
       const followUp = prompt.slice(0, 65_000);
       assert.deepEqual(yield* replayed([`${followUp}${runtimeBlock}`]), [followUp]);
       assert.deepEqual(yield* replayed(["Continue.", runtimeBlock.trimStart()]), ["Continue."]);
+      // Each chunk is cut on its own: only the runtime text goes, not the user's tail.
+      const splitFollowUp = `${"a".repeat(15_000)}${"b".repeat(64_997)}END`;
+      assert.deepEqual(
+        yield* replayed([
+          splitFollowUp.slice(0, 15_000),
+          `${splitFollowUp.slice(15_000)}${runtimeBlock}`,
+        ]),
+        [splitFollowUp],
+      );
+      // A quote whose closing tag lands on the cut is judged by the uncut text, which goes on.
+      const block = runtimeBlock.trimStart();
+      const quoted = `${"z".repeat(65_536 - block.length)}${block} Why?`;
+      assert.deepEqual(yield* replayed([quoted]), [quoted.slice(0, 65_536)]);
 
       // The cut only removes trailing runtime instructions: the whole request stays.
       const tailSplit = envelope.length - 65_000;

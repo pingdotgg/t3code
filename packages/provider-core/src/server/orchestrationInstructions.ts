@@ -183,9 +183,21 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
+/** Whether text opens like T3's prompt envelope, before its end has been seen. */
+export function startsWithT3PromptInstructions(text: string): boolean {
+  return T3_PROMPT_START.test(text);
+}
+
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
+}
+
+/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
+export function t3RuntimeSuffixStart(text: string): number {
+  const start = text.lastIndexOf(T3_RUNTIME_START);
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
+  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
 }
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
@@ -195,9 +207,8 @@ export function stripT3PromptInstructions(text: string): string {
     return match?.[1] ?? match?.[2] ?? text;
   }
   // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const start = text.lastIndexOf(T3_RUNTIME_START);
-  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return text;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "");
+  const end = t3RuntimeSuffixStart(text);
+  return end === -1 ? text : text.slice(0, end);
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
