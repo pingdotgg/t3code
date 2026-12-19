@@ -3439,6 +3439,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(slice.patch).not.toContain("diff --git a/a b/a");
       assert.isTrue(slice.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
+
+      // Only a refused whole diff falls back; a refused files page is not read twice.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output("diff --git a/a b/a\n@@ -1 +1 @@", true)),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffNotFound));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(1, 1))));
+      const error = yield* Effect.flip(
+        cli.getPullRequestDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        }),
+      );
+      assert.strictEqual(error._tag, "GitHubApiNotFoundError");
+      assert.strictEqual(mockedExecute.mock.calls.length, 4);
     }),
   );
 
