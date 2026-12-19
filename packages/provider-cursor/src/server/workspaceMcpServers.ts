@@ -54,11 +54,34 @@ function expand<A>(value: A, resolve: (text: string) => string): A {
   return value;
 }
 
-// Only servers whose literal copy cannot start: the SDK also starts the file-defined copy and
-// loses its handle when it keeps the inline one, and inline configs drop envFile and enabledTools.
+/**
+ * What a stdio MCP server needs to tie its calls to the T3 thread that made them. The SDK starts
+ * these servers with a handful of inherited variables, so the worker's own are not enough.
+ */
+export function cursorMcpThreadEnvironment(
+  threadId: string,
+  environment: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const cliPath = environment.T3CODE_CLI_PATH;
+  return {
+    ...(cliPath ? { T3CODE_CLI_PATH: cliPath } : {}),
+    // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+    T3CODE_THREAD_ID: threadId,
+  };
+}
+
+// An inline config has no envFile or enabledTools, so these servers stay with the SDK.
+function inlineDropsFields(server: unknown): boolean {
+  return (
+    typeof server === "object" &&
+    server !== null &&
+    ("envFile" in server || "enabledTools" in server)
+  );
+}
+
+// Servers whose literal copy cannot start. Every other server keeps the SDK's own expansion.
 function needsWorkspaceExpansion(server: unknown): boolean {
   if (typeof server !== "object" || server === null) return false;
-  if ("envFile" in server || "enabledTools" in server) return false;
   const { command, cwd, args } = server as Record<string, unknown>;
   return (
     [command, cwd].some(
@@ -80,11 +103,20 @@ function cursorProjectSlug(projectRoot: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * The stdio servers of Cursor's `mcp.json` files, as inline servers of one thread. The SDK shares
+ * the copy it starts itself between every agent in a folder, so that copy cannot carry a thread's
+ * id; an inline server of the same name takes its place and is started for each run.
+ */
 export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(function* (
   cwd: string,
   environment: NodeJS.ProcessEnv,
-  // The project file is the checkout's own; a restricted turn must not start its commands.
-  options: { readonly includeProject: boolean },
+  options: {
+    // The project file is the checkout's own; a restricted turn must not start its commands, nor
+    // start a user's server inside the checkout, where a relative command would run its files.
+    readonly includeProject: boolean;
+    readonly threadId: string;
+  },
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -135,14 +167,16 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
     ["pathSeparator", path.sep],
     ["/", path.sep],
   ]);
-  const resolve = (text: string) =>
+  // Without `workspace` this is the SDK's own expansion, which leaves editor variables literal.
+  const resolveWith = (workspace: boolean) => (text: string) =>
     text.replace(
       PLACEHOLDER_PATTERN,
       (match, envName: string | undefined, name: string, fallback: string | undefined) =>
         (envName === undefined
-          ? (variables.get(name) ?? environment[name] ?? fallback)
-          : (environment[envName] ?? "")) ?? match,
+          ? ((workspace ? variables.get(name) : undefined) ?? environment[name] ?? fallback)
+          : (environment[envName] ?? (workspace ? "" : undefined))) ?? match,
     );
+  const threadEnvironment = cursorMcpThreadEnvironment(options.threadId, environment);
 
   const seen = new Set<string>();
   const servers: Record<string, McpServerConfig> = {};
@@ -152,26 +186,33 @@ export const cursorWorkspaceMcpServers = Effect.fn("cursorWorkspaceMcpServers")(
   ]) {
     const contents = yield* readJsonc(file);
     // Like the SDK, expand before validating, so `"type": "${env:TYPE}"` is valid.
-    const config = decodeCursorMcpFile(expand(contents, resolve));
+    const config = decodeCursorMcpFile(expand(contents, resolveWith(true)));
     if (Option.isNone(config)) continue;
+    const literal = Option.getOrUndefined(
+      decodeCursorMcpFile(expand(contents, resolveWith(false))),
+    );
     const rawServers = (
       contents as {
         readonly mcpServers: Record<string, unknown>;
       }
     ).mcpServers;
-    for (const [name, server] of Object.entries(config.value.mcpServers)) {
+    for (const name of Object.keys(config.value.mcpServers)) {
       if (seen.has(name)) continue;
       seen.add(name);
       // Plugin definitions take precedence in the SDK, which can see enabled plugins.
-      if (
-        "command" in server &&
-        !name.startsWith("plugin-") &&
-        needsWorkspaceExpansion(rawServers[name])
-      ) {
-        disabled ??= yield* loadDisabled;
-        if (disabled.has(name)) continue;
-        servers[name] = { ...server, cwd: server.cwd ?? projectRoot } as McpServerConfig;
-      }
+      if (name.startsWith("plugin-") || inlineDropsFields(rawServers[name])) continue;
+      const workspace = needsWorkspaceExpansion(rawServers[name]);
+      const server = (workspace ? config.value : literal)?.mcpServers[name];
+      if (server === undefined || !("command" in server)) continue;
+      disabled ??= yield* loadDisabled;
+      if (disabled.has(name)) continue;
+      const serverCwd =
+        server.cwd ?? (workspace ? projectRoot : options.includeProject ? cwd : undefined);
+      servers[name] = {
+        ...server,
+        env: { ...server.env, ...threadEnvironment },
+        ...(serverCwd === undefined ? {} : { cwd: serverCwd }),
+      } as McpServerConfig;
     }
   }
   return servers;

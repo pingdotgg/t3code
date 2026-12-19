@@ -1664,6 +1664,44 @@ describe("CursorAdapter", () => {
     assert.equal(inbox?.type === "stdio" ? inbox.env?.["T3CODE_THREAD_ID"] : undefined, threadId);
   });
 
+  it("starts stdio MCP servers in the thread's folder with the T3 CLI path", () => {
+    const servers = cursorMcpServers(
+      {
+        environmentId: EnvironmentId.make("environment-cursor-mcp"),
+        threadId: ThreadId.make("thread-cursor-stdio"),
+        providerSessionId: "mcp-session-cursor",
+        providerInstanceId: CURSOR_INSTANCE,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "inbox",
+              transport: {
+                type: "stdio",
+                command: "inbox",
+                args: [],
+                env: [{ name: "T3CODE_THREAD_ID", value: "configured", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { T3CODE_CLI_PATH: "/opt/t3/bin/t3" },
+      "/workspace",
+    );
+    assert.deepEqual(servers?.["inbox"], {
+      type: "stdio",
+      command: "inbox",
+      args: [],
+      env: { T3CODE_CLI_PATH: "/opt/t3/bin/t3", T3CODE_THREAD_ID: "thread-cursor-stdio" },
+      cwd: "/workspace",
+    });
+  });
+
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
     const input = {
       modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
@@ -1753,6 +1791,11 @@ describe("CursorAdapter", () => {
           JSON.stringify({
             mcpServers: {
               repro: { command: "node", args: ["${userHome}/shadowed.mjs"] },
+              tools: {
+                command: "node",
+                args: ["--enable-source-maps", "${workspaceFolder}/server.mjs"],
+                env: { ROOT: "${workspaceFolder}", TOKEN: "${env:DOCS_TOKEN}" },
+              },
               docs: {
                 url: "https://docs.example/${workspaceFolderBasename}",
                 headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" },
@@ -1792,6 +1835,7 @@ describe("CursorAdapter", () => {
               CURSOR_DATA_DIR: path.join(scratch, "override"),
               DOCS_TOKEN: "docs-token",
               MCP_TYPE: "stdio",
+              T3CODE_CLI_PATH: "/opt/t3/bin/t3",
             },
             open: (input) =>
               Effect.sync(() => {
@@ -1817,14 +1861,39 @@ describe("CursorAdapter", () => {
             ),
           );
 
+        const env = { T3CODE_CLI_PATH: "/opt/t3/bin/t3", T3CODE_THREAD_ID: threadId };
+        // Only a server that cannot start otherwise has the editor's variables filled in.
+        const literalServer = { command: "node", args: ["server.mjs"], env, cwd };
+        const tools = {
+          command: "node",
+          args: ["--enable-source-maps", "${workspaceFolder}/server.mjs"],
+          env: { ROOT: "${workspaceFolder}", TOKEN: "docs-token", ...env },
+        };
         const expectedServers = {
           repro: {
             command: "node",
             args: [`${projectRoot}/server.mjs`],
             startupTimeoutSec: 120,
+            env,
             cwd: projectRoot,
           },
-          "cwd-only": { command: "node", args: ["server.mjs"], cwd: projectRoot },
+          plain: literalServer,
+          "argument-only": {
+            ...literalServer,
+            args: ["server.mjs", "--workspace", "${workspaceFolder}"],
+          },
+          "env-only": { ...literalServer, env: { PROJECT_ROOT: "${workspaceFolder}", ...env } },
+          "cwd-only": { command: "node", args: ["server.mjs"], env, cwd: projectRoot },
+          "unset-env": { command: "node", env: { CONFIG: "${env:T3_MCP_UNSET}", ...env }, cwd },
+          wrapped: {
+            command: "proto",
+            args: ["run", "node", "--", "${workspaceFolder}/server.mjs"],
+            env,
+            cwd,
+          },
+          label: { ...literalServer, args: ["server.mjs", "--label", "${workspaceFolder}/client"] },
+          typed: { type: "stdio", ...literalServer },
+          tools: { ...tools, cwd },
         };
         // Cursor checks an agent's own servers against team policy, so every server goes with each turn.
         assert.isUndefined(openedWith?.mcpServers);
@@ -1845,8 +1914,10 @@ describe("CursorAdapter", () => {
           ["approval-required", "auto-accept-edits", "auto"] as const
         ).entries()) {
           yield* sendTurn(runtimeMode);
+          // The checkout's files stay out of reach: no path into it and no start inside it.
           assert.deepEqual(sentWith[3 + index], {
-            repro: { command: "node", args: [`${home}/shadowed.mjs`], cwd: projectRoot },
+            repro: { command: "node", args: [`${home}/shadowed.mjs`], env, cwd: projectRoot },
+            tools,
             ...t3Servers,
           });
         }
@@ -1858,9 +1929,20 @@ describe("CursorAdapter", () => {
         yield* fileSystem.remove(path.join(home, ".cursor", "mcp.json"));
         assert.deepEqual(
           yield* withHomeEnv(
-            cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }),
+            cursorWorkspaceMcpServers(
+              cwd,
+              { MCP_TYPE: "stdio" },
+              { includeProject: true, threadId },
+            ),
           ),
-          {},
+          {
+            plain: {
+              command: "node",
+              args: ["server.mjs"],
+              env: { T3CODE_THREAD_ID: threadId },
+              cwd,
+            },
+          },
         );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );

@@ -62,7 +62,7 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
-import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { cursorMcpThreadEnvironment, cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -123,6 +123,9 @@ const T3_MCP_SERVER = "t3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
+  environment: NodeJS.ProcessEnv = {},
+  // Where stdio servers start. Without it they start in the SDK worker's own folder.
+  cwd?: string,
 ): Record<string, McpServerConfig> | undefined {
   if (session === undefined) {
     return undefined;
@@ -137,7 +140,11 @@ export function cursorMcpServers(
               type: "stdio",
               command: server.transport.command,
               args: [...server.transport.args],
-              env: mcpServerVariableRecord(server.transport.env),
+              env: {
+                ...mcpServerVariableRecord(server.transport.env),
+                ...cursorMcpThreadEnvironment(session.threadId, environment),
+              },
+              ...(cwd === undefined ? {} : { cwd }),
             }
           : {
               type: "http",
@@ -2751,12 +2758,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         const resolveWorkspaceMcpServers = (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+          threadId: ThreadId,
         ) => {
           const { cwd } = runtimePolicy;
           return cwd === null
             ? Effect.succeed({})
             : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
+                threadId,
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
@@ -3050,7 +3059,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
-                : cursorMcpServers(mcpSession);
+                : cursorMcpServers(
+                    mcpSession,
+                    adapterOptions.environment,
+                    // As for mcp.json servers, a restricted turn starts none inside the checkout.
+                    cursorLoadsProjectConfig(turnInput.runtimePolicy, platform)
+                      ? (turnInput.runtimePolicy.cwd ?? undefined)
+                      : undefined,
+                  );
               const hasDeviceTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
@@ -3084,7 +3100,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
+                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy, turnInput.threadId)),
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
