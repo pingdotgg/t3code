@@ -19,7 +19,16 @@ const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
+const upstreamGetTransformOptions = config.transformer?.getTransformOptions;
+config.transformer = {
+  ...config.transformer,
+  async getTransformOptions(...args) {
+    const options = (await upstreamGetTransformOptions?.(...args)) ?? {};
+    return { ...options, transform: { ...options.transform, inlineRequires: true } };
+  },
+};
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
+const upstreamResolveRequest = config.resolver?.resolveRequest;
 config.resolver = {
   ...config.resolver,
   blockList: [
@@ -30,6 +39,15 @@ config.resolver = {
         : []),
     new RegExp(`${escapedWorkspaceRoot}[/\\\\]\\.t3[/\\\\].*`),
   ],
+  // With inlineRequires, Metro 0.88 can lose an import's ESM mark and resolve it with the
+  // "require" condition; workspace packages export only "import". Remove once Metro ships
+  // facebook/metro#2403.
+  resolveRequest(context, moduleName, platform) {
+    const resolve = upstreamResolveRequest ?? context.resolveRequest;
+    if (!moduleName.startsWith("@t3tools/")) return resolve(context, moduleName, platform);
+    const conditionNames = [...context.unstable_conditionNames, "import"];
+    return resolve({ ...context, unstable_conditionNames: conditionNames }, moduleName, platform);
+  },
   extraNodeModules: {
     ...config.resolver?.extraNodeModules,
     "@t3tools/mobile-third-party-licenses": generatedLicenseModuleRoot,
