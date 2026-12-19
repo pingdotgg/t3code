@@ -76,7 +76,8 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
-  const retryPending = displayPassed && resetAt !== thread.runtime.usageLimitResetAt;
+  const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
+  const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
@@ -195,6 +196,9 @@ export function UsageLimitRecoveryCard({
                       : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                   : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
+        {workspaceLimit && isRetry && resumes && resetText !== null ? (
+          <Text className="text-sm text-foreground-muted">{resetText}</Text>
+        ) : null}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">

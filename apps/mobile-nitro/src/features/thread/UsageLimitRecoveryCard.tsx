@@ -90,8 +90,10 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
-  const resumesUpcoming = canSchedule && scheduled && !displayPassed;
-  const retryPending = displayPassed && resetAt !== thread.runtime.usageLimitResetAt;
+  const resumes = canSchedule && scheduled;
+  const resumesUpcoming = resumes && !displayPassed;
+  const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
+  const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
   const resetText = retryPending
@@ -207,6 +209,11 @@ function UsageLimitRecoveryCardContent(props: {
         <Text fontSize={14} color={chatGptLimit ? theme.muted : theme.warningForeground}>
           {message}
         </Text>
+        {workspaceLimit && isRetry && resumes && resetText !== null ? (
+          <Text fontSize={14} color={theme.muted}>
+            {resetText}
+          </Text>
+        ) : null}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44 pt touch height so the links sit 8 pt under the text.
           <View
