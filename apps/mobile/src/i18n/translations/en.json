@@ -13172,6 +13172,7 @@
     "% of the pool"
   ],
   "427c46cf712e8cb6": "Reset credits",
+  "0eed4c3ab456dc9b": ["Use a reset credit on ", ["provider"], "?"],
   "79846f578813afa9": "Hide account label",
   "405bf172f0f71621": "Reveal account label",
   "fd121a8a212b5242": "This connection cannot manage provider accounts.",
