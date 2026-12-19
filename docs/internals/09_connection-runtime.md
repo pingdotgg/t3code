@@ -13,11 +13,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
-  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins. On mobile, a passed probe also keeps
-  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
-  update.
+  one exception: a socket that died during suspension can give no close event. On mobile resume
+  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
+  changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
@@ -75,5 +75,14 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
+- Loading a thread nobody is reading must not subscribe to it. The server counts each thread
+  subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
+  load fetches the bounded snapshot over HTTP
+  ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
+- A background load writes the saved copy and nothing else. It never installs its page in memory
+  and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
+  the next open, and a reader saves it without a sequence check when it leaves, so a page the
+  store refused could be written over a newer copy. The store replaces only an absent or older
+  copy, checked at the write, because another tab can save in between.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

@@ -88,6 +88,18 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
     const azure = /^([^/?#]+)\/([^/?#]+)\/_git\/([^/?#]+)$/.exec(parsed.path);
     return azure ? `git@ssh.dev.azure.com:v3/${azure[1]}/${azure[2]}/${azure[3]}` : null;
   }
+  // Legacy organizations: `{org}@vs-ssh.visualstudio.com:v3/{org}/{project}/{repo}` over SSH,
+  // `https://{org}.visualstudio.com/[DefaultCollection/]{project}/_git/{repo}` over HTTPS.
+  if (parsed.protocol === "ssh" && parsed.host.toLowerCase() === "vs-ssh.visualstudio.com") {
+    const azure = /^v3\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)$/.exec(parsed.path);
+    return azure ? `https://${azure[1]}.visualstudio.com/${azure[2]}/_git/${azure[3]}` : null;
+  }
+  const legacyAzure = /^([^.]+)\.visualstudio\.com$/i.exec(parsed.host);
+  if (parsed.protocol === "https" && legacyAzure) {
+    const azure = /^(?:DefaultCollection\/)?([^/?#]+)\/_git\/([^/?#]+)$/i.exec(parsed.path);
+    const org = legacyAzure[1];
+    return azure ? `${org}@vs-ssh.visualstudio.com:v3/${org}/${azure[1]}/${azure[2]}` : null;
+  }
   // Bitbucket Cloud serves SSH only from `ssh.bitbucket.org` and HTTPS only from `bitbucket.org`.
   const host = /^(?:(?:alt)?ssh\.)?bitbucket\.org$/i.test(parsed.host)
     ? protocol === "ssh"

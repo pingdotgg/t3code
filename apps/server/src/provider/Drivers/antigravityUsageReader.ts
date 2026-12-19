@@ -161,12 +161,16 @@ const MODEL_IDS: Record<number, string> = {
   1681: "gemini-pro-orchestrator-argon",
 };
 
-// Effort and routing variants share the base model's price.
+// Effort and routing variants share the base model's price. `-h` is
+// Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
 export const antigravityRateModel = (model: string) => {
-  const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-    "",
-  );
+  const base =
+    model.startsWith("gemini-") && /-[bh]$/.test(model)
+      ? model.slice(0, -2)
+      : model.replace(
+          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+          "",
+        );
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
     ? "gemini-3.5-flash"
     : model === "gemini-3.7-flash-safety-le"
@@ -281,9 +285,22 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
   }
 }
 
-/** Batch rows while capping per-page blob bytes so multi-MB rows cannot stall the event loop. */
-const GENERATION_PAGE_ROWS = 1;
-const STEP_PAGE_ROWS = 256;
+/** Bound each turn by rows and blob bytes; blobs over INLINE_BLOB_BYTES are fetched alone by rowid. */
+const GENERATION_BATCH_ROWS = 64;
+const STEP_BATCH_ROWS = 256;
+const BATCH_BYTES = 512 * 1024;
+const INLINE_BLOB_BYTES = 128 * 1024;
+
+// typeof() and length() read only SQLite's record header, keeping oversized blobs and non-blob text unread.
+// Return 1 for oversized blobs and 0 for other non-blob/non-null types so JS distinguishes them without an extra column.
+const metadataScan = (table: "gen_metadata" | "steps", column: "data" | "metadata") =>
+  `SELECT rowid AS row_id, idx,
+    CASE typeof(${column})
+      WHEN 'null' THEN NULL
+      WHEN 'blob' THEN CASE WHEN length(${column}) > ${INLINE_BLOB_BYTES} THEN 1 ELSE ${column} END
+      ELSE 0
+    END AS data
+  FROM ${table} ORDER BY rowid`;
 
 const readDatabase = Effect.fn("readDatabase")(function* (
   path: string,
@@ -322,45 +339,72 @@ const readDatabase = Effect.fn("readDatabase")(function* (
         );
         // Not a conversation store, e.g. agy's conversation_summaries.db index.
         if (!tables.has("gen_metadata") && !tables.has("steps")) return null;
-        // Seek by rowid regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
+        // Stream in rowid order regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
+        // Both table scans share the readDatabase span.
         const readMetadata = Effect.fnUntraced(function* (
-          query: string,
-          pageRows: number,
+          table: "gen_metadata" | "steps",
+          column: "data" | "metadata",
+          batchRows: number,
           step: boolean,
         ) {
-          const statement = yield* decode(() => db.prepare(query));
-          const entries: Array<{ idx: number; entry: Metadata }> = [];
-          let after = -Infinity;
-          while (true) {
-            const page = yield* decode(() => {
-              const rows = statement.all(after, pageRows);
-              let lastRowId = after;
-              for (const row of rows) {
-                const rowId = row["row_id"];
-                if (typeof rowId === "number") lastRowId = rowId;
-                // Filter outside SQL to bound scans to one page, including rows without metadata.
-                const data = row["data"];
-                if (step && data === null) continue;
-                const idx = row["idx"];
-                if (typeof idx !== "number") {
-                  throw new Error("Invalid Antigravity metadata idx");
+          return yield* Effect.acquireUseRelease(
+            decode(() => db.prepare(metadataScan(table, column)).iterate()),
+            (rows) =>
+              Effect.gen(function* () {
+                const entries: Array<{ idx: number; entry: Metadata }> = [];
+                let lookup: NodeSqlite.StatementSync | undefined;
+                const push = (idx: unknown, data: unknown) => {
+                  if (step && data === null) return;
+                  if (typeof idx !== "number") throw new Error("Invalid Antigravity metadata idx");
+                  entries.push({ idx, entry: metadata(blob(data), step) });
+                };
+                while (true) {
+                  const batch = yield* decode(() => {
+                    let count = 0;
+                    let bytes = 0;
+                    while (count < batchRows && bytes + INLINE_BLOB_BYTES <= BATCH_BYTES) {
+                      const next = rows.next();
+                      if (next.done) return { count, done: true, oversized: undefined };
+                      count += 1;
+                      const row = next.value;
+                      const data = row["data"];
+                      if (data === 1) {
+                        if (typeof row["idx"] !== "number") {
+                          throw new Error("Invalid Antigravity metadata idx");
+                        }
+                        return { count, done: false, oversized: row };
+                      }
+                      if (data instanceof Uint8Array) bytes += data.byteLength;
+                      push(row["idx"], data);
+                    }
+                    return { count, done: false, oversized: undefined };
+                  });
+                  if (batch.count > 0) yield* Effect.yieldNow;
+                  if (batch.done) break;
+                  const oversized = batch.oversized;
+                  if (oversized === undefined) continue;
+                  yield* decode(() => {
+                    lookup ??= db.prepare(`SELECT ${column} AS data FROM ${table} WHERE rowid = ?`);
+                    const rowId = oversized["row_id"];
+                    push(
+                      oversized["idx"],
+                      lookup.get(typeof rowId === "number" ? rowId : null)?.["data"],
+                    );
+                  });
+                  yield* Effect.yieldNow;
                 }
-                entries.push({ idx, entry: metadata(blob(data), step) });
-              }
-              return { count: rows.length, lastRowId };
-            });
-            if (page.count < pageRows) break;
-            after = page.lastRowId;
-            yield* Effect.yieldNow;
-          }
-          return entries.sort((a, b) => a.idx - b.idx);
+                return entries.sort((a, b) => a.idx - b.idx);
+              }),
+            (rows) =>
+              Effect.sync(() => {
+                try {
+                  rows.return?.();
+                } catch {}
+              }),
+          );
         });
         const generations = tables.has("gen_metadata")
-          ? yield* readMetadata(
-              "SELECT rowid AS row_id, idx, data FROM gen_metadata WHERE rowid > ? ORDER BY rowid LIMIT ?",
-              GENERATION_PAGE_ROWS,
-              false,
-            )
+          ? yield* readMetadata("gen_metadata", "data", GENERATION_BATCH_ROWS, false)
           : [];
         let trajectoryTimestamp: number | null = null;
         if (tables.has("trajectory_metadata_blob")) {
@@ -379,11 +423,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
           }
         }
         const steps = tables.has("steps")
-          ? yield* readMetadata(
-              "SELECT rowid AS row_id, idx, metadata AS data FROM steps WHERE rowid > ? ORDER BY rowid LIMIT ?",
-              STEP_PAGE_ROWS,
-              true,
-            )
+          ? yield* readMetadata("steps", "metadata", STEP_BATCH_ROWS, true)
           : [];
         return yield* decode(() => {
           const models = new Map<number, string | null>();
@@ -504,9 +544,16 @@ export interface AntigravityResolvedSnapshot {
   readonly existingDirs: ReadonlySet<string>;
 }
 
+interface AntigravityProvisionalResolution {
+  readonly inputs: readonly NonNullable<AntigravityDatabaseData>[];
+  readonly records: readonly (readonly UsageRecord[])[];
+}
+
 export interface AntigravityUsageCache {
   readonly databases: Map<string, CachedDatabase>;
   resolved: AntigravityResolvedSnapshot | undefined;
+  /** Transient warm-restart resolution staged until the next exact scan; never persisted or treated as fresh. */
+  provisional: AntigravityProvisionalResolution | undefined;
   lastScannedAtMs: number;
   dirty: boolean;
 }
@@ -515,12 +562,13 @@ export interface AntigravityUsageCache {
 export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   databases: new Map(),
   resolved: undefined,
+  provisional: undefined,
   lastScannedAtMs: 0,
   dirty: false,
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 1 as const;
+const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -820,6 +868,26 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   return files as readonly AntigravityUsageFile[];
 });
 
+// `resolveCandidates` computes records solely from the ordered `data` objects; only root/path vary.
+function reuseProvisionalResolution(
+  provisional: AntigravityProvisionalResolution | undefined,
+  pending: ReadonlyArray<{
+    readonly root: string;
+    readonly path: string;
+    readonly data: NonNullable<AntigravityDatabaseData>;
+  }>,
+): readonly AntigravityUsageFile[] | undefined {
+  if (provisional === undefined || provisional.inputs.length !== pending.length) return undefined;
+  for (let index = 0; index < pending.length; index += 1) {
+    if (provisional.inputs[index] !== pending[index]!.data) return undefined;
+  }
+  return pending.map(({ root, path }, index) => ({
+    root,
+    path,
+    records: provisional.records[index]!,
+  }));
+}
+
 function filterFilesBySinceMs(
   files: readonly AntigravityUsageFile[],
   sinceMs: number,
@@ -854,7 +922,8 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
         let walPart = "-";
         try {
           const wal = await statFile(`${item.path}-wal`);
-          walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
+          // Our own read-only open creates an empty WAL; it holds no commits, so match a missing one.
+          if (wal.size > 0) walPart = `${wal.size}:${wal.mtimeMs}:${wal.ctimeMs}`;
         } catch {}
         results[index] = {
           ...item,
@@ -930,7 +999,14 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
       }
     }
   }
-  const files = yield* resolveCandidates(pending);
+  const reused = reuseProvisionalResolution(cache.provisional, pending);
+  const files = reused ?? (yield* resolveCandidates(pending));
+  if (reused === undefined && cache.resolved === undefined) {
+    cache.provisional = {
+      inputs: pending.map(({ data }) => data),
+      records: files.map((file) => file.records),
+    };
+  }
   return {
     files: filterFilesBySinceMs(files, sinceMs),
     errors: [] as readonly string[],
@@ -1127,6 +1203,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           .map((item) => `${item.root}\0${item.canonical}\0${item.fingerprint}`)
           .join("\u0002")}`;
 
+  const provisional = cache?.provisional;
+  if (cache !== undefined) cache.provisional = undefined;
+
   if (allCacheHit && cache?.resolved !== undefined && cache.resolved.signature === signature) {
     cache.resolved = { ...cache.resolved, rootsKey, existingDirs };
     return {
@@ -1136,7 +1215,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     };
   }
 
-  const allFiles = yield* resolveCandidates(pending);
+  const allFiles =
+    reuseProvisionalResolution(provisional, pending) ?? (yield* resolveCandidates(pending));
   if (cache !== undefined) {
     cache.resolved = {
       rootsKey,
