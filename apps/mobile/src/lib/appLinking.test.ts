@@ -9,6 +9,7 @@ import {
   findStackRoute,
   restoreDraftLinkState,
   shouldHandleAppLink,
+  takeCachedAndroidNotificationPath,
   updateLinkedRoute,
 } from "./appLinking";
 
@@ -40,7 +41,7 @@ describe("shouldHandleAppLink", () => {
 
 describe("consumeInitialAppURL", () => {
   it("clears a handled Android launch URL once consumed so a later reload does not reopen it", async () => {
-    let activityUrl: string | null = "t3code://threads/env-1/settled-thread";
+    let activityUrl: string | null = "agentvela://threads/env-1/settled-thread";
     const clearInitialURL = vi.fn();
     const consumeNativeLaunchIntent = vi.fn(async () => {
       if (activityUrl === null) return false;
@@ -56,7 +57,7 @@ describe("consumeInitialAppURL", () => {
         isAndroid: true,
       });
 
-    await expect(read()).resolves.toBe("t3code://threads/env-1/settled-thread");
+    await expect(read()).resolves.toBe("agentvela://threads/env-1/settled-thread");
     expect(clearInitialURL).toHaveBeenCalledTimes(1);
     expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
 
@@ -72,33 +73,33 @@ describe("consumeInitialAppURL", () => {
     await expect(
       consumeInitialAppURL({
         getInitialURL: async () =>
-          "t3code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1",
+          "agentvela-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: true,
       }),
-    ).resolves.toBe("t3code-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1");
+    ).resolves.toBe("agentvela-dev://expo-development-client/?url=http%3A%2F%2F127.0.0.1");
 
     await expect(
       consumeInitialAppURL({
-        getInitialURL: async () => "t3code://expo-sharing/anything",
+        getInitialURL: async () => "agentvela://expo-sharing/anything",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: true,
       }),
-    ).resolves.toBe("t3code://expo-sharing/anything");
+    ).resolves.toBe("agentvela://expo-sharing/anything");
 
     await expect(
       consumeInitialAppURL({
-        getInitialURL: async () => "t3code://threads/env-1/thread-1",
+        getInitialURL: async () => "agentvela://threads/env-1/thread-1",
         clearInitialURL,
         consumeNativeLaunchIntent,
         cloudConfigured: true,
         isAndroid: false,
       }),
-    ).resolves.toBe("t3code://threads/env-1/thread-1");
+    ).resolves.toBe("agentvela://threads/env-1/thread-1");
 
     expect(clearInitialURL).not.toHaveBeenCalled();
     expect(consumeNativeLaunchIntent).not.toHaveBeenCalled();
@@ -116,13 +117,13 @@ describe("consumeInitialAppURL", () => {
     try {
       await expect(
         consumeInitialAppURL({
-          getInitialURL: async () => "t3code://threads/env-1/thread-1",
+          getInitialURL: async () => "agentvela://threads/env-1/thread-1",
           clearInitialURL,
           consumeNativeLaunchIntent,
           cloudConfigured: true,
           isAndroid: true,
         }),
-      ).resolves.toBe("t3code://threads/env-1/thread-1");
+      ).resolves.toBe("agentvela://threads/env-1/thread-1");
 
       expect(clearInitialURL).toHaveBeenCalledTimes(1);
       expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
@@ -130,6 +131,39 @@ describe("consumeInitialAppURL", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe("takeCachedAndroidNotificationPath", () => {
+  function cachedLinking(url: string | null) {
+    const linking = {
+      url,
+      getLinkingURL: () => linking.url,
+      clearInitialURL: vi.fn(() => {
+        linking.url = null;
+      }),
+    };
+    return linking;
+  }
+
+  it("opens a notification tap that arrived before navigation was ready, once", () => {
+    const linking = cachedLinking("agentvela-preview://threads/env-1/thread-1");
+
+    expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/env-1/thread-1");
+    expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
+    expect(linking.clearInitialURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves other cached links and a newer cached tap alone", () => {
+    const other = cachedLinking("agentvela://pair?pairingUrl=x");
+    expect(takeCachedAndroidNotificationPath(other)).toBeUndefined();
+
+    const newer = cachedLinking("agentvela://threads/env-1/thread-2");
+    expect(
+      takeCachedAndroidNotificationPath(newer, "agentvela://threads/env-1/thread-1"),
+    ).toBeUndefined();
+    expect(other.clearInitialURL).not.toHaveBeenCalled();
+    expect(newer.clearInitialURL).not.toHaveBeenCalled();
   });
 });
 
