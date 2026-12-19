@@ -335,7 +335,7 @@ const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
 );
 
-// The launcher reads the receiver optionally, so the dependency has to be provided by hand.
+// The launcher reads the receiver and settings optionally; the receiver layer brings settings along.
 const layerExternalLauncher = ExternalLauncher.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
 );

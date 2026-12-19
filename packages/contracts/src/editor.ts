@@ -147,10 +147,31 @@ export const EDITORS = [
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
+  // Last, so the first-available fallback never prefers it over a detected editor.
+  { id: "custom", label: "Custom command", commands: null, launchStyle: "direct-path" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
+
+// Global, so callers use replace/search; test() would carry lastIndex between calls.
+export const CUSTOM_EDITOR_PLACEHOLDER = /\{(path|line|column|projectRoot)\}/g;
+
+/** Trims each argument and drops empty ones, as the server reads the custom editor template. */
+export function normalizeCustomEditorCommand(template: ReadonlyArray<string>): string[] {
+  return template.map((arg) => arg.trim()).filter((arg) => arg.length > 0);
+}
+
+/** Normalized args, or undefined when the first one is missing or could execute a placeholder value. */
+export function configuredCustomEditorCommand(
+  template: ReadonlyArray<string>,
+): ReadonlyArray<string> | undefined {
+  const args = normalizeCustomEditorCommand(template);
+  const command = args[0];
+  return command === undefined || command.search(CUSTOM_EDITOR_PLACEHOLDER) !== -1
+    ? undefined
+    : args;
+}
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;

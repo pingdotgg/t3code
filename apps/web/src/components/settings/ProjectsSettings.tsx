@@ -6,6 +6,7 @@ import { FolderOpenIcon, FolderPlusIcon, LayersIcon } from "lucide-react";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
+import { CustomEditorCommandSettingsRow } from "./CustomEditorCommandSettingsRow";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -81,6 +82,9 @@ export function ProjectsSettings() {
               </SettingsSection>
             ) : null}
             <ProjectActionsSettings />
+            <SettingsSection title={gt`Open in editor`}>
+              <CustomEditorCommandSettingsRow />
+            </SettingsSection>
           </div>
         </SettingsPageContainer>
       )}

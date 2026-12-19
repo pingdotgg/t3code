@@ -122,6 +122,7 @@ import {
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
   compactProviderModelCapabilities,
+  configuredCustomEditorCommand,
   diffServerSettingsWire,
   encodeSparseServerSettings,
   serverConfigSnapshotDigest,
@@ -403,6 +404,16 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+const editorConfigOf = ({
+  availableEditors,
+  shellRevealInFileManager,
+  shellRevealInFileManagerKind,
+}: ClientServerConfig) => ({
+  availableEditors,
+  ...(shellRevealInFileManager === undefined ? {} : { shellRevealInFileManager }),
+  ...(shellRevealInFileManagerKind === undefined ? {} : { shellRevealInFileManagerKind }),
+});
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
@@ -495,12 +506,23 @@ const withLateConfigDiscovery = <E, R>(
               shellRevealInFileManagerKind: _revealKind,
               ...rest
             } = current;
-            const next = { ...rest, ...event.editorConfig };
+            // Discovery read the custom command before it finished; the current setting wins.
+            const discovered = event.editorConfig.availableEditors.filter(
+              (editor) => editor !== "custom",
+            );
+            const editorConfig = {
+              ...event.editorConfig,
+              availableEditors:
+                configuredCustomEditorCommand(current.settings.customEditorCommand) === undefined
+                  ? discovered
+                  : [...discovered, "custom" as const],
+            };
+            const next = { ...rest, ...editorConfig };
             return [
               next,
               [
                 discoveryDeltas
-                  ? { version: 1, type: "discoveryUpdated", payload: event.editorConfig }
+                  ? { version: 1, type: "discoveryUpdated", payload: editorConfig }
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
@@ -547,8 +569,32 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
-            if (event.label === current.environment.label) return [updated, [event.event]];
+            const customConfigured =
+              configuredCustomEditorCommand(event.event.payload.settings.customEditorCommand) !==
+              undefined;
+            const editorsChanged = customConfigured !== current.availableEditors.includes("custom");
+            const availableEditors = editorsChanged
+              ? customConfigured
+                ? [...current.availableEditors, "custom" as const]
+                : current.availableEditors.filter((editor) => editor !== "custom")
+              : current.availableEditors;
+            const updated = {
+              ...current,
+              settings: event.event.payload.settings,
+              availableEditors,
+            };
+            if (event.label === current.environment.label) {
+              if (!editorsChanged) return [updated, [event.event]];
+              return [
+                updated,
+                [
+                  event.event,
+                  discoveryDeltas
+                    ? { version: 1, type: "discoveryUpdated", payload: editorConfigOf(updated) }
+                    : { version: 1, type: "snapshot", config: updated },
+                ],
+              ];
+            }
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
               ...updated,
