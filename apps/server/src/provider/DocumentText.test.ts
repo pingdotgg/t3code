@@ -87,7 +87,7 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v27.txt");
+      expect(sidecar).toBe(path + "-v28.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -126,8 +126,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v21.txt");
-        expect(NodeFS.readFileSync(path + "-v21.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v22.txt");
+        expect(NodeFS.readFileSync(path + "-v22.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -613,6 +613,16 @@ describe("DocumentText", () => {
         [square("y"), "y^2"],
         [mathRun("(a+b") + square(")"), "(a+b)^2"],
         [mathRun("|x") + square("|"), "|x|^2"],
+        [square("[a+b]"), "[a+b]^2"],
+        [square("(a)+(b)"), "((a)+(b))^2"],
+        [square("[0,1)"), "([0,1))^2"],
+        [square("(x∈[0,1))"), "(x∈[0,1))^2"],
+        [derivative(mathRun("[0,1)∪(2,3]")), "([0,1)∪(2,3])′"],
+        [derivative(mathRun("{x|x∈[0,1)}")), "{x|x∈[0,1)}′"],
+        [
+          `<eq:sSub><eq:e><eq:d><eq:dPr><eq:begChr eq:val="["/><eq:endChr eq:val="]"/></eq:dPr><eq:e>${mathRun("a+b")}</eq:e></eq:d></eq:e><eq:sub>${mathRun("i")}</eq:sub></eq:sSub>`,
+          "[a+b]_i",
+        ],
       ] as const;
       for (const extension of [".docx", ".pptx"] as const) {
         const word = extension === ".docx";
@@ -635,11 +645,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v25.txt" : "-v22.txt");
-        NodeFS.writeFileSync(stale, "a/b′");
+        const stale = path + (word ? "-v27.txt" : "-v23.txt");
+        NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v27.txt" : "-v23.txt");
+        const current = path + (word ? "-v28.txt" : "-v24.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -899,12 +909,12 @@ describe("DocumentText", () => {
             "Object 1/content.xml":
               '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m {c} ^ {2}</annotation></semantics></math>',
             "Object 2/content.xml":
-              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>x</mi></mrow></semantics></math>',
+              '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mo stretchy="true">[</mo><mi>x</mi><mo stretchy="true">]</mo></mrow><mi>i</mi></msub></semantics></math>',
           },
           expected: [
             "Fee $700[1: Includes freight.]",
             "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
-            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet x be real, x too.\nCost[2: x]",
+            "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet [x]_i be real, [x]_i too.\nCost[2: [x]_i]",
           ],
           absent: ["$500", "Reviewer note", "StarMath", "{c}"],
         },
@@ -1009,6 +1019,14 @@ describe("DocumentText", () => {
               '<p>Fenced: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><mfenced><mrow><mn>3</mn><mo>+</mo><mn>4</mn></mrow></mfenced>' +
               '<mo>,</mo><mfenced open="[" close=")" separators=";"><mn>0</mn><mn>1</mn></mfenced><mo>,</mo>' +
               "<msup><mfenced><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></mfenced><mn>2</mn></msup></math> vs 23+4.</p>" +
+              // Pandoc writes \left( ... \right) as an mrow between stretchy operators.
+              '<p>Stretchy: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<msup><mrow><mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup><mo>,</mo>' +
+              '<msub><mrow><mo stretchy="true" form="prefix">[</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">]</mo></mrow><mi>i</mi></msub><mo>,</mo>' +
+              "<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>∪</mo><mo>(</mo><mn>2</mn><mo>,</mo><mn>3</mn><mo>]</mo></mrow><mn>2</mn></msup><mo>,</mo>" +
+              "<msup><mrow><mo>{</mo><mi>x</mi><mo>|</mo><mi>x</mi><mo>∈</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>}</mo></mrow><mo>′</mo></msup></math>.</p>" +
               "</body></html>",
             "OEBPS/a.xhtml":
               '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p>' +
@@ -1046,6 +1064,7 @@ describe("DocumentText", () => {
             "Terms: x_i^2+x_(i^2).",
             "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
             "Fenced: 2(3+4),[0;1),(x+1)^2 vs 23+4.",
+            "Stretchy: (a+b)^2,[a+b]_i,((a)+(b))^2,([0,1))^2,([0,1)∪(2,3])^2,{x|x∈[0,1)}′.",
             "## Chapter 2",
             'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
             '"1; 2"\t"[empty]"; 1\t23; 4\t[empty]',
@@ -1083,6 +1102,7 @@ describe("DocumentText", () => {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "docx") {
             NodeFS.writeFileSync(path + "-v25.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v27.txt", "([a+b])^2");
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
@@ -1108,6 +1128,7 @@ describe("DocumentText", () => {
           }
           if (item.ext === "odt") {
             NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v10.txt", "Let ([x])_i be real");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1119,6 +1140,7 @@ describe("DocumentText", () => {
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v6.txt", "((a+b))^2");
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
@@ -1136,6 +1158,7 @@ describe("DocumentText", () => {
           }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
+            NodeFS.writeFileSync(path + "-v23.txt", "([a+b])^2");
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
             NodeFS.writeFileSync(path + "-v3.txt", "3125");
@@ -1174,16 +1197,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v17.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
             NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
+            NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v10.txt"
+              ? path + "-v11.txt"
               : item.ext === "docx"
-                ? path + "-v27.txt"
+                ? path + "-v28.txt"
                 : item.ext === "pptx"
-                  ? path + "-v23.txt"
+                  ? path + "-v24.txt"
                   : item.ext === "epub"
-                    ? path + "-v21.txt"
+                    ? path + "-v22.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
