@@ -153,6 +153,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
+  managedRestoreRoot,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
@@ -268,6 +269,8 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerConfig from "../config.ts";
+import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -1951,6 +1954,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -1964,6 +1968,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const checkedSteers = new Map<
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
+  >();
+  // Classifying a managed worktree reads settings and the filesystem, so rollback preflight does it
+  // before the lock and planning only reads the result; rollback itself checks again.
+  const managedRollbackWorktrees = new Map<
+    CommandId,
+    { readonly worktreePath: string; readonly managed: boolean }
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
@@ -17035,6 +17045,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.restoreFiles !== false) {
+        const preflight = managedRollbackWorktrees.get(command.commandId);
         const isolated = yield* isCheckpointRestoreIsolated(
           projection.thread,
           targetScope,
@@ -17044,6 +17055,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             path,
             fileSystem,
             projections: projectionStore,
+            managedWorktree: preflight?.worktreePath === worktreePath && preflight.managed,
           },
         ).pipe(
           Effect.mapError(
@@ -19522,10 +19534,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
-    const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
-      dispatchWithReceiptEffect(command),
-    );
+    if (command.type === "checkpoint.rollback" && command.restoreFiles !== false) {
+      const worktreePath = (yield* findThread(command.threadId))?.worktreePath ?? null;
+      if (worktreePath !== null) {
+        const taskFolder = yield* mapDispatchError(command)(
+          taskFolderStore.findContaining(worktreePath),
+        );
+        managedRollbackWorktrees.set(command.commandId, {
+          worktreePath,
+          managed: yield* isManagedWorktreePath(managedRestoreRoot(worktreePath, taskFolder)),
+        });
+      }
+    }
+    const dispatch = threadDispatch
+      .withLock(commandThreadId(command), dispatchWithReceiptEffect(command))
+      .pipe(Effect.ensuring(Effect.sync(() => managedRollbackWorktrees.delete(command.commandId))));
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -20629,6 +20652,7 @@ export const layer: Layer.Layer<
   | ProjectionStoreV2
   | RuntimePolicyV2
   | ServerSettings.ServerSettingsService
+  | ServerConfig.ServerConfig
   | TaskFolderStore.TaskFolderStore
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(

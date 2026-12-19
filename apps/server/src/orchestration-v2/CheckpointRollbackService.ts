@@ -30,6 +30,7 @@ import {
 } from "../workspace/workspaceLease.ts";
 import {
   isCheckpointRestoreIsolated,
+  managedRestoreRoot,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
@@ -294,11 +295,17 @@ export const layer: Layer.Layer<
         };
       }
 
-      const isolated = isCheckpointRestoreIsolated(context.thread, scope, taskFolder, {
-        fileSystem,
-        projections,
-        projects,
-        path,
+      const isolated = Effect.gen(function* () {
+        const managedWorktree =
+          worktreePath !== null &&
+          (yield* isManagedWorktreePath(managedRestoreRoot(worktreePath, taskFolder)));
+        return yield* isCheckpointRestoreIsolated(context.thread, scope, taskFolder, {
+          fileSystem,
+          projections,
+          projects,
+          path,
+          managedWorktree,
+        });
       });
       const sharedWorkspace = () =>
         new CheckpointRollbackExecutionError({
