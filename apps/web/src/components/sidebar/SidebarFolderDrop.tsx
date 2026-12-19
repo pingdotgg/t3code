@@ -110,9 +110,17 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         const claimedByRow = event.defaultPrevented;
         event.preventDefault();
         setActive(false);
-        const { files, folders } = splitTransferredFiles(event.dataTransfer);
+        const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
         if (folders.length > 0) void addFolders(folders);
-        if (files.length > 0 && !claimedByRow) {
+        if (unreadyImages > 0 && claimedByRow) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`The pasted image has not finished copying. Paste again in a moment.`,
+            }),
+          );
+        }
+        if ((files.length > 0 || unreadyImages > 0) && !claimedByRow) {
           toastManager.add(
             stackedThreadToast({
               type: "info",
