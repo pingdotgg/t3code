@@ -5,6 +5,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { FILE_MARKDOWN } from "./FileMarkdownPreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
@@ -21,7 +22,7 @@ const savedPositions = createPositionMemory<{
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
-const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
+const NOTEBOOK_MARKDOWN: MarkdownExtensions = { ...FILE_MARKDOWN, inert: true };
 
 const FORMAT_TO_EXTENSION = new Map<string, string>();
 for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
