@@ -268,6 +268,16 @@ export class AcpInputStreamEndedError extends Schema.TaggedError<AcpInputStreamE
   }
 }
 
+const MAX_ERROR_DETAILS_LENGTH = 2_000;
+
+// The ACP SDKs answer a failed handler with a generic -32603 and put the reason in `data`:
+// TypeScript as `{ details }`, Rust as a string.
+const protocolErrorDetails = (data: unknown): string | undefined => {
+  if (typeof data === "string") return data;
+  if (typeof data !== "object" || data === null || !("details" in data)) return undefined;
+  return typeof data.details === "string" ? data.details : undefined;
+};
+
 export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpRequestError", {
   code: AcpErrorCode,
   errorMessage: Schema.String,
@@ -281,7 +291,13 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message() {
-    return this.errorMessage;
+    const details = protocolErrorDetails(this.data)?.trim();
+    if (!details || details === this.errorMessage) return this.errorMessage;
+    const shown =
+      details.length > MAX_ERROR_DETAILS_LENGTH
+        ? `${details.slice(0, MAX_ERROR_DETAILS_LENGTH)}…`
+        : details;
+    return `${this.errorMessage}: ${shown}`;
   }
 
   static fromProtocolError(
