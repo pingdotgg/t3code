@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,6 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
 
@@ -95,6 +97,8 @@ const makeTunnel = (
   /** A function answers each access request with its current value. */
   tunnelUrl: string | null | (() => string | null),
   host?: HostLayer,
+  /** The system's proxy list for a URL. */
+  systemProxy: (url: string) => string = () => "DIRECT",
 ) =>
   Effect.gen(function* () {
     const accessRequests = yield* Queue.unbounded<string>();
@@ -109,6 +113,9 @@ const makeTunnel = (
       LoopbackTunnel.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
+            Layer.mock(ElectronApp.ElectronApp, {
+              resolveSystemProxy: (url) => Effect.sync(() => systemProxy(url)),
+            }),
             Layer.mock(ElectronWindow.ElectronWindow, {
               currentMainOrFirst: Effect.succeedSome(window as unknown as Electron.BrowserWindow),
             }),
@@ -135,9 +142,13 @@ const makeTunnel = (
   });
 
 /** Routes a stand-in session through the tunnel and returns its SOCKS listener port. */
-const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
+const routeThroughTunnel = (
+  tunnelUrl: string | null,
+  host?: HostLayer,
+  systemProxy?: (url: string) => string,
+) =>
   Effect.gen(function* () {
-    const tunnel = yield* makeTunnel(tunnelUrl, host);
+    const tunnel = yield* makeTunnel(tunnelUrl, host, systemProxy);
     let proxyRules = "";
     const session = {
       setProxy: async (config: Electron.ProxyConfig) => {
@@ -247,7 +258,6 @@ it.effect.each(["localhost"])(
 );
 
 it.effect.each([
-  { case: "a non-loopback destination", host: "192.168.1.20", tunnel: "endpoint" },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
   { case: "another OS user's client", host: "localhost", tunnel: "other-user" },
@@ -285,6 +295,152 @@ it.effect.each([
     expect(reply[1]).not.toBe(0);
     expect(endpoint.requests).toEqual([]);
     expect(decoy.connections()).toBe(0);
+  }),
+);
+
+/** Stands in for a server or proxy on this machine; `onData` sees each connection's chunks. */
+const listenTcp = (host: string, onData: (socket: NodeNet.Socket, chunk: Buffer) => void) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeNet.Server>((resolve, reject) => {
+          const server = NodeNet.createServer((socket) => {
+            server.once("close", () => socket.destroy());
+            socket.on("error", () => undefined);
+            socket.on("data", (chunk) => onData(socket, chunk));
+          });
+          server.once("error", reject);
+          server.listen(0, host, () => resolve(server));
+        }),
+    ),
+    // `close` waits for open connections, so the event is what ends them.
+    (server) => Effect.sync(() => server.close().emit("close")),
+  );
+
+const echoBehind = (mark: number) => (socket: NodeNet.Socket, chunk: Buffer) =>
+  socket.write(Buffer.concat([Uint8Array.of(mark), chunk]));
+
+/** An HTTP proxy that answers every CONNECT with `status`, then echoes behind a 0xaa byte. */
+const listenHttpProxy = (status: string) =>
+  Effect.gen(function* () {
+    const connects: Array<string> = [];
+    const open = new WeakSet<NodeNet.Socket>();
+    const server = yield* listenTcp("127.0.0.1", (socket, chunk) => {
+      if (open.has(socket)) return echoBehind(0xaa)(socket, chunk);
+      connects.push(chunk.toString("latin1").split("\r\n")[0]!);
+      if (status.startsWith("2")) open.add(socket);
+      socket.write(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\n\r\n`);
+    });
+    return { port: addressPort(server), connects };
+  });
+
+/** A SOCKS5 proxy that accepts every CONNECT, then echoes behind a 0xbb byte. */
+const listenSocksProxy = Effect.gen(function* () {
+  const connects: Array<string> = [];
+  const stage = new WeakMap<NodeNet.Socket, "request" | "open">();
+  const server = yield* listenTcp("127.0.0.1", (socket, chunk) => {
+    if (stage.get(socket) === "open") return echoBehind(0xbb)(socket, chunk);
+    if (stage.get(socket) === undefined) {
+      stage.set(socket, "request");
+      return socket.write(Uint8Array.of(5, 0));
+    }
+    const name = chunk.subarray(5, 5 + chunk[4]!).toString("latin1");
+    connects.push(`${name}:${chunk.readUInt16BE(5 + chunk[4]!)}`);
+    stage.set(socket, "open");
+    socket.write(socksReply);
+  });
+  return { port: addressPort(server), connects };
+});
+const socksReply = Uint8Array.of(5, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+
+const echoed = (socket: NodeNet.Socket) =>
+  Effect.promise(
+    () =>
+      new Promise<number[]>((resolve) => {
+        socket.once("data", (chunk) => resolve([...chunk]));
+        socket.write(Uint8Array.of(1, 2, 3));
+      }),
+  );
+
+it.effect.each([
+  { port: 8443, lookup: "https://example.test:8443/" },
+  { port: 80, lookup: "http://example.test:80/" },
+])(
+  "carries a connection to another host's port $port through the system's HTTP proxy",
+  ({ port, lookup }) =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenEndpoint;
+      const proxy = yield* listenHttpProxy("200 Connection established");
+      const lookups: Array<string> = [];
+      const proxyPort = yield* routeThroughTunnel(
+        `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
+        undefined,
+        (url) => {
+          lookups.push(url);
+          return `PROXY 127.0.0.1:${proxy.port}`;
+        },
+      );
+      const { socket, reply } = yield* socksConnect(proxyPort, "example.test", port);
+      expect(reply[1]).toBe(0);
+      expect(yield* echoed(socket)).toEqual([0xaa, 1, 2, 3]);
+      expect(proxy.connects).toEqual([`CONNECT example.test:${port} HTTP/1.1`]);
+      expect(lookups).toEqual([lookup]);
+      expect(endpoint.requests).toEqual([]);
+    }),
+);
+
+it.effect("skips proxies it cannot use and takes the next one in the system's list", () =>
+  Effect.gen(function* () {
+    const refusing = yield* listenHttpProxy("403 Forbidden");
+    const socks = yield* listenSocksProxy;
+    const proxyPort = yield* routeThroughTunnel(
+      null,
+      undefined,
+      () =>
+        `HTTPS secure.test:443; PROXY 127.0.0.1:${refusing.port}; SOCKS5 127.0.0.1:${socks.port}`,
+    );
+    const { socket, reply } = yield* socksConnect(proxyPort, "example.test", 8443);
+    expect(reply[1]).toBe(0);
+    expect(yield* echoed(socket)).toEqual([0xbb, 1, 2, 3]);
+    expect(refusing.connects).toHaveLength(1);
+    expect(socks.connects).toEqual(["example.test:8443"]);
+  }),
+);
+
+const ownLanAddress = Object.values(NodeOS.networkInterfaces())
+  .flatMap((addresses) => addresses ?? [])
+  .find((address) => address.family === "IPv4" && !address.internal)?.address;
+
+// The port is not 443: a proxy that wants credentials must not cost any port its direct route.
+it.effect.skipIf(ownLanAddress === undefined)(
+  "dials directly when the system's only proxy asks for authentication",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* listenTcp(ownLanAddress!, echoBehind(0xdd));
+      const proxy = yield* listenHttpProxy("407 Proxy Authentication Required");
+      const proxyPort = yield* routeThroughTunnel(
+        null,
+        undefined,
+        () => `PROXY 127.0.0.1:${proxy.port}`,
+      );
+      const { socket, reply } = yield* socksConnect(proxyPort, ownLanAddress!, addressPort(server));
+      expect(reply[1]).toBe(0);
+      expect(yield* echoed(socket)).toEqual([0xdd, 1, 2, 3]);
+      expect(proxy.connects).toEqual([`CONNECT ${ownLanAddress}:${addressPort(server)} HTTP/1.1`]);
+    }),
+);
+
+it.effect("refuses a name that could add lines to a proxy's CONNECT", () =>
+  Effect.gen(function* () {
+    const proxy = yield* listenHttpProxy("200 Connection established");
+    const proxyPort = yield* routeThroughTunnel(
+      null,
+      undefined,
+      () => `PROXY 127.0.0.1:${proxy.port}`,
+    );
+    const { reply } = yield* socksConnect(proxyPort, "example.test\r\nx-added: 1", 443);
+    expect(reply[1]).not.toBe(0);
+    expect(proxy.connects).toEqual([]);
   }),
 );
 

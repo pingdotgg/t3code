@@ -50,6 +50,7 @@ function layerElectronApp(
       onMetricsRead();
       return metrics;
     }),
+    resolveSystemProxy: () => Effect.die("unexpected resolveSystemProxy"),
     setAsDefaultProtocolClient: () => Effect.succeed(true),
     setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,

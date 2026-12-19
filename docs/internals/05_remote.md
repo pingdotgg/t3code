@@ -57,10 +57,16 @@ reaches the hosted origin, then strips it from history.
 A desktop webview for a remote environment keeps `localhost` URLs and tunnels loopback connections
 through `/api/preview/tunnel` on the environment's own origin:
 
-- **Fixed SOCKS5 proxy, not PAC.** Chromium ignores PAC scripts for loopback hosts. Use a fixed
-  proxy that routes only loopback through the tunnel (excluding link-local addresses) and never
-  falls back directly—a failed or disabled tunnel must error rather than silently load the
-  reviewer's own localhost.
+- **Fixed SOCKS5 proxy, not PAC.** Chromium ignores PAC scripts for loopback hosts, and a fixed
+  proxy's bypass list can only send a request direct, past the system's proxy. So the session
+  sends everything but link-local addresses to one listener, which splits it. Loopback goes
+  through the tunnel and never falls back directly—a failed or disabled tunnel must error rather
+  than silently load the reviewer's own localhost.
+- **Other hosts follow the system's proxy settings.** The listener asks Electron for the system's
+  proxy list per destination and gets each proxy's agreement before telling the page the
+  connection is open, so a refusal moves on to the next proxy instead of reaching the page.
+  Desktop main cannot answer a proxy's authentication challenge, so the list always ends in a
+  direct attempt: where the network allows direct connections, an unusable proxy costs nothing.
 - **Media tickets and local-owner check.** Desktop main holds no environment credentials, so the
   renderer supplies a media ticket per connection (also tracking route switches). Because Chromium
   cannot authenticate to SOCKS5 and a forwarded port is a plain local port, on Linux and macOS both
