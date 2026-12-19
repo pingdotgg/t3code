@@ -2875,6 +2875,53 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
+  it.effect("keeps a batch over Codex's decoded audio budget out of native audio", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const dataBytes = 288 * 16_000 * 2;
+      const clips = Array.from({ length: 5 }, (_, index) => ({
+        type: "file" as const,
+        id: `voice-${index}`,
+        name: `voice-${index}.wav`,
+        mimeType: "audio/wav",
+        sizeBytes: dataBytes + 44,
+      }));
+      const header = Buffer.from(
+        "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+        "hex",
+      );
+      header.writeUInt32LE(dataBytes + 36, 4);
+      header.writeUInt32LE(dataBytes, 40);
+      for (const clip of clips) {
+        const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+        yield* fs.writeFile(path, header);
+        yield* fs.truncate(path, dataBytes + 44);
+      }
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-decoded-budget",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
   it.effect(
     "runs an unselected effort at the catalog default and enables background compaction",
