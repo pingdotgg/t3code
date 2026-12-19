@@ -523,3 +523,224 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect("shares a queued initial baseline only while nothing could have changed the folder", () =>
+  Effect.gen(function* () {
+    const cwd = "/repo/shared";
+    const excludedThread = { projectId: ProjectId.make("project:excluded"), worktreePath: null };
+    const refs = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+    const captures = yield* Ref.make<
+      ReadonlyArray<{ readonly ref: string; readonly excludePaths?: ReadonlyArray<string> }>
+    >([]);
+    const copies = yield* Ref.make<ReadonlyArray<string>>([]);
+    const version = yield* Ref.make("v1");
+    const restoreGate = yield* Ref.make<{
+      readonly entered: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    } | null>(null);
+    const captureStarted = yield* Ref.make<Deferred.Deferred<void>>(yield* Deferred.make<void>());
+    const releaseCapture = yield* Ref.make<Deferred.Deferred<void>>(yield* Deferred.make<void>());
+
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            forThread: ({ projectId }) =>
+              Effect.succeed({
+                folders:
+                  projectId === excludedThread.projectId
+                    ? [{ name: "nested", path: `${cwd}/nested`, isGitRepository: true }]
+                    : [],
+                extraRoots: [],
+              }),
+            submodules: () => Effect.succeed([]),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed("a".repeat(40)),
+            hasCheckpointRef: ({ checkpointRef }) =>
+              Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
+            captureCheckpoint: ({ cwd: captureCwd, checkpointRef, excludePaths }) =>
+              Effect.gen(function* () {
+                // The rewind's own pre-rewind snapshot of the other folder.
+                if (captureCwd !== cwd) return null;
+                const started = yield* Ref.get(captureStarted);
+                const release = yield* Ref.get(releaseCapture);
+                const snapshotVersion = yield* Ref.get(version);
+                yield* Ref.update(captures, (current) => [
+                  ...current,
+                  excludePaths === undefined
+                    ? { ref: checkpointRef }
+                    : { ref: checkpointRef, excludePaths },
+                ]);
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                yield* Ref.update(
+                  refs,
+                  (current) => new Map([...current, [checkpointRef, snapshotVersion]]),
+                );
+                return null;
+              }),
+            restoreCheckpoint: () =>
+              Effect.gen(function* () {
+                const gate = yield* Ref.get(restoreGate);
+                if (gate !== null) {
+                  yield* Deferred.succeed(gate.entered, undefined);
+                  yield* Deferred.await(gate.release);
+                }
+                return true;
+              }),
+            copyCheckpointRef: ({ fromCheckpointRef, toCheckpointRef }) =>
+              Effect.gen(function* () {
+                yield* Ref.update(copies, (current) => [...current, toCheckpointRef]);
+                const source = (yield* Ref.get(refs)).get(fromCheckpointRef);
+                if (source === undefined) return false;
+                yield* Ref.update(refs, (current) =>
+                  current.has(toCheckpointRef)
+                    ? current
+                    : new Map([...current, [toCheckpointRef, source]]),
+                );
+                return true;
+              }),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const refOf = (scope: OrchestrationV2CheckpointScope) =>
+        CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId: scope.id,
+          ordinalWithinScope: 0,
+        });
+      const resetGates = Effect.gen(function* () {
+        yield* Ref.set(captureStarted, yield* Deferred.make<void>());
+        yield* Ref.set(releaseCapture, yield* Deferred.make<void>());
+      });
+
+      // 1. Blocked queued callers share one fresh capture; existing ref is not reused;
+      //    different exclusions stay separate; mid-capture caller captures edited state.
+      const holder = scopeFor("holder", cwd);
+      const existing = scopeFor("existing", cwd);
+      const sharedA = scopeFor("shared-a", cwd);
+      const sharedB = scopeFor("shared-b", cwd);
+      const excluded = scopeFor("excluded", cwd);
+      const late = scopeFor("late", cwd);
+      const [existingRef, sharedARef, sharedBRef, excludedRef, lateRef] = yield* Effect.all([
+        refOf(existing),
+        refOf(sharedA),
+        refOf(sharedB),
+        refOf(excluded),
+        refOf(late),
+      ]);
+      yield* Ref.set(refs, new Map([[existingRef, "prior-ref"]]));
+
+      const holderFiber = yield* checkpoints
+        .captureBaseline({ scope: holder, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(yield* Ref.get(captureStarted));
+
+      const existingFiber = yield* checkpoints
+        .captureBaseline({ scope: existing, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const sharedAFiber = yield* checkpoints
+        .captureBaseline({ scope: sharedA, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const sharedBFiber = yield* checkpoints
+        .captureBaseline({ scope: sharedB, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const excludedFiber = yield* checkpoints
+        .captureBaseline({ scope: excluded, ordinalWithinScope: 0, thread: excludedThread })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      const releaseHolder = yield* Ref.get(releaseCapture);
+      yield* resetGates;
+      yield* Deferred.succeed(releaseHolder, undefined);
+      yield* Fiber.join(holderFiber);
+
+      // sharedA is now mid-capture: edit workspace and admit late caller.
+      yield* Deferred.await(yield* Ref.get(captureStarted));
+      yield* Ref.set(version, "v2");
+      const lateFiber = yield* checkpoints
+        .captureBaseline({ scope: late, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(yield* Ref.get(releaseCapture), undefined);
+      yield* Fiber.joinAll([existingFiber, sharedAFiber, sharedBFiber, excludedFiber, lateFiber]);
+
+      const stored = yield* Ref.get(refs);
+      assert.strictEqual(stored.get(existingRef), "prior-ref");
+      assert.strictEqual(stored.get(sharedARef), "v1");
+      assert.strictEqual(stored.get(sharedBRef), "v1");
+      assert.strictEqual(stored.get(lateRef), "v2");
+      assert.strictEqual(stored.get(excludedRef), "v2");
+      assert.lengthOf(yield* Ref.get(captures), 4);
+      assert.deepEqual(yield* Ref.get(copies), [sharedBRef]);
+
+      // 2. A rewind elsewhere (here a nested folder, so under another lock key) overlapping the
+      //    leader's capture keeps its snapshot from being handed on.
+      yield* resetGates;
+      yield* Ref.set(copies, []);
+      const restoreEntered = yield* Deferred.make<void>();
+      const releaseRestore = yield* Deferred.make<void>();
+      yield* Ref.set(restoreGate, { entered: restoreEntered, release: releaseRestore });
+      const blocker = scopeFor("parent-blocker", cwd);
+      const blockerFiber = yield* checkpoints
+        .captureBaseline({ scope: blocker, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(yield* Ref.get(captureStarted));
+
+      const first = scopeFor("parent-first", cwd);
+      const second = scopeFor("parent-second", cwd);
+      const firstFiber = yield* checkpoints
+        .captureBaseline({ scope: first, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const secondFiber = yield* checkpoints
+        .captureBaseline({ scope: second, ordinalWithinScope: 0 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const releaseBlocker = yield* Ref.get(releaseCapture);
+      yield* resetGates;
+      yield* Deferred.succeed(releaseBlocker, undefined);
+      yield* Fiber.join(blockerFiber);
+
+      yield* Deferred.await(yield* Ref.get(captureStarted));
+      const child = scopeFor("child", `${cwd}/sub`);
+      const childRef = yield* refOf(child);
+      yield* Ref.update(refs, (current) => new Map([...current, [childRef, "child"]]));
+      const restoreFiber = yield* checkpoints
+        .restore({
+          targets: [
+            {
+              scope: child,
+              checkpoint: {
+                ordinalWithinScope: 0,
+                ref: childRef,
+                status: "ready",
+              },
+            },
+          ],
+          scopes: [child],
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(restoreEntered);
+      yield* Ref.set(version, "v3");
+      const releaseFirst = yield* Ref.get(releaseCapture);
+      yield* resetGates;
+      yield* Deferred.succeed(releaseFirst, undefined);
+      yield* Fiber.join(firstFiber);
+      // The rewind is still running while the second waiter takes the lock.
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(yield* Ref.get(captureStarted));
+        yield* Deferred.succeed(yield* Ref.get(releaseCapture), undefined);
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.join(secondFiber);
+      yield* Deferred.succeed(releaseRestore, undefined);
+      yield* Fiber.join(restoreFiber);
+      assert.deepEqual(yield* Ref.get(copies), []);
+      assert.strictEqual((yield* Ref.get(refs)).get(yield* refOf(second)), "v3");
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
