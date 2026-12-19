@@ -228,6 +228,7 @@ it.effect(
 
       yield* router.back;
       assert.strictEqual(router.location().url, "/local/thread-1");
+      yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
     }).pipe(Effect.provide(LayersFixtures.makeTest({ history })));
   },
 );
