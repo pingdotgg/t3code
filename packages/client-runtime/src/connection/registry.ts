@@ -346,6 +346,7 @@ export const make = Effect.gen(function* () {
   let startupGate: {
     readonly priorityId: EnvironmentId;
     readonly opened: Deferred.Deferred<void>;
+    readonly pending: Set<EnvironmentId>;
     readonly timer: Fiber.Fiber<boolean>;
   } | null = null;
   const openStartupGate = Effect.suspend(() => {
@@ -478,8 +479,10 @@ export const make = Effect.gen(function* () {
               ? {}
               : startupGate.priorityId === environmentId
                 ? { onStartupAttemptSettled: openStartupGate }
-                : entry.target._tag !== "PrimaryConnectionTarget" &&
-                    persistedRoutesByEnvironment.has(environmentId)
+                : entry.enabled &&
+                    entry.unsupportedReason === undefined &&
+                    entry.target._tag !== "PrimaryConnectionTarget" &&
+                    startupGate.pending.delete(environmentId)
                   ? { waitForStartupGate: Deferred.await(startupGate.opened) }
                   : {}),
           }).pipe(
@@ -622,18 +625,20 @@ export const make = Effect.gen(function* () {
     if (
       isEnvironmentId(initialPriority) &&
       currentEntries.size > 1 &&
+      (yield* connectivity.status) !== "offline" &&
       currentEntries.get(initialPriority)?.enabled &&
       currentEntries.get(initialPriority)?.unsupportedReason === undefined &&
       currentEntries.get(initialPriority)?.target._tag !== "PrimaryConnectionTarget"
     ) {
       const opened = yield* Deferred.make<void>();
+      const pending = new Set(persistedRoutesByEnvironment.keys());
       yield* Effect.uninterruptible(
         Effect.sleep(PRIORITY_HEAD_START_MS).pipe(
           Effect.andThen(Deferred.succeed(opened, undefined)),
           Effect.interruptible,
           Effect.forkIn(registryScope),
           Effect.map((timer) => {
-            startupGate = { priorityId: initialPriority, opened, timer };
+            startupGate = { priorityId: initialPriority, opened, pending, timer };
           }),
         ),
       );
@@ -649,6 +654,7 @@ export const make = Effect.gen(function* () {
         discard: true,
       },
     );
+    startupGate?.pending.clear();
   }).pipe(Effect.withSpan("EnvironmentRegistry.start"));
 
   const installEntryLocked = Effect.fn("EnvironmentRegistry.installEntryLocked")(function* (
