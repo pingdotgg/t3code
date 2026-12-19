@@ -14397,5 +14397,9 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "2d48900a2050b90d": "Köad offline",
+  "77fd7332b7d0eb6b": "Kunde inte försöka igen med köat meddelande.",
+  "a5cde191ff7bac16": "Kunde inte ta bort köat meddelande.",
+  "304be0c08cbc799f": "Kunde inte köa meddelandet."
 }

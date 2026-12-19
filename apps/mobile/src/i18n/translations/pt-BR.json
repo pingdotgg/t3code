@@ -14532,5 +14532,9 @@
   "1200e62a6d540c14": [["hop"], " · Não verificado"],
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
-  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
+  "2d48900a2050b90d": "Na fila offline",
+  "77fd7332b7d0eb6b": "Não foi possível tentar novamente a mensagem na fila.",
+  "a5cde191ff7bac16": "Não foi possível remover a mensagem na fila.",
+  "304be0c08cbc799f": "Não foi possível colocar a mensagem na fila."
 }

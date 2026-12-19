@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
@@ -37,14 +37,22 @@ import {
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
+  RotateCwIcon,
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
+import {
+  removeWebOutboxMessage,
+  retryWebOutboxMessage,
+  webOutboxForThreadAtom,
+  type WebQueuedThreadMessage,
+} from "../../state/threadOutbox";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -110,10 +118,12 @@ export function QueuedRunsControl({
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
   readonly editingRunId: RunId | null;
+  readonly editingOfflineMessageId?: MessageId | null;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
+  readonly onEditOfflineMessage?: (message: WebQueuedThreadMessage) => void;
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -158,6 +168,10 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+  const threadKey = scopedThreadKey(scopeThreadRef(props.environmentId, props.threadId));
+  const offlineQueued = useAtomValue(webOutboxForThreadAtom(threadKey)).filter(
+    (message) => !acknowledgedMessageIds.has(message.messageId),
+  );
   const optimisticQueued = props.optimisticMessages.filter(
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
@@ -167,6 +181,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
+      offlineMessage: null as WebQueuedThreadMessage | null,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
@@ -189,6 +204,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
+      offlineMessage: null as WebQueuedThreadMessage | null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
@@ -197,6 +213,21 @@ export function QueuedRunsControl({
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
+    })),
+    ...offlineQueued.map((offlineMessage) => ({
+      key: `offline:${offlineMessage.messageId}`,
+      message: undefined,
+      runId: null,
+      messageId: offlineMessage.messageId,
+      offlineMessage,
+      startsOwnTurn: false,
+      stopBlocksPromotion: false,
+      serverIndex: null,
+      text: offlineMessage.text,
+      editable: offlineMessage.status !== "sending",
+      attachments: [] as ReadonlyArray<ContractChatAttachment>,
+      thumbnails: [] as Array<ChatImageAttachment>,
+      pending: false,
     })),
   ];
 
@@ -255,6 +286,7 @@ export function QueuedRunsControl({
         !latest ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
+        props.editingOfflineMessageId != null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
       ) {
@@ -329,15 +361,29 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
+          const basePreviewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
+          const offlineAttachmentSummary =
+            item.offlineMessage && item.offlineMessage.attachments.length > 0
+              ? item.offlineMessage.attachments.map((attachment) => attachment.name).join(", ")
+              : "";
+          const previewText =
+            basePreviewText || offlineAttachmentSummary
+              ? basePreviewText && offlineAttachmentSummary
+                ? `${basePreviewText} (${offlineAttachmentSummary})`
+                : basePreviewText || offlineAttachmentSummary
+              : "";
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
-          const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const isEditing =
+            (item.runId !== null && item.runId === props.editingRunId) ||
+            (item.offlineMessage !== null &&
+              item.offlineMessage.messageId === props.editingOfflineMessageId);
+          const offlineMessage = item.offlineMessage;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -393,7 +439,9 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {offlineMessage === null &&
+                canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) &&
+                !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -450,6 +498,39 @@ export function QueuedRunsControl({
                     <T>Saving</T>
                   </span>
                 ) : null}
+                {offlineMessage !== null && !isEditing ? (
+                  offlineMessage.status === "failed" ? (
+                    <>
+                      <span className="max-w-56 truncate px-1 text-destructive">
+                        {offlineMessage.failureReason ?? <T>Failed to send</T>}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() =>
+                          void retryWebOutboxMessage(offlineMessage.messageId).catch(() => {
+                            toastManager.add({
+                              type: "error",
+                              title: messages(msg("Could not retry queued message")),
+                            });
+                          })
+                        }
+                      >
+                        <RotateCwIcon />
+                        <T>Retry</T>
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="flex items-center gap-1 px-1">
+                      <Clock3Icon aria-hidden className="size-3" />
+                      {offlineMessage.status === "sending" ? (
+                        <T>Sending…</T>
+                      ) : (
+                        <T>Queued offline</T>
+                      )}
+                    </span>
+                  )
+                ) : null}
                 {isEditing ? (
                   <>
                     <span className="px-1 text-foreground">
@@ -481,12 +562,22 @@ export function QueuedRunsControl({
                         variant="ghost-muted"
                         aria-label={gt`Edit queued message`}
                         disabled={
-                          item.runId === null ||
-                          !item.editable ||
-                          busyRunId !== null ||
-                          props.editBlockedReason !== null
+                          offlineMessage !== null
+                            ? offlineMessage.status === "sending" ||
+                              props.editingRunId !== null ||
+                              props.editBlockedReason !== null ||
+                              props.onEditOfflineMessage === undefined
+                            : item.runId === null ||
+                              !item.editable ||
+                              busyRunId !== null ||
+                              props.editingOfflineMessageId != null ||
+                              props.editBlockedReason !== null
                         }
                         onClick={() => {
+                          if (offlineMessage !== null) {
+                            props.onEditOfflineMessage?.(offlineMessage);
+                            return;
+                          }
                           if (item.runId !== null && item.messageId !== null) {
                             props.onEditQueuedRun({
                               runId: item.runId,
@@ -506,8 +597,21 @@ export function QueuedRunsControl({
                           size="icon-xs"
                           variant="ghost-muted"
                           aria-label={gt`Remove queued message`}
-                          disabled={item.runId === null || busyRunId !== null}
+                          disabled={
+                            offlineMessage !== null
+                              ? offlineMessage.status === "sending"
+                              : item.runId === null || busyRunId !== null
+                          }
                           onClick={() => {
+                            if (offlineMessage !== null) {
+                              void removeWebOutboxMessage(offlineMessage.messageId).catch(() => {
+                                toastManager.add({
+                                  type: "error",
+                                  title: messages(msg("Could not remove queued message")),
+                                });
+                              });
+                              return;
+                            }
                             if (item.runId !== null) void remove(item.runId);
                           }}
                         />

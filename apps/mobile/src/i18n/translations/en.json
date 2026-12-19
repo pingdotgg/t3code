@@ -14311,5 +14311,9 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "2d48900a2050b90d": "Queued offline",
+  "77fd7332b7d0eb6b": "Could not retry queued message.",
+  "a5cde191ff7bac16": "Could not remove queued message.",
+  "304be0c08cbc799f": "Could not queue message."
 }

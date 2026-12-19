@@ -23846,5 +23846,58 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "b1d8ff924ddaaab5": "Nachricht in der Warteschlange konnte nicht gespeichert werden",
+  "0294011f719614c2": "Nachricht in der Warteschlange wurde entfernt",
+  "3fbab892c32d79b8": "Dein bearbeiteter Text blieb im Eingabefeld erhalten.",
+  "fcd2d9165abbfb78": "Nachricht in der Warteschlange wird bereits gesendet",
+  "7add5408f30060a7": "Nachricht in der Warteschlange konnte nicht gesendet werden.",
+  "7a148df3fc54e2a6": "Nachricht offline einreihen",
+  "fd725c56eb6b7c4f": "Nachricht in der Warteschlange konnte nicht erneut gesendet werden",
+  "237495fbfce302df": "Nachricht in der Warteschlange konnte nicht entfernt werden",
+  "4f5dc9c8610b6401": "Senden fehlgeschlagen",
+  "d3633b6afb287d83": "Offline eingereiht",
+  "90ce1a7909cf7c63": "Offline-Bearbeitungen unterstützen nur Text. Entferne hinzugefügte Anhänge oder Kontext, um zu speichern.",
+  "aae3d1668d3a0534": "Offline-Nachrichtenwarteschlange konnte nicht geöffnet werden.",
+  "0fb46edb6857b148": "Nachricht konnte nicht in der Offline-Warteschlange gespeichert werden.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nachricht bis zur Wiederverbindung eingereiht"],
+        "other": [["count"], " Nachrichten bis zur Wiederverbindung eingereiht"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " muss erneut gesendet werden."],
+        "other": [["count"], " müssen erneut gesendet werden."]
+      }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nachricht bis zur Wiederverbindung eingereiht."],
+        "other": [["count"], " Nachrichten bis zur Wiederverbindung eingereiht."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereihte Nachricht muss erneut gesendet werden."],
+        "other": [["count"], " eingereihte Nachrichten müssen erneut gesendet werden."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Gesendete Nachrichten werden bis zur Wiederverbindung eingereiht."
 }

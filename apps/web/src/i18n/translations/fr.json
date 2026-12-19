@@ -23883,5 +23883,55 @@
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
-  "8077d6efcae6cf94": "Chargement des tickets"
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "b1d8ff924ddaaab5": "Impossible d’enregistrer le message en file d’attente",
+  "0294011f719614c2": "Le message en file d’attente a été supprimé",
+  "3fbab892c32d79b8": "Votre texte modifié a été conservé dans le champ de saisie.",
+  "fcd2d9165abbfb78": "Le message en file d’attente est déjà en cours d’envoi",
+  "7add5408f30060a7": "Échec de l’envoi du message en file d’attente.",
+  "7a148df3fc54e2a6": "Mettre le message en file hors ligne",
+  "fd725c56eb6b7c4f": "Impossible de réessayer l’envoi du message en file d’attente",
+  "237495fbfce302df": "Impossible de supprimer le message en file d’attente",
+  "4f5dc9c8610b6401": "Échec de l’envoi",
+  "d3633b6afb287d83": "En file hors ligne",
+  "90ce1a7909cf7c63": "La modification hors ligne ne prend en charge que le texte. Retirez les pièces jointes ou le contexte ajoutés pour enregistrer.",
+  "aae3d1668d3a0534": "Impossible d’ouvrir la file de messages hors ligne.",
+  "0fb46edb6857b148": "Impossible d’enregistrer le message dans la file hors ligne.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file jusqu’à la reconnexion"],
+        "other": [["count"], " messages en file jusqu’à la reconnexion"]
+      }
+    ],
+    " ; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " à réessayer."], "other": [["count"], " à réessayer."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file jusqu’à la reconnexion."],
+        "other": [["count"], " messages en file jusqu’à la reconnexion."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file nécessite une nouvelle tentative."],
+        "other": [["count"], " messages en file nécessitent une nouvelle tentative."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Les messages que vous envoyez seront mis en file jusqu’à la reconnexion."
 }

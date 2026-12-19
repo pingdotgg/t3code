@@ -23608,5 +23608,58 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
-  "8077d6efcae6cf94": "Läser in ärenden"
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "b1d8ff924ddaaab5": "Kunde inte spara köat meddelande",
+  "0294011f719614c2": "Köat meddelande togs bort",
+  "3fbab892c32d79b8": "Din redigerade text behölls i meddelandefältet.",
+  "fcd2d9165abbfb78": "Köat meddelande skickas redan",
+  "7add5408f30060a7": "Det gick inte att skicka köat meddelande.",
+  "7a148df3fc54e2a6": "Köa meddelande offline",
+  "fd725c56eb6b7c4f": "Kunde inte försöka igen med köat meddelande",
+  "237495fbfce302df": "Kunde inte ta bort köat meddelande",
+  "4f5dc9c8610b6401": "Misslyckades att skicka",
+  "d3633b6afb287d83": "Köad offline",
+  "90ce1a7909cf7c63": "Offlineredigering stöder endast text. Ta bort tillagda bilagor eller kontext för att spara.",
+  "aae3d1668d3a0534": "Kunde inte öppna offlinekön för meddelanden.",
+  "0fb46edb6857b148": "Kunde inte spara meddelandet i offlinekön.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " meddelande i kö tills anslutningen återupprättas"],
+        "other": [["count"], " meddelanden i kö tills anslutningen återupprättas"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver försökas igen."],
+        "other": [["count"], " behöver försökas igen."]
+      }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " meddelande i kö tills anslutningen återupprättas."],
+        "other": [["count"], " meddelanden i kö tills anslutningen återupprättas."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " köat meddelande behöver försökas igen."],
+        "other": [["count"], " köade meddelanden behöver försökas igen."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Meddelanden du skickar köas tills anslutningen återupprättas."
 }

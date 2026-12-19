@@ -23775,5 +23775,55 @@
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
-  "8077d6efcae6cf94": "Cargando issues"
+  "8077d6efcae6cf94": "Cargando issues",
+  "b1d8ff924ddaaab5": "No se pudo guardar el mensaje en cola",
+  "0294011f719614c2": "Se eliminó el mensaje en cola",
+  "3fbab892c32d79b8": "Tu texto editado se conservó en el editor.",
+  "fcd2d9165abbfb78": "El mensaje en cola ya se está enviando",
+  "7add5408f30060a7": "No se pudo enviar el mensaje en cola.",
+  "7a148df3fc54e2a6": "Poner mensaje en cola sin conexión",
+  "fd725c56eb6b7c4f": "No se pudo reintentar el mensaje en cola",
+  "237495fbfce302df": "No se pudo eliminar el mensaje en cola",
+  "4f5dc9c8610b6401": "Error al enviar",
+  "d3633b6afb287d83": "En cola sin conexión",
+  "90ce1a7909cf7c63": "Las ediciones sin conexión solo admiten texto. Quita los adjuntos o el contexto añadidos para guardar.",
+  "aae3d1668d3a0534": "No se pudo abrir la cola de mensajes sin conexión.",
+  "0fb46edb6857b148": "No se pudo guardar el mensaje en la cola sin conexión.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje en cola hasta reconectar"],
+        "other": [["count"], " mensajes en cola hasta reconectar"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " requiere reintento."], "other": [["count"], " requieren reintento."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje en cola hasta reconectar."],
+        "other": [["count"], " mensajes en cola hasta reconectar."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje en cola requiere reintento."],
+        "other": [["count"], " mensajes en cola requieren reintento."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Los mensajes que envíes se pondrán en cola hasta reconectar."
 }

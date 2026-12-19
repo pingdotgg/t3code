@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
@@ -44,6 +45,12 @@ import {
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  existingMessagesForThreadAtom,
+  inFlightMessageIdsAtom,
+  removeQueuedMessage,
+  retryQueuedMessage,
+} from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -113,6 +120,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const offlineMessages = useAtomValue(existingMessagesForThreadAtom(scopedThreadKey(target)));
+  const inFlightMessages = useAtomValue(inFlightMessageIdsAtom);
+  const totalQueued = queuedRuns.length + offlineMessages.length;
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -121,12 +131,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
-  // Closes the native sheet once the server-side queue empties after it had runs.
+  const hadQueuedRuns = useRef(totalQueued > 0);
+  // Closes the native sheet once both server and offline queues empty after having items.
   useEffect(() => {
-    if (queuedRuns.length > 0) hadQueuedRuns.current = true;
+    if (totalQueued > 0) hadQueuedRuns.current = true;
     else if (hadQueuedRuns.current) uikit().dismissSheet();
-  }, [queuedRuns.length]);
+  }, [totalQueued]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (resuming || busyRunId !== null) return;
@@ -224,7 +234,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {editBlockedReason}
         </Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {queuedRuns.length === 0 && offlineMessages.length === 0 ? (
         <Text
           key="empty"
           fontSize={14}
@@ -374,6 +384,80 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           </View>
         );
       })}
+      {offlineMessages.map((entry) => {
+        const sending = inFlightMessages[entry.messageId] === true;
+        const baseText = queuedDisplayText(entry.text);
+        const attachmentSummary =
+          entry.attachments.length > 0
+            ? entry.attachments.map((attachment) => attachment.name).join(", ")
+            : "";
+        const text =
+          baseText && attachmentSummary
+            ? `${baseText} (${attachmentSummary})`
+            : baseText || attachmentSummary;
+        return (
+          <View key={`offline:${entry.messageId}`} layout={{ gap: 10 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Icon
+                name={entry.failure ? "exclamationmark.triangle" : "clock"}
+                size={12}
+                color={entry.failure ? theme.danger : theme.muted}
+              />
+              <Text
+                fontSize={12}
+                fontWeight="medium"
+                color={entry.failure ? theme.danger : theme.muted}
+                numberOfLines={1}
+                layout={{ flexShrink: 1 }}
+              >
+                {entry.failure
+                  ? entry.failure
+                  : sending
+                    ? m(msg("Sending…"))
+                    : m(msg("Queued offline"))}
+              </Text>
+            </View>
+            {text.length > 0 ? (
+              <Text fontSize={15} color={theme.foreground} numberOfLines={4}>
+                {text}
+              </Text>
+            ) : null}
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              {entry.failure ? (
+                <Button
+                  label={m(msg("Retry"))}
+                  tone="secondary"
+                  disabled={sending}
+                  onPress={() => {
+                    setFailure(null);
+                    void retryQueuedMessage(entry.messageId).catch(() => {
+                      setFailure({
+                        reason: mNow(msg("Could not retry queued message.")),
+                        move: true,
+                      });
+                    });
+                  }}
+                />
+              ) : null}
+              <Button
+                label={m(msg("Remove"))}
+                tone="danger"
+                disabled={sending}
+                onPress={() => {
+                  setFailure(null);
+                  void removeQueuedMessage(entry.messageId).catch(() => {
+                    setFailure({
+                      reason: mNow(msg("Could not remove queued message.")),
+                      move: true,
+                    });
+                  });
+                }}
+              />
+            </View>
+            <View layout={{ height: 1 }} style={{ background: theme.border }} />
+          </View>
+        );
+      })}
     </ScrollPage>
   );
 }
@@ -407,7 +491,11 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
-  if (props.count === 0) return null;
+  const offlineCount = useAtomValue(
+    existingMessagesForThreadAtom(scopedThreadKey(props.target)),
+  ).length;
+  const totalCount = props.count + offlineCount;
+  if (totalCount === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
       <Pressable onPress={() => openQueueSheet(props.target)}>
@@ -426,7 +514,7 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
           <Icon name="list.number" size={13} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
             {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+              msg`${plural({ count: totalCount }, { other: part`${{ count: totalCount }} queued` })}`,
             )}
           </Text>
         </GlassSurface>

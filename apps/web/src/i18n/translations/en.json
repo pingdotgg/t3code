@@ -23467,5 +23467,55 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
-  "8077d6efcae6cf94": "Loading issues"
+  "8077d6efcae6cf94": "Loading issues",
+  "b1d8ff924ddaaab5": "Could not save queued message",
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
+  "7add5408f30060a7": "Failed to send queued message.",
+  "7a148df3fc54e2a6": "Queue message offline",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
+  "4f5dc9c8610b6401": "Failed to send",
+  "d3633b6afb287d83": "Queued offline",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " needs retry."], "other": [["count"], " need retry."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected."],
+        "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Messages you send will queue until reconnected."
 }

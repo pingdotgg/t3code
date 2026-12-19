@@ -14593,5 +14593,9 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "2d48900a2050b90d": "En file hors ligne",
+  "77fd7332b7d0eb6b": "Impossible de réessayer l’envoi du message en file d’attente.",
+  "a5cde191ff7bac16": "Impossible de supprimer le message en file d’attente.",
+  "304be0c08cbc799f": "Impossible de mettre le message en file d’attente."
 }

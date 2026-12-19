@@ -14548,5 +14548,9 @@
   "1200e62a6d540c14": [["hop"], " · Sin comprobar"],
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
-  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
+  "2d48900a2050b90d": "En cola sin conexión",
+  "77fd7332b7d0eb6b": "No se pudo reintentar el mensaje en cola.",
+  "a5cde191ff7bac16": "No se pudo eliminar el mensaje en cola.",
+  "304be0c08cbc799f": "No se pudo poner el mensaje en cola."
 }

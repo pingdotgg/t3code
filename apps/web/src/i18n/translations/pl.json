@@ -25478,5 +25478,55 @@
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
-  "8077d6efcae6cf94": "Wczytywanie zgłoszeń"
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "b1d8ff924ddaaab5": "Nie udało się zapisać wiadomości w kolejce",
+  "0294011f719614c2": "Wiadomość z kolejki została usunięta",
+  "3fbab892c32d79b8": "Twój edytowany tekst pozostał w polu wpisywania.",
+  "fcd2d9165abbfb78": "Wiadomość z kolejki jest już wysyłana",
+  "7add5408f30060a7": "Nie udało się wysłać wiadomości z kolejki.",
+  "7a148df3fc54e2a6": "Dodaj wiadomość do kolejki offline",
+  "fd725c56eb6b7c4f": "Nie udało się ponowić wiadomości z kolejki",
+  "237495fbfce302df": "Nie udało się usunąć wiadomości z kolejki",
+  "4f5dc9c8610b6401": "Nie udało się wysłać",
+  "d3633b6afb287d83": "W kolejce offline",
+  "90ce1a7909cf7c63": "Edycja wiadomości offline obsługuje tylko tekst. Usuń dodane załączniki lub kontekst, aby zapisać.",
+  "aae3d1668d3a0534": "Nie udało się otworzyć kolejki wiadomości offline.",
+  "0fb46edb6857b148": "Nie udało się zapisać wiadomości w kolejce offline.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wiadomość w kolejce do ponownego połączenia"],
+        "other": [["count"], " wiadomości w kolejce do ponownego połączenia"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " wymaga ponowienia."], "other": [["count"], " wymaga ponowienia."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wiadomość w kolejce do ponownego połączenia."],
+        "other": [["count"], " wiadomości w kolejce do ponownego połączenia."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wiadomość w kolejce wymaga ponowienia."],
+        "other": [["count"], " wiadomości w kolejce wymaga ponowienia."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Wysyłane wiadomości zostaną zakolejkowane do czasu ponownego połączenia."
 }

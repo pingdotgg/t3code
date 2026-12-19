@@ -418,6 +418,12 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import {
+  holdWebOutboxMessage,
+  saveEditedWebOutboxMessage,
+  webOutboxForThreadAtom,
+  type WebQueuedThreadMessage,
+} from "../state/threadOutbox";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -712,7 +718,138 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
   });
-  const composerDraftTarget = queuedRunEdit.draftTarget;
+  const [offlineEditSession, setOfflineEditSession] = useState<{
+    readonly messageId: MessageId;
+    readonly threadKey: string;
+    readonly editDraftId: DraftId;
+  } | null>(null);
+  const offlineEditSessionRef = useRef(offlineEditSession);
+  const editingOfflineMessageId =
+    offlineEditSession?.threadKey === routeThreadKey ? offlineEditSession.messageId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the outbox message in the external registry and clears the ephemeral edit draft when leaving or unmounting
+  useEffect(() => {
+    if (offlineEditSession === null || offlineEditSession.threadKey !== routeThreadKey) return;
+    offlineEditSessionRef.current = offlineEditSession;
+    const releaseHold = holdWebOutboxMessage(offlineEditSession.messageId, routeThreadKey);
+    return () => {
+      releaseHold();
+      if (offlineEditSessionRef.current === offlineEditSession) {
+        offlineEditSessionRef.current = null;
+        setOfflineEditSession(null);
+        useComposerDraftStore.getState().clearComposerContent(offlineEditSession.editDraftId);
+      }
+    };
+  }, [offlineEditSession, routeThreadKey]);
+  const cancelOfflineMessageEdit = () => {
+    const active = offlineEditSession;
+    if (active === null || active.threadKey !== routeThreadKey) return;
+    offlineEditSessionRef.current = null;
+    setOfflineEditSession(null);
+    useComposerDraftStore.getState().clearComposerContent(active.editDraftId);
+    const restoredPrompt =
+      useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+    promptRef.current = restoredPrompt;
+    composerRef.current?.resetCursorState({
+      prompt: restoredPrompt,
+      cursor: restoredPrompt.length,
+    });
+  };
+  const beginOfflineMessageEdit = (message: WebQueuedThreadMessage) => {
+    if (offlineEditSession !== null && offlineEditSession.messageId !== message.messageId) {
+      useComposerDraftStore.getState().clearComposerContent(offlineEditSession.editDraftId);
+    }
+    // Use an isolated ephemeral draft target so the user's persisted thread draft is never
+    // overwritten or lost if the browser restarts mid-edit.
+    const editDraftId = DraftId.make(`offline-edit:${routeThreadKey}:${message.messageId}`);
+    const nextSession = {
+      messageId: message.messageId,
+      threadKey: routeThreadKey,
+      editDraftId,
+    };
+    offlineEditSessionRef.current = nextSession;
+    setOfflineEditSession(nextSession);
+    useComposerDraftStore.getState().setPrompt(editDraftId, message.draftText);
+    promptRef.current = message.draftText;
+    composerRef.current?.resetCursorState({
+      prompt: message.draftText,
+      cursor: message.draftText.length,
+    });
+    composerRef.current?.focusAt(message.draftText.length);
+  };
+  const saveOfflineMessageEdit = async (update: {
+    readonly text: string;
+    readonly draftText: string;
+  }) => {
+    const session = offlineEditSession;
+    if (session === null || session.threadKey !== routeThreadKey) return;
+    const submittedRawPrompt = promptRef.current;
+    let result: Awaited<ReturnType<typeof saveEditedWebOutboxMessage>>;
+    try {
+      result = await saveEditedWebOutboxMessage(session.messageId, update);
+    } catch {
+      if (offlineEditSessionRef.current !== session) return;
+      toastManager.add({
+        type: "error",
+        title: messages(msg("Could not save queued message")),
+        description: messages(msg("Your edited text was kept in the composer.")),
+      });
+      return;
+    }
+    // Do not clobber a replacement edit or another thread if the user navigated away while saving.
+    if (offlineEditSessionRef.current !== session) return;
+    if (result._tag !== "saved") {
+      // Exit the ephemeral edit session so the user is never trapped after the row disappears,
+      // and carry the edited text into the thread draft if it was empty.
+      offlineEditSessionRef.current = null;
+      setOfflineEditSession(null);
+      useComposerDraftStore.getState().clearComposerContent(session.editDraftId);
+      const existingDraft =
+        useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+      const nextPrompt = existingDraft.trim().length === 0 ? submittedRawPrompt : existingDraft;
+      if (existingDraft.trim().length === 0) {
+        useComposerDraftStore.getState().setPrompt(baseComposerDraftTarget, nextPrompt);
+      }
+      if (currentRouteThreadKeyRef.current === session.threadKey) {
+        promptRef.current = nextPrompt;
+        composerRef.current?.resetCursorState({
+          prompt: nextPrompt,
+          cursor: nextPrompt.length,
+        });
+      }
+      toastManager.add({
+        type: "warning",
+        title:
+          result._tag === "sending"
+            ? messages(msg("Queued message is already sending"))
+            : messages(msg("Queued message was removed")),
+        description: messages(msg("Your edited text was kept in the composer.")),
+      });
+      return;
+    }
+    // Preserve text typed into the edit draft while IndexedDB was writing.
+    if (
+      currentRouteThreadKeyRef.current === session.threadKey &&
+      promptRef.current !== submittedRawPrompt
+    ) {
+      return;
+    }
+    offlineEditSessionRef.current = null;
+    setOfflineEditSession(null);
+    useComposerDraftStore.getState().clearComposerContent(session.editDraftId);
+    if (currentRouteThreadKeyRef.current === session.threadKey) {
+      const restoredPrompt =
+        useComposerDraftStore.getState().getComposerDraft(baseComposerDraftTarget)?.prompt ?? "";
+      promptRef.current = restoredPrompt;
+      composerRef.current?.resetCursorState({
+        prompt: restoredPrompt,
+        cursor: restoredPrompt.length,
+      });
+    }
+  };
+  const composerDraftTarget =
+    offlineEditSession?.threadKey === routeThreadKey
+      ? offlineEditSession.editDraftId
+      : queuedRunEdit.draftTarget;
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
     : null;
@@ -1712,6 +1849,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+    canQueueOffline: isServerThread && canOperateThread,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
@@ -3672,6 +3810,10 @@ export default function ChatView(props: ChatViewProps) {
     composerTerminalContextsRef,
     feedbackUploadsInFlightRef,
     queuedRunEdit,
+    offlineMessageEdit: {
+      editingMessageId: editingOfflineMessageId,
+      saveEdit: saveOfflineMessageEdit,
+    },
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
@@ -3865,13 +4007,18 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
+          editingOfflineMessageId={editingOfflineMessageId}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
             messages,
           )}
           onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
+          onEditOfflineMessage={beginOfflineMessageEdit}
+          onCancelEdit={() => {
+            if (editingOfflineMessageId !== null) cancelOfflineMessageEdit();
+            else queuedRunEdit.cancelEdit();
+          }}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
           onImageExpand={onExpandDraftImage}
@@ -3923,10 +4070,16 @@ export default function ChatView(props: ChatViewProps) {
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const offlineQueuedMessages = useAtomValue(webOutboxForThreadAtom(activeThreadKey ?? ""));
+  const hasOfflineQueuedTurns = offlineQueuedMessages.some(
+    (message) =>
+      !serverProjection?.messages.some((committed) => committed.id === message.messageId),
+  );
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =
     queuedRunCount > 0 ||
+    hasOfflineQueuedTurns ||
     optimisticUserMessages.some(
       (message) =>
         message.inputIntent === "queued_turn" &&
@@ -4645,6 +4798,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onExpandImage={onExpandDraftImage}
                                 onFileOpen={openFileAttachmentStable}
                                 editingQueuedAttachments={queuedRunEdit.editingAttachments}
+                                isEditingOfflineMessage={editingOfflineMessageId !== null}
                                 removedEditingQueuedAttachments={
                                   queuedRunEdit.removedEditingAttachments
                                 }

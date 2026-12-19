@@ -14585,5 +14585,9 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "2d48900a2050b90d": "Offline eingereiht",
+  "77fd7332b7d0eb6b": "Nachricht in der Warteschlange konnte nicht erneut gesendet werden.",
+  "a5cde191ff7bac16": "Nachricht in der Warteschlange konnte nicht entfernt werden.",
+  "304be0c08cbc799f": "Nachricht konnte nicht eingereiht werden."
 }

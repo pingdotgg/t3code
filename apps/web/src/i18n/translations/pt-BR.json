@@ -23784,5 +23784,58 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
-  "8077d6efcae6cf94": "Carregando issues"
+  "8077d6efcae6cf94": "Carregando issues",
+  "b1d8ff924ddaaab5": "Não foi possível salvar a mensagem na fila",
+  "0294011f719614c2": "A mensagem na fila foi removida",
+  "3fbab892c32d79b8": "Seu texto editado foi mantido no editor.",
+  "fcd2d9165abbfb78": "A mensagem na fila já está sendo enviada",
+  "7add5408f30060a7": "Falha ao enviar a mensagem na fila.",
+  "7a148df3fc54e2a6": "Colocar mensagem na fila offline",
+  "fd725c56eb6b7c4f": "Não foi possível tentar novamente a mensagem na fila",
+  "237495fbfce302df": "Não foi possível remover a mensagem na fila",
+  "4f5dc9c8610b6401": "Falha ao enviar",
+  "d3633b6afb287d83": "Na fila offline",
+  "90ce1a7909cf7c63": "Edições de mensagens offline suportam apenas texto. Remova anexos ou contexto adicionados para salvar.",
+  "aae3d1668d3a0534": "Não foi possível abrir a fila de mensagens offline.",
+  "0fb46edb6857b148": "Não foi possível salvar a mensagem na fila offline.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem na fila até reconectar"],
+        "other": [["count"], " mensagens na fila até reconectar"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de nova tentativa."],
+        "other": [["count"], " precisam de nova tentativa."]
+      }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem na fila até reconectar."],
+        "other": [["count"], " mensagens na fila até reconectar."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem na fila precisa de nova tentativa."],
+        "other": [["count"], " mensagens na fila precisam de nova tentativa."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "As mensagens que você enviar ficarão na fila até reconectar."
 }

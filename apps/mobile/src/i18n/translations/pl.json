@@ -15664,5 +15664,9 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "2d48900a2050b90d": "W kolejce offline",
+  "77fd7332b7d0eb6b": "Nie udało się ponowić wiadomości z kolejki.",
+  "a5cde191ff7bac16": "Nie udało się usunąć wiadomości z kolejki.",
+  "304be0c08cbc799f": "Nie udało się dodać wiadomości do kolejki."
 }
