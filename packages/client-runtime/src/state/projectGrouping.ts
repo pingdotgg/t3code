@@ -88,6 +88,7 @@ export function isRepositoryRootProject(
 export function selectGroupDefaultProject<
   TProject extends Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
 >(projects: ReadonlyArray<TProject>): TProject | undefined {
+  if (projects.length < 2) return projects[0];
   return projects.find(isRepositoryRootProject) ?? projects[0];
 }
 

@@ -550,7 +550,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
  * Each test names the exact user-visible symptom it guards against.
  */
 describe("Regressions: Steering & Stop Safety", () => {
-  const story = Story.make({ name: "steering-stop-regressions" });
+  const story = Story.make({
+    name: "steering-stop-regressions",
+    providers: { codex: { prefersMessageReferences: true } },
+  });
 
   it.effect(
     "a restart delivers pending agent steers once and leaves the sender free to continue",
@@ -562,21 +565,21 @@ describe("Regressions: Steering & Stop Safety", () => {
         senderThreadId: Thread.ref("worker"),
         deliveryIntent: "auto",
       } as const;
-      const steer = (text: string) => [
+      const steer = (text: string, expected: RegExp) => [
         Story.when(Thread.send(t, text, sender)),
-        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.call(Provider.steerTurn, { threadId: t, text: expected }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(t, { status: "pending" })),
       ];
       return story(
         Story.runningTurn(t, "first"),
-        ...steer("update one"),
-        ...steer("update two"),
+        ...steer("update one", /update one$/),
+        ...steer("long update ".repeat(200), /t3_thread_read .*"itemId":"turn-item:message:/),
         Story.when(Thread.restart(t, "replacement")),
         Story.turnInterrupts(t),
         Story.turnStarts(
           t,
-          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
+          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\n[^\n]*t3_thread_read [^\n]*\n\nUser message:\nreplacement$/,
         ),
         Story.emit(Provider.restartPromptRecorded(t)),
         Story.emit(Provider.turnCompleted(t)),
