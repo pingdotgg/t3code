@@ -1,6 +1,5 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Wrapped editorial shell matches the Graphic Wrapped nightly obsidian + indigo/violet horizon system */
 import {
-  connectionRouteLabelText,
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -8,7 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useNavigate } from "@tanstack/react-router";
-import { T, Var, useGT, useMessages } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -167,11 +166,6 @@ function GraphicWrappedShell({
   );
 }
 
-function formatPullDuration(ms: number): string {
-  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
-}
-
 function deviceRank(env: EnvironmentWrappedStatus): number {
   if (env.summary !== null && !env.isPending) return 4;
   if (env.summary !== null) return 3;
@@ -208,7 +202,7 @@ function deduplicateDevices(
   };
 }
 
-/* The three states differ in luminance and pill opacity, so a screen reader gets the state in words. */
+/* The three states differ in dot color and label luminance, so a screen reader gets the state in words. */
 function DeviceName({
   env,
   className,
@@ -217,12 +211,9 @@ function DeviceName({
   readonly className?: string;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const isDone = env.summary !== null && !env.isPending;
   const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
   const name = env.label;
-  const routeLabel = env.activeRoute ? connectionRouteLabelText(env.activeRoute, messages) : null;
-  const pullTime = env.summary !== null ? formatPullDuration(env.summary.timingsMs.totalMs) : null;
   const status = isDone
     ? gt`${{ name }}: ready`
     : isLoading
@@ -231,25 +222,19 @@ function DeviceName({
   return (
     <div
       className={cn(
-        "inline-flex items-center rounded-full border px-3 py-1.5 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap",
-        isDone
-          ? "border-[#F4EFE6]/12 bg-[#F4EFE6]/[0.06] text-[#F4EFE6]/90"
-          : isLoading
-            ? "animate-pulse border-[#818CF8]/25 bg-[#818CF8]/[0.08] text-[#F4EFE6]/70"
-            : "border-[#F4EFE6]/8 bg-[#F4EFE6]/[0.03] text-[#F4EFE6]/40",
+        "inline-flex items-center gap-2 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap",
+        isDone ? "text-[#F4EFE6]/72" : isLoading ? "text-[#F4EFE6]/55" : "text-[#F4EFE6]/32",
         className,
       )}
     >
-      <span aria-hidden="true">
-        {name}
-        {routeLabel ? <span className="text-[#F4EFE6]/45"> · {routeLabel}</span> : null}
-        {pullTime ? (
-          <span className="font-mono text-[0.88em] text-[#818CF8]/90 tabular-nums">
-            {" "}
-            · {pullTime}
-          </span>
-        ) : null}
-      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          isDone ? "bg-[#F4EFE6]/70" : isLoading ? "animate-pulse bg-[#818CF8]" : "bg-[#F4EFE6]/22",
+        )}
+      />
+      <span aria-hidden="true">{name}</span>
       <span className="sr-only">{status}</span>
     </div>
   );
@@ -272,14 +257,17 @@ function DiscoveredRelayDevice({
       disabled={isConnecting}
       onClick={() => onConnect(env)}
       className={cn(
-        "inline-flex cursor-pointer items-center rounded-full border border-[#818CF8]/25 bg-[#818CF8]/[0.08] px-3 py-1.5 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap text-[#F4EFE6]/75 transition-colors hover:border-[#818CF8]/45 hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
+        "inline-flex cursor-pointer items-center gap-2 text-xs leading-none font-medium tracking-[-0.01em] whitespace-nowrap text-[#F4EFE6]/55 transition-colors hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
         className,
       )}
     >
-      {env.label}
-      <span className="text-[#818CF8]">
-        {" · "}
-        {isConnecting ? <T>Connecting…</T> : <T>Connect via T3 Connect</T>}
+      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-[#818CF8]/75" />
+      <span>
+        {env.label}
+        <span className="text-[#818CF8]">
+          {" · "}
+          {isConnecting ? <T>Connecting…</T> : <T>Connect via T3 Connect</T>}
+        </span>
       </span>
     </button>
   );
@@ -381,10 +369,10 @@ function WrappedLaunchScreen({
           </div>
         </div>
 
-        {/* Bottom row: deduplicated device pills on the left, actions on the right */}
+        {/* Bottom row: quiet inline device list on the left, actions on the right */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
           {uniqueEnvironments.length > 0 || uniqueDiscovered.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               {uniqueEnvironments.map((env) => (
                 <DeviceName key={env.environmentId} env={env} />
               ))}
