@@ -45,6 +45,17 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { sourceControlInstallHintText } from "../contractLabels.ts";
 
+export {
+  deduplicateRepositories,
+  extractRepositoryPathFromQuery,
+  isDirectRepositoryQuery,
+  isRemoteCloneUrl,
+  rankRemoteSearchRepositories,
+  rankRepositories,
+  repositoryIdentityKey,
+  type RankedRepositoryMatch,
+} from "./repositorySearch.ts";
+
 export type AddProjectRemoteSource = SourceControlProviderKind | "url";
 
 export function canCreateProjectInEnvironment(

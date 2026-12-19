@@ -24,6 +24,7 @@ import {
   getNewProjectRepository,
   getAddProjectInitialQuery,
   githubIncompleteOwnerRepositoryMessage,
+  isDirectRepositoryQuery,
   normalizePastedCloneUrl,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -31,6 +32,7 @@ import {
   sortAddProjectProviderSources,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
+  type RankedRepositoryMatch,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
@@ -54,6 +56,7 @@ import {
   type EnvironmentId,
   type FilesystemBrowseResult,
   SourceControlProviderKind,
+  type SourceControlRepositoryInfo,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
   resolveEnvironmentMachineKind,
@@ -79,6 +82,7 @@ import {
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  SearchIcon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
@@ -107,6 +111,7 @@ import {
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -262,12 +267,15 @@ import {
 } from "./CommandPaletteProjectItems";
 import {
   CommandPaletteSubmitButton,
+  HighlightedRepositoryName,
   NewProjectPublishHostPicker,
   NewProjectSummary,
+  PrivateRepositoryBadge,
   RemoteRepositorySummary,
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
+import { useRemoteRepositoryPicker } from "./useRemoteRepositoryPicker";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -907,6 +915,30 @@ function OpenCommandPaletteDialog(props: {
   );
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
+  const remoteProjectProvider =
+    addProjectCloneFlow?.step === "repository"
+      ? addProjectRemoteSourceProvider(addProjectCloneFlow.source)
+      : null;
+  const activeCloneProviderDiscovery =
+    remoteProjectProvider !== null
+      ? (sourceControlDiscovery.data?.sourceControlProviders.find(
+          (entry) => entry.kind === remoteProjectProvider,
+        ) ?? null)
+      : null;
+  const cloneProviderAccountKey = activeCloneProviderDiscovery
+    ? `${activeCloneProviderDiscovery.auth.status}:${Option.getOrNull(activeCloneProviderDiscovery.auth.host) ?? ""}:${Option.getOrNull(activeCloneProviderDiscovery.auth.account) ?? ""}`
+    : null;
+  const remoteRepositoryPicker = useRemoteRepositoryPicker({
+    enabled:
+      isRemoteProjectRepositoryStep &&
+      remoteProjectProvider !== null &&
+      canCreateProjectInEnvironment(browseEnvironment?.connection.phase),
+    environmentId:
+      addProjectCloneFlow?.step === "repository" ? addProjectCloneFlow.environmentId : null,
+    provider: remoteProjectProvider,
+    accountKey: cloneProviderAccountKey,
+    query,
+  });
   const pinnedCloneDirectoryName =
     addProjectCloneFlow?.step === "confirm"
       ? getCloneDirectoryLeafName(
@@ -2671,90 +2703,16 @@ function OpenCommandPaletteDialog(props: {
     );
   }
 
-  async function submitAddProjectCloneFlow(destinationPathInput?: string): Promise<void> {
-    if (!addProjectCloneFlow) {
-      return;
-    }
-    if (!canCreateProjectInEnvironment(browseEnvironment?.connection.phase)) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Environment unavailable`,
-          description: browseEnvironment
-            ? gt`${{ environment: browseEnvironment.label }} is not connected.`
-            : gt`The selected environment is not connected.`,
-        }),
-      );
-      return;
-    }
-
-    if (addProjectCloneFlow.step === "repository") {
-      const rawRepository = query.trim();
-      if (rawRepository.length === 0 || isRemoteProjectLookingUp) {
+  const selectCloneRepository = useStableCallback(
+    (
+      repository: SourceControlRepositoryInfo,
+      repositoryInput: string = repository.nameWithOwner,
+    ): void => {
+      if (!addProjectCloneFlow || addProjectCloneFlow.step !== "repository") {
         return;
       }
-
-      const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
-        addProjectCloneFlow.source,
-        rawRepository,
-        messages,
-      );
-      if (incompleteOwnerMessage) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Repository name incomplete`,
-            description: incompleteOwnerMessage,
-          }),
-        );
-        return;
-      }
-
-      const provider = addProjectRemoteSourceProvider(addProjectCloneFlow.source);
-      if (!provider) {
-        const remoteUrl = normalizePastedCloneUrl(rawRepository);
-        const destinationPath = getDefaultCloneDestination(
-          addProjectCloneFlow.environmentId,
-          remoteUrl,
-        );
-        setAddProjectCloneFlow({
-          step: "confirm",
-          environmentId: addProjectCloneFlow.environmentId,
-          source: addProjectCloneFlow.source,
-          repositoryInput: rawRepository,
-          repository: null,
-          remoteUrl,
-        });
-        setHighlightedItemValue(null);
-        setQuery(destinationPath);
-        setBrowseGeneration((generation) => generation + 1);
-        return;
-      }
-
-      setIsRemoteProjectLookingUp(true);
-      const lookupGeneration = ++cloneLookupGeneration.current;
-      const lookupResult = await lookupRepository({
-        environmentId: addProjectCloneFlow.environmentId,
-        input: {
-          provider,
-          repository: rawRepository,
-        },
-      });
-      if (lookupGeneration !== cloneLookupGeneration.current) return;
+      cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
-      if (lookupResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(lookupResult)) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Repository lookup failed`,
-              description: errorMessage(squashAtomCommandFailure(lookupResult), messages),
-            }),
-          );
-        }
-        return;
-      }
-      const repository = lookupResult.value;
       const remoteUrl = getDefaultCloneUrl(repository);
       const destinationPath = getDefaultCloneDestination(
         addProjectCloneFlow.environmentId,
@@ -2765,127 +2723,216 @@ function OpenCommandPaletteDialog(props: {
         step: "confirm",
         environmentId: addProjectCloneFlow.environmentId,
         source: addProjectCloneFlow.source,
-        repositoryInput: rawRepository,
+        repositoryInput,
         repository,
         remoteUrl,
       });
       setHighlightedItemValue(null);
       setQuery(destinationPath);
       setBrowseGeneration((generation) => generation + 1);
-      return;
-    }
+    },
+  );
 
-    const rawDestination = (destinationPathInput ?? query).trim();
-    if (
-      !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
-      !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
-    ) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Clone unavailable`,
-          description: gt`This connection needs permission to write source control and add projects.`,
-        }),
-      );
-      return;
-    }
-    if (rawDestination.length === 0 || isRemoteProjectCloning) return;
+  const submitAddProjectCloneFlow = useStableCallback(
+    async (destinationPathInput?: string): Promise<void> => {
+      if (!addProjectCloneFlow) {
+        return;
+      }
+      if (!canCreateProjectInEnvironment(browseEnvironment?.connection.phase)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Environment unavailable`,
+            description: browseEnvironment
+              ? gt`${{ environment: browseEnvironment.label }} is not connected.`
+              : gt`The selected environment is not connected.`,
+          }),
+        );
+        return;
+      }
 
-    if (isUnsupportedWindowsProjectPath(rawDestination, browseEnvironmentPlatform)) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Clone failed`,
-          description: gt`Windows-style paths are only supported on Windows.`,
-        }),
-      );
-      return;
-    }
+      if (addProjectCloneFlow.step === "repository") {
+        const rawRepository = query.trim();
+        if (rawRepository.length === 0 || isRemoteProjectLookingUp) {
+          return;
+        }
 
-    if (isExplicitRelativeProjectPath(rawDestination) && !currentProjectCwdForBrowse) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Clone failed`,
-          description: gt`Relative paths require an active project.`,
-        }),
-      );
-      return;
-    }
+        const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
+          addProjectCloneFlow.source,
+          rawRepository,
+          messages,
+        );
+        if (incompleteOwnerMessage) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Repository name incomplete`,
+              description: incompleteOwnerMessage,
+            }),
+          );
+          return;
+        }
 
-    const destinationPath = resolveProjectPathForDispatch(
-      rawDestination,
-      currentProjectCwdForBrowse,
-      browseEnvironmentPlatform,
-    );
-    if (destinationPath.length === 0) {
-      return;
-    }
+        const provider = addProjectRemoteSourceProvider(addProjectCloneFlow.source);
+        if (!provider) {
+          const remoteUrl = normalizePastedCloneUrl(rawRepository);
+          const destinationPath = getDefaultCloneDestination(
+            addProjectCloneFlow.environmentId,
+            remoteUrl,
+          );
+          setAddProjectCloneFlow({
+            step: "confirm",
+            environmentId: addProjectCloneFlow.environmentId,
+            source: addProjectCloneFlow.source,
+            repositoryInput: rawRepository,
+            repository: null,
+            remoteUrl,
+          });
+          setHighlightedItemValue(null);
+          setQuery(destinationPath);
+          setBrowseGeneration((generation) => generation + 1);
+          return;
+        }
 
-    const paletteAtStart = useCommandPaletteStore.getState();
-    const flowGeneration = cloneLookupGeneration.current;
-    using projectOpen = captureProjectOpen();
-    setIsRemoteProjectCloning(true);
-    const startResult = await startProjectClone({
-      environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId: newProjectId(),
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
-    });
-    setIsRemoteProjectCloning(false);
-    if (startResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(startResult)) {
+        setIsRemoteProjectLookingUp(true);
+        const lookupGeneration = ++cloneLookupGeneration.current;
+        const lookupResult = await lookupRepository({
+          environmentId: addProjectCloneFlow.environmentId,
+          input: {
+            provider,
+            repository: rawRepository,
+          },
+        });
+        if (lookupGeneration !== cloneLookupGeneration.current) return;
+        setIsRemoteProjectLookingUp(false);
+        if (lookupResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(lookupResult)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Repository lookup failed`,
+                description: errorMessage(squashAtomCommandFailure(lookupResult), messages),
+              }),
+            );
+          }
+          return;
+        }
+        selectCloneRepository(lookupResult.value, rawRepository);
+        return;
+      }
+
+      const rawDestination = (destinationPathInput ?? query).trim();
+      if (
+        !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
+        !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Clone unavailable`,
+            description: gt`This connection needs permission to write source control and add projects.`,
+          }),
+        );
+        return;
+      }
+      if (rawDestination.length === 0 || isRemoteProjectCloning) return;
+
+      if (isUnsupportedWindowsProjectPath(rawDestination, browseEnvironmentPlatform)) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: gt`Clone failed`,
-            description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            description: gt`Windows-style paths are only supported on Windows.`,
+          }),
+        );
+        return;
+      }
+
+      if (isExplicitRelativeProjectPath(rawDestination) && !currentProjectCwdForBrowse) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Clone failed`,
+            description: gt`Relative paths require an active project.`,
+          }),
+        );
+        return;
+      }
+
+      const destinationPath = resolveProjectPathForDispatch(
+        rawDestination,
+        currentProjectCwdForBrowse,
+        browseEnvironmentPlatform,
+      );
+      if (destinationPath.length === 0) {
+        return;
+      }
+
+      const paletteAtStart = useCommandPaletteStore.getState();
+      const flowGeneration = cloneLookupGeneration.current;
+      using projectOpen = captureProjectOpen();
+      setIsRemoteProjectCloning(true);
+      const startResult = await startProjectClone({
+        environmentId: addProjectCloneFlow.environmentId,
+        input: {
+          projectId: newProjectId(),
+          title: inferProjectTitleFromPath(destinationPath),
+          createdAt: new Date().toISOString(),
+          remoteUrl: addProjectCloneFlow.remoteUrl,
+          destinationPath,
+        },
+      });
+      setIsRemoteProjectCloning(false);
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Clone failed`,
+              description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            }),
+          );
+        }
+        return;
+      }
+      void suggestAppAccessForRemote(
+        addProjectCloneFlow.environmentId,
+        addProjectCloneFlow.remoteUrl,
+      );
+      const palette = useCommandPaletteStore.getState();
+      if (
+        palette.session !== paletteAtStart.session ||
+        (palette.open &&
+          (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
+      ) {
+        return;
+      }
+      if (palette.open) setOpen(false);
+      const projectRef = scopeProjectRef(
+        addProjectCloneFlow.environmentId,
+        startResult.value.projectId,
+      );
+      const project = await waitForProject(
+        projectRef,
+        addProjectDraftId === null ? 3_000 : 6_000,
+      ).catch(() => null);
+      const paletteAfterSync = useCommandPaletteStore.getState();
+      if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
+      const navigationResult = await settlePromise(() =>
+        openSyncedProject(projectRef, project, projectOpen),
+      );
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to open project`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
       }
-      return;
-    }
-    void suggestAppAccessForRemote(
-      addProjectCloneFlow.environmentId,
-      addProjectCloneFlow.remoteUrl,
-    );
-    const palette = useCommandPaletteStore.getState();
-    if (
-      palette.session !== paletteAtStart.session ||
-      (palette.open &&
-        (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
-    ) {
-      return;
-    }
-    if (palette.open) setOpen(false);
-    const projectRef = scopeProjectRef(
-      addProjectCloneFlow.environmentId,
-      startResult.value.projectId,
-    );
-    const project = await waitForProject(
-      projectRef,
-      addProjectDraftId === null ? 3_000 : 6_000,
-    ).catch(() => null);
-    const paletteAfterSync = useCommandPaletteStore.getState();
-    if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
-    const navigationResult = await settlePromise(() =>
-      openSyncedProject(projectRef, project, projectOpen),
-    );
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to open project`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    }
-  }
+    },
+  );
 
   const browseTo = async (name: string): Promise<void> => {
     const nextQuery = pinnedCloneDirectoryName
@@ -3077,6 +3124,128 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
 
+  const trimmedRepositoryQuery = query.trim();
+  const remoteRepositoryProviderLabel =
+    addProjectCloneFlow?.step === "repository" && remoteProjectProvider !== null
+      ? addProjectRemoteSourceLabel(addProjectCloneFlow.source, messages)
+      : "";
+  const isDirectRemoteRepositoryQuery =
+    addProjectCloneFlow?.step === "repository" &&
+    remoteProjectProvider !== null &&
+    isDirectRepositoryQuery(trimmedRepositoryQuery);
+  const hasExactLoadedRepositoryMatch =
+    remoteRepositoryPicker.localMatches.some((match) => match.exact) ||
+    remoteRepositoryPicker.remoteMatches.some((match) => match.exact);
+  const buildRemoteRepositoryItem = (
+    match: RankedRepositoryMatch,
+    prefix: string,
+    source: AddProjectRemoteSource,
+  ): CommandPaletteActionItem => ({
+    kind: "action",
+    value: `${prefix}:${match.repository.provider}:${match.repository.nameWithOwner}`,
+    searchTerms: [],
+    title: (
+      <HighlightedRepositoryName
+        nameWithOwner={match.repository.nameWithOwner}
+        ranges={match.nameRanges}
+      />
+    ),
+    searchTitle: match.repository.nameWithOwner,
+    ...(match.repository.description ? { description: match.repository.description } : {}),
+    icon: remoteProjectSourceIcon(source, ITEM_ICON_CLASS),
+    ...(match.repository.visibility === "private"
+      ? { titleTrailingContent: <PrivateRepositoryBadge /> }
+      : {}),
+    keepOpen: true,
+    run: async () => {
+      selectCloneRepository(match.repository);
+    },
+  });
+  const remoteRepositoryGroups: CommandPaletteView["groups"] =
+    addProjectCloneFlow?.step !== "repository" || remoteProjectProvider === null
+      ? []
+      : [
+          ...(isDirectRemoteRepositoryQuery &&
+          !hasExactLoadedRepositoryMatch &&
+          remoteRepositoryPicker.supportsCatalog !== false
+            ? [
+                {
+                  value: "remote-repository-direct",
+                  label: "",
+                  items: [
+                    {
+                      kind: "action" as const,
+                      value: "remote-repo:lookup-direct",
+                      searchTerms: [],
+                      title: gt`Look up ${{ repository: trimmedRepositoryQuery }}`,
+                      description: gt`Resolve repository path on ${{ source: remoteRepositoryProviderLabel }}`,
+                      icon: remoteProjectSourceIcon(addProjectCloneFlow.source, ITEM_ICON_CLASS),
+                      keepOpen: true,
+                      run: async () => {
+                        await submitAddProjectCloneFlow();
+                      },
+                    },
+                  ],
+                },
+              ]
+            : []),
+          ...(remoteRepositoryPicker.localMatches.length > 0
+            ? [
+                {
+                  value: "remote-repositories-local",
+                  label:
+                    trimmedRepositoryQuery.length === 0
+                      ? gt`Recent repositories`
+                      : gt`Matching repositories`,
+                  items: remoteRepositoryPicker.localMatches.map((match) =>
+                    buildRemoteRepositoryItem(
+                      match,
+                      "remote-repo:local",
+                      addProjectCloneFlow.source,
+                    ),
+                  ),
+                },
+              ]
+            : []),
+          ...(remoteRepositoryPicker.remoteMatches.length > 0
+            ? [
+                {
+                  value: "remote-repositories-remote",
+                  label: gt`${{ source: remoteRepositoryProviderLabel }} search results`,
+                  items: remoteRepositoryPicker.remoteMatches.map((match) =>
+                    buildRemoteRepositoryItem(
+                      match,
+                      "remote-repo:remote",
+                      addProjectCloneFlow.source,
+                    ),
+                  ),
+                },
+              ]
+            : []),
+          ...(remoteRepositoryPicker.canTriggerRemoteSearch
+            ? [
+                {
+                  value: "remote-repositories-search-action",
+                  label: "",
+                  items: [
+                    {
+                      kind: "action" as const,
+                      value: "remote-repo:search-remote",
+                      searchTerms: [],
+                      title: gt`Search ${{ source: remoteRepositoryProviderLabel }} for “${{ query: trimmedRepositoryQuery }}”`,
+                      description: gt`Find repositories outside your recent list`,
+                      icon: <SearchIcon className={ITEM_ICON_CLASS} />,
+                      keepOpen: true,
+                      run: async () => {
+                        await remoteRepositoryPicker.triggerRemoteSearch(trimmedRepositoryQuery);
+                      },
+                    },
+                  ],
+                },
+              ]
+            : []),
+        ];
+
   let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
   if (newProjectFlow !== null) {
     displayedGroups = [
@@ -3085,7 +3254,7 @@ function OpenCommandPaletteDialog(props: {
       ...(newProjectExistingGroup ? [newProjectExistingGroup] : []),
     ];
   } else if (addProjectCloneFlow?.step === "repository") {
-    displayedGroups = [];
+    displayedGroups = remoteRepositoryGroups;
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
@@ -3093,15 +3262,17 @@ function OpenCommandPaletteDialog(props: {
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
-    !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+    (!isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null) ||
+    (addProjectCloneFlow?.step === "repository" && resultRows.itemValues.length > 0);
 
   const inputPlaceholder =
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
         ? gt`Project name`
-        : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
-          getCommandPaletteInputPlaceholder(paletteMode, messages));
+        : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages, {
+            supportsSearch: remoteRepositoryPicker.supportsCatalog !== false,
+          }) ?? getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const handleSubmenuEscape = useStableCallback((): boolean => {
     if (!isSubmenu) return false;
@@ -3152,15 +3323,28 @@ function OpenCommandPaletteDialog(props: {
   const createShortcutLabel = hasHighlightedNewProjectItem
     ? `${submitModifierLabel} Enter`
     : "Enter";
+  const activeRemoteRepositoryItem =
+    addProjectCloneFlow?.step === "repository"
+      ? findHighlightedCommandPaletteItem(
+          displayedGroups,
+          highlightedItemValue ??
+            (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+        )
+      : null;
   const remoteProjectButtonLabel = addProjectCloneFlow
     ? addProjectCloneFlow.source === "url"
       ? gt`Continue`
-      : gt`Lookup`
+      : activeRemoteRepositoryItem?.value === "remote-repo:search-remote"
+        ? gt`Search`
+        : activeRemoteRepositoryItem !== null &&
+            activeRemoteRepositoryItem.value !== "remote-repo:lookup-direct"
+          ? gt`Select`
+          : gt`Lookup`
     : null;
   const isRemoteProjectPending = isRemoteProjectLookingUp || isRemoteProjectCloning;
   const canSubmitRemoteProjectFlow =
     addProjectCloneFlow?.step === "repository" &&
-    query.trim().length > 0 &&
+    (activeRemoteRepositoryItem !== null || query.trim().length > 0) &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
     !isRemoteProjectPending;
   const fileManagerName = getLocalFileManagerName(navigator.platform, messages);
@@ -3276,6 +3460,13 @@ function OpenCommandPaletteDialog(props: {
     }
 
     if (addProjectCloneFlow?.step === "repository" && event.key === "Enter") {
+      if (activeRemoteRepositoryItem) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        executeItem(activeRemoteRepositoryItem);
+        return;
+      }
       event.preventDefault();
       void submitAddProjectCloneFlow();
       return;
@@ -3606,7 +3797,11 @@ function OpenCommandPaletteDialog(props: {
         tooltip={gt`${{ action: remoteProjectButtonLabel ?? gt`Continue` }} (Enter)`}
         disabled={!canSubmitRemoteProjectFlow}
         onSubmit={() => {
-          void submitAddProjectCloneFlow();
+          if (activeRemoteRepositoryItem) {
+            executeItem(activeRemoteRepositoryItem);
+          } else {
+            void submitAddProjectCloneFlow();
+          }
         }}
       />
     ) : isBrowsing ? (
@@ -3664,6 +3859,16 @@ function OpenCommandPaletteDialog(props: {
     >
       {gt`Open in ${{ app: fileManagerName }}`}
     </CommandFooterAction>
+  ) : addProjectCloneFlow?.step === "repository" &&
+    resultRows.rows.length > 0 &&
+    (remoteRepositoryPicker.isSearchingRemote || remoteRepositoryPicker.isPreloading) ? (
+    <span className="text-muted-foreground text-xs">
+      {remoteRepositoryPicker.isSearchingRemote ? (
+        <T>Searching repositories…</T>
+      ) : (
+        <T>Loading recent repositories…</T>
+      )}
+    </span>
   ) : isThreadSearchPending &&
     !isLinkedThreadSearch &&
     !isBrowsing &&
@@ -3766,6 +3971,12 @@ function OpenCommandPaletteDialog(props: {
           {workspaceFolderError}
         </div>
       ) : null}
+      {addProjectCloneFlow?.step === "repository" &&
+      (remoteRepositoryPicker.remoteSearchError ?? remoteRepositoryPicker.preloadError) ? (
+        <div role="alert" className="px-4 py-2 text-xs text-muted-foreground">
+          {remoteRepositoryPicker.remoteSearchError ?? remoteRepositoryPicker.preloadError}
+        </div>
+      ) : null}
       {browseAccessError ? (
         <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
           {browseAccessError}
@@ -3789,7 +4000,19 @@ function OpenCommandPaletteDialog(props: {
                 emptyStateMessage:
                   addProjectCloneFlow.source === "url"
                     ? gt`Enter a Git clone URL and press Enter to continue.`
-                    : gt`Enter a repository path and press Enter to look it up.`,
+                    : remoteRepositoryPicker.isSearchingRemote
+                      ? gt`Searching repositories…`
+                      : remoteRepositoryPicker.isPreloading
+                        ? gt`Loading recent repositories…`
+                        : remoteRepositoryPicker.supportsCatalog === true &&
+                            query.trim().length > 0 &&
+                            remoteRepositoryPicker.remoteSearchSettled
+                          ? gt`No matching repositories found. Enter owner/repo or a Git URL to look it up.`
+                          : remoteRepositoryPicker.supportsCatalog === true &&
+                              query.trim().length === 0 &&
+                              !remoteRepositoryPicker.hasPreloadedRepositories
+                            ? gt`No recent repositories found. Search by keyword or enter a repository path.`
+                            : gt`Enter a repository path and press Enter to look it up.`,
               }
             : addProjectCloneFlow?.step === "confirm"
               ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }

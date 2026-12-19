@@ -1084,3 +1084,196 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
     );
   },
 );
+
+describe("GitHubSourceControlProvider repository catalog and search", () => {
+  it.effect(
+    "preloads recent repositories, caches per credential fingerprint with TTL, and isolates accounts",
+    () => {
+      let activeAccount = "alice";
+      let activeFingerprint = "github.com:fp-alice";
+      const restCalls: Array<{
+        readonly host: string;
+        readonly path: string;
+        readonly resource: string | undefined;
+      }> = [];
+
+      const { layer } = harness({
+        remotes: "",
+        api: {
+          credential: (host) =>
+            Effect.succeed({
+              host,
+              source: "gh",
+              account: activeAccount,
+              token: Redacted.make(`token-${activeAccount}`),
+              fingerprint: activeFingerprint,
+            }),
+          rest: (input) =>
+            Effect.sync(() => {
+              restCalls.push({ host: input.host, path: input.path, resource: input.resource });
+              return restResponse([
+                {
+                  full_name: `${activeAccount}/plan-puzzle`,
+                  html_url: `https://github.com/${activeAccount}/plan-puzzle`,
+                  ssh_url: `git@github.com:${activeAccount}/plan-puzzle.git`,
+                  description: `${activeAccount} puzzle app`,
+                  private: true,
+                  pushed_at: "2026-12-18T10:00:00Z",
+                },
+                { malformed: true },
+              ]);
+            }),
+        },
+      });
+
+      return Effect.gen(function* () {
+        const provider = yield* GitHubSourceControlProvider.make;
+
+        const firstAlice = yield* provider.listRepositories!({ cwd: "/repo" });
+        const cachedAlice = yield* provider.listRepositories!({ cwd: "/repo" });
+        assert.strictEqual(restCalls.length, 1);
+        assert.strictEqual(
+          restCalls[0]?.path,
+          "user/repos?affiliation=owner%2Ccollaborator%2Corganization_member&sort=pushed&direction=desc&per_page=100",
+        );
+        assert.strictEqual(firstAlice.account, "alice");
+        assert.strictEqual(firstAlice.host, "github.com");
+        assert.deepStrictEqual(firstAlice.repositories, [
+          {
+            nameWithOwner: "alice/plan-puzzle",
+            url: "https://github.com/alice/plan-puzzle",
+            sshUrl: "git@github.com:alice/plan-puzzle.git",
+            description: "alice puzzle app",
+            visibility: "private",
+            updatedAt: "2026-12-18T10:00:00Z",
+          },
+        ]);
+        assert.deepStrictEqual(cachedAlice, firstAlice);
+
+        // Switching to a different GitHub account must never reuse the previous account's cache.
+        activeAccount = "bob";
+        activeFingerprint = "github.com:fp-bob";
+        const bob = yield* provider.listRepositories!({ cwd: "/repo" });
+        assert.strictEqual(restCalls.length, 2);
+        assert.strictEqual(bob.account, "bob");
+        assert.strictEqual(bob.repositories[0]?.nameWithOwner, "bob/plan-puzzle");
+
+        // After TTL expiry, the provider refreshes from GitHub.
+        yield* TestClock.adjust("3 minutes");
+        yield* provider.listRepositories!({ cwd: "/repo" });
+        assert.strictEqual(restCalls.length, 3);
+      }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+    },
+  );
+
+  it.effect("does not cache transient repository listing failures and surfaces safe errors", () => {
+    let attempts = 0;
+    const { layer } = harness({
+      remotes: "",
+      api: {
+        credential: (host) =>
+          Effect.succeed({
+            host,
+            source: "gh",
+            account: "alice",
+            token: Redacted.make("token-alice"),
+            fingerprint: "github.com:fp-alice",
+          }),
+        rest: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return Effect.fail(
+              new GitHubRequestPolicy.GitHubApiRateLimitError({
+                host: "github.com",
+                operation: "listRepositories",
+                resource: "core",
+              }),
+            );
+          }
+          return Effect.succeed(
+            restResponse([
+              {
+                full_name: "alice/recovered",
+                html_url: "https://github.com/alice/recovered",
+                ssh_url: "git@github.com:alice/recovered.git",
+                private: false,
+              },
+            ]),
+          );
+        },
+      },
+    });
+
+    return Effect.gen(function* () {
+      const provider = yield* GitHubSourceControlProvider.make;
+      const err = yield* Effect.flip(provider.listRepositories!({ cwd: "/repo" }));
+      assert.strictEqual(err.reason, "rate-limited");
+      assert.include(userFacingSourceControlDetail(err.cause) ?? "", "rate limit exceeded");
+
+      const recovered = yield* provider.listRepositories!({ cwd: "/repo" });
+      assert.strictEqual(attempts, 2);
+      assert.strictEqual(recovered.repositories[0]?.nameWithOwner, "alice/recovered");
+      assert.strictEqual(recovered.repositories[0]?.visibility, "public");
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+  });
+
+  it.effect(
+    "searches repositories with URLSearchParams encoding and the search quota bucket",
+    () => {
+      const restCalls: Array<GitHubRest.GitHubRestInput> = [];
+      const { layer } = harness({
+        remotes: "",
+        api: {
+          rest: (input) =>
+            Effect.sync(() => {
+              restCalls.push(input);
+              return restResponse({
+                total_count: 1,
+                incomplete_results: false,
+                items: [
+                  {
+                    full_name: "SHKinsem/plan-puzzle",
+                    html_url: "https://github.com/SHKinsem/plan-puzzle",
+                    ssh_url: "git@github.com:SHKinsem/plan-puzzle.git",
+                    description: "Plan puzzle project",
+                    private: false,
+                    pushed_at: "2026-12-17T08:00:00Z",
+                  },
+                ],
+              });
+            }),
+        },
+      });
+
+      return Effect.gen(function* () {
+        const provider = yield* GitHubSourceControlProvider.make;
+
+        const empty = yield* provider.searchRepositories!({ cwd: "/repo", query: "   " });
+        assert.deepStrictEqual(empty, []);
+        assert.strictEqual(restCalls.length, 0);
+
+        const hits = yield* provider.searchRepositories!({
+          cwd: "/repo",
+          query: "plan puzzle; $(whoami)",
+          limit: 20,
+        });
+        assert.strictEqual(restCalls.length, 1);
+        assert.strictEqual(restCalls[0]?.resource, "search");
+        assert.strictEqual(
+          restCalls[0]?.path,
+          "search/repositories?q=plan+puzzle%3B+%24%28whoami%29&per_page=20",
+        );
+        assert.deepStrictEqual(hits, [
+          {
+            nameWithOwner: "SHKinsem/plan-puzzle",
+            url: "https://github.com/SHKinsem/plan-puzzle",
+            sshUrl: "git@github.com:SHKinsem/plan-puzzle.git",
+            description: "Plan puzzle project",
+            visibility: "public",
+            updatedAt: "2026-12-17T08:00:00Z",
+          },
+        ]);
+      }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+    },
+  );
+});

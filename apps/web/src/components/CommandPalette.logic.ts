@@ -949,11 +949,17 @@ export type AddProjectCloneFlow =
 export function remoteProjectInputPlaceholder(
   flow: AddProjectCloneFlow | null,
   resolve: MessageResolver = mSource,
+  options?: { readonly supportsSearch?: boolean },
 ): string | null {
   if (!flow) return null;
   if (flow.step === "confirm") return null;
   if (flow.source === "url") {
     return resolve(msg("Enter Git clone URL"));
+  }
+  if (options?.supportsSearch) {
+    return resolve(
+      msg`Search ${{ source: addProjectRemoteSourceLabel(flow.source, resolve) }} repositories or enter ${{ hint: addProjectRemoteSourcePathHint(flow.source, resolve) }}`,
+    );
   }
   return resolve(
     msg`Enter ${{ source: addProjectRemoteSourceLabel(flow.source, resolve) }} repository (${{ hint: addProjectRemoteSourcePathHint(flow.source, resolve) }})`,

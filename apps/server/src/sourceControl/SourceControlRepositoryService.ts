@@ -22,7 +22,12 @@ import {
   type SourceControlPublishRepositoryResult,
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryInfo,
+  type SourceControlRepositoryListInput,
+  type SourceControlRepositoryListResult,
   type SourceControlRepositoryLookupInput,
+  type SourceControlRepositorySearchInput,
+  type SourceControlRepositorySearchResult,
+  type SourceControlRepositorySummary,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
@@ -50,6 +55,12 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
+    readonly listRepositories: (
+      input: SourceControlRepositoryListInput,
+    ) => Effect.Effect<SourceControlRepositoryListResult, SourceControlRepositoryError>;
+    readonly searchRepositories: (
+      input: SourceControlRepositorySearchInput,
+    ) => Effect.Effect<SourceControlRepositorySearchResult, SourceControlRepositoryError>;
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
@@ -125,6 +136,21 @@ function toRepositoryInfo(
     nameWithOwner: urls.nameWithOwner,
     url: urls.url,
     sshUrl: urls.sshUrl,
+  };
+}
+
+function toRepositorySummary(
+  provider: SourceControlProviderKind,
+  item: SourceControlProvider.SourceControlListedRepository,
+): SourceControlRepositorySummary {
+  return {
+    provider,
+    nameWithOwner: item.nameWithOwner,
+    url: item.url,
+    sshUrl: item.sshUrl,
+    ...(item.description === undefined ? {} : { description: item.description }),
+    ...(item.visibility === undefined ? {} : { visibility: item.visibility }),
+    ...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
   };
 }
 
@@ -300,6 +326,53 @@ export const make = Effect.gen(function* () {
     },
     // Someone adding or cloning a repository is waiting, so a background rate-limit pause must not
     // refuse the lookup.
+    Effect.provideService(SourceControlRateLimit.Interactive, true),
+  );
+
+  const listRepositories = Effect.fn("SourceControlRepositoryService.listRepositories")(
+    function* (input: SourceControlRepositoryListInput) {
+      const providerKind = yield* ensureConcreteProvider({
+        operation: "listRepositories",
+        provider: input.provider,
+      });
+      const provider = yield* providers.get(providerKind);
+      if (!provider.listRepositories) {
+        return { supported: false, repositories: [] } satisfies SourceControlRepositoryListResult;
+      }
+      const page = yield* provider.listRepositories({
+        cwd: input.cwd ?? config.cwd,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      });
+      return {
+        supported: true,
+        repositories: page.repositories.map((item) => toRepositorySummary(providerKind, item)),
+        ...(page.account === undefined ? {} : { account: page.account }),
+        ...(page.host === undefined ? {} : { host: page.host }),
+      } satisfies SourceControlRepositoryListResult;
+    },
+    Effect.provideService(SourceControlRateLimit.Interactive, true),
+  );
+
+  const searchRepositories = Effect.fn("SourceControlRepositoryService.searchRepositories")(
+    function* (input: SourceControlRepositorySearchInput) {
+      const providerKind = yield* ensureConcreteProvider({
+        operation: "searchRepositories",
+        provider: input.provider,
+      });
+      const provider = yield* providers.get(providerKind);
+      if (!provider.searchRepositories) {
+        return { supported: false, repositories: [] } satisfies SourceControlRepositorySearchResult;
+      }
+      const repositories = yield* provider.searchRepositories({
+        cwd: input.cwd ?? config.cwd,
+        query: input.query.trim(),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      });
+      return {
+        supported: true,
+        repositories: repositories.map((item) => toRepositorySummary(providerKind, item)),
+      } satisfies SourceControlRepositorySearchResult;
+    },
     Effect.provideService(SourceControlRateLimit.Interactive, true),
   );
 
@@ -696,6 +769,16 @@ export const make = Effect.gen(function* () {
     lookupRepository: Effect.fnUntraced(function* (input) {
       return yield* lookupRepository(input).pipe(
         mapRepositoryError("lookupRepository", input.provider),
+      );
+    }),
+    listRepositories: Effect.fnUntraced(function* (input) {
+      return yield* listRepositories(input).pipe(
+        mapRepositoryError("listRepositories", input.provider),
+      );
+    }),
+    searchRepositories: Effect.fnUntraced(function* (input) {
+      return yield* searchRepositories(input).pipe(
+        mapRepositoryError("searchRepositories", input.provider),
       );
     }),
     prepareClone: Effect.fnUntraced(function* (input) {
