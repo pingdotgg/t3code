@@ -403,3 +403,33 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+it("drops malformed or future composer shortcut entries without resetting other client settings", () => {
+  const settings = decodeClientSettings({
+    speechCorrectionWord: "keep",
+    composerShortcuts: [
+      { id: "valid-skill", kind: "skill", label: "Catch up", value: "catch-up" },
+      { id: "future-kind", kind: "command", label: "Future", value: "/foo" },
+      { id: "empty-label", kind: "prompt", label: "   ", value: "hello" },
+      { id: "too-long", kind: "prompt", label: "x".repeat(61), value: "hello" },
+      {
+        id: "valid-prompt",
+        kind: "prompt",
+        label: "Review",
+        value: "Review my diff",
+        action: "insert",
+      },
+    ],
+  });
+  expect(settings.speechCorrectionWord).toBe("keep");
+  expect(settings.composerShortcuts).toEqual([
+    { id: "valid-skill", kind: "skill", label: "Catch up", value: "catch-up" },
+    {
+      id: "valid-prompt",
+      kind: "prompt",
+      label: "Review",
+      value: "Review my diff",
+      action: "insert",
+    },
+  ]);
+});

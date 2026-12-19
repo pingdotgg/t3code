@@ -947,6 +947,30 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
+    id: "composer-shortcut-display",
+    title: msg("Quick chips"),
+    to: "/settings/chat",
+    searchTerms: [msg("composer quick skills pills bubbles buttons shortcuts one click")],
+  },
+  {
+    id: "composer-shortcut-action",
+    title: msg("Chip click behavior"),
+    to: "/settings/chat",
+    searchTerms: [msg("send immediately insert composer shift click quick chips skills")],
+  },
+  {
+    id: "composer-shortcut-limit",
+    title: msg("Maximum chips"),
+    to: "/settings/chat",
+    searchTerms: [msg("quick chips count limit most used skills composer")],
+  },
+  {
+    id: "composer-pinned-shortcuts",
+    title: msg("Pinned chips"),
+    to: "/settings/chat",
+    searchTerms: [msg("pin favorite skills reusable prompts quick prompts order scope")],
+  },
+  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",

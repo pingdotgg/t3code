@@ -432,6 +432,60 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const ComposerShortcutDisplay = Schema.Literals(["always", "new-thread", "off"]);
+export type ComposerShortcutDisplay = typeof ComposerShortcutDisplay.Type;
+const DEFAULT_COMPOSER_SHORTCUT_DISPLAY: ComposerShortcutDisplay = "always";
+
+export const ComposerShortcutAction = Schema.Literals(["send", "insert"]);
+export type ComposerShortcutAction = typeof ComposerShortcutAction.Type;
+const DEFAULT_COMPOSER_SHORTCUT_ACTION: ComposerShortcutAction = "send";
+
+export const ComposerShortcutScope = Schema.Literals(["always", "new-thread", "active-thread"]);
+export type ComposerShortcutScope = typeof ComposerShortcutScope.Type;
+
+export const MIN_COMPOSER_SHORTCUT_LIMIT = 1;
+export const MAX_COMPOSER_SHORTCUT_LIMIT = 8;
+const DEFAULT_COMPOSER_SHORTCUT_LIMIT = 4;
+const ComposerShortcutLimit = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_COMPOSER_SHORTCUT_LIMIT,
+    maximum: MAX_COMPOSER_SHORTCUT_LIMIT,
+  }),
+);
+
+export const MAX_PINNED_COMPOSER_SHORTCUTS = 12;
+const MAX_COMPOSER_SHORTCUT_LABEL_LENGTH = 60;
+const MAX_COMPOSER_SHORTCUT_VALUE_LENGTH = 4_000;
+const ComposerShortcutEntry = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: Schema.Literals(["skill", "prompt"]),
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_COMPOSER_SHORTCUT_LABEL_LENGTH)),
+  value: TrimmedNonEmptyString.check(Schema.isMaxLength(MAX_COMPOSER_SHORTCUT_VALUE_LENGTH)),
+  action: Schema.optionalKey(ComposerShortcutAction),
+  scope: Schema.optionalKey(ComposerShortcutScope),
+});
+export type ComposerShortcutEntry = typeof ComposerShortcutEntry.Type;
+const decodeComposerShortcutEntryOption = Schema.decodeUnknownOption(ComposerShortcutEntry);
+const ComposerShortcutEntries = Schema.Array(Schema.Unknown).pipe(
+  Schema.decodeTo(
+    Schema.Array(ComposerShortcutEntry).check(Schema.isMaxLength(MAX_PINNED_COMPOSER_SHORTCUTS)),
+    SchemaTransformation.transformEffect({
+      decode: (entries) => {
+        const valid: ComposerShortcutEntry[] = [];
+        for (const entry of entries) {
+          if (valid.length >= MAX_PINNED_COMPOSER_SHORTCUTS) break;
+          const decoded = decodeComposerShortcutEntryOption(entry);
+          if (Option.isSome(decoded)) {
+            valid.push(decoded.value);
+          }
+        }
+        return Effect.succeed<ReadonlyArray<ComposerShortcutEntry>>(valid);
+      },
+      encode: (entries) => Effect.succeed<ReadonlyArray<unknown>>(entries),
+    }),
+  ),
+);
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -568,6 +622,16 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  composerShortcutDisplay: ComposerShortcutDisplay.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COMPOSER_SHORTCUT_DISPLAY)),
+  ),
+  composerShortcutAction: ComposerShortcutAction.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COMPOSER_SHORTCUT_ACTION)),
+  ),
+  composerShortcutLimit: ComposerShortcutLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_COMPOSER_SHORTCUT_LIMIT)),
+  ),
+  composerShortcuts: ComposerShortcutEntries.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
