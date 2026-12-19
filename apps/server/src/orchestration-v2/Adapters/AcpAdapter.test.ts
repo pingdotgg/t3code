@@ -804,6 +804,65 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps an earlier answer when a textless steer fails and resumes", () =>
+    Effect.gen(function* () {
+      const firstStarted = yield* Deferred.make<void>();
+      const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      let promptCount = 0;
+      let checks = 0;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          steersWithPrompt: () => true,
+          watchPromptOutcome: () =>
+            Effect.sync(() => {
+              const outcome =
+                ++checks === 2
+                  ? {
+                      failure: {
+                        class: "provider_error",
+                        message: "Requested entity was not found.",
+                        code: "NOT_FOUND",
+                        retryable: true,
+                      } as const,
+                      threadDisposition: "reusable" as const,
+                      resumeWith: "continue",
+                    }
+                  : undefined;
+              return () => Effect.succeed(outcome);
+            }),
+        },
+        runtime: {
+          onPrompt: Effect.fn("textlessSteer.onPrompt")(function* (_payload, _options, ctrl) {
+            switch (++promptCount) {
+              case 1:
+                yield* ctrl.emitSessionUpdate(u.msg("The port is 8443.", "port"));
+                yield* Deferred.succeed(firstStarted, undefined);
+                return yield* Deferred.await(firstGate);
+              case 2:
+                yield* Deferred.succeed(firstGate, { stopReason: "cancelled" });
+                return END_TURN;
+              default:
+                yield* ctrl.emitSessionUpdate(u.msg("prod.yaml", "config"));
+                return END_TURN;
+            }
+          }),
+        },
+      });
+      const t1 = yield* acp.thread.startTurn("Which port?");
+      yield* Deferred.await(firstStarted);
+      yield* t1.steer("Which config file?");
+      assert.equal((yield* t1.awaitTerminal()).status, "completed");
+      assert.equal(promptCount, 3, "the failed steer resumes once");
+      const phases = new Map<string, string | undefined>();
+      for (const item of acp.items()) {
+        if (item.type === "assistant_message") phases.set(item.text, item.phase);
+      }
+      assert.isTrue(phases.has("The port is 8443.") && phases.has("prod.yaml"));
+      assert.notEqual(phases.get("The port is 8443."), "commentary");
+      assert.notEqual(phases.get("prod.yaml"), "commentary");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
     () =>
