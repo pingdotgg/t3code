@@ -928,6 +928,38 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("retitles the thread from a rename OpenCode made while T3 was not listening", () =>
+    Effect.gen(function* () {
+      let nativeTitle = "New session - 2026-12-19T01:02:03.456Z";
+      const { harness, thread, push, promptIds } = yield* openHarness({
+        suffix: "native-title",
+        session: {
+          get: async ({ sessionID }: { sessionID: string }) =>
+            ok(sess(sessionID, { directory: "/workspace", title: nativeTitle })),
+        },
+      });
+      yield* thread.resume();
+      const first = yield* thread.startTurn("hello");
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.asst("assistant", "root", promptIds[0]!, 2),
+        ev.status("busy"),
+        ev.status("idle"),
+      );
+      yield* first.awaitTerminal();
+      assert.isFalse(harness.eventsOf("app_thread.created").some((e) => e.titleOnly === true));
+
+      nativeTitle = "Renamed in OpenCode";
+      yield* thread.resume();
+      yield* thread.startTurn("again");
+      const renamed = yield* harness.awaitEventOf(
+        "app_thread.created",
+        (e) => e.titleOnly === true,
+      );
+      assert.equal(renamed.appThread.title, "Renamed in OpenCode");
+    }),
+  );
+
   it.effect("keeps the thread title and the native session title in sync", () =>
     Effect.gen(function* () {
       const titles: Array<readonly [string, string | undefined]> = [];

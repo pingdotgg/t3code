@@ -464,6 +464,7 @@ type ResumedOpts = ReplayOpts & {
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly goal?: OrchestrationV2ProviderThread["goal"];
   readonly supervised?: boolean;
+  readonly title?: string;
 };
 
 const openHarness = Effect.fn("openHarness")(function* (
@@ -486,7 +487,11 @@ const openResumed = Effect.fn("openResumed")(function* (
   const harness = yield* openHarness(
     [
       ...opening,
-      ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+      ...reqData(
+        "session.get",
+        { sessionID: SESSION },
+        sessionInfo(opts?.title === undefined ? {} : { title: opts.title }),
+      ),
       ...openRequests(),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
         ? req("rpc.call", "<any>", { output: null })
@@ -764,6 +769,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("session.update", { sessionID: SESSION, title: "Renamed in T3" }),
       ]);
       yield* thread.applyTitle("Renamed in T3");
+    }),
+  );
+
+  it.effect("retitles the thread from a rename OpenCode made while the thread was unloaded", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([...promptSeq(), execOk()], {
+        title: "Renamed in OpenCode",
+      });
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("app_thread.created")
+          .filter((e) => e.titleOnly === true)
+          .map((e) => e.appThread.title),
+        ["Renamed in OpenCode"],
+      );
     }),
   );
 

@@ -25,6 +25,11 @@ import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import {
+  ProviderAdapterRegistryV2,
+  type ProviderAdapterRegistryV2Error,
+} from "./ProviderAdapterRegistry.ts";
+import { RuntimePolicyV2, type RuntimePolicyV2Error } from "./RuntimePolicy.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -88,6 +93,8 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProjectionStore.ProjectionStoreV2Error
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
+    | ProviderAdapterRegistryV2Error
+    | RuntimePolicyV2Error
   >;
   readonly interruptAndAwaitTerminal: (input: {
     readonly threadId: ThreadId;
@@ -110,13 +117,17 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
+  | ProviderAdapterRegistryV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | RuntimePolicyV2
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const providerAdapters = yield* ProviderAdapterRegistryV2;
+    const runtimePolicy = yield* RuntimePolicyV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
@@ -261,16 +272,48 @@ export const layer: Layer.Layer<
         },
       ),
       applyThreadTitle: Effect.fn("ProviderTurnControlService.applyThreadTitle")(function* (input) {
-        const { thread, providerThreads } = yield* projections.getThreadRecords(input.threadId, [
-          "providerThreads",
-        ]);
+        const { thread, providerThreads, providerSessions } = yield* projections.getThreadRecords(
+          input.threadId,
+          ["providerThreads", "providerSessions"],
+        );
         const providerThread = providerThreads.find(
           (candidate) => candidate.id === thread.activeProviderThreadId,
         );
-        if (!providerThread?.providerSessionId) return;
-        const session = yield* sessions.get(providerThread.providerSessionId);
-        if (Option.isNone(session) || session.value.applyThreadTitle === undefined) return;
-        yield* session.value.applyThreadTitle({ providerThread, title: input.title });
+        const providerSessionId = providerThread?.providerSessionId;
+        if (!providerThread || !providerSessionId) return;
+        const live = yield* sessions.get(providerSessionId);
+        let session = Option.getOrUndefined(live);
+        // The agent owns this title, so a rename opens its session rather than wait for a turn.
+        if (
+          session === undefined &&
+          providerThread.nativeThreadRef?.nativeId != null &&
+          providerThread.providerInstanceId === thread.modelSelection.instanceId &&
+          (yield* (yield* providerAdapters.get(
+            providerThread.providerInstanceId,
+          )).getCapabilities()).threads.titlesRootThreads === true
+        ) {
+          const recorded = providerSessions.find((candidate) => candidate.id === providerSessionId);
+          session = yield* sessions.open({
+            threadId: input.threadId,
+            providerSessionId,
+            modelSelection: thread.modelSelection,
+            runtimePolicy: yield* runtimePolicy.resolve({
+              thread,
+              modelSelection: thread.modelSelection,
+            }),
+            expectedDriver: providerThread.nativeThreadRef.driver,
+            ...(recorded === undefined ? {} : { resumeFromSession: recorded }),
+            initialNativeThreadId: providerThread.nativeThreadRef.nativeId,
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
+          });
+        }
+        if (session?.applyThreadTitle === undefined) return;
+        yield* session.applyThreadTitle({ providerThread, title: input.title });
       }),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {

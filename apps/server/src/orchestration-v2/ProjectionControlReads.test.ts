@@ -32,6 +32,8 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import { makePersistenceLayers, makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 
@@ -487,10 +489,96 @@ it.effect("controls and replies read only their exact durable targets", () =>
               layerSessions,
               layerEvents,
               McpAppModelContext.layerEmpty,
+              // Only a title rename reaches these, and these tests do not rename.
+              Layer.succeed(
+                ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+                {} as ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"],
+              ),
+              Layer.succeed(
+                RuntimePolicy.RuntimePolicyV2,
+                {} as RuntimePolicy.RuntimePolicyV2["Service"],
+              ),
             ),
           ),
         ),
       ),
     );
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("opens the session of an agent that owns its titles to apply a rename", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* Effect.forEach(fixtureEvents(now), (event) => store.apply(event), { discard: true });
+    const opened: Array<string | undefined> = [];
+    const renamed: Array<string | undefined> = [];
+    const session = {
+      ...makeControlSession(now, []),
+      applyThreadTitle: ({
+        providerThread,
+        title,
+      }: {
+        readonly providerThread: {
+          readonly nativeThreadRef: { readonly nativeId: string | null } | null;
+        };
+        readonly title: string;
+      }) =>
+        Effect.sync(
+          () => void renamed.push(`${providerThread.nativeThreadRef?.nativeId}:${title}`),
+        ),
+    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      yield* control.applyThreadTitle({ threadId, title: "Renamed in T3" });
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+              Layer.succeed(EventSink.EventSinkV2, eventSink),
+              McpAppModelContext.layerEmpty,
+              Layer.succeed(
+                ProviderSessionManager.ProviderSessionManagerV2,
+                ProviderSessionManager.ProviderSessionManagerV2.of({
+                  shutdown: Effect.void,
+                  checkCompatible: () => Effect.void,
+                  open: (input) =>
+                    Effect.sync(() => {
+                      opened.push(input.initialNativeThreadId);
+                      return session;
+                    }),
+                  get: () => Effect.succeedNone,
+                  isLive: () => Effect.succeed(false),
+                  close: () => Effect.void,
+                  closeInstance: () => Effect.void,
+                  release: () => Effect.void,
+                  detach: () => Effect.void,
+                  otherWorkingThreads: () => Effect.succeed([]),
+                  releaseUnlessBusy: () => Effect.succeed(true),
+                  forgetLoadedProviderThread: () => Effect.void,
+                  holdForTurnStart: (_input, effect) => effect,
+                  subscribePromptSuggestion: () => Stream.empty,
+                }),
+              ),
+              Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
+                get: () =>
+                  Effect.succeed({
+                    getCapabilities: () => Effect.succeed({ threads: { titlesRootThreads: true } }),
+                  } as unknown as ProviderAdapter.ProviderAdapter["Service"]),
+                list: () => Effect.succeed([]),
+              }),
+              Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+                resolve: () => Effect.succeed({} as ProviderAdapter.ProviderAdapterRuntimePolicy),
+              } as unknown as RuntimePolicy.RuntimePolicyV2["Service"]),
+            ),
+          ),
+        ),
+      ),
+    );
+    assert.deepEqual(opened, ["native-control-thread"]);
+    assert.deepEqual(renamed, ["native-control-thread:Renamed in T3"]);
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );

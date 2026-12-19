@@ -5651,8 +5651,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
               state.appThread = turnInput.appThread;
-              // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
+              const { appThread } = turnInput;
+              const nativeTitle = state.title;
+              // OpenCode owns a root thread's title, and T3 renames reach it as they are made, so
+              // a title that differs here was renamed in OpenCode while T3 was not listening.
               if (
+                appThread.lineage.parentThreadId === null &&
+                appThread.lineage.sideChat !== true &&
+                appThread.forkedFrom === null &&
+                nativeTitle !== undefined &&
+                nativeTitle !== "" &&
+                nativeTitle !== appThread.title
+              ) {
+                yield* emit({
+                  type: "app_thread.created",
+                  driver,
+                  appThread: { ...appThread, title: nativeTitle },
+                  titleOnly: true,
+                });
+              } else if (
                 turnInput.appThread.titleRenamed === true ||
                 turnInput.appThread.lineage.parentThreadId !== null
               ) {

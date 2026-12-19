@@ -627,6 +627,10 @@ function protocolError(
   });
 }
 
+// The title OpenCode 1 gives a session until it generates one.
+const OPENCODE_DEFAULT_TITLE =
+  /^(New session - |Child session - )\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
   if (nativeId === null || nativeId === undefined) {
@@ -4791,9 +4795,28 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                         lastRunOrdinal: turnInput.runOrdinal,
                       });
                       yield* updateProviderSession("running", null);
-                      // A rename made while no session was running reaches OpenCode here.
-                      const renamed = turnInput.appThread.title.trim();
+                      const { appThread } = turnInput;
+                      const nativeTitle = state.title?.trim() ?? "";
+                      const renamed = appThread.title.trim();
+                      // OpenCode owns a root thread's title, and T3 renames reach it as they are
+                      // made, so a title that differs here was renamed in OpenCode meanwhile.
                       if (
+                        state.parentSubagent === null &&
+                        appThread.lineage.parentThreadId === null &&
+                        appThread.lineage.sideChat !== true &&
+                        appThread.forkedFrom === null &&
+                        nativeTitle !== "" &&
+                        !OPENCODE_DEFAULT_TITLE.test(nativeTitle) &&
+                        nativeTitle !== renamed
+                      ) {
+                        yield* emitProviderEvent({
+                          type: "app_thread.created",
+                          driver: OPENCODE_PROVIDER,
+                          appThread: { ...appThread, title: nativeTitle },
+                          titleOnly: true,
+                        });
+                      } else if (
+                        // A rename the session could not take yet reaches OpenCode here.
                         turnInput.appThread.titleRenamed === true &&
                         state.parentSubagent === null &&
                         renamed !== "" &&
