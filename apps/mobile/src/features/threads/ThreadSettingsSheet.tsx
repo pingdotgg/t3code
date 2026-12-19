@@ -145,12 +145,18 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
 const FAVORITES_SECTION_KEY = "section:favorites";
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
+function hiddenModelsFor(
+  settings: ServerSettings | undefined,
+  instanceId: ProviderInstanceId,
+): ReadonlyArray<string> | undefined {
+  return settings?.providerModelPreferences?.[instanceId]?.hiddenModels;
+}
 function modelIsHidden(
   settings: ServerSettings | undefined,
   instanceId: ProviderInstanceId,
   slug: string,
 ): boolean {
-  return settings?.providerModelPreferences?.[instanceId]?.hiddenModels.includes(slug) ?? false;
+  return hiddenModelsFor(settings, instanceId)?.includes(slug) ?? false;
 }
 function ProviderHeader(props: {
   readonly label: string;
@@ -517,7 +523,9 @@ function ThreadSettingsSessionProvider(
     const previous = pendingHidden.current.get(key);
     const previousHidden =
       previous &&
-      (previous.pending || modelIsHidden(previous.settings, instanceId, slug) === serverHidden)
+      (previous.pending ||
+        hiddenModelsFor(previous.settings, instanceId) ===
+          hiddenModelsFor(currentSettings, instanceId))
         ? previous.hidden
         : serverHidden;
     const pending = { hidden: !previousHidden, settings: currentSettings, pending: true };
@@ -541,8 +549,8 @@ function ThreadSettingsSessionProvider(
       if (
         previous &&
         !previous.pending &&
-        modelIsHidden(settingsAfterSave, instanceId, slug) ===
-          modelIsHidden(previous.settings, instanceId, slug)
+        hiddenModelsFor(settingsAfterSave, instanceId) ===
+          hiddenModelsFor(previous.settings, instanceId)
       ) {
         pendingHidden.current.set(key, previous);
       } else {
