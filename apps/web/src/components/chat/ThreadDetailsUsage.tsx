@@ -484,7 +484,7 @@ function LastRequestSection({ environmentId, threadId }: ThreadKey) {
                   {observation}
                 </span>
               ))}
-              <span className="text-muted-foreground">{gt`Measured by T3's gateway`}</span>
+              <span className="text-muted-foreground">{gt`Measured by the gateway`}</span>
             </>
           }
         />

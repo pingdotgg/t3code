@@ -589,7 +589,16 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           "global custom rule",
         );
 
+        const configFiles = ["AGENTS.md", "GEMINI.md", "pstack-models.md"];
+        for (const file of configFiles) {
+          yield* fs.writeFileString(path.join(userGemini, "config", file), file);
+        }
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        for (const file of configFiles) {
+          expect(yield* fs.readLink(path.join(profileDirectory, "config", file))).toBe(
+            path.join(userGemini, "config", file),
+          );
+        }
         expect(yield* fs.readLink(path.join(profileDirectory, "AGENTS.md"))).toBe(
           path.join(userGemini, "AGENTS.md"),
         );
