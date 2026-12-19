@@ -97,6 +97,13 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+// A third-party (Claude/GPT) quota refusal names its scope and points at Gemini.
+const THIRD_PARTY_QUOTA_TEXT =
+  "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 1h2m3s.";
+const THIRD_PARTY_QUOTA_ERROR = Buffer.concat([
+  Buffer.from([0x12, Buffer.byteLength(THIRD_PARTY_QUOTA_TEXT)]),
+  Buffer.from(THIRD_PARTY_QUOTA_TEXT),
+]);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -543,6 +550,21 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         }),
       );
+      // A refusal whose error step names the third-party scope keeps it and the Gemini hint.
+      const thirdParty = (yield* turn(
+        [
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, THIRD_PARTY_QUOTA_ERROR],
+        ],
+        { stopReason: "refusal" },
+      ))?.failure;
+      assert.deepInclude(thirdParty, {
+        class: "usage_limit",
+        code: "RESOURCE_EXHAUSTED",
+        resetAt: "1970-01-01T01:02:03.000Z",
+      });
+      assert.match(thirdParty?.message ?? "", /Third-party quota/);
+      assert.match(thirdParty?.message ?? "", /Gemini/);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
