@@ -14,6 +14,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1012,6 +1013,37 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.await(ready);
 
       assert.isAtMost(probesWhileStarting, 200);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a WSL backend that turns ready just before the deadline is not reported failed", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+      const instance = yield* makeTestInstance({
+        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) =>
+              now < 179_600
+                ? Effect.as(Effect.sleep(Duration.millis(1)), 503)
+                : Effect.as(Effect.sleep(Duration.millis(850)), 200),
+            ),
+            Effect.map((code) => responseForRequest(request, code)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.millis(180_750));
+
+      assert.isTrue(yield* Deferred.isDone(ready));
+      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

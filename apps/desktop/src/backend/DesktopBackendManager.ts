@@ -387,6 +387,9 @@ const READINESS_POLLER_STAGGER = Duration.millis(250);
 // A backend that answers before it is ready answers fast, which would have every poller retry on
 // the short interval. While it answers, the pollers share one probe per this interval instead.
 const ANSWERING_READINESS_INTERVAL = Duration.millis(500);
+// Sharing stops this long before the first poller times out, so a backend that turns ready near
+// the deadline is still probed in time for the answer to arrive.
+const UNPACED_READINESS_TAIL = Duration.times(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT, 2);
 
 interface HttpReadinessOptions extends BackendProcessContext {
   readonly timeout: Duration.Duration;
@@ -396,11 +399,13 @@ interface HttpReadinessOptions extends BackendProcessContext {
 const waitForHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
 ): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
-  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) {
-    return yield* pollHttpReady(options, { budget: options.timeout });
-  }
+  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return yield* pollHttpReady(options);
   const client = yield* HttpClient.HttpClient;
   const interval = Duration.toMillis(ANSWERING_READINESS_INTERVAL);
+  const pacedUntil =
+    (yield* Clock.currentTimeMillis) +
+    Duration.toMillis(options.timeout) -
+    Duration.toMillis(UNPACED_READINESS_TAIL);
   const quietUntil = yield* Ref.make(0);
   const noteAnswer = Clock.currentTimeMillis.pipe(
     Effect.flatMap((now) => Ref.update(quietUntil, (until) => Math.max(until, now + interval))),
@@ -408,7 +413,9 @@ const waitForHttpReady = Effect.fnUntraced(function* (
   const awaitTurn = Clock.currentTimeMillis.pipe(
     Effect.flatMap((now) =>
       Ref.modify(quietUntil, (until) =>
-        until > now ? [until - now, until + interval] : [0, until],
+        until > now && pacedUntil > now
+          ? [Math.min(until, pacedUntil) - now, until + interval]
+          : [0, until],
       ),
     ),
     Effect.flatMap((wait) => (wait > 0 ? Effect.sleep(Duration.millis(wait)) : Effect.void)),
@@ -416,17 +423,7 @@ const waitForHttpReady = Effect.fnUntraced(function* (
   return yield* Effect.raceAll(
     Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
       Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(
-        Effect.andThen(
-          pollHttpReady(options, {
-            // Every poller lasts as long as the last one, so a paced probe is never left to a
-            // poller that has already given up.
-            budget: Duration.sum(
-              options.timeout,
-              Duration.times(READINESS_POLLER_STAGGER, STAGGERED_READINESS_POLLERS - 1 - index),
-            ),
-            beforeProbe: awaitTurn,
-          }),
-        ),
+        Effect.andThen(pollHttpReady(options, awaitTurn)),
       ),
     ),
   ).pipe(
@@ -439,7 +436,7 @@ const waitForHttpReady = Effect.fnUntraced(function* (
 
 const pollHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
-  poller: { readonly budget: Duration.Duration; readonly beforeProbe?: Effect.Effect<void> },
+  beforeProbe?: Effect.Effect<void>,
 ): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
   const probe = options.readinessProbe === undefined ? undefined : yield* options.readinessProbe;
   const path = probe?.path ?? BACKEND_READINESS_PATH;
@@ -448,8 +445,8 @@ const pollHttpReady = Effect.fnUntraced(function* (
     baseUrl: options.httpBaseUrl.href,
     path,
     ...(probe === undefined ? {} : { accept: probe.accept }),
-    ...(poller.beforeProbe === undefined ? {} : { beforeProbe: poller.beforeProbe }),
-    timeoutMs: Duration.toMillis(poller.budget),
+    ...(beforeProbe === undefined ? {} : { beforeProbe }),
+    timeoutMs: Duration.toMillis(options.timeout),
     intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
     probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
     makeError: ({ cause }) =>
