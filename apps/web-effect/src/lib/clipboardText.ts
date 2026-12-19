@@ -13,7 +13,12 @@ export class ClipboardUnavailableError extends Schema.TaggedError<ClipboardUnava
 
 export const writeClipboardText = (text: string): Promise<void> => {
   const clipboard = typeof navigator === "undefined" ? undefined : focusedClipboard();
-  if (typeof clipboard?.writeText === "function") return clipboard.writeText(text);
+  // apps/web: a refused async write (no permission, an unfocused page) falls back to the command.
+  if (typeof clipboard?.writeText === "function") {
+    return clipboard
+      .writeText(text)
+      .catch((cause: unknown) => (copyWithCommand(text) ? undefined : Promise.reject(cause)));
+  }
   return copyWithCommand(text)
     ? Promise.resolve()
     : Promise.reject(new ClipboardUnavailableError());

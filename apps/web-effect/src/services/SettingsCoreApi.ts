@@ -37,6 +37,7 @@ import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
+import { writeClipboardText } from "../lib/clipboardText.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -674,7 +675,7 @@ function toLicenseEntries(body: unknown): ReadonlyArray<CoreLicenseEntry> {
 
 export const copyText = (text: string) =>
   Effect.tryPromise({
-    try: () => navigator.clipboard.writeText(text),
+    try: () => writeClipboardText(text),
     catch: (cause) => new ClipboardWriteError({ cause }),
   });
 
