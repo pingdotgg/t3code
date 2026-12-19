@@ -56,6 +56,9 @@ const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
 // do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
 const MAX_FILL_LOADS = 8;
+// An arrival glides in on the spring the window opens with, critically damped.
+const GLIDE_RESPONSE_SECONDS = 0.22;
+const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -307,6 +310,9 @@ export function FloatingBotFeed({
     // Farther than the feed is tall, the bubbles would only cross it faster.
     const limit = scroller.clientHeight;
     glide.x = Math.max(-limit, Math.min(limit, glide.x + rise));
+    // Carried over faster than this, the bubbles would pass their place and come back.
+    const speed = GLIDE_RATE * Math.abs(glide.x);
+    glide.v = Math.max(-speed, Math.min(speed, glide.v));
     content.style.translate = `0 ${glide.x.toFixed(2)}px`;
     if (glideRafIdRef.current !== null) return;
 
@@ -316,7 +322,7 @@ export function FloatingBotFeed({
       previousTime = timestamp;
       // The spring settles to a thousandth of its unit, which here is a pixel nobody sees.
       if (
-        stepSpring(glide, dt, 1.0, 0.22) ||
+        stepSpring(glide, dt, 1.0, GLIDE_RESPONSE_SECONDS) ||
         (Math.abs(glide.x) < 0.25 && Math.abs(glide.v) < 10)
       ) {
         glide.x = 0;
