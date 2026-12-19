@@ -2462,6 +2462,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
+          !excludedEnvironmentIds.has(session.environmentId) &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
