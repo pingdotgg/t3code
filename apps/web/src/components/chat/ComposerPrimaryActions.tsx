@@ -51,6 +51,7 @@ interface ComposerPrimaryActionsProps {
   canInterrupt: boolean;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
+  alwaysSteer?: boolean;
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
   stopShortcutLabel?: string | null;
@@ -277,6 +278,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canInterrupt,
   runId = null,
   followUpBehavior = "steer",
+  alwaysSteer = false,
   canSteer = true,
   alternateShortcutLabel = null,
   stopShortcutLabel = null,
@@ -321,6 +323,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
+      alwaysSteer,
       alternateModifier: isMacPlatform(navigator.platform)
         ? shortcutModifiers.metaKey
         : shortcutModifiers.ctrlKey,
@@ -472,7 +475,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && !isEditingQueuedMessage && canSteer && !alwaysSteer
         ? dispatchTooltip
         : submitLabel);
 
