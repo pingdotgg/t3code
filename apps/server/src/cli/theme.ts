@@ -27,6 +27,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
   acquireThemePublishLock,
+  CSS_LOADS_FILES,
   EnvironmentThemeRefusedError,
   MAX_THEME_FILE_BYTES,
   readPublishedThemes,
@@ -335,8 +336,7 @@ const publishThemeFile = Effect.fn(function* (input: {
   if (decoded.value.css !== undefined && themeCssLoadsRemoteFiles(decoded.value.css)) {
     return yield* new EnvironmentThemeRefusedError({
       themeId,
-      problem:
-        "has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.",
+      problem: CSS_LOADS_FILES,
     });
   }
 
