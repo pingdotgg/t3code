@@ -2045,7 +2045,7 @@ export const layer: Layer.Layer<
                     : undefined;
                 const modelCooldown =
                   hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
-                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt, fromHub: true }
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,

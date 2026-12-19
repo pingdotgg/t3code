@@ -445,6 +445,32 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/** Whether a read newer than `since` shows an account the hub routes the model to with room. */
+export function hubPoolHasRoom(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  since: number,
+  now: number,
+): boolean {
+  const routes = hubRoutes(sources, driver, model);
+  return sources.some((source) =>
+    source.accounts.some(
+      (account) =>
+        routes(account) &&
+        !account.usageLimits.unavailable &&
+        account.usageLimits.windows.length > 0 &&
+        Date.parse(account.usageLimits.checkedAt) > since &&
+        !account.usageLimits.windows.some(
+          (window) =>
+            window.usedPercent >= 100 &&
+            windowLimitsModel(window, model) &&
+            !(Date.parse(window.resetsAt ?? "") <= now),
+        ),
+    ),
+  );
+}
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,

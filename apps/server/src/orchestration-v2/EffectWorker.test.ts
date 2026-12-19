@@ -14,6 +14,8 @@ import {
   ThreadId,
   TurnItemId,
   type TurnTokenUsage,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
@@ -38,6 +40,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -212,6 +215,7 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
   const instanceId = ProviderInstanceId.make("codex");
   const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
   const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+  const hubChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
   const settle = TestClock.adjust("5 seconds");
   const publish = Effect.fn(function* (
     usageLimits?: (
@@ -245,6 +249,17 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
     DelegateLaunches.layer.pipe(
       Layer.provide(ProviderInstanceRegistry.layerEmpty),
       Layer.provide(
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([]),
+            streamChanges: Stream.fromPubSub(hubChanges),
+            refresh: Effect.void,
+            consumeResetCredit: () => Effect.die("unused"),
+          }),
+        ),
+      ),
+      Layer.provide(
         Layer.effect(
           ProviderRegistry.ProviderRegistry,
           Effect.gen(function* () {
@@ -268,7 +283,36 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
       publish((checkedAt, previous) =>
         applyUsageLimitsUpdate({ previous, update: { windows }, checkedAt }),
       ),
-    limitHit: Effect.fn(function* (model: string, resetAt: DateTime.Utc) {
+    // The hub at the instance's endpoint reads its accounts: the models each serves and how spent it is.
+    hub: Effect.fn(function* (...accounts: ReadonlyArray<readonly [model: string, used: number]>) {
+      const now = yield* DateTime.now;
+      const checkedAt = DateTime.formatIso(now);
+      yield* PubSub.publish(hubChanges, [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy",
+          label: "hub",
+          ...(auth.endpoint && { origin: auth.endpoint }),
+          checkedAt,
+          accounts: accounts.map(([model, used]) => ({
+            id: model,
+            driver: ProviderDriverKind.make("codex"),
+            models: [model],
+            usageLimits: {
+              checkedAt,
+              windows: [usageWindow("weekly", used, DateTime.add(now, { days: 1 }))],
+            },
+          })),
+        },
+      ]);
+      yield* settle;
+    }),
+    /** With `hubResetAt`, the provider named no reset and the hub estimated one for the model. */
+    limitHit: Effect.fn(function* (
+      model: string,
+      resetAt: DateTime.Utc | null,
+      hubResetAt?: DateTime.Utc,
+    ) {
       const failedAt = yield* DateTime.now;
       yield* launches.observe(
         instanceId,
@@ -283,10 +327,16 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
             code: "usageLimitExceeded",
             message: "You've hit your usage limit.",
             retryable: false,
-            resetAt: DateTime.formatIso(resetAt),
+            ...(resetAt && { resetAt: DateTime.formatIso(resetAt) }),
           },
         },
-        { timedRetries: new Map(), model },
+        {
+          timedRetries: new Map(),
+          model,
+          ...(hubResetAt && {
+            modelCooldown: { model, resetAt: DateTime.formatIso(hubResetAt), fromHub: true },
+          }),
+        },
       );
       yield* settle;
       return failedAt;
@@ -305,12 +355,18 @@ const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
           Effect.scoped,
           Effect.forkScoped,
         ),
-    foreground: (model: string, startedAt: DateTime.Utc, turnTokenUsage = modelUsage) =>
+    /** `ranOn` is the model the provider reports, when it rerouted the turn. */
+    foreground: (
+      model: string,
+      startedAt: DateTime.Utc,
+      turnTokenUsage = modelUsage,
+      ranOn?: string,
+    ) =>
       launches
         .finish(RunAttemptId.make("foreground"), true, {
           instanceId,
           model,
-          turn: { startedAt, turnTokenUsage },
+          turn: { startedAt, turnTokenUsage, ...(ranOn && { model: ranOn }) },
         })
         .pipe(Effect.andThen(settle)),
   };
@@ -359,6 +415,7 @@ it.effect(
       const unreported = yield* codex.delegate("gpt-main");
       // Spark has its own allowance, so its success says nothing about the main model.
       yield* codex.foreground("gpt-spark", yield* DateTime.now);
+      yield* codex.foreground("gpt-main", yield* DateTime.now, modelUsage, "gpt-spark");
       assert.isUndefined(unreported.pollUnsafe());
       yield* codex.foreground("gpt-main", yield* DateTime.now);
       assert.isTrue(yield* Fiber.join(unreported));
@@ -371,6 +428,30 @@ it.effect(
       yield* codex.report(usageWindow("session", 20, session), usageWindow("weekly", 0, weekly));
       assert.isTrue(yield* Fiber.join(reported));
     }),
+);
+
+it.effect("a hub refill on the failed model's route releases a failed turn's quota hold", () =>
+  Effect.gen(function* () {
+    const codex = yield* usageLimitHarness({
+      status: "authenticated",
+      type: "customEndpoint",
+      endpoint: "http://hub.test",
+    });
+    yield* codex.limitHit("gpt-a", DateTime.add(yield* DateTime.now, { hours: 1 }));
+    const refilled = yield* codex.delegate("gpt-a");
+    yield* codex.hub(["gpt-a", 100], ["gpt-b", 0]);
+    assert.isUndefined(refilled.pollUnsafe());
+    yield* codex.hub(["gpt-a", 0], ["gpt-b", 0]);
+    assert.isTrue(yield* Fiber.join(refilled));
+
+    // The provider named no reset, so the hub estimated the model's from its spent accounts.
+    yield* codex.limitHit("gpt-a", null, DateTime.add(yield* DateTime.now, { days: 1 }));
+    const served = yield* codex.delegate("gpt-a");
+    yield* codex.foreground("gpt-b", yield* DateTime.now);
+    assert.isUndefined(served.pollUnsafe());
+    yield* codex.foreground("gpt-a", yield* DateTime.now);
+    assert.isTrue(yield* Fiber.join(served));
+  }),
 );
 
 const lockedIndexMessage =
