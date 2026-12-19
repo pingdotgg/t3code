@@ -414,6 +414,14 @@ describe("readFxUsageLimits", () => {
       });
       assert.deepEqual(signedOut.invoked, [{ args: "status --json", provider: "gateway" }]);
       assert.equal(signedOut.result.usageLimits.unavailable?.reason, "unsupported");
+      assert.deepEqual(signedOut.result.auth, { workspaceId: null });
+
+      const transientFailure = yield* runRead({
+        "status --json": { code: 1, stdout: "" },
+        "usage --period today --json": { code: 1, stdout: "" },
+      });
+      assert.equal(transientFailure.result.usageLimits.unavailable?.reason, "probeFailed");
+      assert.isUndefined(transientFailure.result.auth);
 
       const reused = yield* runRead(
         {

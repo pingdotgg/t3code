@@ -183,7 +183,7 @@ describe("new thread model fallback", () => {
     ["opencode", ["budget_all"], "opencode/model", true, undefined, ["opencode", "console-custom"]],
     ["fx", ["token_pass_session"], "google:gemini-4-neon", false, undefined, undefined],
     ["fx", ["token_pass_session"], "gateway:acme/model-1", true, undefined, undefined],
-    ["fx", ["token_pass_monthly"], "default", true, undefined, undefined],
+    ["fx", ["token_pass_monthly"], "default", false, undefined, undefined],
   ] as const)(
     "matches %s pools %s to %s",
     (driver, ids, model, usesFallback, modelIds, providerIds) => {

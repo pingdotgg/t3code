@@ -192,7 +192,7 @@ export function fxUsageOutputToLimits(
 
 export interface FxUsageLimitsProbeResult {
   readonly usageLimits: ServerProviderUsageLimits;
-  readonly auth?: { readonly workspaceId?: string | undefined };
+  readonly auth?: { readonly workspaceId?: string | null | undefined };
 }
 
 export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
@@ -214,10 +214,14 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
   };
   let signedIn = gatewayStatus?.signedIn;
   let team = gatewayStatus?.team;
+  let statusConfirmed = gatewayStatus?.signedIn !== undefined;
   if (gatewayStatus === undefined) {
     const statusOutput = yield* runFxProbe(settings, ["status", "--json"], probeEnv);
     if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
-      return { usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }) };
+      return {
+        usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+        auth: { workspaceId: null },
+      };
     }
     const status = Option.getOrUndefined(
       Option.flatMap(
@@ -225,11 +229,17 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
         (output) => decodeFxStatus(output.stdout),
       ),
     );
+    statusConfirmed = status !== undefined;
     const authStatus = fxAuth(status?.auth).status;
     signedIn = authStatus === "unknown" ? undefined : authStatus === "authenticated";
-    team = nonEmptyTrimmed(status?.team ?? undefined);
+    team = signedIn === false ? undefined : nonEmptyTrimmed(status?.team ?? undefined);
   }
-  const auth = team === undefined ? undefined : { workspaceId: team };
+  const auth =
+    team !== undefined
+      ? { workspaceId: team }
+      : signedIn === false || statusConfirmed
+        ? { workspaceId: null }
+        : undefined;
   if (signedIn === false) {
     return {
       usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
@@ -247,10 +257,17 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
       ...(auth ? { auth } : {}),
     };
   }
+  const usageDecoded =
+    auth === undefined ? decodeFxUsageOutput(output.value.stdout.trim()) : Option.none();
+  const signedOutInUsage =
+    Option.isSome(usageDecoded) &&
+    usageDecoded.value.status === "unavailable" &&
+    usageDecoded.value.reason === "no_gateway_sign_in";
+  const resolvedAuth = signedOutInUsage ? { workspaceId: null } : auth;
   return {
     usageLimits: fxUsageOutputToLimits(output.value, checkedAt, {
       credentialFingerprint: team === undefined ? undefined : `team:${team}`,
     }),
-    ...(auth ? { auth } : {}),
+    ...(resolvedAuth ? { auth: resolvedAuth } : {}),
   };
 });
