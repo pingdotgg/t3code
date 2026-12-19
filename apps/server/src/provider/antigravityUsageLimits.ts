@@ -135,6 +135,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
+  /**
+   * The OS sign-in for a profile from before file token storage, read only while its session is
+   * authenticated. The probe writes it into the profile once, then never reads the keyring again.
+   */
+  readonly keyringToken?: Effect.Effect<string | undefined>;
+  /** Checked before and after publishing a Keyring token, so a sign-out cannot leave one behind. */
+  readonly instanceSignedIn: Effect.Effect<boolean>;
   /** The executable sessions use, held for the duration of the read. */
   readonly executable: Effect.Effect<
     { readonly executablePath: string; readonly version: string | null },
@@ -184,6 +191,31 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       force: true,
     })
     .pipe(Effect.ignore);
+  // A sign-out can run while a Keyring read is in flight. It marks the probe and takes back the
+  // token this read published, so logout never leaves a profile credential behind.
+  let cleared = false;
+  let migratedToken: string | undefined;
+  const removeMigratedToken = Effect.gen(function* () {
+    if (migratedToken === undefined) return;
+    const tokenPath = path.join(profile, legacy);
+    // A sign-in or token refresh may have replaced the file, which is then no longer ours.
+    yield* fs.readFileString(tokenPath).pipe(
+      Effect.flatMap((current) =>
+        current === migratedToken ? fs.remove(tokenPath, { force: true }) : Effect.void,
+      ),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.void,
+      ),
+      Effect.andThen(
+        Effect.sync(() => {
+          migratedToken = undefined;
+        }),
+      ),
+      // Ownership survives a failed read or removal, so the next sign-out can retry.
+      Effect.ignore({ log: true }),
+    );
+  }).pipe(Effect.uninterruptible);
 
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -192,7 +224,41 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     yield* removeOldCopy;
-    const token = yield* activeToken;
+    let token = yield* activeToken;
+    if (!token && !cleared && input.keyringToken !== undefined && (yield* input.instanceSignedIn)) {
+      // A profile from before file token storage is signed in through the OS keyring. Move that
+      // sign-in into the profile once, so later reads stay isolated from the shared keyring.
+      const keyringToken = yield* input.keyringToken;
+      if (keyringToken !== undefined) {
+        yield* fs.makeDirectory(profile, { recursive: true, mode: 0o700 });
+        // Publish complete contents without replacing a token a concurrent sign-in just wrote.
+        const staging = yield* fs.makeTempDirectoryScoped({
+          directory: profile,
+          prefix: "keyring-",
+        });
+        const staged = path.join(staging, "token");
+        const tokenPath = path.join(profile, legacy);
+        yield* fs.writeFileString(staged, keyringToken, { mode: 0o600 });
+        // A sign-out interrupts this read. Keep the link and its ownership record together, so
+        // the token cannot appear without discard() knowing what to take back.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const published = yield* fs.link(staged, tokenPath).pipe(
+              Effect.as(true),
+              Effect.catchIf(
+                (error) => error.reason._tag === "AlreadyExists",
+                () => Effect.succeed(false),
+              ),
+            );
+            if (published) migratedToken = keyringToken;
+          }),
+        );
+        if (migratedToken !== undefined && (cleared || !(yield* input.instanceSignedIn))) {
+          yield* removeMigratedToken;
+        }
+        token = yield* activeToken;
+      }
+    }
     // Sessions force profile-local file token storage, so a missing profile token must not fall
     // through to the host Keychain or a terminal login.
     if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
@@ -318,8 +384,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ? lastRead.email
         : stored?.email;
     }).pipe(Effect.orElseSucceed(() => undefined)),
+    // Usage access can be denied and granted again; that is not a sign-out.
     clear: Effect.gen(function* () {
       lastRead = undefined;
+      yield* removeOldCopy;
+    }),
+    // A sign-out must leave no migrated credential behind.
+    discard: Effect.gen(function* () {
+      cleared = true;
+      lastRead = undefined;
+      yield* removeMigratedToken;
       yield* removeOldCopy;
     }),
   };

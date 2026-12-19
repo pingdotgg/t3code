@@ -73,6 +73,8 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravityKeyringToken,
+  readAntigravitySessionEmail,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -1107,10 +1109,15 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    // The probe exists before the provider, so the sign-in gate is bound after the provider does.
+    let instanceSignedInForUsage: Effect.Effect<boolean> = Effect.succeed(false);
+    let keyringTokenForUsage: Effect.Effect<string | undefined> = Effect.undefined;
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
       environment: processEnvironment,
+      keyringToken: Effect.suspend(() => keyringTokenForUsage),
+      instanceSignedIn: Effect.suspend(() => instanceSignedInForUsage),
       executable: installation.acquire(settings.binaryPath, processEnvironment),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1155,6 +1162,7 @@ export const AntigravityDriver: ProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
+      discardUsage: usage.discard,
       readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
@@ -1183,6 +1191,34 @@ export const AntigravityDriver: ProviderDriver<
             cause,
           }),
       ),
+    );
+    instanceSignedInForUsage = provider.snapshot.getSnapshot.pipe(
+      Effect.map((snapshot) => snapshot.auth.status === "authenticated"),
+      Effect.orElseSucceed(() => false),
+    );
+    keyringTokenForUsage = provider.snapshot.getSnapshot.pipe(
+      Effect.flatMap((snapshot) => {
+        if (snapshot.auth.status !== "authenticated") return Effect.undefined;
+        const snapshotEmail = snapshot.auth.email?.trim();
+        const sessionEmail =
+          snapshotEmail !== undefined && snapshotEmail !== ""
+            ? Effect.succeed(snapshotEmail)
+            : readAntigravitySessionEmail(profileDirectory).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+        return sessionEmail.pipe(
+          Effect.flatMap((email) =>
+            email === undefined
+              ? Effect.undefined
+              : readAntigravityKeyringToken(hostPlatform, email).pipe(
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.scoped,
+                ),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+      }),
     );
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
