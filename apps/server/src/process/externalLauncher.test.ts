@@ -1307,6 +1307,10 @@ it.effect.skipIf(windowsHost)(
       assert.deepEqual(yield* resolve(), Option.some({ command: dev, baseArgs: [] }));
 
       yield* fs.remove(dev);
+      const numbered = yield* install("Zed 2.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: numbered, baseArgs: [] }));
+
+      yield* fs.remove(numbered);
       assert.deepEqual(yield* resolve(), Option.none());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
