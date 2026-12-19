@@ -20,7 +20,6 @@ import {
   ServerConfig,
   SourceControlProviderKind,
   ThreadId,
-  TurnItemId,
   WS_METHODS,
   type IssueRef,
   type IssueSummariesInput,
@@ -28,11 +27,10 @@ import {
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2Command,
-  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   type PullRequestRef,
   type PullRequestRefreshSignal,
   type PullRequestSubscribeRefreshesInput,
@@ -97,7 +95,8 @@ interface ClientWireEfficiencyResult {
 const CLIENT_WIRE_CEILINGS = {
   "lifecycle-subscriptions-on-connect": 3,
   "diff-patch-refetches-on-unchanged-preview": 5,
-  "command-unbounded-projection-prefetches": 2,
+  "diff-patch-refetches-with-fingerprints": 0,
+  "command-unbounded-projection-prefetches": 0,
   "ws-client-acks-per-50-chunks": 50,
   "ws-client-ack-payload-bytes-per-50-chunks": 1_550,
   "thread-visit-dispatches-per-60s-stream": 7,
@@ -396,7 +395,7 @@ const measureLifecycleSubscriptionsOnConnect = Effect.fn(
 // 2. Diff file patch refetches triggered by unchanged preview generatedAt bumps.
 const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
   "WireEfficiency.measureDiffPatchRefetchesOnUnchangedPreview",
-)(function* () {
+)(function* (supportsFingerprints: boolean) {
   let now = 0;
   using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
   const filePaths = Array.from({ length: 5 }, (_, index) => `src/module-${index}.ts`);
@@ -426,6 +425,9 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
               truncated: false,
               patchesDeferred: input.file === undefined,
               files: filePaths.map((path) => ({
+                ...(supportsFingerprints && input.includeFileFingerprints
+                  ? { fingerprint: path }
+                  : {}),
                 path,
                 previousPath: null,
                 additions: 1,
@@ -482,45 +484,12 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
 });
 
 // 3 & 4. Full-projection prefetches issued by stopThreadSession and revertThreadCheckpoint.
-function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
+function makeCommandProjection(): OrchestrationV2ThreadProjection {
   const scopeId = CheckpointScopeId.make("scope-root");
   const checkpointId = CheckpointId.make("cp-1");
   const sessionId = ProviderSessionId.make("session-1");
   const providerInstanceId = ProviderInstanceId.make("codex");
   const nodeId = NodeId.make("node-root");
-
-  const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = Array.from(
-    { length: 60 },
-    (_, index) => {
-      const item: OrchestrationV2TurnItem = {
-        id: TurnItemId.make(`cmd-item-${index}`),
-        type: "command_execution",
-        threadId: v2ThreadId,
-        runId: null,
-        nodeId,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: index + 1,
-        status: "completed",
-        title: `Command ${index}`,
-        input: `vp test run suite-${index}.test.ts`,
-        output: `output-${index}-`.repeat(512),
-        exitCode: 0,
-        startedAt: v2Now,
-        completedAt: v2Now,
-        updatedAt: v2Now,
-      };
-      return {
-        position: index,
-        visibility: "local",
-        sourceThreadId: v2ThreadId,
-        sourceItemId: item.id,
-        item,
-      };
-    },
-  );
 
   const checkpointScope: OrchestrationV2CheckpointScope = {
     id: scopeId,
@@ -546,12 +515,7 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     appRunOrdinal: 1,
     ref: CheckpointRef.make("refs/t3/checkpoints/cp-1"),
     status: "ready",
-    files: Array.from({ length: 12 }, (_, index) => ({
-      path: `src/changed-${index}.ts`,
-      kind: "modified" as const,
-      additions: 12,
-      deletions: 4,
-    })),
+    files: [],
     capturedAt: v2Now,
   };
   const capabilities: OrchestrationV2ProviderCapabilities = {
@@ -664,23 +628,23 @@ function makeRichCommandProjection(): OrchestrationV2ThreadProjection {
     providerSessions: [providerSession],
     checkpointScopes: [checkpointScope],
     checkpoints: [checkpoint],
-    turnItems: visibleTurnItems.map((row) => row.item),
-    visibleTurnItems,
   };
 }
 
 const measureCommandProjectionPrefetches = Effect.fn(
   "WireEfficiency.measureCommandProjectionPrefetches",
 )(function* () {
-  const fullProjection = makeRichCommandProjection();
-  let projectionPrefetches = 0;
+  const projection = makeCommandProjection();
+  let unfilteredReads = 0;
   const dispatched: OrchestrationV2Command[] = [];
 
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: () =>
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
+      input: OrchestrationV2GetThreadProjectionInput,
+    ) =>
       Effect.sync(() => {
-        projectionPrefetches += 1;
-        return fullProjection;
+        if (input.fields === undefined) unfilteredReads += 1;
+        return projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.sync(() => {
@@ -710,7 +674,7 @@ const measureCommandProjectionPrefetches = Effect.fn(
     "provider-session.detach",
     "checkpoint.rollback",
   ]);
-  return projectionPrefetches;
+  return unfilteredReads;
 });
 
 // 5 & 6. Client WebSocket Ack frames and TX bytes per 50 inbound stream chunks.
@@ -1130,7 +1094,10 @@ describe("client wire efficiency benchmark", () => {
       const lifecycleSubscriptions = yield* measureLifecycleSubscriptionsOnConnect().pipe(
         Effect.scoped,
       );
-      const diffPatchRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview().pipe(
+      const fingerprintedRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview(true).pipe(
+        Effect.scoped,
+      );
+      const diffPatchRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview(false).pipe(
         Effect.scoped,
       );
       const unboundedPrefetches = yield* measureCommandProjectionPrefetches().pipe(Effect.scoped);
@@ -1151,14 +1118,21 @@ describe("client wire efficiency benchmark", () => {
         },
         {
           id: "diff-patch-refetches-on-unchanged-preview",
-          label: "Diff file patches refetched on unchanged preview",
+          label: "Diff patches refetched without file fingerprints",
           unit: "count",
           observed: diffPatchRefetches,
           ceiling: CLIENT_WIRE_CEILINGS["diff-patch-refetches-on-unchanged-preview"],
         },
         {
+          id: "diff-patch-refetches-with-fingerprints",
+          label: "Diff patches refetched with unchanged file fingerprints",
+          unit: "count",
+          observed: fingerprintedRefetches,
+          ceiling: CLIENT_WIRE_CEILINGS["diff-patch-refetches-with-fingerprints"],
+        },
+        {
           id: "command-unbounded-projection-prefetches",
-          label: "Unbounded thread projection prefetches in commands",
+          label: "Thread projection reads without field selection",
           unit: "count",
           observed: unboundedPrefetches,
           ceiling: CLIENT_WIRE_CEILINGS["command-unbounded-projection-prefetches"],
