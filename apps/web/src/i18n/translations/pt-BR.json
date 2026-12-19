@@ -8435,7 +8435,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8444,7 +8448,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13668,7 +13676,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15327,7 +15345,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15360,10 +15385,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16056,7 +16095,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -19078,6 +19126,8 @@
   ],
   "d75009ff8e9d41d5": "Personalizado",
   "636bd8a40cf879c5": "Herda",
+  "4c230887ccd89cfa": "Sincronizado",
+  "fc12f15710bc8760": "Não aplicado aqui",
   "3c99f6570374198e": "Padrão",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -19095,6 +19145,8 @@
   "c8587e0c341ca0d0": "Redefinir",
   "fffe0c4762768026": "Redefinir tudo",
   "3fa51936e068fcb4": "Igual em todas as máquinas",
+  "ad1357e61e46ff14": "Usar valor sincronizado",
+  "85fd043e9dff6728": "Manter diferente nesta máquina",
   "fd8f43bc63f03412": "Substituído por",
   "eca8f0f5e82dca02": "Diagnóstico",
   "52057c74d550af7f": "Licenças de código aberto",
@@ -19324,6 +19376,9 @@
   "cd3bbca43f9ed096": "Os destinos selecionados usam modos de streaming diferentes.",
   "8875da1dd20012e8": "Redefinir o streaming de respostas para o padrão",
   "474db3fce8eb73f9": "Atualizações",
+  "4c616a86610c3607": "Sincroniza preferências do usuário como predefinições de adiamento, opções do Labs e modelos padrão entre seus ambientes conectados. Desative para isolar esta máquina da sincronização.",
+  "8a19b0a024c7d39f": "Redefinir sincronização de configurações para o padrão",
+  "058f044a70a45eab": "Sincronizar configurações entre ambientes",
   "c509b1f3f867965e": "Verifica se há versões mais novas dos CLIs de provedores instalados e busca atualizações do catálogo de modelos. Quando desativado, novos modelos podem não aparecer.",
   "0f07e21a024523ec": "Redefinir a verificação de atualizações dos provedores para o padrão",
   "be59e72e2dd9153b": "Verificar versões dos provedores",
@@ -21202,6 +21257,8 @@
   "0a8e9faa011e7f80": ["Redefinir ", ["title"], " para o padrão"],
   "c0b6755ebd063022": "Redefinir a substituição para o padrão",
   "e84e6c201ab89df1": "Redefinir para o valor herdado",
+  "bf0152828206a500": ["Usar valor sincronizado para ", ["title"]],
+  "acecf6bd8fd05eb4": "Usar valor sincronizado",
   "ee3a7b625ec7399d": "Esta conexão não tem permissão para alterar configurações no ambiente principal.",
   "68449937bfdab97c": "Reconecte o ambiente selecionado para alterar esta configuração.",
   "ef28651b439c7ef2": "Salvo neste dispositivo. Selecione Todos os projetos para alterar.",
@@ -21210,6 +21267,10 @@
   "d8e7674da43f3186": "Herdado do t3.json do repositório",
   "c4477849dc0359c1": "Herdado do ambiente",
   "84fa83b8efce4497": ["Herdado de ", ["environment"]],
+  "af5e17e32903a3f0": "Mantido diferente nesta máquina",
+  "22a512cb6c910fed": "Mantido diferente nos ambientes selecionados",
+  "8bfebf4dd8bddb38": "Valor sincronizado não aplicado nesta máquina",
+  "11fc845fa09bd155": "Sincronizado entre ambientes",
   "c57cf74f4032f4ac": "Definido no ambiente",
   "ddc3377ea8cd893d": "Padrão integrado",
   "1ae0f59f32d82ff4": "Redefinir para o padrão",
@@ -21332,6 +21393,7 @@
   "f4746c09bca05263": "fila enfileirar direcionar turno em execução enviar comportamento padrão editor de mensagens",
   "638e14382e89a758": "subagente chat paralelo thread vinculada clique painel direito painel lateral visualização principal comando ctrl clique do meio",
   "dc537c6650e2c7b3": "cli instaladas versões mais novas disponíveis codex claude cursor grok fx kiro opencode",
+  "7f06c0a0c2079e83": "frota sincronizar replicar preferências desativar isolar máquina",
   "e53f6cbec5550e10": "retomar em execução ativo interrompido trabalho reiniciar reboot máquina falha atualização do desktop automaticamente",
   "613eaeb9848690c9": "caffeinate repouso impedir manter acordado energia notebook tampa inibir",
   "97da9f198299a802": "equilibrado desempenho economia de bateria avançado git fetch verificação de provedores atualizar host energia monitor política de ociosidade",
@@ -23737,8 +23799,21 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
@@ -23762,11 +23837,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",
@@ -23782,5 +23867,10 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
-  "8077d6efcae6cf94": "Carregando issues"
+  "8077d6efcae6cf94": "Carregando issues",
+  "731b3b6a6983df10": "Compartilhar entre ambientes conectados (segredos ficam locais, exceto referências de segredo)",
+  "2522e39d24c62c30": "Mantido local",
+  "012f2f5b52c0cbed": "Compartilhado",
+  "e6388474cc3f7067": "Usar versão compartilhada",
+  "aeee02ff2af85317": "Parar de compartilhar entre ambientes"
 }

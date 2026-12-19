@@ -339,6 +339,7 @@ import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import { isSyncedModelAvailableOnEnvironment } from "@t3tools/shared/settingsSync";
 import {
   parseSocketAckWindow,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
@@ -2463,9 +2464,34 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const needsModelCheck =
+              patch.mergeSyncedSettings !== undefined ||
+              Object.values(patch.settingsSyncLocalOverrides ?? {}).some(
+                (override) => override === false,
+              );
+            const updateOptions = needsModelCheck
+              ? yield* Effect.all([serverSettings.getSettings, providerRegistry.getProviders]).pipe(
+                  Effect.map(([currentSettings, providers]) => ({
+                    isModelAvailable: (
+                      key: Parameters<typeof isSyncedModelAvailableOnEnvironment>[0],
+                      selection: Parameters<typeof isSyncedModelAvailableOnEnvironment>[1],
+                    ) =>
+                      isSyncedModelAvailableOnEnvironment(
+                        key,
+                        selection,
+                        currentSettings,
+                        providers,
+                      ),
+                  })),
+                )
+              : undefined;
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+              ? serverSettings.updateSettings(nextPatch, updateOptions)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  updateOptions,
+                );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST

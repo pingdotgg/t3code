@@ -13779,7 +13779,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15358,7 +15368,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15387,10 +15404,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16090,7 +16121,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -19117,6 +19157,8 @@
   ],
   "d75009ff8e9d41d5": "Benutzerdefiniert",
   "636bd8a40cf879c5": "Übernimmt",
+  "4c230887ccd89cfa": "Synchronisiert",
+  "fc12f15710bc8760": "Hier nicht angewendet",
   "3c99f6570374198e": "Standard",
   "4a83e6aa0f812ca9": [
     ["summary"],
@@ -19134,6 +19176,8 @@
   "c8587e0c341ca0d0": "Zurücksetzen",
   "fffe0c4762768026": "Alle zurücksetzen",
   "3fa51936e068fcb4": "Auf allen Rechnern gleich",
+  "ad1357e61e46ff14": "Synchronisierten Wert verwenden",
+  "85fd043e9dff6728": "Auf diesem Rechner anders behalten",
   "fd8f43bc63f03412": "Überschrieben von",
   "eca8f0f5e82dca02": "Diagnose",
   "52057c74d550af7f": "Open-Source-Lizenzen",
@@ -19363,6 +19407,9 @@
   "cd3bbca43f9ed096": "Die ausgewählten Ziele verwenden unterschiedliche Streaming-Modi.",
   "8875da1dd20012e8": "Antwort-Streaming auf Standard zurücksetzen",
   "474db3fce8eb73f9": "Updates",
+  "4c616a86610c3607": "Synchronisiert Benutzereinstellungen wie Schlummer-Voreinstellungen, Labs-Schalter und Standardmodelle über deine verbundenen Umgebungen. Ausschalten, um diesen Computer von der Flottensynchronisierung zu isolieren.",
+  "8a19b0a024c7d39f": "Einstellungssynchronisierung auf Standard zurücksetzen",
+  "058f044a70a45eab": "Einstellungen über Umgebungen synchronisieren",
   "c509b1f3f867965e": "Installierte Anbieter-CLIs auf neuere Versionen prüfen und Aktualisierungen des Modellkatalogs abrufen. Wenn aus, erscheinen neue Modelle eventuell nicht.",
   "0f07e21a024523ec": "Update-Prüfung für Anbieter auf Standard zurücksetzen",
   "be59e72e2dd9153b": "Anbieterversionen prüfen",
@@ -21256,6 +21303,8 @@
   "0a8e9faa011e7f80": [["title"], " auf Standard zurücksetzen"],
   "c0b6755ebd063022": "Überschreibung auf Standard zurücksetzen",
   "e84e6c201ab89df1": "Auf übernommenen Wert zurücksetzen",
+  "bf0152828206a500": ["Synchronisierten Wert für ", ["title"], " verwenden"],
+  "acecf6bd8fd05eb4": "Synchronisierten Wert verwenden",
   "ee3a7b625ec7399d": "Dieser Verbindung fehlt die Berechtigung, Einstellungen in der primären Umgebung zu ändern.",
   "68449937bfdab97c": "Verbinde die ausgewählte Umgebung erneut, um diese Einstellung zu ändern.",
   "ef28651b439c7ef2": "Auf diesem Gerät gespeichert. Wähle „Alle Projekte“, um sie zu ändern.",
@@ -21264,6 +21313,10 @@
   "d8e7674da43f3186": "Aus der t3.json des Repositorys übernommen",
   "c4477849dc0359c1": "Von der Umgebung übernommen",
   "84fa83b8efce4497": ["Von ", ["environment"], " übernommen"],
+  "af5e17e32903a3f0": "Auf diesem Rechner anders behalten",
+  "22a512cb6c910fed": "Auf ausgewählten Umgebungen abweichend gehalten",
+  "8bfebf4dd8bddb38": "Synchronisierter Wert auf diesem Computer nicht angewendet",
+  "11fc845fa09bd155": "Über Umgebungen synchronisiert",
   "c57cf74f4032f4ac": "In der Umgebung festgelegt",
   "ddc3377ea8cd893d": "Integrierter Standard",
   "1ae0f59f32d82ff4": "Auf Standard zurücksetzen",
@@ -21386,6 +21439,7 @@
   "f4746c09bca05263": "warteschlange einreihen umlenken laufende runde senden standardverhalten eingabefeld",
   "638e14382e89a758": "subagent nebenchat verknüpfter thread klick rechte leiste seitenleiste hauptansicht befehl strg mittelklick",
   "dc537c6650e2c7b3": "installierte cli versionen neuer verfügbar codex claude cursor grok fx kiro opencode",
+  "7f06c0a0c2079e83": "flotte synchronisieren einstellungen replizieren abmelden isolieren computer",
   "e53f6cbec5550e10": "fortsetzen laufende aktive unterbrochene arbeit neustart rechner absturz desktop update automatisch",
   "613eaeb9848690c9": "caffeinate ruhezustand verhindern wach bleiben energie laptop deckel inhibit",
   "97da9f198299a802": "ausgewogen leistung akku sparen erweitert git fetch anbieter zustand aktualisieren host energie überwachen inaktiv richtlinie",
@@ -23799,8 +23853,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23824,11 +23891,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",
@@ -23844,5 +23921,10 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
-  "8077d6efcae6cf94": "Issues werden geladen"
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "731b3b6a6983df10": "Auf verbundenen Umgebungen teilen (Geheimnisse bleiben lokal, außer bei Geheimnisreferenzen)",
+  "2522e39d24c62c30": "Lokal behalten",
+  "012f2f5b52c0cbed": "Geteilt",
+  "e6388474cc3f7067": "Geteilte Version verwenden",
+  "aeee02ff2af85317": "Teilen auf Umgebungen beenden"
 }

@@ -147,4 +147,38 @@ describe("settingInheritanceLayers agent feedback", () => {
       ["built-in", "Off", false],
     ]);
   });
+
+  it("renders synced, locally overridden, and unapplied layers for synced settings", () => {
+    const settings = { ...DEFAULT_SERVER_SETTINGS, threadGroupsEnabled: false };
+    const target = {
+      environmentId,
+      label: "Laptop",
+      projectId: null,
+      ...resolveProjectSettings(settings, projectId),
+    };
+    const rows = (syncState: Parameters<typeof settingInheritanceLayers>[5]) =>
+      settingInheritanceLayers(
+        target,
+        settings,
+        "threadGroupsEnabled",
+        undefined,
+        undefined,
+        syncState,
+      ).map((layer) => [layer.key, layer.value, layer.effective]);
+
+    expect(
+      rows({ localOverride: true, hasFleetValue: true, fleetValue: true, unapplied: false }),
+    ).toEqual([
+      ["environment", "Off", true],
+      ["synced", "On", false],
+      ["built-in", "Off", false],
+    ]);
+    expect(
+      rows({ localOverride: false, hasFleetValue: true, fleetValue: true, unapplied: true }),
+    ).toEqual([
+      ["environment", "Off", true],
+      ["synced", "Not applied here", false],
+      ["built-in", "Off", false],
+    ]);
+  });
 });

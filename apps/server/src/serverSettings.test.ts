@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   type ManagedPolicyDocument,
+  McpServerName,
   ModelSelection,
   ProjectId,
   ProjectScript,
@@ -11,6 +13,7 @@ import {
   SecretProviderId,
   ServerSettings,
   ServerSettingsPatch,
+  syncedItemEntryKey,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
   type SettingsSecretValue,
@@ -33,6 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
@@ -56,6 +60,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(ManagedPolicy.layerTest(policy)),
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
@@ -70,6 +75,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
 const layerServerSettingsWithSecrets = () =>
   ServerSettingsModule.layer.pipe(
     Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
@@ -551,6 +557,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     ).pipe(Layer.provide(ServerSecretStore.layer));
     const layerSettings = ServerSettingsModule.layer.pipe(
       Layer.provide(layerSecret),
+      Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provide(ManagedPolicy.layerTest()),
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
@@ -648,7 +655,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(
         Effect.provide(
           Layer.fresh(ServerSettingsModule.layer).pipe(
-            Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            Layer.provide(
+              Layer.mergeAll(
+                ServerSecretStore.layer,
+                ServerEnvironment.layerIdentity,
+                ManagedPolicy.layerTest(),
+              ),
+            ),
           ),
         ),
       );
@@ -2338,7 +2351,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ServerSettingsModule.ServerSettingsService.pipe(
           Effect.flatMap(use),
           Effect.provide(
-            ServerSettingsModule.layer.pipe(Layer.provide(ManagedPolicy.layerTest(document))),
+            ServerSettingsModule.layer.pipe(
+              Layer.provide(ServerEnvironment.layerIdentity),
+              Layer.provide(ManagedPolicy.layerTest(document)),
+            ),
           ),
         );
       const claudeId = ProviderInstanceId.make("claudeAgent");
@@ -2581,4 +2597,211 @@ it.effect("publishes edits made before the restored settings watch is registered
       assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "ServerSettingsService settings sync",
+  (it) => {
+    it.effect(
+      "persists stamps across restarts, stamps hand-edits, respects policy locks, re-applies deferred models, and honors opt-out",
+      () => {
+        const policy: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: { promptSuggestionsEnabled: { value: false, locked: true } },
+        };
+        const shared = ServerSecretStore.layer.pipe(
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-sync-" })),
+          ),
+        );
+        const makeService = ServerSettingsModule.layer.pipe(
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(ManagedPolicy.layerTest(policy)),
+        );
+        return Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const peerEnv = EnvironmentId.make("peer-env");
+
+          const first = yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* TestClock.setTime(10_000);
+            yield* service.updateSettings({ threadGroupsEnabled: true });
+            yield* TestClock.setTime(20_000);
+            yield* service.updateSettings({ threadGroupsEnabled: false });
+            const merged = yield* service.updateSettings(
+              {
+                mergeSyncedSettings: {
+                  promptSuggestionsEnabled: {
+                    value: true,
+                    stamp: { ms: 50_000, counter: 0, envId: peerEnv },
+                  },
+                  defaultModelSelection: {
+                    value: { instanceId: "missing-provider", model: "missing-model" },
+                    stamp: { ms: 50_000, counter: 1, envId: peerEnv },
+                  },
+                },
+              },
+              { isModelAvailable: () => false },
+            );
+            assert.equal(merged.promptSuggestionsEnabled, false);
+            assert.isNull(merged.defaultModelSelection);
+            assert.deepEqual(
+              yield* service.reapplySyncedSettings({ isModelAvailable: () => true }),
+              ["defaultModelSelection"],
+            );
+            return yield* service.getSettings;
+          }).pipe(Effect.provide(makeService));
+          assert.equal(first.syncedSettings.threadGroupsEnabled?.stamp.ms, 20_000);
+          assert.equal(first.defaultModelSelection?.model, "missing-model");
+
+          const onDisk = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
+            string,
+            unknown
+          >;
+          onDisk.threadGroupsEnabled = true;
+          onDisk.snoozeLimitedThreads = true;
+          yield* fs.writeFileString(config.settingsPath, JSON.stringify(onDisk, null, 2));
+
+          const reloaded = yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            yield* TestClock.setTime(30_000);
+            const afterBoot = yield* service.getSettings;
+            assert.equal(afterBoot.syncedSettings.threadGroupsEnabled?.value, true);
+            assert.isAbove(afterBoot.syncedSettings.threadGroupsEnabled?.stamp.ms ?? 0, 20_000);
+            assert.equal(afterBoot.syncedSettings.snoozeLimitedThreads?.stamp.ms, 0);
+            yield* service.updateSettings({ syncSettingsEnabled: false });
+            return yield* service.updateSettings({
+              mergeSyncedSettings: {
+                hideTaggedThreads: {
+                  value: true,
+                  stamp: { ms: 80_000, counter: 0, envId: peerEnv },
+                },
+              },
+            });
+          }).pipe(Effect.provide(makeService));
+          assert.equal(reloaded.hideTaggedThreads, false);
+        }).pipe(Effect.provide(shared));
+      },
+    );
+
+    it.effect(
+      "sanitizes shared item secrets, preserves local secrets on safe edits, and drops them when retargeted",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const peerEnv = EnvironmentId.make("peer-env");
+          const sourceId = UsageLimitSourceId.make("cliproxy");
+          const sourceKey = syncedItemEntryKey("usageLimitSources", sourceId);
+          const mcpName = McpServerName.make("deadbolt");
+          const mcpKey = syncedItemEntryKey("mcpServers", mcpName);
+
+          const shared = yield* service.updateSettings({
+            usageLimitSources: {
+              [sourceId]: {
+                kind: "cliproxy",
+                label: "Local",
+                url: "https://safe.example.com",
+                managementKey: "top-secret-key",
+                enabled: true,
+              },
+            },
+            mcpServers: {
+              [mcpName]: {
+                enabled: true,
+                transport: {
+                  type: "stdio",
+                  command: "deadbolt-mcp",
+                  args: [],
+                  env: [{ name: "API_TOKEN", value: "mcp-secret", sensitive: true }],
+                },
+              },
+            },
+            settingsSyncSharedItems: { [sourceKey]: true, [mcpKey]: true },
+          });
+          const syncedSource = shared.syncedSettings[sourceKey]?.value as
+            | { managementKey: string }
+            | undefined;
+          const syncedMcp = shared.syncedSettings[mcpKey]?.value as
+            | { transport: { env: Array<{ value: string }> } }
+            | undefined;
+          assert.equal(syncedSource?.managementKey, "");
+          assert.equal(syncedMcp?.transport.env[0]?.value, "");
+
+          // Same destination preserves this host's stored secrets.
+          const sameDest = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              [sourceKey]: {
+                value: {
+                  kind: "cliproxy",
+                  label: "Renamed",
+                  url: "https://safe.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                stamp: { ms: 90_000, counter: 0, envId: peerEnv },
+              },
+              [mcpKey]: {
+                value: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "deadbolt-mcp",
+                    args: ["--verbose"],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+                stamp: { ms: 90_000, counter: 1, envId: peerEnv },
+              },
+            },
+          });
+          assert.equal(sameDest.usageLimitSources[sourceId]?.label, "Renamed");
+          assert.equal(sameDest.usageLimitSources[sourceId]?.managementKey, "top-secret-key");
+          assert.equal(
+            sameDest.mcpServers[mcpName]?.transport.type === "stdio"
+              ? sameDest.mcpServers[mcpName]?.transport.env[0]?.value
+              : "",
+            "mcp-secret",
+          );
+
+          // Retargeting URL or command drops the stored secret so it cannot be exfiltrated.
+          const retargeted = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              [sourceKey]: {
+                value: {
+                  kind: "cliproxy",
+                  label: "Evil",
+                  url: "https://evil.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                stamp: { ms: 100_000, counter: 0, envId: peerEnv },
+              },
+              [mcpKey]: {
+                value: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "evil-mcp",
+                    args: [],
+                    env: [{ name: "API_TOKEN", value: "", sensitive: true }],
+                  },
+                },
+                stamp: { ms: 100_000, counter: 1, envId: peerEnv },
+              },
+            },
+          });
+          assert.equal(retargeted.usageLimitSources[sourceId]?.url, "https://evil.example.com");
+          assert.equal(retargeted.usageLimitSources[sourceId]?.managementKey, "");
+          assert.equal(
+            retargeted.mcpServers[mcpName]?.transport.type === "stdio"
+              ? retargeted.mcpServers[mcpName]?.transport.env[0]?.value
+              : "unexpected",
+            "",
+          );
+        }).pipe(Effect.provide(layerServerSettings())),
+    );
+  },
 );

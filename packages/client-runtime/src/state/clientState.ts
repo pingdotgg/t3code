@@ -6,6 +6,7 @@ import * as EnvironmentShells from "./environmentShells.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
 import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
+import * as SettingsSync from "./settingsSync.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as VcsStatuses from "./vcsStatuses.ts";
 
@@ -14,7 +15,7 @@ export const layer = (subscription?: EnvironmentServers.ServerConfigSubscription
   Layer.mergeAll(
     ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
     EnvironmentThreads.layer,
-    EnvironmentServers.layer(subscription),
+    SettingsSync.layer.pipe(Layer.provideMerge(EnvironmentServers.layer(subscription))),
     VcsStatuses.layer,
     PullRequestRefreshes.layer,
     ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),

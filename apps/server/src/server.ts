@@ -152,6 +152,7 @@ import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { isSyncedModelAvailableOnEnvironment } from "@t3tools/shared/settingsSync";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -322,8 +323,11 @@ const layerProviderEventLoggers = Layer.effect(
 
 const layerPtyAdapter = NodePtyAdapter.layer;
 
+const layerServerEnvironmentIdentity = ServerEnvironment.layerIdentity;
+
 const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
+  Layer.provide(layerServerEnvironmentIdentity),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
@@ -639,6 +643,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
+  Layer.provideMerge(layerServerEnvironmentIdentity),
 );
 
 const layerAuth = EnvironmentAuth.layer.pipe(
@@ -780,6 +785,40 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
   }),
 );
 
+const layerSyncedSettingsReapply = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const providers = yield* ProviderRegistry.ProviderRegistry;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const reapply = Effect.fn("SettingsSync.reapplyDeferred")(function* (
+      providerList: Parameters<typeof isSyncedModelAvailableOnEnvironment>[3],
+    ) {
+      const currentSettings = yield* settings.getSettings;
+      if (currentSettings.deferredSyncedKeys.length === 0) return;
+      yield* settings.reapplySyncedSettings({
+        isModelAvailable: (key, selection) =>
+          isSyncedModelAvailableOnEnvironment(key, selection, currentSettings, providerList),
+      });
+    });
+
+    const providerTriggers = Stream.concat(
+      Stream.fromEffect(providers.getProviders),
+      providers.streamChanges,
+    );
+    const textGeneratorTriggers = settings.streamChanges.pipe(
+      Stream.map((current) => current.textGenerators),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      Stream.drop(1),
+      Stream.mapEffect(() => providers.getProviders),
+    );
+    yield* Stream.merge(providerTriggers, textGeneratorTriggers).pipe(
+      Stream.runForEach((providerList) =>
+        reapply(providerList).pipe(Effect.ignoreCause({ log: true })),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);
+
 // The desktop app and the background service start the server again after it exits.
 const layerServerRestart = Layer.effect(
   DatabaseStorage.ServerRestart,
@@ -841,6 +880,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
+  layerSyncedSettingsReapply,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),

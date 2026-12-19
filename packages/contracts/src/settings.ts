@@ -1,3 +1,4 @@
+import { SettingsSyncEntries, syncedItemCollectionForEntryKey } from "./settingsSync.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1608,6 +1609,14 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Sync user preferences with other connected T3 environments. Off keeps this machine isolated. */
+  syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Replicated LWW map of fleet defaults and per-host overrides; omitted when empty. */
+  syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Synced keys whose desired model was unavailable and awaits provider readiness; omitted when empty. */
+  deferredSyncedKeys: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -2387,6 +2396,7 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
+  syncSettingsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2487,6 +2497,12 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Marks synced keys or shared items as kept local on this host (true) or following fleet defaults (false). */
+  settingsSyncLocalOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Opts individual infra items (`item:<collection>:<id>`) into (true) or out of (false) fleet sync. */
+  settingsSyncSharedItems: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Incoming LWW entries to merge into this environment's `syncedSettings` and effective values. */
+  mergeSyncedSettings: Schema.optionalKey(SettingsSyncEntries),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2553,12 +2569,34 @@ export function requiredScopesForServerSettingsPatch(
   ) {
     changesProviders = true;
   }
+  let carriesSyncedScripts = false;
+  for (const record of [
+    patch.settingsSyncSharedItems,
+    patch.settingsSyncLocalOverrides,
+    patch.mergeSyncedSettings,
+  ]) {
+    if (record === undefined) continue;
+    for (const entryKey of Object.keys(record)) {
+      const collection = syncedItemCollectionForEntryKey(entryKey);
+      if (
+        collection === "mcpServers" ||
+        collection === "providerInstances" ||
+        collection === "usageLimitSources"
+      ) {
+        changesProviders = true;
+      } else if (collection === "defaultProjectScripts") {
+        carriesSyncedScripts = true;
+      }
+    }
+  }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
     // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    ...(carriesProjectScripts(patch) || carriesSyncedScripts
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

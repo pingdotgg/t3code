@@ -24,6 +24,8 @@ import {
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { hostOverrideEntryKey, isSyncedServerSettingKey } from "@t3tools/contracts";
+import { touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
@@ -40,7 +42,10 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
-    readonly environment?: { readonly serverVersion: string };
+    readonly environment?: {
+      readonly serverVersion: string;
+      readonly capabilities?: { readonly settingsSync?: boolean };
+    };
   } | null;
 }
 
@@ -313,7 +318,11 @@ export function planScopedSettingsPatch(
   scope: ResolvedSettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: {
+    readonly deviceOnly?: boolean;
+    readonly singleEnvironment?: boolean;
+    readonly hasMultipleEnvironments?: boolean;
+  },
   m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -336,6 +345,39 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
+  const touchedSynced = touchedSyncedKeysForPatch(serverPatch);
+  const pinAllTouched =
+    scope.kind === "environment" &&
+    options?.singleEnvironment !== true &&
+    (options?.hasMultipleEnvironments ?? environments.length > 1);
+  const maybeAddLocalOverrides = (
+    environment: ScopedSettingsEnvironment,
+    previous: ServerSettings,
+  ): ServerSettingsPatch => {
+    if (
+      (scope.kind !== "environment" &&
+        !(options?.singleEnvironment === true && connectedEnvironments.length === 1)) ||
+      touchedSynced.length === 0 ||
+      serverPatch.settingsSyncLocalOverrides !== undefined ||
+      environment.serverConfig?.environment?.capabilities?.settingsSync !== true ||
+      !previous.syncSettingsEnabled
+    ) {
+      return serverPatch;
+    }
+    const keysToPin = pinAllTouched
+      ? touchedSynced
+      : touchedSynced.filter((key) => {
+          const entry =
+            previous.syncedSettings[hostOverrideEntryKey(environment.environmentId, key)];
+          return entry !== undefined && entry.cleared !== true;
+        });
+    return keysToPin.length > 0
+      ? {
+          ...serverPatch,
+          settingsSyncLocalOverrides: Object.fromEntries(keysToPin.map((key) => [key, true])),
+        }
+      : serverPatch;
+  };
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
@@ -392,6 +434,7 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const envPatch = maybeAddLocalOverrides(environment, previous);
               return [
                 {
                   environmentId: environment.environmentId,
@@ -401,25 +444,23 @@ export function planScopedSettingsPatch(
                   patch: forDestination(
                     previous,
                     previous.worktreeCleanup != null &&
-                      serverPatch.storageCleanup &&
-                      Object.keys(serverPatch.storageCleanup).some((key) =>
-                        key.startsWith("worktree"),
-                      )
+                      envPatch.storageCleanup &&
+                      Object.keys(envPatch.storageCleanup).some((key) => key.startsWith("worktree"))
                       ? {
-                          ...serverPatch,
+                          ...envPatch,
                           worktreeCleanup: {
                             mode: "custom",
                             rules: {
                               ...resolveWorktreeCleanup(previous, null),
                               ...Object.fromEntries(
-                                Object.entries(serverPatch.storageCleanup).filter(([key]) =>
+                                Object.entries(envPatch.storageCleanup).filter(([key]) =>
                                   key.startsWith("worktree"),
                                 ),
                               ),
                             },
                           },
                         }
-                      : serverPatch,
+                      : envPatch,
                   ),
                 },
               ];
@@ -613,6 +654,20 @@ function writeWasDropped(value: unknown, before: unknown, saved: unknown): boole
 function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
   if (saved === undefined) return [];
   return Object.entries(write.patch).flatMap(([key, value]) => {
+    if (
+      key === "settingsSyncLocalOverrides" ||
+      key === "settingsSyncSharedItems" ||
+      key === "mergeSyncedSettings"
+    ) {
+      return [];
+    }
+    if (
+      isSyncedServerSettingKey(key) &&
+      saved.syncedSettings[hostOverrideEntryKey(write.environmentId, key)]?.cleared !== true &&
+      saved.syncedSettings[hostOverrideEntryKey(write.environmentId, key)] !== undefined
+    ) {
+      return [];
+    }
     if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
       // Servers normalize this object, so compare effective values rather than the raw patch.
       const before = resolveServerBackgroundActivitySettings(write.previous);
