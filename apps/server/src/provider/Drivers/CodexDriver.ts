@@ -239,7 +239,10 @@ export const CodexDriver: ProviderDriver<
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
-    const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const homeLayout = yield* resolveCodexHomeLayout({
+      ...homeConfig,
+      launchArgs: resolveCodexLaunchArgs(homeConfig.launchArgs, instanceEnv),
+    });
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
