@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       statuses: write
     outputs:
@@ -38,31 +39,36 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           filter: blob:none
-          fetch-depth: 2
           sparse-checkout: .github/workflows/deploy-relay.yml
 
+      # Diff from the last successful run, not the push's before: the concurrency
+      # group drops a pending run when a newer one queues, and its changes must
+      # not be skipped with it.
       - name: Detect relay input changes
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            echo "Before commit unavailable; failing open."
+          base_sha=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-relay.yml/runs?branch=main&status=success&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id != ${RUN_ID})][0].head_sha // empty" || true)
+          if [ -z "$base_sha" ] || ! git fetch --no-tags --depth=1 --filter=blob:none origin "$base_sha"; then
+            echo "Last deployed commit unavailable; failing open."
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BEFORE_SHA" "$HEAD_SHA" | grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|vite\.config\.ts$|\.github/workflows/deploy-relay\.yml$)'; then
-            echo "Relay inputs changed."
+          if git diff --name-only --no-renames "$base_sha" "$HEAD_SHA" | grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|vite\.config\.ts$|\.github/workflows/deploy-relay\.yml$)'; then
+            echo "Relay inputs changed since ${base_sha}."
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No relay inputs changed; skipping plan and deploy."
+            echo "No relay inputs changed since ${base_sha}; skipping plan and deploy."
             echo "relevant=false" >> "$GITHUB_OUTPUT"
           fi
 
