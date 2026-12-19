@@ -80,6 +80,32 @@ describe("attachTimelineViewport", () => {
     expect(sources).toEqual(["command", "command"]);
   });
 
+  it("hears upward wheel and keyboard navigation in a popped-out panel's DOM", () => {
+    const popout = window.open("about:blank", "", "popup,width=400,height=300");
+    if (!popout) throw new Error("could not open test pop-out");
+    using _popout = { [Symbol.dispose]: () => popout.close() };
+    const view = popout as typeof window;
+    const timeline = view.document.createElement("div");
+    const message = view.document.createElement("p");
+    view.document.body.append(timeline);
+    timeline.append(message);
+    expect(message).not.toBeInstanceOf(Element);
+    const viewport = attachTimelineViewport(timeline);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+    const navigations: unknown[] = [];
+    viewport.subscribe((navigation) => navigations.push(navigation));
+    message.dispatchEvent(new view.WheelEvent("wheel", { bubbles: true, deltaY: -80 }));
+    message.dispatchEvent(new view.KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }));
+    view.document.body.dispatchEvent(
+      new view.KeyboardEvent("keydown", { bubbles: true, key: "Home" }),
+    );
+    expect(navigations).toEqual([
+      { source: "wheel", direction: "up" },
+      { source: "key", key: "PageUp", direction: "up" },
+      { source: "key", key: "Home", direction: "up" },
+    ]);
+  });
+
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
     await using screen = await render(
       <div
@@ -142,6 +168,31 @@ describe("attachTimelineViewport", () => {
       { source: "key", key: " ", direction: "up" },
       { source: "key", key: " ", direction: "down" },
     ]);
+    viewport.dispose();
+  });
+
+  it("leaves scroll keys typed into a popped-out panel's field and button alone", () => {
+    const popout = window.open("about:blank", "", "popup,width=640,height=480");
+    if (popout === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popout.close() };
+    const timeline = popout.document.createElement("div");
+    timeline.style.cssText = "height: 300px; overflow-y: auto";
+    timeline.innerHTML = '<div style="height: 900px"></div><input><button>Action</button>';
+    popout.document.body.append(timeline);
+    timeline.scrollTop = timeline.scrollHeight;
+    const viewport = attachTimelineViewport(timeline);
+    const navigations: unknown[] = [];
+    viewport.subscribe((navigation) => navigations.push(navigation));
+    const press = (target: Element, key: string, shiftKey = false) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, shiftKey }));
+
+    press(timeline.querySelector("input")!, "Home");
+    press(timeline.querySelector("input")!, "ArrowUp");
+    press(timeline.querySelector("button")!, " ", true);
+    expect(navigations).toEqual([]);
+
+    press(timeline, "ArrowUp");
+    expect(navigations).toEqual([{ source: "key", key: "ArrowUp", direction: "up" }]);
     viewport.dispose();
   });
 });
