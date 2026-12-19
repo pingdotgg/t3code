@@ -12,6 +12,7 @@ import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
@@ -329,10 +330,15 @@ const make = Effect.gen(function* () {
               turnItemTypes: ["error"],
             })
             .pipe(Effect.option);
-          const error = Option.getOrUndefined(records)?.turnItems.findLast(
-            (item) => item.type === "error",
-          )?.failure.message;
-          return { ending, detail: error ? `${run.status}: ${error}` : run.status, reply: "" };
+          const items = Option.getOrUndefined(records)?.turnItems ?? [];
+          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(limited ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
