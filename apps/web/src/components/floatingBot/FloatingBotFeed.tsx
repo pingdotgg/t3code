@@ -614,17 +614,14 @@ export function FloatingBotFeed({
     pendingPlaceRef.current = null;
     prependActiveRef.current = false;
     prependAnchorRef.current = null;
-    const reducedMotion =
-      ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    // Instant: a smooth scroll still sits at the end when the scroll flags run, which stick the
+    // feed to its end again and cancel the scroll.
     const offset = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTo({
-      top: scroller.scrollTop + offset - scroller.clientHeight / 4,
-      behavior: reducedMotion ? "auto" : "smooth",
-    });
+    scroller.scrollTop += offset - scroller.clientHeight / 4;
     flashBotMessage(node);
     onJumped?.();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a jump that arrives before its bubble is drawn lands when the bubbles change
-  }, [jump, feedLayoutKey, ownerWindow, onJumped]);
+  }, [jump, feedLayoutKey, onJumped]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves reader anchor across head prepends, gap loads, and loading-pill layout shifts
   useLayoutEffect(() => {
