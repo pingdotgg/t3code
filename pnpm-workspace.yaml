@@ -123,7 +123,7 @@ overrides:
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
-  "@react-native/normalize-colors": 0.88.1
+  "@react-native/normalize-colors": 0.88.2
   "@exodus/bytes": 1.15.1
   mdast-util-math: 3.0.0
   micromark-extension-llm-math: 3.1.0
@@ -133,12 +133,12 @@ overrides:
   mdast-util-to-hast: 13.2.1
   alchemy: "catalog:"
   expo-audio: 58.0.12
-  expo-camera: 58.0.14
-  expo-network: 58.0.5
+  expo-camera: 58.0.15
+  expo-network: 58.0.6
   "@clerk/expo-native-components": 1.1.3
   "@cursor/sdk": 1.5.5
-  expo-sharing: 58.0.23
-  expo-widgets: 58.0.29
+  expo-sharing: 58.0.24
+  expo-widgets: 58.0.34
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.0
   "@pierre/diffs": 1.7.0-beta.4
@@ -159,7 +159,7 @@ overrides:
   app-builder-lib: 26.16.1
   electron-updater: 6.8.9
   "@opencode-ai/sdk": 1.15.13
-  expo-modules-core: 58.1.0
+  expo-modules-core: 58.2.3
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
   "@exodus/bytes>@noble/hashes": "1.8.0"
   # Earlier React Navigation declarations create a circular type alias in TypeScript 7.
@@ -203,7 +203,7 @@ overrides:
   "@effect/vitest>vitest": "-"
   "@expo/dom-webview": 58.0.2
   expo-constants: 58.0.16
-  "expo-sharing>@expo/config-plugins": 58.0.13
+  "expo-sharing>@expo/config-plugins": 58.0.14
   "expo-sharing>@expo/config-types": 58.0.3
   # Resolve below remark-math so Vite, Metro and Node use the same tokenizer.
   "remark-math>micromark-extension-math": npm:micromark-extension-llm-math@3.1.0
@@ -224,7 +224,7 @@ overrides:
   node-abi: 4.33.0
   # react-native-worklets peers on any version, so a fresh resolve takes the newest
   # one; React Native's CLI plugin wants exactly its own. Move with react-native.
-  "@react-native/metro-config": 0.88.1
+  "@react-native/metro-config": 0.88.2
   # The desktop app installs these without a lockfile when it packages them, so
   # pin the native passkey code that runs in its main process.
   "electron-webauthn>@electron-webauthn/macos": "catalog:"
@@ -270,17 +270,17 @@ patchedDependencies:
   micromark-extension-gfm-footnote@2.1.0: patches/micromark-extension-gfm-footnote@2.1.0.patch
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
-  expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
+  expo-camera@58.0.15: patches/expo-camera@58.0.15.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
-  expo-network@58.0.5: patches/expo-network@58.0.5.patch
+  expo-network@58.0.6: patches/expo-network@58.0.6.patch
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
-  expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
-  expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
+  expo-sharing@58.0.24: patches/expo-sharing@58.0.24.patch
+  expo-widgets@58.0.34: patches/expo-widgets@58.0.34.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
   # scroll target a Material bottom sheet picks, so sheet content can sit below its header.
-  "@expo/ui@58.0.29": patches/@expo__ui@58.0.29.patch
+  "@expo/ui@58.2.0": patches/@expo__ui@58.2.0.patch
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
@@ -304,7 +304,7 @@ patchedDependencies:
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
   # before that frame is drawn, instead of a frame later.
-  expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
+  expo-modules-core@58.2.3: patches/expo-modules-core@58.2.3.patch
   # Observe the owned host exit independently of descendants retaining its stdio.
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
@@ -331,7 +331,7 @@ patchedDependencies:
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
   # SVG icons on Hermes.
-  "@react-native/normalize-colors@0.88.1": patches/@react-native__normalize-colors@0.88.1.patch
+  "@react-native/normalize-colors@0.88.2": patches/@react-native__normalize-colors@0.88.2.patch
   # The v2 SSE reader rescanned its whole buffer on every chunk, so one large OpenCode event
   # (tens of MB) blocked the server's event loop for seconds; it now scans only new text.
   "@opencode-ai/sdk@1.15.13": patches/@opencode-ai__sdk@1.15.13.patch
