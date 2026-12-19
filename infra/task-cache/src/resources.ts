@@ -60,3 +60,10 @@ export const Savings = cacheName.pipe(
     }).pipe(retain()),
   ),
 );
+
+// Writer and reader token digests, keyed `<role>/<name>`; administered with scripts/manage.ts.
+export const Credentials = cacheName.pipe(
+  Effect.flatMap((name) =>
+    Cloudflare.KV.Namespace("Credentials", { title: `${name}-credentials` }).pipe(retain()),
+  ),
+);

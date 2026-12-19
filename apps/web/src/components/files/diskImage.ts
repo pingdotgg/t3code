@@ -1,3 +1,4 @@
+import { base64Bytes } from "../../lib/base64";
 import type { ArchiveEntry } from "./binaryPreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
 
@@ -297,7 +298,7 @@ function parsePartitions(plist: string, dataForkOffset: number): Partition[] {
     const name = /<key>(?:CFName|Name)<\/key>\s*<string>([^<]*)<\/string>/.exec(dict!)?.[1] ?? "";
     let table: Uint8Array;
     try {
-      table = Uint8Array.from(atob(data.replace(/\s+/g, "")), (char) => char.charCodeAt(0));
+      table = base64Bytes(data.replace(/\s+/g, ""));
     } catch {
       throw damaged();
     }

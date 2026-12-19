@@ -4,12 +4,11 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
-import { m } from "../../i18n/messages";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -41,6 +40,7 @@ export function MissingWorkspaceWarning({
   path,
   changeProject,
   canMove,
+  canLeaveProject,
   checking,
   onCheck,
 }: {
@@ -48,6 +48,7 @@ export function MissingWorkspaceWarning({
   readonly path: string;
   readonly changeProject: boolean;
   readonly canMove: boolean;
+  readonly canLeaveProject: boolean;
   readonly checking: boolean;
   readonly onCheck: () => void;
 }) {
@@ -75,13 +76,15 @@ export function MissingWorkspaceWarning({
                 >
                   {changeProject ? <T>Change project folder</T> : <T>Choose folder</T>}
                 </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => openThreadWorkspaceDialog(thread, "scratch")}
-                >
-                  <T>Continue without project</T>
-                </Button>
+                {canLeaveProject ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => openThreadWorkspaceDialog(thread, "scratch")}
+                  >
+                    <T>Continue without project</T>
+                  </Button>
+                ) : null}
               </>
             ) : null}
             <Button size="xs" variant="ghost" disabled={checking} onClick={onCheck}>
@@ -105,6 +108,7 @@ export function ThreadWorkspaceDialogHost() {
 }
 
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
+  const m = useMessages();
   const { thread, mode } = request;
   const gt = useGT();
   const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));

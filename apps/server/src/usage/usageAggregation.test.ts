@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  makeUsageDayFormatter,
+  preAggregateFileRecords,
+  resolveModelAliases,
+  UsageAggregator,
+} from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -192,5 +197,52 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
+  });
+
+  it("keeps sessions when a file switches model and then returns", () => {
+    const rows = [
+      record(),
+      record({ sessionId: "s2" }),
+      record({ model: "other" }),
+      record({ sessionId: "s3" }),
+    ];
+    const { buckets } = preAggregateFileRecords(rows, { rates, timeZone: "UTC" });
+    expect(buckets.map((b) => [b.model, b.records, b.sessionIds])).toEqual([
+      ["claude-fable-5", 3, ["session-a", "s2", "s3"]],
+      ["other", 1, ["session-a"]],
+    ]);
+  });
+});
+
+describe("makeUsageDayFormatter", () => {
+  it("labels a whole non-UTC day with as few Intl calls as a UTC day", () => {
+    const dayStart = Date.UTC(2026, 9, 14);
+    const timestamps = Array.from({ length: 96 }, (_, i) => dayStart + i * 15 * 60 * 1000 + 1000);
+    const toDay = makeUsageDayFormatter("America/New_York");
+    const proto = Intl.DateTimeFormat.prototype;
+    const format = Object.getOwnPropertyDescriptor(proto, "format");
+    let calls = 0;
+    Object.defineProperty(proto, "format", {
+      configurable: true,
+      get(this: Intl.DateTimeFormat) {
+        calls++;
+        return format?.get?.call(this);
+      },
+    });
+    try {
+      const labels = timestamps.map(toDay);
+      expect(new Set(labels)).toEqual(new Set(["2026-10-13", "2026-10-14"]));
+      expect(calls).toBeLessThanOrEqual(8);
+    } finally {
+      if (format) Object.defineProperty(proto, "format", format);
+    }
+  });
+
+  it("keeps exact labels when a clock rollback crosses back over midnight", () => {
+    // St. John's fell back from 00:01 to 23:01 on 2010-11-07, re-entering November 6.
+    const toDay = makeUsageDayFormatter("America/St_Johns");
+    expect(toDay(Date.parse("2010-11-07T02:35:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:00:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
   });
 });

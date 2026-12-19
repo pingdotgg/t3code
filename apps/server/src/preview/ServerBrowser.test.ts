@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -102,6 +103,7 @@ function makeSession(viewport: { width: number; height: number }) {
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
@@ -229,10 +231,6 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     unloadGate: null as PromiseWithResolvers<void> | null,
     pagehideBinding: null as (() => void) | null,
     pagehideWatched: Promise.withResolvers<void>(),
-    exposeFunction: vi.fn(async (_name: string, callback: () => void) => {
-      page.pagehideBinding = callback;
-      page.pagehideWatched.resolve();
-    }),
     close: vi.fn(async (options?: { runBeforeUnload?: boolean }) => {
       if (closed) return;
       const finish = () => {
@@ -269,6 +267,17 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     grantPermissions: vi.fn(async () => {}),
     newCDPSession: async (_target: unknown) => {
       const session = makeSession(cssViewport);
+      const send = session.send.getMockImplementation()!;
+      // A desktop close listens for `pagehide` through a binding on this session.
+      session.send.mockImplementation(async (method, input) => {
+        const binding = (input as { expression?: string } | undefined)?.expression?.match(
+          /pagehide", \(\) => (\w+)\(/,
+        )?.[1];
+        if (method !== "Runtime.evaluate" || !binding) return send(method, input);
+        page.pagehideBinding = () => session.emit("Runtime.bindingCalled", { name: binding });
+        page.pagehideWatched.resolve();
+        return { result: { type: "undefined" } };
+      });
       sessions.push(session);
       return session;
     },
@@ -419,10 +428,7 @@ const dependencies = Layer.mergeAll(
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
-  Layer.succeed(PreviewBrowser.PreviewBrowser, {
-    executable: Effect.die("mock Chromium does not need an executable"),
-    installed: Effect.die("mock Chromium does not need an executable"),
-  }),
+  PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
@@ -883,6 +889,37 @@ it.effect("viewer navigate Stop settles", () =>
       yield* viewer.input({ type: "releaseControl" });
       yield* Fiber.join(navigation);
       yield* Fiber.join(correction);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("viewer Back does not return to the tab's initial about:blank", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const { page, sessions } = contexts[0]!;
+      let firstEntryUrl = "about:blank";
+      for (const cdp of sessions) {
+        const send = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) =>
+          method === "Page.getNavigationHistory"
+            ? {
+                currentIndex: 1,
+                entries: [{ url: firstEntryUrl }, { url: "http://localhost:5173/" }],
+              }
+            : send(method, input),
+        );
+      }
+
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).not.toHaveBeenCalled();
+
+      firstEntryUrl = "http://localhost:5173/start";
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).toHaveBeenCalledOnce();
+      yield* viewer.input({ type: "releaseControl" });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -4064,4 +4101,39 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
       expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoderContext = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoder = yield* Effect.promise(() => encoderContext.newPage());
+        encoderPageOverride = encoder;
+        const { broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        // The encoder's renderer dies (as on out-of-memory); the recorded tab stays healthy.
+        const crashed = new Promise<void>((resolve) => encoder.once("crash", () => resolve()));
+        yield* Effect.promise(() => encoder.goto("chrome://crash").catch(() => undefined));
+        yield* Effect.promise(() => crashed);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.tabId).toBe(tabId);
+        const failure = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
+        expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
+      }),
+    ).pipe(Effect.provide(layer)),
 );

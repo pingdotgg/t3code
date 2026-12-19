@@ -101,7 +101,7 @@ describe("rightPanelStore", () => {
       "device:nucbox:emulator-5580",
       "device:macmini:ios-1",
     ]);
-    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test");
+    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test", "Device");
     store.openDevice(refA, android);
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.surfaces).toHaveLength(2);
@@ -807,6 +807,28 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+  });
+
+  it("settles a file's line reveal only for the request that made it", () => {
+    const fileSurface = () => {
+      const surface = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      if (surface?.kind !== "file") return expect.unreachable();
+      return surface;
+    };
+    useRightPanelStore.getState().openFile(refA, "README.md", 12);
+    const stale = fileSurface().revealRequestId;
+    useRightPanelStore.getState().openFile(refA, "README.md", 30);
+
+    useRightPanelStore.getState().settleFileReveal(refA, "README.md", stale);
+    expect(fileSurface().revealLine).toBe(30);
+
+    useRightPanelStore
+      .getState()
+      .settleFileReveal(refA, "README.md", fileSurface().revealRequestId);
+    expect(fileSurface()).toMatchObject({ relativePath: "README.md", revealLine: null });
   });
 
   it("tracks one surface per pull request", () => {
