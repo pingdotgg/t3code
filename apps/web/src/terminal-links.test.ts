@@ -727,6 +727,12 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
   });
 
+  it("opens the Scala file in a scalac error at its line", () => {
+    expect(extractTerminalLinks("b.scala:2: error: type mismatch;")).toEqual([
+      { kind: "path", text: "b.scala:2", start: 0, end: 9 },
+    ]);
+  });
+
   it("leaves a Java file name without a line message unlinked", () => {
     expect(extractTerminalLinks("see Main.java:3 for details")).toEqual([]);
   });
@@ -882,6 +888,60 @@ describe("extractTerminalLinks", () => {
       { kind: "url", text: "https://example.com", start: 1, end: 20 },
       { kind: "path", text: "./src/main.ts:12", start: 22, end: 38 },
     ]);
+  });
+
+  it.each([
+    [
+      "[a](https://example.com/a)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a", start: 4, end: 25 },
+        { kind: "url", text: "https://example.com/b", start: 30, end: 51 },
+      ],
+    ],
+    [
+      "[a](https://en.wikipedia.org/wiki/Foo_(bar))[b](src/b.ts)",
+      [
+        { kind: "url", text: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 4, end: 43 },
+        { kind: "path", text: "src/b.ts", start: 48, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/?q[0]=1)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/?q[0]=1", start: 4, end: 31 },
+        { kind: "url", text: "https://example.com/b", start: 36, end: 57 },
+      ],
+    ],
+    [
+      "[a](<https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 5, end: 28 },
+        { kind: "url", text: "https://example.com/b", start: 34, end: 55 },
+      ],
+    ],
+    [
+      "[a]( <https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 6, end: 29 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/[x](y))[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/[x](y)", start: 4, end: 30 },
+        { kind: "url", text: "https://example.com/b", start: 35, end: 56 },
+      ],
+    ],
+    [
+      "[p](C:\\proj\\app\\(marketing)\\page.tsx)[q](C:\\proj\\app\\(shop)\\layout.tsx)",
+      [
+        { kind: "path", text: "C:\\proj\\app\\(marketing)\\page.tsx", start: 4, end: 36 },
+        { kind: "path", text: "C:\\proj\\app\\(shop)\\layout.tsx", start: 41, end: 70 },
+      ],
+    ],
+  ])("finds adjacent Markdown links separately in %s", (line, expected) => {
+    expect(extractTerminalLinks(line)).toEqual(expected);
   });
 
   it.each([
