@@ -7940,9 +7940,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
-    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
-    ({ exitsDuringTurn }) =>
+  it.effect.each([
+    { exitsDuringTurn: false, addFolder: false },
+    { exitsDuringTurn: true, addFolder: false },
+    { exitsDuringTurn: true, addFolder: true },
+  ] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn, addFolder=$addFolder)",
+    ({ exitsDuringTurn, addFolder }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Run this at 00:13.");
@@ -7977,7 +7981,20 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
 
         if (exitsDuringTurn) {
-          yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
+          const pending = h.publishedRoster();
+          yield* h.startTurn("Anything else?", {
+            providerTurnOrdinal: 2,
+            runtimePolicy: {
+              workspace: addFolder
+                ? {
+                    folders: [{ name: "api", path: "/workspace/api", isGitRepository: true }],
+                    extraRoots: [],
+                  }
+                : undefined,
+            },
+          });
+          assert.isTrue(yield* h.hasPendingBackgroundWork);
+          assert.deepEqual(h.publishedRoster(), pending);
           yield* h.claude.endStream;
           yield* h.awaitTerminal(2);
         } else {
@@ -7996,6 +8013,25 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.deepEqual(h.publishedRoster(), []);
         assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reopens Claude when a granted external root is removed during a session cron", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const workspace = { folders: [], extraRoots: ["/repos/ext"] };
+      yield* h.startTurn("Job.", { runtimePolicy: { workspace } });
+      const stop = h.claude.latestOptions()?.hooks?.Stop?.[0]?.hooks[0];
+      const session_crons = [{ id: "c1", schedule: "* * * * *", recurring: true, prompt: "p" }];
+      const base = { hook_event_name: "Stop" as const, session_id: NATIVE_SESSION, cwd: "/tmp" };
+      const input = { ...base, transcript_path: "/tmp/t", stop_hook_active: false, session_crons };
+      if (stop) yield* Effect.promise((signal) => stop(input, undefined, { signal }));
+      yield* h.finishTurn("Scheduled.");
+      assert.include(h.claude.latestOptions()?.additionalDirectories ?? [], "/repos/ext");
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.startTurn("Next.", { providerTurnOrdinal: 2 });
+      assert.notInclude(h.claude.latestOptions()?.additionalDirectories ?? [], "/repos/ext");
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
