@@ -36,6 +36,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ThreadGroup,
+  type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -91,6 +92,7 @@ import type {
   ThreadListProjectFolderMoreListItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
+import { issueDisplayKey } from "../issues/issuePresentation";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   ProviderIcon,
@@ -1556,21 +1558,28 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     thread.archivedAt === null;
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
-    if (issueCount === 1 && firstIssue) {
+    const issues = thread.issues;
+    if (!issues || !firstIssue || !issueBadgeLabel) return;
+    const openIssue = (issue: ThreadIssueLink) =>
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),
-          projectId: String(firstIssue.projectId),
-          tracker: firstIssue.tracker,
-          host: firstIssue.host,
-          scope: firstIssue.scope,
-          issueKey: firstIssue.key,
+          projectId: String(issue.projectId),
+          tracker: issue.tracker,
+          host: issue.host,
+          scope: issue.scope,
+          issueKey: issue.key,
         }),
       );
-      return;
-    }
-    onSelectThread(thread);
-  }, [firstIssue, issueCount, navigation, onSelectThread, thread]);
+    if (issues.length === 1) return openIssue(firstIssue);
+    void Dialog.choose(
+      issueBadgeLabel,
+      issues.map((issue) => ({
+        text: `${issueDisplayKey(issue)} · ${issue.title}`,
+        onPress: () => openIssue(issue),
+      })),
+    );
+  }, [firstIssue, issueBadgeLabel, navigation, thread.environmentId, thread.issues]);
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
     [onRegenerateThreadTitle, thread],

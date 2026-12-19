@@ -1582,21 +1582,33 @@ function ThreadListRowView(props: ThreadRowData) {
     setTimeout(release, 1000);
   };
   const firstIssue = thread.issues?.[0];
-  // One linked issue opens it; several open the thread, which lists them.
+  const openIssue = (issue: NonNullable<typeof firstIssue>) =>
+    navigation.push("Issue", {
+      environmentId: thread.environmentId,
+      projectId: issue.projectId,
+      tracker: issue.tracker,
+      host: issue.host,
+      scope: issue.scope,
+      issueKey: issue.key,
+      title: issue.title,
+      url: issue.url,
+    });
   const openIssues =
     firstIssue === undefined
       ? undefined
       : () => {
-          if (thread.issues?.length !== 1) return openThread();
-          navigation.push("Issue", {
-            environmentId: thread.environmentId,
-            projectId: firstIssue.projectId,
-            tracker: firstIssue.tracker,
-            host: firstIssue.host,
-            scope: firstIssue.scope,
-            issueKey: firstIssue.key,
-            title: firstIssue.title,
-            url: firstIssue.url,
+          const issues = thread.issues ?? [];
+          if (issues.length === 1) return openIssue(firstIssue);
+          void chooseOption(
+            thread.title,
+            issues.map((issue) => ({
+              // A Linear key already names its team; a git host's number needs the repository.
+              title: `${issue.displayKey.startsWith(`${issue.scope}-`) ? issue.displayKey : `${issue.scope} ${issue.displayKey}`} · ${issue.title}`,
+              selected: false,
+            })),
+          ).then((index) => {
+            const issue = issues[index];
+            if (issue) openIssue(issue);
           });
         };
   const live: ThreadCardLive = {
