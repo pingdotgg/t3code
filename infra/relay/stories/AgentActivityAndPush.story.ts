@@ -300,6 +300,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         androidApiLevel: 34,
         appVersion: "2.3.0",
         pushToken: "fcm-legacy-v1",
+        preferences: { liveActivitiesEnabled: false },
       });
       const muted = Story.Device.android("android-off", {
         label: "Muted Pixel",
@@ -361,6 +362,9 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           const modernBurst = messages.filter((m) => m.token === "fcm-modern-v1");
           expect(modernBurst).toHaveLength(1);
           expect(modernBurst[0]?.data.alert_title).toBeDefined();
+          expect(modernBurst[0]?.data.alert_phase).toBe("completed");
+          const legacyMsg = messages.find((m) => m.token === "fcm-legacy-v1");
+          expect(legacyMsg?.data.alert_phase).toBe("completed");
           expect(messages.filter((m) => m.token === "fcm-off-v1")).toHaveLength(0);
         }),
 

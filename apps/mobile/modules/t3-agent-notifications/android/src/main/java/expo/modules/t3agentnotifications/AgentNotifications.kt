@@ -49,6 +49,7 @@ object AgentNotifications {
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val COMPLETION_PATH = "t3.completionPath"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -94,10 +95,23 @@ object AgentNotifications {
       .forEach { manager.cancel(it.tag, it.id) }
   }
 
-  @Volatile private var threadOnScreen: String? = null
+  private var threadOnScreen: String? = null
 
-  fun setThreadOnScreen(path: String?) {
+  @Synchronized
+  fun setThreadOnScreen(context: Context, path: String?) {
     threadOnScreen = path
+    if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+      dismissVisibleCompletion(context)
+    }
+  }
+
+  @Synchronized
+  fun dismissVisibleCompletion(context: Context) {
+    val path = threadOnScreen ?: return
+    val manager = manager(context)
+    manager.activeNotifications.firstOrNull {
+      it.notification.extras.getString(COMPLETION_PATH) == path
+    }?.let { manager.cancel(it.tag, it.id) }
   }
 
   @Synchronized
@@ -203,6 +217,9 @@ object AgentNotifications {
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
       .build()
+    if (data["alert_phase"] == "completed") {
+      notification.extras.putString(COMPLETION_PATH, data["alert_path"])
+    }
     manager(context).notify(tag, id, notification)
     postGroupSummary(context, scheme, group, data)
   }

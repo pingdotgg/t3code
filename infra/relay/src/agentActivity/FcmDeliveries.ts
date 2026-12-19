@@ -67,6 +67,7 @@ export function androidAlertForState(
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
+    alert_phase: state.phase,
     alert_title: notification.title,
     alert_body: notification.body,
     alert_path: notification.deepLink,
@@ -93,6 +94,7 @@ export function androidAlertForAggregate(input: {
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
+      alert_phase: first.phase,
       alert_title: notification.title,
       alert_body: notification.body,
       alert_path: notification.deepLink,
