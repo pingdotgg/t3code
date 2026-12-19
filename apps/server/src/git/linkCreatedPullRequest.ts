@@ -31,7 +31,12 @@ export function createdPullRequestKey(
   }
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
   if (parsed !== undefined) {
-    return { host: parsed.host, repository: parsed.repository, number: parsed.number, url };
+    return {
+      host: parsed.authority ?? parsed.host,
+      repository: parsed.repository,
+      number: parsed.number,
+      url,
+    };
   }
   const kind = identity?.provider;
   const repository = sourceControlDefinitions.repositorySelector(identity);
