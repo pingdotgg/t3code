@@ -8,7 +8,7 @@ import {
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo, useEffect } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -282,19 +282,25 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const handleWrappedClick = () => {
+  const router = useRouter();
+  const handleWrappedIntent = () => {
     prefetchWrapped();
+    void router.preloadRoute({ to: "/wrapped" }).catch(() => {});
+  };
+  const handleWrappedClick = () => {
+    handleWrappedIntent();
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warm Wrapped summary cache once after app boot so opening Wrapped is instant
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warm Wrapped summary cache and route chunk once after app boot so opening Wrapped is instant
   useEffect(() => {
     const timer = window.setTimeout(() => {
       prefetchWrapped();
-    }, 2000);
+      void router.preloadRoute({ to: "/wrapped" }).catch(() => {});
+    }, 1200);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [router]);
 
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -355,7 +361,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<GiftIcon />}
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
-            onIntent={() => prefetchWrapped()}
+            onIntent={handleWrappedIntent}
           />
         </>
       )}

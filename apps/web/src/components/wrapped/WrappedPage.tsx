@@ -59,42 +59,42 @@ const APPLE_FADE_CSS = `
   100%{opacity:0}
 }
 @keyframes wrappedStageIn{
-  0%{opacity:0;transform:translate3d(0,16px,0) scale(.986)}
-  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+  0%{opacity:0}
+  100%{opacity:1}
 }
 @keyframes wrappedStageOut{
-  0%{opacity:1;transform:translate3d(0,0,0) scale(1)}
-  100%{opacity:0;transform:translate3d(0,10px,0) scale(.988)}
+  0%{opacity:1;transform:scale3d(1,1,1)}
+  100%{opacity:0;transform:scale3d(.988,.988,1)}
 }
 @keyframes wrappedHorizonDraw{
-  0%{opacity:0;transform:scaleX(0)}
-  100%{opacity:1;transform:scaleX(1)}
+  0%{opacity:0;transform:scale3d(0,1,1)}
+  100%{opacity:1;transform:scale3d(1,1,1)}
 }
 @keyframes wrappedReflectionIn{
-  0%{opacity:0;transform:translate3d(0,14px,0)}
-  100%{opacity:1;transform:translate3d(0,0,0)}
+  0%{opacity:0}
+  100%{opacity:1}
 }
 @keyframes wrappedStoryFadeIn{
-  0%{opacity:0;transform:scale(.99)}
-  100%{opacity:1;transform:scale(1)}
+  0%{opacity:0;transform:scale3d(.992,.992,1)}
+  100%{opacity:1;transform:scale3d(1,1,1)}
 }
 @keyframes wrappedT3Rise{
-  0%{transform:translate3d(0,108%,0)}
+  0%{transform:translate3d(0,100%,0)}
   100%{transform:translate3d(0,0,0)}
 }
 @keyframes wrappedT3Mirror{
-  0%{transform:translate3d(0,-108%,0)}
+  0%{transform:translate3d(0,-100%,0)}
   100%{transform:translate3d(0,0,0)}
 }
-[data-wrapped-canvas="in"]{contain:layout style paint;animation:wrappedCanvasIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
-[data-wrapped-canvas="out"]{contain:layout style paint;animation:wrappedCanvasOut 340ms cubic-bezier(.32,.72,0,1) 90ms both;will-change:opacity;pointer-events:none}
-[data-wrapped-stage="in"]{animation:wrappedStageIn 780ms cubic-bezier(.16,1,.3,1) 90ms both;will-change:transform,opacity}
-[data-wrapped-stage="out"]{animation:wrappedStageOut 260ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
-[data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 720ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform,opacity}
-[data-wrapped-reflection]{animation:wrappedReflectionIn 820ms cubic-bezier(.16,1,.3,1) 180ms both;will-change:transform,opacity}
-[data-wrapped-t3-up]{animation:wrappedT3Rise 820ms cubic-bezier(.16,1,.3,1) 150ms both;will-change:transform}
-[data-wrapped-t3-down]{animation:wrappedT3Mirror 820ms cubic-bezier(.16,1,.3,1) 150ms both;will-change:transform}
-[data-wrapped-story-bloom]{position:absolute;inset:0;contain:layout style paint;animation:wrappedStoryFadeIn 520ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
+[data-wrapped-canvas="in"]{contain:layout style paint;animation:wrappedCanvasIn 320ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
+[data-wrapped-canvas="out"]{contain:layout style paint;animation:wrappedCanvasOut 280ms cubic-bezier(.32,.72,0,1) 60ms both;will-change:opacity;pointer-events:none}
+[data-wrapped-stage="in"]{animation:wrappedStageIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
+[data-wrapped-stage="out"]{animation:wrappedStageOut 220ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
+[data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 620ms cubic-bezier(.16,1,.3,1) 60ms both;will-change:transform,opacity}
+[data-wrapped-reflection]{animation:wrappedReflectionIn 680ms cubic-bezier(.22,1,.36,1) 120ms both;will-change:opacity}
+[data-wrapped-t3-up]{animation:wrappedT3Rise 760ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform}
+[data-wrapped-t3-down]{animation:wrappedT3Mirror 760ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform}
+[data-wrapped-story-bloom]{position:absolute;inset:0;contain:layout style paint;animation:wrappedStoryFadeIn 420ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
 @media (prefers-reduced-motion:reduce){
   [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-t3-up],[data-wrapped-t3-down],[data-wrapped-story-bloom]{animation:none !important}
 }
@@ -290,11 +290,16 @@ function WrappedLaunchScreen({
         style={{ bottom: "33.5%" }}
       >
         <div className="min-w-0">
-          <div className="mb-[clamp(14px,2.2vh,28px)] text-[clamp(24px,4vw,64px)] leading-none font-semibold tracking-[-0.032em] whitespace-nowrap">
-            <T>Code Wrapped</T>{" "}
-            <span className="text-[#818CF8]">
-              <Var>{WRAPPED_YEAR}</Var>
-            </span>
+          <div className="mb-[clamp(14px,2.2vh,28px)] overflow-hidden">
+            <div
+              data-wrapped-t3-up=""
+              className="text-[clamp(24px,4vw,64px)] leading-none font-semibold tracking-[-0.032em] whitespace-nowrap"
+            >
+              <T>Code Wrapped</T>{" "}
+              <span className="text-[#818CF8]">
+                <Var>{WRAPPED_YEAR}</Var>
+              </span>
+            </div>
           </div>
           <div className="overflow-hidden">
             <svg
@@ -591,7 +596,7 @@ export function WrappedPage() {
   return (
     <div
       data-wrapped-canvas={isExiting ? "out" : "in"}
-      className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#0B0D12]"
+      className="fixed inset-0 z-[60] h-dvh w-screen overflow-hidden bg-[#0B0D12]"
     >
       <style>{APPLE_FADE_CSS}</style>
       <div

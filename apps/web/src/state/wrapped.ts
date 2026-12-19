@@ -130,12 +130,16 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
   }).pipe(Atom.withLabel(`web-wrapped:${key}`)),
 );
 
+const mountedPrefetchKeys = new Set<string>();
+
 export function prefetchWrapped(
   year: number = WRAPPED_YEAR,
   timeZone: string = resolveWrappedTimeZone(),
 ): void {
   const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
-  appAtomRegistry.get(wrappedViewByKeyAtom(key));
+  if (mountedPrefetchKeys.has(key)) return;
+  mountedPrefetchKeys.add(key);
+  appAtomRegistry.mount(wrappedViewByKeyAtom(key));
 }
 
 export function useWrapped(year: number, timeZone: string): WrappedView {
