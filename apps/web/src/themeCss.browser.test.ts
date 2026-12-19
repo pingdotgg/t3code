@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { applyThemeCss, readAppliedThemeCss } from "./themeCss";
 
@@ -90,12 +90,12 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
   expect(getComputedStyle(probe).color).not.toBe("rgb(1, 2, 3)");
 });
 
-it("pauses theme animations, and only those, while the window is out of focus", () => {
+it("plays an endless theme background move once, and leaves other animations alone", () => {
   const app = document.createElement("style");
   app.textContent =
-    "@keyframes app-spin { to { rotate: 1turn; } } body [data-probe='app'] { animation: app-spin 1s infinite; }";
+    "@keyframes app-pan { to { background-position: 10px 0; } } [data-probe='app'] { animation: app-pan 1s infinite; }";
   document.head.append(app);
-  const probes = ["theme", "nested", "theme-paused", "name-only", "app"].map((name) => {
+  const probes = ["drift", "nested", "glow", "finite", "app"].map((name) => {
     const probe = document.createElement("div");
     probe.dataset.probe = name;
     document.body.append(probe);
@@ -108,24 +108,20 @@ it("pauses theme animations, and only those, while the window is out of focus", 
     },
   };
   applyThemeCss(`
+    @keyframes drift { to { background-position: 100vw 0; } }
     @keyframes glow { to { opacity: 0.5; } }
-    [data-probe="theme"] { animation: glow 1s infinite !important; }
-    @media (min-width: 0px) { [data-probe="nested"] { animation: glow 1s infinite !important; } }
-    [data-probe="theme-paused"] { animation: glow 1s infinite paused !important; }
-    [data-probe="name-only"] { animation: glow 1s infinite paused; }
-    html [data-probe="name-only"] { animation-name: glow; }
-    .unused { animation: var(--theme-animation); }
+    [data-probe="drift"] { animation: drift 20s linear infinite !important; }
+    @media (min-width: 0px) { [data-probe="nested"] { animation: glow 1s infinite, drift 20s infinite; } }
+    [data-probe="glow"] { animation: glow 1s infinite; }
+    [data-probe="finite"] { animation: drift 20s 3; }
   `);
-  expect(readAppliedThemeCss()).toContain("animation: var(--theme-animation);");
-  const playStates = () => probes.map((probe) => getComputedStyle(probe).animationPlayState);
-  const hasFocus = vi.spyOn(document, "hasFocus");
-  using _hasFocus = { [Symbol.dispose]: () => hasFocus.mockRestore() };
-
-  hasFocus.mockReturnValue(false);
-  window.dispatchEvent(new FocusEvent("blur"));
-  expect(playStates()).toEqual(["paused", "paused", "paused", "paused", "running"]);
-
-  hasFocus.mockReturnValue(true);
-  window.dispatchEvent(new FocusEvent("focus"));
-  expect(playStates()).toEqual(["running", "running", "paused", "paused", "running"]);
+  expect(probes.map((probe) => getComputedStyle(probe).animationIterationCount)).toEqual([
+    "1",
+    "infinite, 1",
+    "infinite",
+    "3",
+    "infinite",
+  ]);
+  // Thread pop-outs apply this text, so the limit has to be in it.
+  expect(readAppliedThemeCss()).toContain("20s linear 0s 1 normal none running drift");
 });

@@ -4,7 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
-import { followWindowActivity, readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
@@ -181,7 +181,6 @@ function mirrorDocumentStyles(child: Document): () => void {
   if (themeCopy) child.adoptedStyleSheets = [themeCopy];
   syncThemeCss();
   const stopThemeCss = subscribeThemeCss(syncThemeCss);
-  const stopFollowingActivity = view ? followWindowActivity(view) : () => {};
   const headObserver = new MutationObserver(syncHead);
   headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
   const rootObserver = new MutationObserver(syncRoot);
@@ -192,7 +191,6 @@ function mirrorDocumentStyles(child: Document): () => void {
     rootObserver.disconnect();
     overlay?.removeEventListener("geometrychange", syncRoot);
     stopThemeCss();
-    stopFollowingActivity();
   };
 }
 

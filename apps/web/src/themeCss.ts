@@ -103,50 +103,49 @@ function stripFetches(parent: RuleParent): void {
   }
 }
 
-const playStateVariable = "--t3-theme-animation-play-state";
-
-function gateAnimation(style: CSSStyleDeclaration): void {
-  const declared = Array.from({ length: style.length }, (_, index) => style.item(index));
-  if (!declared.includes("animation-play-state")) return;
-  // A longhand set beside a var() shorthand empties the shorthand's text, which pop-outs copy.
-  if (pendingLonghands(style).includes("animation-play-state")) return;
-  const own = style.getPropertyValue("animation-play-state") || "running";
-  style.setProperty(
-    "animation-play-state",
-    `var(${playStateVariable}, ${own})`,
-    style.getPropertyPriority("animation-play-state"),
-  );
+/** Names of the sheet's @keyframes that move a background, which repaints the layer every frame. */
+function backgroundKeyframes(rules: CSSRuleList, names = new Set<string>()): Set<string> {
+  for (const rule of rules) {
+    if (rule instanceof CSSKeyframesRule) {
+      const moves = Array.from(rule.cssRules).some(
+        (frame) =>
+          frame instanceof CSSKeyframeRule &&
+          Array.from({ length: frame.style.length }, (_, i) => frame.style.item(i)).some(
+            (property) => property.startsWith("background-position"),
+          ),
+      );
+      if (moves) names.add(rule.name);
+    } else if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
+      backgroundKeyframes(rule.cssRules, names);
+    }
+  }
+  return names;
 }
 
-function gateAnimations(rules: CSSRuleList): void {
+/** An endless background move keeps a focused, idle window repainting, so it plays once. */
+function limitEndlessAnimations(rules: CSSRuleList, moving: Set<string>): void {
   for (const rule of rules) {
     if (rule instanceof CSSKeyframesRule) continue;
-    if ("style" in rule && rule.style instanceof CSSStyleDeclaration) gateAnimation(rule.style);
-    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) gateAnimations(rule.cssRules);
+    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
+      limitEndlessAnimations(rule.cssRules, moving);
+    }
+    if (!(rule instanceof CSSStyleRule)) continue;
+    const style = rule.style;
+    const counts = style.getPropertyValue("animation-iteration-count");
+    if (!counts.includes("infinite")) continue;
+    const names = style.getPropertyValue("animation-name").split(",");
+    const each = counts.split(",").map((count) => count.trim());
+    const limited = names.map((name, index) => {
+      const count = each[index % each.length] ?? "1";
+      return count === "infinite" && moving.has(name.trim()) ? "1" : count;
+    });
+    if (limited.join(", ") === each.join(", ")) continue;
+    style.setProperty(
+      "animation-iteration-count",
+      limited.join(", "),
+      style.getPropertyPriority("animation-iteration-count"),
+    );
   }
-}
-
-/** Theme animations keep the GPU busy, so they pause while `view` is hidden or out of focus. */
-export function followWindowActivity(view: Window & typeof globalThis): () => void {
-  const sheet = new view.CSSStyleSheet();
-  sheet.replaceSync(`:root { ${playStateVariable}: paused; }`);
-  const document = view.document;
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  const sync = () => {
-    // Focus inside a <webview> leaves the host's hasFocus() false.
-    sheet.disabled =
-      !document.hidden && (document.hasFocus() || document.activeElement?.localName === "webview");
-  };
-  sync();
-  view.addEventListener("focus", sync);
-  view.addEventListener("blur", sync);
-  document.addEventListener("visibilitychange", sync);
-  return () => {
-    view.removeEventListener("focus", sync);
-    view.removeEventListener("blur", sync);
-    document.removeEventListener("visibilitychange", sync);
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
-  };
 }
 
 const themeCssListeners = new Set<() => void>();
@@ -172,12 +171,11 @@ export function applyThemeCss(css: string | undefined): void {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
-    followWindowActivity(window);
   }
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));
     stripFetches(themeSheet);
-    gateAnimations(themeSheet.cssRules);
+    limitEndlessAnimations(themeSheet.cssRules, backgroundKeyframes(themeSheet.cssRules));
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
