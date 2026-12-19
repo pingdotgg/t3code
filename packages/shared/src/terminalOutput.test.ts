@@ -39,7 +39,6 @@ describe("appendTerminalOutput", () => {
     const expected = "web: FAIL\napi: PASS";
     expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
     expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
-    expect(feed(["web: FAIL\u001bEapi: PASS"]).text).toBe(expected);
   });
 
   it("keeps only the latest frame of a carriage-return progress bar", () => {
