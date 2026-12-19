@@ -12,6 +12,8 @@ import {
   ThreadId,
   type CouncilAskInput,
   type CouncilBackforthInput,
+  type CouncilHandoffInput,
+  type CouncilLoopStartInput,
   type CouncilParticipant,
   type CouncilSession,
   type CouncilSessionSnapshot,
@@ -26,6 +28,8 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as CouncilAskService from "../../../council/CouncilAskService.ts";
 import * as CouncilBackforthService from "../../../council/CouncilBackforthService.ts";
+import * as CouncilHandoffService from "../../../council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "../../../council/CouncilLoopService.ts";
 import * as CouncilStore from "../../../council/CouncilStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -41,12 +45,12 @@ const runId = RunId.make("mcp-council-run");
 const planRunId = RunId.make("mcp-council-plan-run");
 const now = "2026-12-19T00:00:00.000Z";
 
-const fakeSession = (mode: "ask" | "backforth"): CouncilSession => ({
+const fakeSession = (mode: "ask" | "backforth" | "handoff" | "loop"): CouncilSession => ({
   sessionId: CouncilSessionId.make(`csess-${mode}`),
   projectId,
   hostThreadId: threadId,
   mode,
-  status: "completed",
+  status: mode === "handoff" || mode === "loop" ? "waiting_approval" : "completed",
   title: `${mode} session`,
   revision: 3,
   idempotencyKey: null,
@@ -71,7 +75,7 @@ const fakeParticipant = (
   updatedAt: now,
 });
 
-const fakeSnapshot = (mode: "ask" | "backforth"): CouncilSessionSnapshot => {
+const fakeSnapshot = (mode: "ask" | "backforth" | "handoff" | "loop"): CouncilSessionSnapshot => {
   const session = fakeSession(mode);
   const host = fakeParticipant(session.sessionId, "host", null);
   const reviewer = fakeParticipant(session.sessionId, "reviewer", "claude-haiku-4-5");
@@ -151,6 +155,8 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
 const makeServerLayer = (capture: {
   readonly askInputs: Array<CouncilAskInput>;
   readonly backforthInputs: Array<CouncilBackforthInput>;
+  readonly handoffInputs: Array<CouncilHandoffInput>;
+  readonly loopInputs: Array<CouncilLoopStartInput>;
 }) => {
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-mcp-council-",
@@ -265,6 +271,66 @@ const makeServerLayer = (capture: {
           }),
       }),
     ),
+    Layer.succeed(
+      CouncilHandoffService.CouncilHandoffService,
+      CouncilHandoffService.CouncilHandoffService.of({
+        run: (input) =>
+          Effect.sync(() => {
+            capture.handoffInputs.push(input);
+            const snapshot = fakeSnapshot("handoff");
+            return {
+              session: snapshot.session,
+              builder: snapshot.participants[1]!,
+              worktreePath: "/tmp/wt",
+              branch: "feat/ho",
+              baseRef: input.baseRef,
+              builderReply: "implemented",
+              reviewSummary: "ready for review",
+              diffSummary: null,
+              snapshot,
+            };
+          }),
+        resolve: (input) =>
+          Effect.fail(
+            new CouncilHandoffService.CouncilHandoffError({
+              sessionId: input.sessionId,
+              reason: "not_waiting_approval",
+            }),
+          ),
+      }),
+    ),
+    Layer.succeed(
+      CouncilLoopService.CouncilLoopService,
+      CouncilLoopService.CouncilLoopService.of({
+        start: (input) =>
+          Effect.sync(() => {
+            capture.loopInputs.push(input);
+            const snapshot = fakeSnapshot("loop");
+            return {
+              session: snapshot.session,
+              reviewer: snapshot.participants[1]!,
+              plan: "1. Edit file",
+              planSha256: "abc123",
+              planReview: "Looks solid",
+              snapshot,
+            };
+          }),
+        approvePlan: (input) =>
+          Effect.fail(
+            new CouncilLoopService.CouncilLoopError({
+              sessionId: input.sessionId,
+              reason: "not_waiting_approval",
+            }),
+          ),
+        resolve: (input) =>
+          Effect.fail(
+            new CouncilLoopService.CouncilLoopError({
+              sessionId: input.sessionId,
+              reason: "not_waiting_approval",
+            }),
+          ),
+      }),
+    ),
   );
 
   return McpHttpServer.layerCouncilToolkit.pipe(
@@ -279,7 +345,9 @@ it.effect(
     const capture: {
       askInputs: Array<CouncilAskInput>;
       backforthInputs: Array<CouncilBackforthInput>;
-    } = { askInputs: [], backforthInputs: [] };
+      handoffInputs: Array<CouncilHandoffInput>;
+      loopInputs: Array<CouncilLoopStartInput>;
+    } = { askInputs: [], backforthInputs: [], handoffInputs: [], loopInputs: [] };
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const store = yield* CouncilStore.CouncilStore;
@@ -393,6 +461,79 @@ it.effect(
       expect(debate.isError).toBe(false);
       expect(debate.structuredContent).toMatchObject({ roundsCompleted: 2 });
       expect(capture.backforthInputs[0]?.participants).toHaveLength(2);
+
+      const handoff = yield* call(
+        "council_handoff",
+        {
+          title: "Build fix",
+          task: "Add retry guard",
+          baseRef: "main",
+          builderModel: { instanceId: "codex", model: "gpt-6-luna" },
+          hostModel: { instanceId: "claudeAgent", model: "claude-haiku-4-5" },
+        },
+        threadScope(),
+      );
+      expect(handoff.isError).toBe(false);
+      expect(handoff.structuredContent).toMatchObject({
+        session: { status: "waiting_approval", mode: "handoff" },
+        baseRef: "main",
+      });
+      expect(capture.handoffInputs[0]).toMatchObject({
+        projectId,
+        hostThreadId: threadId,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+
+      const handoffEscalated = yield* call(
+        "council_handoff",
+        {
+          title: "Escalate handoff",
+          task: "Try full access",
+          baseRef: "main",
+          builderModel: { instanceId: "codex", model: "gpt-6-luna" },
+          runtimeMode: "full-access",
+        },
+        threadScope(),
+      );
+      expect(declaredFailure(handoffEscalated)).toMatchObject({
+        code: "runtime_mode_escalation_denied",
+      });
+
+      const loop = yield* call(
+        "council_loop",
+        {
+          title: "Plan refactor",
+          task: "Simplify parser",
+          plannerModel: { instanceId: "claudeAgent", model: "claude-haiku-4-5" },
+          reviewerModel: { instanceId: "codex", model: "gpt-6-luna" },
+        },
+        threadScope(planThreadId),
+      );
+      expect(loop.isError).toBe(false);
+      expect(loop.structuredContent).toMatchObject({
+        session: { status: "waiting_approval", mode: "loop" },
+        planSha256: "abc123",
+      });
+      expect(capture.loopInputs[0]).toMatchObject({
+        projectId,
+        hostThreadId: planThreadId,
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
+
+      const loopReadOnly = yield* call(
+        "council_loop",
+        {
+          title: "Blocked loop",
+          task: "Should fail",
+          hostThreadId: threadId,
+          plannerModel: { instanceId: "claudeAgent", model: "claude-haiku-4-5" },
+          reviewerModel: { instanceId: "codex", model: "gpt-6-luna" },
+        },
+        clientScope("read-only"),
+      );
+      expect(declaredFailure(loopReadOnly)).toMatchObject({ code: "capability_denied" });
 
       const storedAsk = yield* store.createSession({
         sessionId: CouncilSessionId.make("csess-real-ask"),

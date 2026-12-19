@@ -335,8 +335,11 @@ describe("CouncilHandoffService", () => {
           baseRef: "origin/main",
           builderModelSelection: BUILDER_SELECTION,
           hostModelSelection: HOST_SELECTION,
+          runtimeMode: "auto",
         });
         assert.strictEqual(fake.launchInputs.length, 2);
+        assert.strictEqual(fake.launchInputs[0]?.runtimeMode, "auto");
+        assert.strictEqual(fake.launchInputs[1]?.runtimeMode, "auto");
         assert.deepStrictEqual(fake.launchInputs[1]?.workspaceStrategy, { type: "root" });
         assert.strictEqual(result.diffSummary?.baseRef, "HEAD");
         assert.strictEqual(

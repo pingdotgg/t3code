@@ -201,6 +201,7 @@ describe("CouncilLoopService", () => {
           task: "Add TTL cache",
           plannerModelSelection: PLANNER,
           reviewerModelSelection: REVIEWER,
+          runtimeMode: "auto" as const,
         };
 
         const started = yield* service.start(startInput);
@@ -208,6 +209,8 @@ describe("CouncilLoopService", () => {
         assert.strictEqual(started.planSha256.length, 64);
         assert.strictEqual(started.planReview, "Check TTL edge case.");
         assert.strictEqual(fake.launchInputs.length, 2);
+        assert.strictEqual(fake.launchInputs[0]?.runtimeMode, "auto");
+        assert.strictEqual(fake.launchInputs[1]?.runtimeMode, "auto");
 
         const replayedStart = yield* service.start(startInput);
         assert.strictEqual(replayedStart.planSha256, started.planSha256);
@@ -247,6 +250,7 @@ describe("CouncilLoopService", () => {
           branch: "feat/ttl-cache",
           builderModelSelection: BUILDER,
           inspectorModelSelection: INSPECTOR,
+          runtimeMode: "auto",
         });
         assert.strictEqual(built.decision, "approve");
         if (built.decision !== "approve") return;
@@ -254,6 +258,8 @@ describe("CouncilLoopService", () => {
         assert.strictEqual(built.inspectionSha256.length, 64);
         assert.strictEqual(built.diffSummary?.changedFileCount, 1);
         assert.strictEqual(fake.launchInputs.length, 4);
+        assert.strictEqual(fake.launchInputs[2]?.runtimeMode, "auto");
+        assert.strictEqual(fake.launchInputs[3]?.runtimeMode, "auto");
         assert.deepStrictEqual(fake.launchInputs[2]?.workspaceStrategy, {
           type: "worktree",
           baseRef: "main",

@@ -1,4 +1,5 @@
 import {
+  CouncilHandoffDiffSummary,
   CouncilMessage,
   CouncilMode,
   CouncilParticipant,
@@ -21,6 +22,8 @@ import * as Schema from "effect/Schema";
 
 import * as CouncilAskService from "../../../council/CouncilAskService.ts";
 import * as CouncilBackforthService from "../../../council/CouncilBackforthService.ts";
+import * as CouncilHandoffService from "../../../council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "../../../council/CouncilLoopService.ts";
 import * as CouncilStore from "../../../council/CouncilStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -41,6 +44,8 @@ const backforthDependencies = [
   ...readDependencies,
   CouncilBackforthService.CouncilBackforthService,
 ];
+const handoffDependencies = [...readDependencies, CouncilHandoffService.CouncilHandoffService];
+const loopDependencies = [...readDependencies, CouncilLoopService.CouncilLoopService];
 
 const CouncilAskTool = Tool.make("council_ask", {
   description:
@@ -103,6 +108,76 @@ const CouncilBackforthTool = Tool.make("council_backforth", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const CouncilHandoffTool = Tool.make("council_handoff", {
+  description:
+    "Run a builder in an isolated worktree and pause at `waiting_approval` for human approval. Check `orchestrator_capabilities` for models.",
+  parameters: Schema.Struct({
+    title: TrimmedNonEmptyString,
+    task: TrimmedNonEmptyString,
+    baseRef: TrimmedNonEmptyString,
+    branch: Schema.optional(TrimmedNonEmptyString),
+    startFromOrigin: Schema.optional(Schema.Boolean),
+    builderModel: CouncilModelRef,
+    hostModel: Schema.optional(CouncilModelRef),
+    projectId: Schema.optional(ProjectId),
+    hostThreadId: Schema.optional(ThreadId),
+    runtimeMode: Schema.optional(RuntimeMode),
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    idempotencyKey: Schema.optional(TrimmedNonEmptyString),
+    timeoutMs: Schema.optional(PositiveInt),
+  }),
+  success: Schema.Struct({
+    session: CouncilSession,
+    builder: CouncilParticipant,
+    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    branch: Schema.NullOr(TrimmedNonEmptyString),
+    baseRef: TrimmedNonEmptyString,
+    builderReply: Schema.String,
+    reviewSummary: Schema.String,
+    diffSummary: Schema.NullOr(CouncilHandoffDiffSummary),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: handoffDependencies,
+})
+  .annotate(Tool.Title, "Run a Council hand-off")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const CouncilLoopTool = Tool.make("council_loop", {
+  description:
+    "Start a Council loop (plan + review + `planSha256`) and pause at `waiting_approval` for human approval. Check `orchestrator_capabilities` for models.",
+  parameters: Schema.Struct({
+    title: TrimmedNonEmptyString,
+    task: TrimmedNonEmptyString,
+    plannerModel: CouncilModelRef,
+    reviewerModel: CouncilModelRef,
+    projectId: Schema.optional(ProjectId),
+    hostThreadId: Schema.optional(ThreadId),
+    runtimeMode: Schema.optional(RuntimeMode),
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    idempotencyKey: Schema.optional(TrimmedNonEmptyString),
+    timeoutMs: Schema.optional(PositiveInt),
+  }),
+  success: Schema.Struct({
+    session: CouncilSession,
+    reviewer: CouncilParticipant,
+    plan: Schema.String,
+    planSha256: TrimmedNonEmptyString,
+    planReview: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: loopDependencies,
+})
+  .annotate(Tool.Title, "Start a Council loop")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const CouncilGetSessionTool = Tool.make("council_get_session", {
   description:
     "Read one Council session snapshot: status, participants, transcript, findings, and latest event sequence.",
@@ -144,6 +219,8 @@ const CouncilListSessionsTool = Tool.make("council_list_sessions", {
 export const CouncilToolkit = Toolkit.make(
   CouncilAskTool,
   CouncilBackforthTool,
+  CouncilHandoffTool,
+  CouncilLoopTool,
   CouncilGetSessionTool,
   CouncilListSessionsTool,
 );

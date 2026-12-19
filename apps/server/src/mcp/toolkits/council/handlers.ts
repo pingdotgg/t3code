@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 
 import * as CouncilAskService from "../../../council/CouncilAskService.ts";
 import * as CouncilBackforthService from "../../../council/CouncilBackforthService.ts";
+import * as CouncilHandoffService from "../../../council/CouncilHandoffService.ts";
+import * as CouncilLoopService from "../../../council/CouncilLoopService.ts";
 import * as CouncilStore from "../../../council/CouncilStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -156,6 +158,82 @@ const handlers = {
           participants: result.participants,
           roundsCompleted: result.roundsCompleted,
           messages: result.snapshot.messages,
+        };
+      }),
+    { refused: "run Council sessions" },
+  ),
+  council_handoff: McpToolAccess.startsThreads(
+    (input) => ({
+      runtimeMode: input.runtimeMode ?? "approval-required",
+      interactionMode: input.interactionMode,
+    }),
+    (input, modes) =>
+      Effect.gen(function* () {
+        yield* requireOrchestration;
+        const { projectId, hostThreadId } = yield* resolveHostContext(input);
+        const handoffService = yield* CouncilHandoffService.CouncilHandoffService;
+        const result = yield* handoffService
+          .run({
+            projectId,
+            hostThreadId,
+            title: input.title,
+            task: input.task,
+            baseRef: input.baseRef,
+            ...(input.branch === undefined ? {} : { branch: input.branch }),
+            ...(input.startFromOrigin === undefined
+              ? {}
+              : { startFromOrigin: input.startFromOrigin }),
+            builderModelSelection: input.builderModel,
+            ...(input.hostModel === undefined ? {} : { hostModelSelection: input.hostModel }),
+            runtimeMode: modes.runtimeMode,
+            interactionMode: modes.interactionMode,
+            ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+          })
+          .pipe(Effect.mapError(mapCouncilError));
+        return {
+          session: result.session,
+          builder: result.builder,
+          worktreePath: result.worktreePath,
+          branch: result.branch,
+          baseRef: result.baseRef,
+          builderReply: result.builderReply,
+          reviewSummary: result.reviewSummary,
+          diffSummary: result.diffSummary,
+        };
+      }),
+    { refused: "run Council sessions" },
+  ),
+  council_loop: McpToolAccess.startsThreads(
+    (input) => ({
+      runtimeMode: input.runtimeMode ?? "approval-required",
+      interactionMode: input.interactionMode,
+    }),
+    (input, modes) =>
+      Effect.gen(function* () {
+        yield* requireOrchestration;
+        const { projectId, hostThreadId } = yield* resolveHostContext(input);
+        const loopService = yield* CouncilLoopService.CouncilLoopService;
+        const result = yield* loopService
+          .start({
+            projectId,
+            hostThreadId,
+            title: input.title,
+            task: input.task,
+            plannerModelSelection: input.plannerModel,
+            reviewerModelSelection: input.reviewerModel,
+            runtimeMode: modes.runtimeMode,
+            interactionMode: modes.interactionMode,
+            ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+          })
+          .pipe(Effect.mapError(mapCouncilError));
+        return {
+          session: result.session,
+          reviewer: result.reviewer,
+          plan: result.plan,
+          planSha256: result.planSha256,
+          planReview: result.planReview,
         };
       }),
     { refused: "run Council sessions" },

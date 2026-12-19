@@ -529,7 +529,7 @@ const make = Effect.gen(function* () {
           title: `${input.title} (review)`,
           titleRenamed: true,
           modelSelection: input.hostModelSelection,
-          runtimeMode: "approval-required",
+          runtimeMode: input.runtimeMode ?? "approval-required",
           interactionMode: input.interactionMode ?? "default",
           workspaceStrategy: { type: "root" },
           initialMessage: {

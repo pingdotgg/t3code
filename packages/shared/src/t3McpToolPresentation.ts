@@ -489,6 +489,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   council_ask: tool(["Ask", "Asking", "Asked", "a Council reviewer"], "delegate"),
   council_backforth: tool(["Run", "Running", "Ran", "a Council debate"], "delegate"),
+  council_handoff: tool(["Hand off", "Handing off", "Handed off", "a Council build"], "delegate"),
+  council_loop: tool(["Start", "Starting", "Started", "a Council loop"], "delegate"),
   council_get_session: tool(["Read", "Reading", "Read", "a Council session"], "thread-read"),
   council_list_sessions: tool(["List", "Listing", "Listed", "Council sessions"], "thread-list"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
