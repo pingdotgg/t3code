@@ -812,7 +812,9 @@ export const layer: Layer.Layer<
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
-                (item.status !== "pending" && item.status !== "completed")
+                (item.status !== "pending" &&
+                  item.status !== "completed" &&
+                  !(item.type === "notification" && item.status === "waiting"))
               ) {
                 return [];
               }

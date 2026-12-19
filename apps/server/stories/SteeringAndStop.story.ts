@@ -66,25 +66,27 @@ describe("Spec: Steering & Completion Races", () => {
     ),
   );
 
-  it.effect(
-    "delivers a launch notice the provider accepted but never read after its turn ends",
-    () => {
-      const receipts = Story.make({
-        name: "steer-receipts",
-        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
-      });
-      return receipts(
+  for (const receipt of ["pending", "cancelled"] as const) {
+    it.effect(`holds a launch notice the provider reported ${receipt} across Stop`, () =>
+      story(
         Story.runningTurn(caller, "coordinate"),
         Story.when(launchNotice("completed")),
         Story.call(Provider.steerTurn, { threadId: caller }),
+        Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.turnCompleted(caller)),
+        ...(receipt === "cancelled"
+          ? [Story.emit(Provider.steerUpdated(caller, { status: "cancelled" }))]
+          : []),
+        Story.when(Thread.stop(caller)),
+        Story.turnInterrupts(caller),
+        Story.runs(caller, ["interrupted", "queued:held"]),
+        Story.when(Thread.resumeQueue(caller)),
         Story.turnStarts(caller, "launch completed"),
         Story.emit(Provider.turnCompleted(caller)),
-        Story.runs(caller, ["completed", "completed"]),
-      );
-    },
-  );
+        Story.runs(caller, ["interrupted", "completed"]),
+      ),
+    );
+  }
 
   it.effect("holds only the unclaimed launch notice across Stop and server restart", () =>
     story(
@@ -109,7 +111,7 @@ describe("Spec: Steering & Completion Races", () => {
             .map((item) => [item.outcome, item.status]),
           [
             ["completed", "completed"],
-            ["cancelled", "cancelled"],
+            ["cancelled", "interrupted"],
           ],
         );
         const heldItem = p.turnItems.find((item) => item.runId === queuedRun!.id);

@@ -195,6 +195,7 @@ import {
 import {
   isBufferedProviderNotification,
   isLaunchCompletion,
+  isLaunchNoticeItem,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -4142,10 +4143,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message", "notification"],
-      turnItemStatuses: ["pending", "waiting"],
+      turnItemStatuses: ["pending", "waiting", "cancelled"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
-    const unread = turnItems.filter(isUnreadSteer);
+    const unread = turnItems.filter(
+      (item) => isUnreadSteer(item) || (item.status === "cancelled" && isLaunchNoticeItem(item)),
+    );
     if (unread.length === 0) return;
     // Notification items keep the message's derived item id but omit the message id.
     const projection = yield* projectionStore.getThreadRecords(
@@ -4183,6 +4186,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       const firstSteer = firstSteers.get(message.id);
+      // A provider cancels a steered notice it dropped unread; a queued notice's own cancel is final.
+      if (
+        item.status === "cancelled" &&
+        (firstSteer === undefined || run.userMessageId === message.id)
+      )
+        continue;
       if (item.status === "waiting") {
         if (firstSteer?.status === "pending" || firstSteer?.status === "running") continue;
         // Without receipts, only an unclaimed effect proves the provider never saw the notice.
@@ -4198,10 +4207,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               occurredAt: now,
               payload: {
                 ...item,
+                // Interrupted, not cancelled: nobody knows whether the provider read it.
                 status:
                   firstSteer?.status === "succeeded"
                     ? ("completed" as const)
-                    : ("cancelled" as const),
+                    : ("interrupted" as const),
                 completedAt: now,
                 updatedAt: now,
               },
@@ -7726,14 +7736,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           createdAt: now,
           updatedAt: now,
         };
-        const launchNotice = isLaunchCompletion(message);
-        // Without receipts, a launch notice waits for the steer effect's acceptance instead.
         const awaitingReceipt =
           messageInput.providerTurnId !== null &&
           session.reportsSteerAcceptance &&
           message.delegatedCompletion === undefined &&
-          (message.notification === undefined || launchNotice);
-        const waitsForDelivery = launchNotice && !awaitingReceipt;
+          message.notification === undefined;
+        const waitsForDelivery = isLaunchCompletion(message);
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -18348,32 +18356,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           itemId: idAllocator.derive.userTurnItem({ messageId: message.id }),
         })
         .pipe(mapDispatchError(command));
-      // Only a provider without steer receipts leaves the item waiting; receipts settle the rest.
       if (
         item?.type === "notification" &&
         item.status === "waiting" &&
         item.runId === message.runId
       ) {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "turn-item.updated",
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
-        });
-      } else {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.metadata-updated",
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: projection.thread,
-        });
+        // A receipt ingested since the read (pending, cancelled) says more than the steer's success.
+        yield* eventSink
+          .write({
+            onlyIf: projectionStore
+              .getTurnItem({ threadId: command.threadId, itemId: item.id })
+              .pipe(
+                Effect.map((current) => current?.status === "waiting"),
+                Effect.orElseSucceed(() => false),
+              ),
+            events: [
+              yield* makeSystemEvent({
+                type: "turn-item.updated",
+                threadId: command.threadId,
+                occurredAt: now,
+                payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+              }).pipe(mapDispatchError(command)),
+            ],
+          })
+          .pipe(mapDispatchError(command));
       }
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: projection.thread,
+      });
       return undefined;
     }
     // A wake whose run ended before this acceptance landed, still unread, stays undelivered
