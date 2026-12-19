@@ -9,6 +9,7 @@ import {
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -143,6 +144,8 @@ function resolveDeliveryStatusLabel(
 
 export function ThreadDeliveryStatusBar(props: {
   readonly deliveryStatus: EnvironmentThreadShell["deliveryStatus"] | null | undefined;
+  /** The labels are being classified again; they stay as they are until the answer arrives. */
+  readonly refreshing?: boolean;
 }) {
   const gt = useGT();
   const status = props.deliveryStatus;
@@ -163,6 +166,13 @@ export function ThreadDeliveryStatusBar(props: {
           </View>
         );
       })}
+      {props.refreshing ? (
+        <AppActivityIndicator
+          size="small"
+          accessibilityLabel={gt`Refreshing status labels`}
+          style={{ transform: [{ scale: 0.6 }] }}
+        />
+      ) : null}
     </View>
   );
 }

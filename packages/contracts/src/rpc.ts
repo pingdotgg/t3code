@@ -313,6 +313,7 @@ import {
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
+  OrchestrationV2RefreshThreadDeliveryStatusError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
@@ -2457,6 +2458,18 @@ const WsOrchestrationV2ArchiveOlderThreadsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2RefreshThreadDeliveryStatusRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.refreshThreadDeliveryStatus,
+  {
+    payload: OrchestrationV2RpcSchemas.refreshThreadDeliveryStatus.input,
+    success: OrchestrationV2RpcSchemas.refreshThreadDeliveryStatus.output,
+    error: Schema.Union([
+      OrchestrationV2RefreshThreadDeliveryStatusError,
+      EnvironmentAuthorizationError,
+    ]),
+  },
+);
+
 const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   {
@@ -3057,6 +3070,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2ArchiveOlderThreadsRpc,
+  WsOrchestrationV2RefreshThreadDeliveryStatusRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,

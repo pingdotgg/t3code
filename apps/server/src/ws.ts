@@ -92,6 +92,7 @@ import {
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2RefreshThreadDeliveryStatusError,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
@@ -160,6 +161,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ThreadDeliveryStatusService from "./orchestration-v2/ThreadDeliveryStatusService.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -3454,6 +3456,7 @@ const layerWsRpc = (
         const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
+        const threadDeliveryStatus = yield* ThreadDeliveryStatusService.ThreadDeliveryStatusService;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
         const review = yield* ReviewService.ReviewService;
@@ -3677,6 +3680,16 @@ const layerWsRpc = (
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.archiveOlderThreads]: (input) =>
             threadManagement.archiveOlderThreads(input),
+          [ORCHESTRATION_V2_WS_METHODS.refreshThreadDeliveryStatus]: (input) =>
+            threadDeliveryStatus.refresh(input.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2RefreshThreadDeliveryStatusError({
+                    threadId: input.threadId,
+                    cause,
+                  }),
+              ),
+            ),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
             readWorkflowScript({ scriptPath: input.scriptPath }),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
