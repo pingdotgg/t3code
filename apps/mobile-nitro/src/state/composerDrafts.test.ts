@@ -30,6 +30,7 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+          "gone:thread": { text: "From a removed environment" },
         },
       });
     },
@@ -50,6 +51,7 @@ const {
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 const { appAtomRegistry } = await import("./registry.ts");
 
@@ -62,13 +64,24 @@ it("never overwrites saved drafts it could not read, and reads them on the next 
   await expect(waitForComposerDraftsLoaded()).rejects.toThrow("unreadable");
   expect(writeCacheFile).not.toHaveBeenCalled();
   expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(false);
+  const whenLoaded = vi.fn(() =>
+    setComposerDraftText("env:typing", `${readComposerDraft("env:typing").text}, then answers`),
+  );
+  whenComposerDraftsLoaded(whenLoaded);
+  for (const clear of environmentClears) await clear("gone");
+  await flushComposerDrafts();
+  expect(whenLoaded).not.toHaveBeenCalled();
 
   disk.failing = false;
-  setComposerDraftText("env:early", "Typed early, then more");
   await flushComposerDrafts();
   expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(true);
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Unsent draft");
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Typed early, then more");
+  expect(whenLoaded).toHaveBeenCalledOnce();
+  expect(readComposerDraft("gone:thread").text).toBe("");
+  const written = writeCacheFile.mock.lastCall?.[1];
+  expect(written).toContain("Unsent draft, then answers");
+  expect(written).toContain("Typed early");
+  expect(written).not.toContain("From a removed environment");
+  setComposerDraftText("env:typing", "Unsent draft");
 });
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
