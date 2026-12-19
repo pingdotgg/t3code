@@ -1184,7 +1184,10 @@ function useChatMarkdownState(
       )?.workspaceRoot
     );
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+  ): Promise<void> | undefined => {
     if (!threadRef) return;
     // The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
     // the checkout of its repository, and a side chat's can be its own folder.
@@ -1211,7 +1214,7 @@ function useChatMarkdownState(
     const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
-    void (async () => {
+    return (async () => {
       const match = await findWorkspaceFileMatch(fileLinkMeta);
       if (
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
