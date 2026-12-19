@@ -8174,6 +8174,16 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.hasPendingBackgroundWork,
         "the command's notice has not had its wake turn yet",
       );
+
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(F.assistantText("SUB-TOKEN"));
+      yield* h.awaitContinuation(2);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+      yield* h.claude.emitAndWait(
+        F.result({ result: "SUB-TOKEN", origin: { kind: "task-notification" } }),
+      );
+      yield* h.awaitTerminal(3);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

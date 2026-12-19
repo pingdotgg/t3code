@@ -8016,11 +8016,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             taskId,
           );
 
-        const releaseHeldTurnNotifications = Effect.fnUntraced(function* (nativeThreadId: string) {
+        const releaseHeldTurnNotifications = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          options?: { readonly onlyOldest: true },
+        ) {
           const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
           if (held === undefined) return;
-          heldTurnNotificationsByNativeThread.delete(nativeThreadId);
-          for (const taskId of held.tasks.keys()) {
+          const released = options?.onlyOldest
+            ? [...held.tasks.keys()].slice(0, 1)
+            : [...held.tasks.keys()];
+          for (const taskId of released) held.tasks.delete(taskId);
+          if (held.tasks.size === 0) heldTurnNotificationsByNativeThread.delete(nativeThreadId);
+          for (const taskId of released) {
             yield* clearTaskIdFromNativeThreadSet(
               wakeEligibleBackgroundTasksByNativeThread,
               nativeThreadId,
@@ -11463,7 +11470,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   liveQuery.lastTurn === input.context;
                 const held = heldTurnNotificationsByNativeThread.get(nativeThreadId);
                 if (held !== undefined && held.turn !== input.context) {
-                  yield* releaseHeldTurnNotifications(nativeThreadId);
+                  // Claude answers queued notices one wake turn each, in arrival order.
+                  yield* releaseHeldTurnNotifications(
+                    nativeThreadId,
+                    input.result !== undefined && isClaudeTaskNotificationOriginResult(input.result)
+                      ? { onlyOldest: true }
+                      : undefined,
+                  );
                 } else if (held !== undefined) {
                   yield* markWakeEligibleOpaqueBackgroundTasks(nativeThreadId, [
                     ...held.tasks.keys(),
