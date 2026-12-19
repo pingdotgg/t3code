@@ -123,43 +123,16 @@ function runGitReadOnly(
   });
 }
 
-async function resolveDeepestRealPath(targetPath: string): Promise<string> {
-  let current = targetPath;
-  const suffix: Array<string> = [];
-  while (true) {
-    try {
-      const real = await NodeFSP.realpath(current);
-      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.toReversed());
-    } catch {
-      const parent = NodePath.dirname(current);
-      if (parent === current) return targetPath;
-      suffix.push(NodePath.basename(current));
-      current = parent;
-    }
-  }
-}
-
+// Only the filesystem can resolve a link: collapsing ".." in text ignores symlinked parents.
+// A link that does not resolve cannot be verified, so callers treat a rejection as an escape.
 async function checkEscapingSymlink(canonicalRoot: string, fullPath: string): Promise<boolean> {
-  const realRoot = await resolveDeepestRealPath(canonicalRoot);
-  let stat: NodeFS.Stats;
-  try {
-    stat = await NodeFSP.lstat(fullPath);
-  } catch {
-    const realTarget = await resolveDeepestRealPath(fullPath);
-    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
+  const stat = await NodeFSP.lstat(fullPath).catch(() => null);
+  if (stat === null) {
+    if (fullPath === canonicalRoot) return false;
+    return checkEscapingSymlink(canonicalRoot, NodePath.dirname(fullPath));
   }
-  if (stat.isSymbolicLink()) {
-    let linkTarget: string;
-    try {
-      linkTarget = await NodeFSP.readlink(fullPath);
-    } catch {
-      return true;
-    }
-    const resolvedTarget = NodePath.resolve(NodePath.dirname(fullPath), linkTarget);
-    const realTarget = await resolveDeepestRealPath(resolvedTarget);
-    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
-  }
-  const realTarget = await resolveDeepestRealPath(fullPath);
+  const realRoot = await NodeFSP.realpath(canonicalRoot);
+  const realTarget = await NodeFSP.realpath(fullPath);
   return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
 }
 
@@ -399,13 +372,27 @@ export const make = Effect.gen(function* () {
 
     const dirtySet = new Set<string>(parsed.dirtyPaths);
     const extraTags: Array<string> = [];
-    for (const token of lsFilesRes.success.split("\0")) {
-      if (token.length < 3 || token[1] !== " ") continue;
-      const flag = token[0]!;
-      if (!/^[a-z]$/.test(flag)) continue;
+    // Git hides changes to files flagged skip-worktree (S) or assume-unchanged (lowercase).
+    const flaggedTokens = lsFilesRes.success.split("\0").filter((token) => /^[Sa-z] /.test(token));
+    if (flaggedTokens.length > MAX_DIGEST_FILES) {
+      return {
+        headSha,
+        statusDigest: null,
+        dirtyPaths: [...dirtySet].toSorted(),
+        ignoredSnapshot: new Map<string, string>(),
+        capped: true,
+        hasEscapingSymlink: false,
+      } satisfies WorkingTreeInspection;
+    }
+    for (const token of flaggedTokens) {
       const trackedPath = token.slice(2);
       const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
-      extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
+      extraTags.push(`flagged:${token[0]!}:${trackedPath}:${contentTag}`);
+      // hash-object follows symlinks, so a swapped-in link to identical bytes would look clean.
+      if (/^(symlink:|type:|missing$)/.test(contentTag)) {
+        dirtySet.add(trackedPath);
+        continue;
+      }
       const [diskHashRes, headHashRes] = yield* Effect.all([
         runGitReadOnly(canonicalRoot, ["hash-object", "--", trackedPath]).pipe(Effect.result),
         runGitReadOnly(canonicalRoot, ["rev-parse", `HEAD:${trackedPath}`]).pipe(Effect.result),
@@ -426,6 +413,7 @@ export const make = Effect.gen(function* () {
     ) {
       const diffRes = yield* runGitReadOnly(canonicalRoot, [
         "diff",
+        "--no-renames",
         "--name-only",
         "-z",
         `${options.baseHeadSha}..HEAD`,

@@ -489,6 +489,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
+  /** Null shares the project root with every other thread there. Absent from linked environments that predate it. */
+  worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   itemCount: NonNegativeInt,
@@ -1001,6 +1003,9 @@ export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
     ProjectId.annotate({
       description: "Default: your thread's project, or all outside a thread.",
     }),
+  ),
+  allProjects: Schema.optional(
+    Schema.Boolean.annotate({ description: "List every project's tasks; ignores projectId." }),
   ),
   scheduledTaskId: Schema.optional(ScheduledTaskId),
 });

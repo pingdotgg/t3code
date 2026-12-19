@@ -445,7 +445,7 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 const layerThreadContinuityProvided = ThreadContinuityService.layer.pipe(
-  Layer.provide(layerThreadManagementProvided),
+  Layer.provide(Layer.merge(layerThreadManagementProvided, layerWorkspaceFoldersProvided)),
 );
 
 export const layerProduction = Layer.mergeAll(
