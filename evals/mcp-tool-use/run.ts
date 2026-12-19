@@ -39,6 +39,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
+import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
@@ -89,6 +90,7 @@ import {
   PullRequestsToolkit,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
+import { HomeWidgetToolkit } from "../../apps/server/src/mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
 import {
@@ -337,7 +339,7 @@ const McpToolUseWorld = Schema.StructWithRest(
     deviceAgentAccess: Schema.optional(Schema.Boolean),
     /** false: agent browser access is off. T3 denies every preview call and drops its browser text. */
     browserAgentAccess: Schema.optional(Schema.Boolean),
-    /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
+    /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
@@ -394,6 +396,14 @@ export const McpToolUseCase = Schema.Struct({
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    remoteQuestion: Schema.optional(
+      Schema.Struct({
+        taskId: Schema.String,
+        environmentId: Schema.String,
+        threadId: Schema.String,
+        requestId: Schema.String,
+      }),
+    ),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -542,6 +552,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   ProjectToolkit,
   EnvironmentToolkit,
   ThemeToolkit,
+  HomeWidgetToolkit,
   FeedbackToolkit,
   PreviewControlsToolkit,
   WorktreeToolkit,
@@ -605,7 +616,7 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
-// Agent feedback starts off, and T3 lists its tools only while it is on.
+const defaultAgentFeedback = Contracts.DEFAULT_SERVER_SETTINGS.agentFeedback.mode;
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
@@ -632,7 +643,8 @@ const visibleT3Tools = (options: {
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
+      ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
+        !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
@@ -646,7 +658,7 @@ const claudeQueryOptions = (
   model: Model,
   device = true,
   browser = true,
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -661,6 +673,8 @@ const claudeQueryOptions = (
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    // The evals serve every toolkit, the Home Screen widgets behind their flag included.
+    homeWidgetsAvailable: true,
   };
   return makeClaudeQueryOptions(input);
 };
@@ -670,7 +684,7 @@ export const t3SystemAppend = (
   model: Model,
   device = true,
   browser = true,
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
@@ -718,7 +732,7 @@ const t3ContextReport = (model: Model) => {
   const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
   const schemas = JSON.stringify(t3Tools).length;
   return [
-    `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, { browser: true, device: true })) : t3SystemAppend(model)).length)}`,
+    `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model, agentFeedback: defaultAgentFeedback }, { browser: true, device: true })) : t3SystemAppend(model)).length)}`,
     `tool descriptions ${size(descriptions)}`,
     `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
   ].join(", ");
@@ -901,9 +915,13 @@ const buildCodexBase = (
     {
       model: options.model,
       reasoningEffort: effort,
-      agentFeedback: options.agentFeedback ?? "off",
+      agentFeedback: options.agentFeedback ?? defaultAgentFeedback,
     },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    {
+      browser: options.browserAccess ?? true,
+      device: options.deviceAccess ?? true,
+      homeWidgets: true,
+    },
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
@@ -2575,7 +2593,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
     const report = decoded.success;
     // The same refusals as FeedbackService, in its order.
-    if (sample.testCase.setup.world?.agentFeedback === "on-request" && !report.userRequested)
+    if (
+      (sample.testCase.setup.world?.agentFeedback ?? defaultAgentFeedback) === "on-request" &&
+      !report.userRequested
+    )
       return failed(new FeedbackNotRequestedError({ source: "mcp" }).message);
     const subject = resolveFeedbackSubject(
       report.subject,
@@ -3562,8 +3583,18 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
+      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
+        prompt:
+          question === undefined
+            ? testCase.prompt
+            : remoteQuestionNotice(
+                question.taskId,
+                question.environmentId,
+                question.threadId,
+                question.requestId,
+              ),
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,
@@ -3587,7 +3618,7 @@ const main = Effect.gen(function* () {
     deviceAccess: boolean,
     browserAccess: boolean,
     forge: boolean,
-    agentFeedback: Contracts.AgentFeedbackMode = "off",
+    agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3627,9 +3658,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;

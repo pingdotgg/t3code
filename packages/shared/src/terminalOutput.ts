@@ -156,6 +156,17 @@ function textWidth(text: string): number {
   return width;
 }
 
+const runWidths = new WeakMap<Run, number>();
+
+function runWidth(run: Run): number {
+  let width = runWidths.get(run);
+  if (width === undefined) {
+    width = textWidth(run.text);
+    runWidths.set(run, width);
+  }
+  return width;
+}
+
 function lineWidth(line: Line): number {
   const cached = lineWidths.get(line);
   if (cached !== undefined) return cached;
@@ -262,7 +273,14 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string, width: number): Line {
+function writeLine(
+  line: Line,
+  col: number,
+  text: string,
+  pen: string,
+  width: number,
+  insert: boolean,
+): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
@@ -275,8 +293,8 @@ function writeLine(line: Line, col: number, text: string, pen: string, width: nu
   for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + width, length, false)) pushRun(runs, run);
-  lineWidths.set(runs, Math.max(length, col + width));
+  for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
+  lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
   return runs;
 }
 
@@ -541,6 +559,8 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
+  /** A run of an owned line and its starting column, where the last overwrite began. */
+  private runHint: { line: Line; index: number; col: number } | null = null;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -552,7 +572,7 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string): void {
+  write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
@@ -561,11 +581,16 @@ class Terminal {
       pushRun(line as Array<Run>, { pen: this.pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
-    } else {
-      line = writeLine(line, this.col, text, this.pen, width);
+    } else if (
+      insert ||
+      this.col > length ||
+      !this.owned.has(line) ||
+      !this.overwrite(line as Array<Run>, text, width)
+    ) {
+      line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
-    this.col += width;
+    if (!insert) this.col += width;
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -584,6 +609,7 @@ class Terminal {
     const current = lineLength(line);
     if (current > this.maxChars) {
       const removed = trimLineStart(line as Array<Run>, current - this.maxChars);
+      this.runHint = null;
       this.dropped = true;
       this.col = Math.max(0, this.col - removed);
       if (this.saved !== null && this.saved.row === this.row) {
@@ -591,6 +617,74 @@ class Terminal {
       }
     }
     this.lines[this.row] = line;
+  }
+
+  /**
+   * Overwrites an owned line in place, replacing only the runs the text covers, so a redraw that
+   * changes colour every cell stays linear. Matches `writeLine` run for run on merged lines.
+   */
+  private overwrite(runs: Array<Run>, text: string, width: number): boolean {
+    // A flatten can leave its plain run unmerged with the next; only `writeLine` re-merges that.
+    if (runs.length > 1 && runs[0]!.pen === runs[1]!.pen) return false;
+    const col = this.col;
+    let index = 0;
+    let start = 0;
+    if (this.runHint?.line === runs && this.runHint.col <= col) {
+      ({ index, col: start } = this.runHint);
+    }
+    let end = start + runWidth(runs[index]!);
+    while (end <= col) {
+      index += 1;
+      start = end;
+      end += runWidth(runs[index]!);
+    }
+    // Later runs starting with a zero-width character carry marks for a base this write may replace.
+    let last = index + 1;
+    while (last < runs.length) {
+      const next = runs[last]!.text;
+      if (
+        end >= col + width &&
+        next !== "" &&
+        characterWidth(String.fromCodePoint(next.codePointAt(0)!)) > 0
+      )
+        break;
+      end += runWidth(runs[last]!);
+      last += 1;
+    }
+    const covered = runs.slice(index, last);
+    const from = Math.max(0, index - 1);
+    const to = Math.min(runs.length, last + 1);
+    const replacement: Array<Run> = index > 0 ? [runs[index - 1]!] : [];
+    for (const run of sliceLine(covered, 0, col - start, true)) pushRun(replacement, run);
+    pushRun(replacement, { pen: this.pen, text });
+    for (const run of sliceLine(covered, col + width - start, end - start, false)) {
+      pushRun(replacement, run);
+    }
+    if (last < runs.length) pushRun(replacement, runs[last]!);
+    // Widths are known in total; measure all but the longest run so a big merged run is not rescanned.
+    let longest = 0;
+    for (let i = 1; i < replacement.length; i += 1) {
+      if (replacement[i]!.text.length > replacement[longest]!.text.length) longest = i;
+    }
+    let rest =
+      (index > 0 ? runWidth(runs[index - 1]!) : 0) +
+      (col - start) +
+      width +
+      Math.max(0, end - col - width) +
+      (last < runs.length ? runWidth(runs[last]!) : 0);
+    for (let i = 0; i < replacement.length; i += 1) {
+      if (i !== longest) rest -= runWidth(replacement[i]!);
+    }
+    runWidths.set(replacement[longest]!, rest);
+    let units = lineLength(runs);
+    for (let i = from; i < to; i += 1) units -= runs[i]!.text.length;
+    for (const run of replacement) units += run.text.length;
+    const length = lineWidth(runs);
+    this.runHint = { line: runs, index: from, col: index > 0 ? start - runWidth(runs[from]!) : 0 };
+    runs.splice(from, to - from, ...replacement);
+    lineWidths.set(runs, Math.max(length, col + width));
+    lineLengths.set(runs, units);
+    return true;
   }
 
   newline(): void {
@@ -620,7 +714,8 @@ class Terminal {
   }
 
   moveTo(row: number, col: number): void {
-    this.row = Math.max(0, Math.min(this.lines.length - 1, row));
+    this.row = Math.max(0, Math.min(LIVE_LINES - 1, row));
+    while (this.lines.length <= this.row) this.lines.push([]);
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
   }
@@ -643,11 +738,17 @@ class Terminal {
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
     switch (final) {
+      case "@":
+        if (this.col < lineWidth(this.lines[this.row]!))
+          this.write(" ".repeat(Math.min(count, this.maxChars)), true);
+        return;
       case "A":
         return this.moveTo(this.row - count, this.col);
       case "B":
+      case "e":
         return this.moveTo(this.row + count, this.col);
       case "C":
+      case "a":
         return this.moveTo(this.row, this.col + count);
       case "D":
         return this.moveTo(this.row, this.col - count);
@@ -656,23 +757,55 @@ class Terminal {
       case "F":
         return this.moveTo(this.row - count, 0);
       case "G":
+      case "`":
         return this.moveTo(this.row, count - 1);
+      case "I":
+        return this.moveTo(
+          this.row,
+          (Math.floor(this.col / SAVED_TAB_WIDTH) + count) * SAVED_TAB_WIDTH,
+        );
+      case "Z":
+        // Backtab from an exact stop moves to the preceding stop.
+        return this.moveTo(
+          this.row,
+          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
+        );
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "b": {
+        // REP repeats the cell left of the cursor (two columns for a wide glyph). A cell may hold many
+        // combining marks, so the copies are capped at about maxChars UTF-16 units, like ICH.
+        const cell = (start: number) =>
+          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+            .map((run) => run.text)
+            .join("");
+        const wide = cell(this.col - 2);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
+        if (character !== "") this.write(character.repeat(copies));
+        return;
+      }
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
         if (width > 0)
-          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width);
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width, false);
         return;
       }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
+      case "M": {
+        // Rows below move up and blank rows refill the bottom, keeping the window's height.
+        const deleted = this.lines.splice(this.row, count).length;
+        this.lines.push(...Array.from({ length: deleted }, () => []));
+        this.col = 0;
+        return;
+      }
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
@@ -692,6 +825,33 @@ class Terminal {
         }
         return;
       }
+      case "S":
+      case "T": {
+        // Only the single-parameter forms scroll; a five-parameter CSI T is mouse tracking.
+        if (numbers.length > 1) return;
+        const rows = Math.min(count, LIVE_LINES);
+        if (final === "S") this.lines.splice(0, rows);
+        else {
+          this.lines.unshift(...Array.from({ length: rows }, () => []));
+          this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        }
+        // Blanks below the cursor need not materialize. Neither scroll moves the cursor or
+        // appends the displaced rows to scrollback.
+        while (this.lines.length > this.row + 1 && this.lines.at(-1)!.length === 0)
+          this.lines.pop();
+        this.moveTo(this.row, this.col);
+        return;
+      }
+      case "L":
+        // Lines pushed past the live window fall off, as they do below a screen's bottom.
+        this.lines.splice(
+          this.row,
+          0,
+          ...Array.from({ length: Math.min(count, LIVE_LINES) }, () => []),
+        );
+        this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        this.col = 0;
+        return;
       case "s":
         this.saved = { row: this.row, col: this.col };
         return;
@@ -705,6 +865,12 @@ class Terminal {
   escape(sequence: string): void {
     if (sequence[1] === "[") {
       this.csi(sequence.slice(2, -1), sequence.at(-1)!);
+    } else if (sequence === `${ESC}c`) {
+      // RIS clears like `clear` (ESC[3J ESC[2J) and also resets the pen and saved cursor.
+      this.csi("3", "J");
+      this.csi("2", "J");
+      this.pen = "";
+      this.saved = null;
     } else if (sequence === `${ESC}7`) {
       this.saved = { row: this.row, col: this.col, pen: this.pen };
     } else if (sequence === `${ESC}8`) {
@@ -713,7 +879,21 @@ class Terminal {
         if (this.saved.pen !== undefined) this.pen = this.saved.pen;
       }
     } else if (sequence === `${ESC}M`) {
-      this.moveTo(this.row - 1, this.col);
+      if (this.row > 0) {
+        this.moveTo(this.row - 1, this.col);
+      } else {
+        // At the top edge, reverse index scrolls the live rows down and keeps the cursor; the
+        // bottom row falls off when the window is full or it is blank, so the height holds.
+        this.lines.unshift([]);
+        if (this.lines.length > LIVE_LINES || this.lines.at(-1)?.length === 0) this.lines.pop();
+      }
+    } else if (sequence === `${ESC}E`) {
+      this.newline();
+    } else if (sequence === `${ESC}D`) {
+      // IND is a line feed that keeps the column.
+      const col = this.col;
+      this.newline();
+      this.col = col;
     }
   }
 
@@ -802,6 +982,8 @@ class Terminal {
         this.escape(sequence);
         index = end - 1;
         printable = end;
+      } else if (code === 0x85) {
+        this.newline(); // NEL is the C1 form of ESC E.
       } else {
         this.control(code);
       }
@@ -1262,25 +1444,88 @@ function lastFrame(line: string): string {
 }
 
 export function terminalOutputCollapseRedraws(text: string): string {
-  return /\r(?!\n)/.test(text)
-    ? text.replaceAll("\r\n", "\n").split("\n").map(lastFrame).join("\n")
-    : text;
+  if (!/\r(?!\n)/.test(text)) return text;
+  const normalized = text.replaceAll("\r\n", "\n");
+  let result = "";
+  let start = 0;
+  for (let at = normalized.indexOf("\r"); at !== -1; at = normalized.indexOf("\r", start)) {
+    const line = normalized.lastIndexOf("\n", at) + 1;
+    const newline = normalized.indexOf("\n", at);
+    const end = newline === -1 ? normalized.length : newline;
+    result += normalized.slice(start, line) + lastFrame(normalized.slice(line, end));
+    start = end;
+  }
+  return result + normalized.slice(start);
 }
 
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
 const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
+// One CSI I can ask for any number of stops. Bounding what each may open keeps replay linear.
+const SAVED_TAB_REACH = 32 * SAVED_TAB_WIDTH;
+
+function savedStringTerminator(text: string, start: number, osc: boolean) {
+  const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
+  end.lastIndex = start;
+  return end.exec(text);
+}
+
+// Removing a title must not let the next character finish a command its ESC canceled.
+function beforeCanceledEscapes(text: string): string {
+  let end = text.length;
+  for (let at = end - 1; at >= 0 && text[at] !== "\n"; at -= 1) {
+    if (text[at] !== ESC && text[at] !== "\u009b") continue;
+    const command =
+      text[at] === "\u009b"
+        ? ESC + "[" + text.slice(at + 1, end)
+        : text.slice(at, end).replace(/^\u001b\0+/u, ESC);
+    if (escapeLength(command, 0) !== -1) break;
+    end = at;
+  }
+  return text.slice(0, end);
+}
+
+export function stripSavedOsc(text: string): string {
+  const start = /\u001b\0*[\]PX^_]|[\u0090\u0098\u009d-\u009f]/gu;
+  let result = "";
+  let cursor = 0;
+  let interrupted: { from: number; at: number } | undefined;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    const osc = match[0].endsWith("]") || match[0] === "\u009d";
+    const terminator = savedStringTerminator(text, start.lastIndex, osc);
+    if (!terminator) break;
+    const from: number = interrupted?.at === match.index ? interrupted.from : match.index;
+    // If an OSC interrupts a string, removing it must not leave the first string open.
+    if (terminator[0] === ESC) {
+      interrupted = { from, at: terminator.index };
+      start.lastIndex = terminator.index;
+      continue;
+    }
+    interrupted = undefined;
+    start.lastIndex = terminator.index + terminator[0].length;
+    if (!osc) continue;
+    result += beforeCanceledEscapes(text.slice(cursor, from));
+    cursor = start.lastIndex;
+  }
+  return result + text.slice(cursor);
+}
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
-  return replaySavedLine(line, "edits");
+  // Erasing the columns a forward tab skipped can exhaust the budget. The erases still apply
+  // without the tabs, and giving up on them would bring erased text back.
+  return replaySavedLine(line, "edits") ?? replaySavedLine(line, "edits", false);
 }
 
-function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
+function replaySavedLine(
+  line: string,
+  mode: "edits" | "redraw",
+  forwardTabs = true,
+): string | undefined {
   const replayEdits = mode === "edits";
-  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
+  let columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1297,6 +1542,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
+  // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
+  let repeatBudget = Math.max(256, 4 * line.length);
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1384,23 +1631,98 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
         if (!replayEdits) continue;
-        const [, rawParams, intermediates, command] = csi;
+        const [, rawParams, intermediates, final] = csi;
+        // Replay HPA and HPR like CHA and CUF, as live command output does.
+        const command = final === "`" ? "G" : final === "a" ? "C" : final;
         const params = rawParams!.replaceAll("\0", "");
         if (intermediates || !/^[\d;]*$/u.test(params)) continue;
         const [first, second] = params.split(";", 2).map(Number);
         const distance = first || 1;
         if (command === "K" && (first === 0 || first === 1 || first === 2)) {
           if (!erase(first)) return undefined;
+        } else if (command === "J" && first === 0 && second === undefined && col < length) {
+          const marks = prefixes.get(col);
+          if (marks && col > 0 && columns[col] !== 1) {
+            const previous = col - (columns[col - 1] === 1 ? 2 : 1);
+            suffixes.set(previous, (suffixes.get(previous) ?? "") + marks);
+          }
+          if (!erase(0)) return undefined;
+        } else if (command === "b") {
+          const width = columns[col - 1] === 1 ? 2 : 1;
+          const at = col - width;
+          // As in live output, an erased cell or a cursor splitting a wide glyph repeats a space.
+          const split = columns[col] === 1;
+          if (at < 0 || at >= length) continue;
+          const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
+          plainParts = undefined;
+          const marks = split ? undefined : suffixes.get(at);
+          const cost = width + (marks?.length ?? 0);
+          const copies = Math.min(distance, Math.floor(repeatBudget / cost));
+          repeatBudget -= copies * cost;
+          eraseBudget += copies * width;
+          for (let i = 0; i < copies; i++) write(repeated, marks);
         } else if (command === "X" && col < length) {
           plainParts = undefined;
           const end = Math.min(length, col + distance);
           clearBoundary(col);
           clearBoundary(end);
           if (!clearRange(col, end)) return undefined;
+        } else if (command === "@" && col < length) {
+          plainParts = undefined;
+          eraseBudget -= length - col + distance + prefixes.size + suffixes.size;
+          if (eraseBudget < 0) return undefined;
+          clearBoundary(col);
+          const end = length + distance;
+          if (end > columns.length) {
+            const grown = new Uint32Array(Math.max(end, columns.length * 2));
+            grown.set(columns);
+            columns = grown;
+          }
+          columns.copyWithin(col + distance, col, length);
+          columns.fill(0, col, col + distance);
+          // Marks written at the cursor stay with the glyph before it.
+          const shift = (marks: Map<number, string>, from: number) => {
+            const moved = [...marks].filter(([at]) => at >= from);
+            for (const [at] of moved) marks.delete(at);
+            for (const [at, text] of moved) marks.set(at + distance, text);
+          };
+          shift(prefixes, col + 1);
+          shift(suffixes, col);
+          length = end;
+          base = undefined;
+          wrotePrefix = false;
+          if (col < clearedPrefix) {
+            clearedPrefix = col;
+            dirtyEnd = Math.min(dirtyEnd, col);
+            if (dirtyStart >= dirtyEnd) {
+              dirtyStart = Infinity;
+              dirtyEnd = 0;
+            }
+          }
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if ("CDGHf".includes(command!)) {
+        else if (command === "I") {
+          if (!forwardTabs) continue;
+          const next = Math.min(
+            (Math.floor(col / SAVED_TAB_WIDTH) + distance) * SAVED_TAB_WIDTH,
+            Math.max(length, columnLimit, col + SAVED_TAB_REACH),
+          );
+          // Count the columns it skips as literal tabs would, so later moves can reach them and
+          // redraws that erase them cost no more of the budget than the tabs they stand for.
+          const skipped = Math.min(next - col, SAVED_TAB_REACH);
+          columnLimit += skipped;
+          eraseBudget += 4 * skipped;
+          plainParts = undefined;
+          moveTo(next);
+        } else if (command === "Z") {
+          // Backtab from an exact stop moves to the preceding stop.
+          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          if (next !== col) {
+            plainParts = undefined;
+            moveTo(next);
+          }
+        } else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
@@ -1428,12 +1750,11 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         point === 0x9f ||
         (esc && STRING_SEQUENCE_INTRODUCERS.has(introducer))
       ) {
-        const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
-        end.lastIndex = esc ? introducerIndex + 1 : index + 1;
-        const terminator = end.exec(line);
+        const terminator = savedStringTerminator(line, esc ? introducerIndex + 1 : index + 1, osc);
         // A bare ESC interrupts the string and begins the next command.
-        index =
-          terminator?.[0] === ESC ? terminator.index : terminator ? end.lastIndex : line.length;
+        index = terminator
+          ? terminator.index + (terminator[0] === ESC ? 0 : terminator[0].length)
+          : line.length;
       } else if (esc) {
         if (replayEdits && introducer === "7") savedCol = col;
         else if (replayEdits && introducer === "8") restoreColumn();
@@ -1459,7 +1780,10 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
       }
       continue;
     }
-    if (point === 0x7f) continue;
+    if (point !== 0x7f) write(point);
+  }
+
+  function write(point: number, marks?: string) {
     const character = String.fromCodePoint(point);
     const width = characterWidth(character);
     if (col < clearedPrefix) {
@@ -1472,7 +1796,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         wrotePrefix = true;
         length = Math.max(length, col);
       } else suffixes.set(base, (suffixes.get(base) ?? "") + character);
-      continue;
+      return;
     }
     const end = col + width;
     if (end > columns.length) {
@@ -1483,7 +1807,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     clearBoundary(col);
     if (columns[end] === 1) columns[end] = 0;
     if (!wrotePrefix) prefixes.delete(col);
-    suffixes.delete(col);
+    if (marks) suffixes.set(col, marks);
+    else suffixes.delete(col);
     columns[col] = point + 2;
     if (width === 2) {
       columns[col + 1] = 1;
