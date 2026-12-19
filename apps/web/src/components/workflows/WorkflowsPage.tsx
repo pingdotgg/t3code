@@ -220,8 +220,11 @@ export function WorkflowsPage() {
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <WorkspacePageHeader electron={isElectron} className="border-b">
-            <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-              <WorkspaceBreadcrumbItem current={!editing}>
+            <WorkspaceBreadcrumb
+              ariaLabel={gt`Workflows breadcrumb`}
+              className="flex-auto overflow-clip [overflow-clip-margin:2px]"
+            >
+              <WorkspaceBreadcrumbItem current={!editing} className="shrink">
                 {editing ? (
                   <button
                     type="button"
@@ -243,7 +246,7 @@ export function WorkflowsPage() {
                   <WorkspaceBreadcrumbSeparator>
                     <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                   </WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbItem current={search.file === undefined}>
+                  <WorkspaceBreadcrumbItem current={search.file === undefined} className="shrink">
                     {search.file === undefined ? (
                       <h1 className="truncate">
                         <T context="workflow definition files">Definitions</T>
@@ -287,7 +290,7 @@ export function WorkflowsPage() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-auto max-w-72"
+                  className="w-auto min-w-0 max-w-48"
                   aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
                 >
                   <SelectValue>
@@ -301,7 +304,7 @@ export function WorkflowsPage() {
                       environmentId}
                   </SelectValue>
                 </SelectTrigger>
-                <SelectPopup>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
                   {connected.map((environment) => (
                     <SelectItem key={environment.environmentId} value={environment.environmentId}>
                       {environment.label}
