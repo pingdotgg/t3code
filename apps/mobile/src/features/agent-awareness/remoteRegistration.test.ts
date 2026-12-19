@@ -73,6 +73,7 @@ const backgroundRuntime = vi.hoisted(() => ({
   }>,
 }));
 const appStateMock = vi.hoisted(() => ({
+  currentState: "active",
   listeners: [] as Array<(state: string) => void>,
 }));
 const registrationRecordStore = vi.hoisted(() => ({
@@ -169,6 +170,9 @@ vi.mock("react-native", () => ({
     },
   },
   AppState: {
+    get currentState() {
+      return appStateMock.currentState;
+    },
     addEventListener: (_event: string, listener: (state: string) => void) => {
       appStateMock.listeners.push(listener);
       return {
@@ -342,6 +346,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     backgroundRuntime.pending.length = 0;
     Constants.expoConfig!.extra = {};
     __resetAgentAwarenessRemoteRegistrationForTest();
+    appStateMock.currentState = "active";
     appStateMock.listeners.length = 0;
     registrationRecordStore.current = null;
     vi.mocked(saveAgentAwarenessRegistrationRecord).mockClear();
@@ -853,5 +858,158 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         expect(publishWidgetMock).not.toHaveBeenCalled();
       }),
     );
+
+    it.effect("retries Live Activity priming after a transient foreground snapshot failure", () => {
+      vi.useFakeTimers();
+      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true } as Preferences);
+      const activity = {
+        getId: () => "activity-primed",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token-1")),
+        addPushTokenListener: vi.fn(),
+      };
+      widgetMocks.start.mockReturnValue(activity);
+      const registeredTokens: Array<string> = [];
+      let attempts = 0;
+      const relay = Layer.succeed(
+        ManagedRelay.ManagedRelayClient,
+        ManagedRelay.ManagedRelayClient.of({
+          relayUrl: "https://relay.example.test",
+          listEnvironments: () => Effect.die("Unexpected relay request"),
+          listDevices: () => Effect.die("Unexpected relay request"),
+          getT3ChatLink: () => Effect.die("Unexpected relay request"),
+          createT3ChatLinkRequest: () => Effect.die("Unexpected relay request"),
+          unlinkT3Chat: () => Effect.die("Unexpected relay request"),
+          listHostRequests: () => Effect.die("Unexpected relay request"),
+          approveHostRequest: () => Effect.die("Unexpected relay request"),
+          rejectHostRequest: () => Effect.die("Unexpected relay request"),
+          createEnvironmentLinkChallenge: () => Effect.die("Unexpected relay request"),
+          linkEnvironment: () => Effect.die("Unexpected relay request"),
+          unlinkEnvironment: () => Effect.die("Unexpected relay request"),
+          getEnvironmentStatus: () => Effect.die("Unexpected relay request"),
+          connectEnvironment: () => Effect.die("Unexpected relay request"),
+          registerDevice: () => Effect.die("Unexpected relay request"),
+          unregisterDevice: () => Effect.die("Unexpected relay request"),
+          registerLiveActivity: ({ payload }) =>
+            Effect.sync(() => {
+              registeredTokens.push(payload.activityPushToken);
+              return { ok: true as const };
+            }),
+          getAgentActivitySnapshot: () => {
+            attempts += 1;
+            if (attempts === 1) {
+              return Effect.fail(
+                new ManagedRelay.ManagedRelayRequestFailedError({
+                  action: "read relay agent activity snapshot",
+                  status: 503,
+                  cause: new Error("temporarily unavailable"),
+                }),
+              );
+            }
+            return Effect.succeed({ aggregate });
+          },
+          resetTokenCache: Effect.void,
+        }),
+      ).pipe(Layer.merge(layerPersistenceTest));
+      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+      backgroundRuntime.pending.length = 0;
+
+      return Effect.gen(function* () {
+        yield* refreshActiveLiveActivityRemoteRegistration();
+
+        expect(widgetMocks.start).not.toHaveBeenCalled();
+        expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "unavailable" });
+        expect(backgroundRuntime.pending).toHaveLength(0);
+
+        vi.advanceTimersByTime(15_000);
+        expect(backgroundRuntime.pending).toHaveLength(1);
+        const retryOperation = backgroundRuntime.pending.shift()!.operation as Effect.Effect<
+          void,
+          never,
+          ManagedRelay.ManagedRelayClient | MobileStorage.MobileStorage | MobilePreferencesStore
+        >;
+
+        yield* retryOperation;
+
+        expect(widgetMocks.start).toHaveBeenCalledTimes(1);
+        expect(registeredTokens).toEqual(["activity-token-1"]);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            vi.useRealTimers();
+          }),
+        ),
+        Effect.provide(relay),
+      );
+    });
+
+    it.effect(
+      "does not retry priming on snapshot failure when Live Activities are disabled",
+      () => {
+        vi.useFakeTimers();
+        vi.mocked(loadPreferences).mockResolvedValue({
+          liveActivitiesEnabled: false,
+        } as Preferences);
+        const relay = fakeRelay(() =>
+          Effect.fail(
+            new ManagedRelay.ManagedRelayRequestFailedError({
+              action: "read relay agent activity snapshot",
+              status: 503,
+              cause: new Error("temporarily unavailable"),
+            }),
+          ),
+        );
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+        backgroundRuntime.pending.length = 0;
+
+        return Effect.gen(function* () {
+          yield* refreshActiveLiveActivityRemoteRegistration();
+
+          vi.advanceTimersByTime(15_000);
+          expect(backgroundRuntime.pending).toHaveLength(0);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              vi.useRealTimers();
+            }),
+          ),
+          Effect.provide(relay),
+        );
+      },
+    );
+
+    it.effect("cancels a pending priming retry when the app moves to the background", () => {
+      vi.useFakeTimers();
+      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true } as Preferences);
+      const relay = fakeRelay(() =>
+        Effect.fail(
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "read relay agent activity snapshot",
+            status: 503,
+            cause: new Error("temporarily unavailable"),
+          }),
+        ),
+      );
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+      backgroundRuntime.pending.length = 0;
+
+      return Effect.gen(function* () {
+        yield* refreshActiveLiveActivityRemoteRegistration();
+
+        appStateMock.currentState = "background";
+        for (const listener of appStateMock.listeners) {
+          listener("background");
+        }
+        vi.advanceTimersByTime(15_000);
+        expect(backgroundRuntime.pending).toHaveLength(0);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            vi.useRealTimers();
+          }),
+        ),
+        Effect.provide(relay),
+      );
+    });
   });
 });
