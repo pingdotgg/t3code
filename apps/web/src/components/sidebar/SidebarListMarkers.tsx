@@ -1,7 +1,7 @@
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { type ReactNode, useLayoutEffect } from "react";
+import { memo, type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
@@ -109,6 +109,22 @@ export function SidebarDragBoundary(props: {
     </SortableSidebarMarker>
   );
 }
+
+export const SidebarGroupDropEnd = memo(function SidebarGroupDropEnd(props: { id: string }) {
+  const { setNodeRef } = useSortable({
+    id: props.id,
+    disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
+    animateLayoutChanges: animateSidebarLayoutChanges,
+  });
+  return (
+    <li
+      ref={setNodeRef}
+      aria-hidden="true"
+      data-thread-selection-safe
+      className="pointer-events-none mx-0.5 -mb-px h-0 list-none"
+    />
+  );
+});
 
 export function SidebarSectionHeader(props: {
   marker: "working-header" | "snoozed-header" | "settled-header";

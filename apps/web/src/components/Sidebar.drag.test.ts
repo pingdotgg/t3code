@@ -40,13 +40,15 @@ function layout(
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
     const height =
-      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
-        ? 36 * scale
-        : item.kind === "thread"
-          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-          : boundary
-            ? 24 * scale
-            : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
+      item.kind === "group-end"
+        ? 0
+        : item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+          ? 36 * scale
+          : item.kind === "thread"
+            ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
+            : boundary
+              ? 24 * scale
+              : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
     const rect = { top, height, bottom: top + height, left: 0, right: 260, width: 260 };
     top += height + (boundary || height === 0 ? 0 : 1);
     return rect;
@@ -122,6 +124,7 @@ describe("sidebar collision detection", () => {
         section: "active",
         group: "G",
       })),
+      { kind: "group-end", key: "group-end:active:G", section: "active", group: "G" },
       thread("c", "active"),
       settledHeader,
     ];
@@ -163,6 +166,81 @@ describe("sidebar collision detection", () => {
     expect(over(home.top + 42)).toBe("c");
     expect(checked).not.toContain("g1");
   });
+
+  it.each([
+    // From below, the upper half of the Active label under a pinned group's last member.
+    { from: "below", section: "pinned", source: "c", offset: 10, expected: "group-end:pinned:G" },
+    // From below, the lower half of the last member joins last; its upper half stays second to last.
+    { from: "below", section: "pinned", source: "c", offset: -10, expected: "group-end:pinned:G" },
+    { from: "below", section: "pinned", source: "c", offset: -24, expected: "g2" },
+    // From below onto a collapsed group's heading directly after G, keep the heading target.
+    {
+      from: "below",
+      section: "active",
+      source: "c",
+      offset: 12,
+      nextGroup: true,
+      expected: "heading:H",
+    },
+    // From above, the lower half of the last member, where the end slot's middle is nearer.
+    { from: "above", section: "active", source: "p", offset: -4, expected: "g2" },
+  ] as const)(
+    "joins a group last near its last member's bottom from $from (offset $offset)",
+    (entry) => {
+      const { section, source, offset, expected } = entry;
+      const nextGroup = "nextGroup" in entry && entry.nextGroup;
+      const member = (key: string): SidebarListItem => ({
+        kind: "thread",
+        key,
+        section,
+        group: "G",
+      });
+      const group: SidebarListItem[] = [
+        { kind: "group", key: "heading", section, group: "G" },
+        member("g1"),
+        member("g2"),
+        { kind: "group-end", key: `group-end:${section}:G`, section, group: "G" },
+      ];
+      const following: SidebarListItem[] = nextGroup
+        ? [
+            { kind: "group", key: "heading:H", section, group: "H", collapsed: true },
+            { kind: "thread", key: "h1", section, group: "H", hidden: true },
+            thread("c", "active"),
+          ]
+        : [];
+      const items =
+        section === "active"
+          ? [pinnedHeader, thread("p", "pinned"), divider, ...group, ...following, settledHeader]
+          : [pinnedHeader, ...group, divider, thread("c", "active"), settledHeader];
+      const { rects, activeIndex } = layout(items, source, source);
+      const home = rects[activeIndex]!;
+      const g2 = rects[items.findIndex((item) => sidebarListItemId(item) === "g2")]!;
+      const detect = createSidebarCollisionDetection(() => true, { items });
+      const top = g2.bottom + offset - home.height / 2;
+      const collisionRect = { ...home, top, bottom: top + home.height };
+      const over = detect({
+        active: {
+          id: source,
+          data: { current: {} },
+          rect: { current: { initial: home, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: rects[index]! },
+        })),
+        pointerCoordinates: null,
+      })[0]?.id;
+      expect(over).toBe(expected);
+    },
+  );
 
   it.each([
     { sourceSection: "active", pins: 0 },
@@ -445,6 +523,7 @@ describe("sidebar drag projection", () => {
       { kind: "group", key: "heading", section: "active", group: "G" },
       { kind: "thread", key: "g1", section: "active", group: "G" },
       { kind: "thread", key: "g2", section: "active", group: "G" },
+      { kind: "group-end", key: "group-end:active:G", section: "active", group: "G" },
       settledHeader,
       marker("settled-placeholder"),
     ];
@@ -452,6 +531,9 @@ describe("sidebar drag projection", () => {
     // The card drops between the members: the heading and the first member close its gap.
     const joined = preview(input, "a", "g1");
     expect(["heading", "g1", "g2"].map((id) => joined.get(id)?.y)).toEqual([-83, -83, 0]);
+    // The card drops as the last member: the whole group closes its gap above it.
+    const joinedLast = preview(input, "a", "g2");
+    expect(["heading", "g1", "g2"].map((id) => joinedLast.get(id)?.y)).toEqual([-83, -83, -83]);
     // The heading drags both members above the card.
     const lifted = preview(input, "heading", "a");
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);

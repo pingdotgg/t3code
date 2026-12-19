@@ -300,6 +300,7 @@ import {
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
   SidebarDragBoundary,
+  SidebarGroupDropEnd,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
@@ -463,6 +464,7 @@ function deriveSidebarReorderKeys(input: {
     return {
       pinnedKeysById: EMPTY_ORDER_KEYS,
       activeKeysById: EMPTY_ORDER_KEYS,
+      activeStoredKeys: EMPTY_REORDERABLE_KEYS,
       reorderableKeys: EMPTY_REORDERABLE_KEYS,
     };
   }
@@ -472,12 +474,20 @@ function deriveSidebarReorderKeys(input: {
   const activeKeysById = new Map<string, string | null>(
     input.threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
   );
+  const activeStoredKeys = new Set<string>();
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
     input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
     input.visibleThreads,
   )) {
-    activeKeysById.set(threadShellKey(thread), key);
+    const threadKey = threadShellKey(thread);
+    activeKeysById.set(threadKey, key);
+    if (
+      thread.activeOrderKey === key &&
+      (!input.workingShelfEnabled || thread.activeOrderAt != null)
+    ) {
+      activeStoredKeys.add(threadKey);
+    }
   }
   const reorderableKeys = new Set<string>();
   for (const key of input.draggableThreadKeys) {
@@ -486,7 +496,7 @@ function deriveSidebarReorderKeys(input: {
       reorderableKeys.add(key);
     }
   }
-  return { pinnedKeysById, activeKeysById, reorderableKeys };
+  return { pinnedKeysById, activeKeysById, activeStoredKeys, reorderableKeys };
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -2500,6 +2510,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             // A collapsed group keeps the open thread's row, so the user can see where they are.
             ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
           },
+          ...(!outline.collapsed &&
+          (section === "pinned" || section === "active") &&
+          outline.members.at(-1) === thread
+            ? [{ kind: "group-end" as const, key: `group-end:${section}:${group}`, section, group }]
+            : []),
         ];
       });
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
@@ -2563,7 +2578,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (
       dragState !== null &&
-      !sidebarListItems.some((item) => item.kind !== "marker" && item.key === dragState.activeKey)
+      !sidebarListItems.some(
+        (item) =>
+          item.kind !== "marker" && item.kind !== "group-end" && item.key === dragState.activeKey,
+      )
     ) {
       cancelThreadDrag();
     }
@@ -2621,17 +2639,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
-  const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
-    enabled: dragState !== null,
-    threads: listedThreads,
-    activeThreads,
-    visibleThreads,
-    workingShelfEnabled,
-    inboxReturnAt,
-    draggableThreadKeys,
-    threadByKey,
-    operableEnvironments,
-  });
+  const { pinnedKeysById, activeKeysById, activeStoredKeys, reorderableKeys } =
+    deriveSidebarReorderKeys({
+      enabled: dragState !== null,
+      threads: listedThreads,
+      activeThreads,
+      visibleThreads,
+      workingShelfEnabled,
+      inboxReturnAt,
+      draggableThreadKeys,
+      threadByKey,
+      operableEnvironments,
+    });
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
@@ -2688,6 +2707,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
+      activeStoredKeys,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (
@@ -2707,6 +2727,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !readEnvironmentThreadGroupsEnabled(thread.environmentId)
         ? undefined
         : { from, to };
+    if ((listed === "pinned" || listed === "active") && target.regrouped && group === undefined)
+      return null;
     if (plan.kind === "none") {
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
@@ -2716,6 +2738,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         group === undefined ||
         target.section !== source ||
         target.heir !== undefined ||
+        target.section === "active" ||
+        pinnedKeysById.get(activeKey) != null ||
         order.length !== current.length ||
         order.some((key, index) => key !== current[index])
       )
@@ -4296,6 +4320,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }}
                           />,
                         );
+                        continue;
+                      }
+                      if (item.kind === "group-end") {
+                        if (projectFolders !== null && item.section === "active") continue;
+                        items.push(<SidebarGroupDropEnd key={item.key} id={item.key} />);
                         continue;
                       }
                       if (item.kind === "thread") {
