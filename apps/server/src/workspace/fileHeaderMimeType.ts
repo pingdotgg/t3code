@@ -36,8 +36,7 @@ export function fileHeaderMimeType(bytes: Uint8Array): string | undefined {
     interpreter = program.slice(program.lastIndexOf("/") + 1);
   }
   if (/\bpython[\d.]*\b/.test(interpreter)) return "text/x-python";
-  if (/\b(?:node|nodejs)\b/.test(interpreter) || /^(?:bun|deno)$/.test(interpreter))
-    return "text/javascript";
+  if (/\b(?:node|nodejs)\b|^(?:bun|deno)$/.test(interpreter)) return "text/javascript";
   if (/\bruby\b/.test(interpreter)) return "text/x-ruby";
   if (/\b(?:sh|bash|zsh|fish)\b|^(?:ash|dash|ksh(?:88|93)?|mksh)$/.test(interpreter))
     return "text/x-shellscript";
