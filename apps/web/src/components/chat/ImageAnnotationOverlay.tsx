@@ -19,6 +19,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { ZoomableImageNaturalSize } from "./ZoomableImage";
+import { isPressMove } from "~/lib/pressPointer";
 
 const TOOL_SHORTCUTS = { d: "draw", e: "erase", a: "arrow", t: "text" } as const;
 type AnnotationTool = (typeof TOOL_SHORTCUTS)[keyof typeof TOOL_SHORTCUTS];
@@ -76,6 +77,7 @@ interface LabelDraft {
 interface ActiveStroke {
   readonly kind: "draw" | "arrow";
   readonly pointerId: number;
+  readonly pointerType: string;
   readonly color: string;
   readonly width: number;
   readonly geometry: StrokeGeometry;
@@ -466,6 +468,7 @@ export function ImageAnnotationOverlay({
     activeStrokeRef.current = {
       kind: tool,
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       color: strokeColor,
       width,
       geometry: startStroke({ x, y }),
@@ -479,7 +482,7 @@ export function ImageAnnotationOverlay({
   // Strokes paint straight into the SVG on pointer input, so drawing never re-renders React.
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const active = activeStrokeRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active || !isPressMove(active, event)) return;
     const { x, y } = toViewPoint(event);
     if (active.kind === "arrow") {
       const path = arrowPath(active.geometry.points[0]!, { x, y }, active.width, naturalSize);

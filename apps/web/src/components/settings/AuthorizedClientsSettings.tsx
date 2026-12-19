@@ -173,6 +173,12 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const expiresAtMs = new Date(pairingLink.expiresAt).getTime();
   const [isRevealDialogOpen, setIsRevealDialogOpen] = useState(false);
   const [isQrPanelOpen, setIsQrPanelOpen] = useState(defaultShareOpen);
+  // The new link's row can mount before it is marked as the one just created.
+  const [prevDefaultShareOpen, setPrevDefaultShareOpen] = useState(defaultShareOpen);
+  if (defaultShareOpen !== prevDefaultShareOpen) {
+    setPrevDefaultShareOpen(defaultShareOpen);
+    if (defaultShareOpen) setIsQrPanelOpen(true);
+  }
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
