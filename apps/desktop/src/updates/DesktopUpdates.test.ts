@@ -647,7 +647,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("flags an install that did not apply and keeps the flag through checks", () => {
+  it.effect("flags an install that did not apply until a check finds nothing to update", () => {
     const harness = makeHarness({
       installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
     });
@@ -666,6 +666,16 @@ describe("DesktopUpdates", () => {
         assert.equal(state.notAppliedVersion, "1.2.4");
         yield* TestClock.adjust("15 seconds");
         assert.equal(harness.downloadCount(), 0);
+        assert.isDefined(harness.previousInstallRecord());
+
+        // An empty check retires it, record included; a failed check must not bring it back.
+        harness.emit("update-not-available");
+        yield* flushCallbacks;
+        assert.isUndefined((yield* updates.getState).notAppliedVersion);
+        assert.isUndefined(harness.previousInstallRecord());
+        harness.emit("error", new Error("network timeout"));
+        yield* flushCallbacks;
+        assert.isUndefined((yield* updates.getState).notAppliedVersion);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
