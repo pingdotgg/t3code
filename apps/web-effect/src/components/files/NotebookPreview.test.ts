@@ -41,6 +41,31 @@ it("hides terminal title commands in saved notebook output", () => {
   ]);
 });
 
+it("removes erased spinner text from saved notebook output, as apps/web (#59254)", () => {
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "install()",
+          outputs: [
+            {
+              output_type: "stream",
+              name: "stdout",
+              text: "Before\nInstalling dependencies with npm\r\u001b[JInstalled\nAfter\n",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs.map((output) => output.text)).toEqual([
+    "Before\nInstalled\nAfter\n",
+  ]);
+});
+
 it("highlights a notebook with a Julia kernel name as Julia", () => {
   const notebook = readNotebook(
     JSON.stringify({

@@ -11,6 +11,7 @@ import {
   type HyperlinkRegion,
   type Selection,
 } from "@betteroffice/xlsx/headless";
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindings";
 import { parseUrl } from "@t3tools/shared/url";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -1042,11 +1043,12 @@ function mountGrid(
       copy();
       return;
     }
-    const action = selectionKeyReducer(selection, event, {
+    const limits = {
       rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
       cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
       rowsPerPage: Math.max(1, Math.floor((root.clientHeight - HEADERS.height) / 20)),
-    });
+    };
+    const action = selectionKeyReducer(selection, event, limits);
     if (action.type !== "move") return;
     event.preventDefault();
     select(
@@ -1055,6 +1057,7 @@ function mountGrid(
         settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
         layout.hidden,
         layout.merges,
+        command ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
       ),
     );
     reveal();
@@ -1130,13 +1133,17 @@ export type WorkbookEngine = {
  */
 /** Cmd/Ctrl+C alone copies the selection; Shift, Alt and IME composition leave the key alone. */
 export const isSheetCopyKey = (
-  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing">,
+  event: Pick<
+    KeyboardEvent,
+    "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing"
+  > &
+    Pick<ShortcutEventLike, "code">,
 ) =>
   (event.ctrlKey || event.metaKey) &&
   !event.shiftKey &&
   !event.altKey &&
   !event.isComposing &&
-  event.key.toLowerCase() === "c";
+  resolveEventKeys(event).has("c");
 
 export function openWorkbook<E extends WorkbookEngine>(options: {
   readonly start: () => E;

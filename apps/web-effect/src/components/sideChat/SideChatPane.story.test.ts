@@ -472,3 +472,30 @@ it.effect("opens a commit link pressed in the side chat in its parent's Diff tab
       .expectNone();
   }),
 );
+
+it.effect("opens a side chat's own file under its folder in the parent's panel, as apps/web", () =>
+  Effect.gen(function* () {
+    const own = snapshot("Side chat", []);
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("config")
+      .keepPending("client")
+      .keepPending("shells")
+      .loaded("thread", { ...own, meta: { ...own.meta, worktreePath: "/scratch/side" } })
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
+      .send(
+        SideChatPaneMessage.PressedFileLink({ path: "example.txt", line: 10, directory: false }),
+      )
+      .emitted(
+        SideChatPaneEvents.RequestedPanelAsk({
+          ask: PanelAsk.OpenFile({ path: "/scratch/side/example.txt", line: 10 }),
+        }),
+      );
+  }),
+);

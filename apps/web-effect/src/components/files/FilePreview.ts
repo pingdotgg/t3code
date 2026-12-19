@@ -275,6 +275,8 @@ export const FilePreviewEvents = UiSchema.TaggedEnum({
   RequestedRevealFolder: { path: Schema.String },
   /** apps/web's tab dirty dot: the file has edits not yet written. */
   ChangedPendingSave: { pending: Schema.Boolean },
+  /** The rendered view was picked over `line`'s reveal, so the tab stays rendered when it remounts. */
+  SettledReveal: { line: Schema.Number },
 });
 export type FilePreviewEvents = typeof FilePreviewEvents.Type;
 
@@ -1033,10 +1035,13 @@ export const FilePreviewNoDeps = Html.component({
         showsPage($.props.relativePath, showSource) && $.model.mediaUrl === null
           ? createMediaUrl($.props)
           : null;
-      return $.evolve({ showSource, revealHandled: $.props.revealLine }).run(
+      const step = $.evolve({ showSource, revealHandled: $.props.revealLine }).run(
         ...(save === null ? [] : [save]),
         ...(page === null ? [] : [page]),
       );
+      return !showSource && $.props.revealLine > 0
+        ? step.emit(FilePreviewEvents.SettledReveal({ line: $.props.revealLine }))
+        : step;
     },
     PressedCopyContents: ($) => {
       const file = fileOf($.queries.file);

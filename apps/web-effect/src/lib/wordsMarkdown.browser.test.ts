@@ -189,6 +189,15 @@ it("runs summary and definition list text together, paragraphs inside a dd apart
   );
 });
 
+it("keeps raised and lowered numbers apart from the digits before them, as apps/web's minimap (#59359)", () => {
+  expect(
+    markdownPlainText(
+      "Capacity is 10<sup>6</sup> rows of H<sub>2</sub>O, decay 10<sup>-3</sup>",
+      false,
+    ),
+  ).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
+});
+
 it.live(
   "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
   () =>

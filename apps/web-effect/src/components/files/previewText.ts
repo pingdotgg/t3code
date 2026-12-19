@@ -1,6 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { MarkedText } from "@t3tools/client-runtime/errors";
-import { decodeFilePreviewText, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import {
+  decodeFilePreviewText,
+  FILE_TEXT_PREVIEW_MAX_BYTES,
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
+} from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -52,10 +57,20 @@ export const readPreviewText = Effect.fn("readPreviewText")(function* (
       }
       return decodeFilePreviewText(bytes);
     },
-    catch: (cause): MarkedText =>
-      cause instanceof Error ? [cause.message] : [msg("Could not load this file.")],
+    catch: (cause): MarkedText | FilePreviewDecodeError =>
+      isFilePreviewDecodeError(cause)
+        ? cause
+        : cause instanceof Error
+          ? [cause.message]
+          : [msg("Could not load this file.")],
   });
 });
+
+/** Why a file's bytes are not shown as text, as the preview failure codes say it. */
+export const decodeErrorText = (error: FilePreviewDecodeError): MarkedText =>
+  error.code === "text-binary"
+    ? [msg("This file contains binary data.")]
+    : [msg("This file is not UTF-8 text. Open it in another app to view its contents.")];
 
 export class PreviewTextError extends Schema.TaggedError<PreviewTextError>()("PreviewTextError", {
   message: MarkedText,
@@ -101,7 +116,12 @@ export class ReadUndecodedFileText extends Query.Service<ReadUndecodedFileText>(
             Effect.mapError((): MarkedText => [msg("Reconnect to the environment and try again.")]),
             Effect.flatMap((url) => readPreviewText(url, 0)),
             Effect.provideService(HttpClient.HttpClient, client),
-            Effect.mapError((message) => new PreviewTextError({ message })),
+            Effect.mapError(
+              (error) =>
+                new PreviewTextError({
+                  message: isFilePreviewDecodeError(error) ? decodeErrorText(error) : error,
+                }),
+            ),
           );
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));

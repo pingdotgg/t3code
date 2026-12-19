@@ -522,6 +522,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ConnectedLinkedThread: { id: Schema.String, stayed: Schema.Boolean },
   FinishedTabClose: { closePanel: Schema.Boolean },
   ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
+  SettledFileReveal: { id: Schema.String, line: Schema.Number },
   ReceivedOpenPreviewTab: { tabId: Schema.String },
   PressedEscapeInTabs: {},
   ReceivedDiffReveal: { path: Schema.String, scope: Schema.String },
@@ -2158,6 +2159,14 @@ export const DiffViewNoDeps = Html.component({
         pendingSaves: (ids) =>
           pending ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((entry) => entry !== id),
       }),
+    // apps/web's settleFileReveal: only while the tab still asks for that line.
+    SettledFileReveal: ($, { id, line }) => {
+      if (!$.model.surfaces.some((entry) => entry.id === id && entry.revealLine === line)) return $;
+      const surfaces = $.model.surfaces.map((entry) =>
+        entry.id === id ? { ...entry, revealLine: 0 } : entry,
+      );
+      return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+    },
     ReceivedOpenPreviewTab: ($, { tabId }) => openSurface($, previewSurface(tabId)),
     PressedEscapeInTabs: ($) =>
       $.model.selection === null ? $ : $.evolve({ selection: null, shiftPressedId: null }),
@@ -3178,6 +3187,8 @@ export const DiffViewNoDeps = Html.component({
                     id: surface.id,
                     pending: event.pending,
                   });
+                case "SettledReveal":
+                  return DiffViewMessage.SettledFileReveal({ id: surface.id, line: event.line });
               }
             },
           });

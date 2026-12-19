@@ -392,6 +392,45 @@ it.effect("the rendered toggle stays put when source view shows word wrap before
   }),
 );
 
+it.effect("picking the rendered view over a line reveal settles it, as apps/web (#59255)", () =>
+  Effect.gen(function* () {
+    const contents = "# Notes\n\nLine";
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
+      ...props,
+      relativePath: "README.md",
+      revealLine: 3,
+    });
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("writeAccess", true)
+      .loaded("file", {
+        relativePath: "README.md",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        binary: false,
+      })
+      .expectMount(
+        RenderEditableFile({
+          fileName: "README.md",
+          contents,
+          theme: "dark",
+          wrap: true,
+          revealLine: 3,
+          commentable: false,
+          slots: [],
+          drafting: null,
+          editable: true,
+        }),
+      )
+      .click(HtmlLocator.role("button", { name: "Show rendered markdown" }))
+      .emitted(FilePreviewEvents.SettledReveal({ line: 3 }))
+      .resolve(PersistStoredValue, Component.noop);
+  }),
+);
+
 it.effect("a CSV the server cannot read as text switches table and source with one toggle", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, {
