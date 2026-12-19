@@ -478,13 +478,22 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
+function listMayAffectCode(markdown: string) {
+  // Column-one fences cannot belong to list items. Keep the parser for nested fences,
+  // code spans that may cross a list boundary, and HTML blocks that may absorb a fence.
+  const rest = markdown.replace(/(^|[\r\n])(?:`{3,}|~{3,})/g, "$1");
+  return /`|~~~|<(?!t3-thread:\/\/|https?:\/\/)/.test(rest);
+}
+
 function parsedLinkSource(markdown: string) {
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
-    (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
+    (LIST_ITEM_LINE.test(markdown) &&
+      FENCE_LIKE_LINE.test(markdown) &&
+      listMayAffectCode(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(markdown);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
