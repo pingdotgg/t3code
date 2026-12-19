@@ -53,6 +53,30 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     }),
   );
 
+  it.effect("preserves PATH under sudo when system Node runs a user-local package runner", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped();
+      for (const [tool, entry, expected] of [
+        ["pnpm", "/home/theo/.local/share/pnpm/dlx/abc/node_modules/t3/dist/bin.mjs", "pnpm dlx"],
+        ["bunx", "/home/theo/.bun/install/cache/t3/dist/bin.mjs", "bunx"],
+        ["npx", "/home/theo/.npm/_npx/abc/node_modules/t3/dist/bin.mjs", "npx"],
+      ] as const) {
+        yield* fs.writeFileString(path.join(bin, tool), "#!/bin/sh\n", { mode: 0o755 });
+        expect(yield* rootCommand({ node: "/usr/bin/node", entry, path: bin })).toBe(
+          `sudo env "PATH=$PATH" ${expected} t3 browser setup`,
+        );
+      }
+      expect(
+        yield* rootCommand({
+          node: "/usr/bin/subdir/node",
+          entry: "/home/theo/.npm/_npx/abc/node_modules/t3/dist/bin.mjs",
+        }),
+      ).toBe('sudo env "PATH=$PATH" npx t3 browser setup');
+    }),
+  );
+
   it.effect("names this install's launcher when t3 is not on PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

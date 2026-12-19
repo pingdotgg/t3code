@@ -251,20 +251,25 @@ export const resolveHostCliHint = (
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
- * (nvm, fnm, a tarball) and with it `npx` or a global `t3`, so the command
- * carries PATH through unless Node is on root's PATH too. An absolute launcher
- * needs neither.
+ * (nvm, fnm, a tarball), `npx`/`pnpm`/`bunx`, or a global `t3`, so the command
+ * carries PATH through unless the runtime and runner are on root's PATH too.
+ * An absolute launcher needs neither.
  */
 export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand")(function* (
   subcommand: string,
   args: ReadonlyArray<string> = [],
 ) {
+  const path = yield* Path.Path;
   const executablePath = yield* HostProcess.ExecutablePath;
-  const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
-    executablePath.startsWith(`${directory}/`),
-  );
+  const isInRootPath = (filePath: string) => ROOT_PATH_DIRECTORIES.includes(path.dirname(filePath));
+  const systemNode = isInRootPath(executablePath);
   const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
-  return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
+  if (launcher) return `sudo ${command}`;
+  const runner = systemNode ? detectCliRunner(yield* resolveEntryPath) : null;
+  const runnerPath =
+    runner === null ? null : yield* resolveCommandPath(runner === "pnpm dlx" ? "pnpm" : runner);
+  const systemCommand = systemNode && (runnerPath === null || isInRootPath(runnerPath));
+  return systemCommand ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
 });
 
 const ROOT_PATH_DIRECTORIES = [
