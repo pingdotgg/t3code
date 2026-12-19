@@ -2977,6 +2977,59 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps projected output when late updates reach evicted ACP terminals", () =>
+    Effect.gen(function* () {
+      const out = (text: string) => ({ data: Buffer.from(text).toString("base64") });
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("evictedTerm.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tc("shared", "Run both", "execute", "in_progress", {
+                rawInput: { command: "run both" },
+                content: [
+                  { type: "terminal", terminalId: "a" },
+                  { type: "terminal", terminalId: "b" },
+                ],
+              }),
+              u.term("b", { output: out("bee"), exitStatus: { exitCode: 0 } }),
+              u.term("a", { output: out("done"), exitStatus: { exitCode: 0 } }),
+              u.term("solo", {
+                command: "echo done",
+                output: out("done"),
+                exitStatus: { exitCode: 0 },
+              }),
+              ...Array.from({ length: 8 }, (_, i) =>
+                u.term(`other-${i}`, {
+                  command: `other ${i}`,
+                  output: out("x"),
+                  exitStatus: { exitCode: 0 },
+                }),
+              ),
+              u.termChunk("a", "!"),
+              u.term("a", { output: { data: "b2s-" } }),
+              u.termChunk("a", "?"),
+              u.term("solo", { cwd: "/tmp" }),
+              u.termChunk("solo", "!"),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const last = (command: string) =>
+        acp
+          .items()
+          .filter((i) => i.type === "command_execution" && i.input === command)
+          .at(-1);
+      const shared = last("run both");
+      const solo = last("echo done");
+      assert.equal(shared?.type === "command_execution" ? shared.output : undefined, "done!?");
+      assert.equal(solo?.type === "command_execution" ? solo.output : undefined, "done!");
+      assert.equal(solo?.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;

@@ -2999,21 +2999,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
-        // A listed terminal needs its exit status even after its output has been evicted.
-        let agentBackgroundWork: {
-          readonly items: ReadonlyArray<EffectAcpSchema.BackgroundWork>;
-          readonly terminalKeys: ReadonlySet<string>;
-        } | null = null;
-        const agentTerminalsById = makeAcpAgentTerminals(
-          (key) =>
-            toolCallIdsByAgentTerminalId.has(key) ||
-            agentBackgroundWork?.terminalKeys.has(key) === true,
-        );
+        // The root's last `state_update` background snapshot; null while the agent reports none.
+        let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
+        const agentTerminalsById = makeAcpAgentTerminals();
+        // Which terminal last wrote a shared tool's output, so its evicted output can be recovered.
+        const projectedTerminalByToolCallId = new Map<string, string>();
         const clearAgentTerminals = () => {
           agentBackgroundWork = null;
           agentTerminalsById.clear();
           embeddedTerminalsByToolCallId.clear();
           toolCallIdsByAgentTerminalId.clear();
+          projectedTerminalByToolCallId.clear();
         };
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
@@ -3029,6 +3025,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (toolCallIds?.size === 0) toolCallIdsByAgentTerminalId.delete(terminalKey);
           }
           embeddedTerminalsByToolCallId.delete(toolCallKey);
+          projectedTerminalByToolCallId.delete(toolCallKey);
           embeddedTerminalsByToolCallId.set(toolCallKey, {
             sessionId: input.sessionId,
             terminalIds: input.terminalIds,
@@ -3051,6 +3048,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (toolCallIds?.size === 0) toolCallIdsByAgentTerminalId.delete(terminalKey);
             }
             embeddedTerminalsByToolCallId.delete(oldest);
+            projectedTerminalByToolCallId.delete(oldest);
           }
         };
         const embeddedTerminalCommands = (
@@ -3615,7 +3613,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
         // A listed terminal is live until its `terminal_update` reports an exit status.
         const liveAgentBackgroundWork = (sessionId: string) =>
-          (agentBackgroundWork?.items ?? []).filter(
+          (agentBackgroundWork ?? []).filter(
             (work) =>
               work.type !== "terminal" ||
               typeof work.terminalId !== "string" ||
@@ -8172,12 +8170,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             () => {
               if (context?.nativeThreadId !== notification.sessionId) return undefined;
               const toolCallId = embeddedToolCallIds?.values().next().value;
+              const toolCallKey =
+                toolCallId === undefined
+                  ? undefined
+                  : sessionScopedId(notification.sessionId, toolCallId);
               // A shared tool's last output can belong to a different terminal.
               if (
-                toolCallId !== undefined &&
-                embeddedTerminalsByToolCallId.get(
-                  sessionScopedId(notification.sessionId, toolCallId),
-                )?.terminalIds.length !== 1
+                toolCallKey !== undefined &&
+                embeddedTerminalsByToolCallId.get(toolCallKey)?.terminalIds.length !== 1 &&
+                projectedTerminalByToolCallId.get(toolCallKey) !== terminalKey
               )
                 return undefined;
               const tool = context.tools.get(toolCallId ?? syntheticId);
@@ -8215,10 +8216,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               status: (linked ? existing?.status : undefined) ?? status,
               ...(next.command === undefined ? {} : { command: next.command }),
             };
-            yield* emitTool(
-              context,
-              outputKnown || existing === undefined ? setToolOutputText(patched, output) : patched,
-            );
+            const writesOutput = outputKnown || existing === undefined;
+            if (writesOutput && linked) {
+              const toolCallKey = sessionScopedId(notification.sessionId, toolCallId);
+              if (embeddedTerminalsByToolCallId.has(toolCallKey))
+                projectedTerminalByToolCallId.set(toolCallKey, terminalKey);
+            }
+            yield* emitTool(context, writesOutput ? setToolOutputText(patched, output) : patched);
           }
           return true;
         });
@@ -8527,19 +8531,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
-              agentBackgroundWork =
-                update.background == null
-                  ? null
-                  : {
-                      items: update.background,
-                      terminalKeys: new Set(
-                        update.background.flatMap((work) =>
-                          work.type === "terminal" && typeof work.terminalId === "string"
-                            ? [sessionScopedId(notification.sessionId, work.terminalId)]
-                            : [],
-                        ),
-                      ),
-                    };
+              agentBackgroundWork = update.background ?? null;
               // An open turn publishes the roster when it completes.
               yield* refreshSettledBackgroundRoster(notification.sessionId);
             }

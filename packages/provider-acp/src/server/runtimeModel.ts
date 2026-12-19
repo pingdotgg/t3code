@@ -217,12 +217,17 @@ export function applyAcpAgentTerminalUpdate(
   return next;
 }
 
-// Late ACP patches may follow exit. Eight output tails have a combined 10 MiB UTF-8
-// budget. Older tool references and background snapshots only need metadata.
+// Late ACP patches may follow exit, so exited terminals keep their metadata. Only the
+// eight most recent keep output: together their tails stay within a 10 MiB UTF-8 budget.
 const MAX_RECENT_TERMINALS = 8;
-const MAX_TERMINAL_HISTORY = 256;
 
-export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
+const replacesOutput = (update: AcpAgentTerminalUpdate) =>
+  update.sessionUpdate === "terminal_update" &&
+  update.output !== undefined &&
+  (update.output === null ||
+    decodeTerminalOutputChunk(undefined, update.output.data) !== undefined);
+
+export function makeAcpAgentTerminals() {
   const active = new Map<string, AcpAgentTerminalState>();
   const recent = new Map<string, AcpAgentTerminalState>();
   const history = new Map<string, AcpAgentTerminalState>();
@@ -238,29 +243,23 @@ export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
       readProjectedOutput: () => string | undefined = () => undefined,
     ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
       let previous = get(key);
-      if (
-        previous?.exitStatus !== undefined &&
-        history.has(key) &&
-        (update.sessionUpdate === "terminal_output_chunk" || update.output === undefined)
-      ) {
+      if (history.has(key) && !replacesOutput(update)) {
         const output = readProjectedOutput();
         if (output === undefined) {
           const next = applyAcpAgentTerminalUpdate(previous, update);
           if (next.exitStatus !== undefined) {
             history.set(key, { ...next, output: "", outputBytes: 0 });
-            return { state: next, outputKnown: false };
+          } else {
+            history.delete(key);
+            active.set(key, next);
           }
-          history.delete(key);
-          active.set(key, next);
           return { state: next, outputKnown: false };
         }
-        previous = { ...previous, output, outputBytes: Buffer.byteLength(output) };
+        previous = { ...previous!, output, outputBytes: Buffer.byteLength(output) };
       }
       const next = applyAcpAgentTerminalUpdate(previous, update);
-      if (previous?.exitStatus !== undefined) {
-        recent.delete(key);
-        history.delete(key);
-      }
+      recent.delete(key);
+      history.delete(key);
       if (next.exitStatus === undefined) {
         active.set(key, next);
         return { state: next, outputKnown: true };
@@ -271,10 +270,6 @@ export function makeAcpAgentTerminals(isReferenced: (key: string) => boolean) {
         const [oldest, state] = recent.entries().next().value!;
         recent.delete(oldest);
         history.set(oldest, { ...state, output: "", outputBytes: 0 });
-        for (const id of history.keys()) {
-          if (history.size <= MAX_TERMINAL_HISTORY) break;
-          if (!isReferenced(id)) history.delete(id);
-        }
       }
       return { state: next, outputKnown: true };
     },
