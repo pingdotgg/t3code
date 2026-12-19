@@ -155,6 +155,12 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )${BARE_CHAR}+(?= line \d+ \()`,
   "u",
 );
+// SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
+// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`.
+const SWIG_LOCATION_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
+  "u",
+);
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
 // `bad.c:2:  [5] (buffer) gets:`.
 const FLAWFINDER_LOCATION_PATTERN = new RegExp(
@@ -853,6 +859,7 @@ function extractUnframedLinks(
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -879,6 +886,7 @@ function extractUnframedLinks(
       ...(flawfinderFile ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
+      ...(swigFile ? [swigFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
