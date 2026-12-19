@@ -259,12 +259,17 @@ export const Thread = {
     }),
   }),
 
-  stop: (threadId: ThreadId): CommandBuilder => ({
+  stop: (threadId: ThreadId, options: { readonly holdQueue?: boolean } = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.stop",
     threadId,
     build: (ctx, tid) =>
-      Effect.succeed({ type: "thread.stop", commandId: ctx.nextCommandId("stop"), threadId: tid }),
+      Effect.succeed({
+        type: "thread.stop",
+        commandId: ctx.nextCommandId("stop"),
+        threadId: tid,
+        ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
+      }),
   }),
 
   stopSubagent: (parentThreadId: ThreadId, child: ThreadId): CommandBuilder => ({

@@ -251,6 +251,8 @@ export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
+  /** Defaults to true. False lets queued messages start once the turn stops. */
+  readonly holdQueue?: boolean;
 }
 
 export interface RespondToThreadApprovalInput extends ThreadCommandInput {
@@ -1062,13 +1064,18 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   let runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
   if (runId === undefined) {
-    const config = yield* getInitialServerConfig();
-    if (config.environment.capabilities.threadStop === true) {
-      // A paginated projection can omit commands still running from earlier turns.
+    const { capabilities } = (yield* getInitialServerConfig()).environment;
+    if (
+      capabilities.threadStop === true &&
+      (input.holdQueue !== false || capabilities.threadStopHoldQueue === true)
+    ) {
+      // A paginated projection can omit commands still running from earlier turns. Servers
+      // without threadStopHoldQueue hold the queue on thread.stop, so they get run.interrupt.
       return yield* dispatch({
         type: "thread.stop",
         commandId: yield* allocateCommandId(input),
         threadId,
+        ...(input.holdQueue === false ? { holdQueue: false } : {}),
       });
     }
   }
@@ -1099,6 +1106,8 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
     if (runId === undefined) {
       let result = { sequence: 0 };
+      // With nothing to interrupt, a Stop that lets the queue run has nothing left to do.
+      if (input.holdQueue === false) return result;
       for (const link of visibleThreadPullRequests(projection.thread.pullRequests ?? [])) {
         if (link.watch === undefined) continue;
         result = yield* dispatch({
@@ -1120,7 +1129,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     commandId: yield* allocateCommandId(input),
     threadId,
     runId,
-    holdQueue: true,
+    holdQueue: input.holdQueue !== false,
   });
 });
 

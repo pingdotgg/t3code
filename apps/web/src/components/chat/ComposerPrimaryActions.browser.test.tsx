@@ -133,6 +133,20 @@ it("shows a shortcut stop as Stopping without guarding the action that replaces 
   expect(props.onResume).toHaveBeenCalledTimes(1);
 });
 
+it("lets one Stop click hold the queue while a queue-sending stop is pending", async () => {
+  const props = setup();
+  const stopRef = createRef<ComposerStopHandle>();
+  await using screen = await render(<ComposerPrimaryActions {...props} stopRef={stopRef} />);
+  await act(() => stopRef.current?.requestStop({ holdQueue: false }));
+  await act(() => stopRef.current?.requestStop({ holdQueue: false }));
+  const stopping = () =>
+    screen.getByRole("button", { name: "Stopping", exact: true }).element() as HTMLButtonElement;
+  expect(stopping()).toBeEnabled();
+  await act(() => stopping().click());
+  expect(stopping()).toBeDisabled();
+  expect(props.onInterrupt.mock.calls).toEqual([[{ holdQueue: false }], [undefined]]);
+});
+
 it("allows retry after ten seconds and protects a late stop", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} />);

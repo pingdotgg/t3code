@@ -16785,7 +16785,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             threadId: command.threadId,
             runId: target.id,
-            holdQueue: true,
+            holdQueue: command.holdQueue !== false,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
           },
           interruptEvents,
@@ -16862,7 +16862,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
+    // A Stop that lets the queue run holds nothing, as when its interrupt lands: queued runs,
+    // buffered wakes, usage-limit auto-resume and PR watches all carry on.
+    if (command.holdQueue !== false) {
+      yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
+    }
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
     return undefined;
