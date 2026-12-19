@@ -1699,6 +1699,51 @@ function replaySavedLine(
               dirtyEnd = 0;
             }
           }
+        } else if (command === "P" && col < length) {
+          plainParts = undefined;
+          let removed = Math.min(length - col, distance);
+          while (index < line.length) {
+            SAVED_CSI.lastIndex = index;
+            const next = SAVED_CSI.exec(line);
+            if (!next || next[2] || next[3] !== "P") break;
+            const nextParams = next[1]!.replaceAll("\0", "");
+            if (!/^[\d;]*$/u.test(nextParams)) break;
+            const [nextFirst] = nextParams.split(";", 2).map(Number);
+            removed = Math.min(length - col, removed + (nextFirst || 1));
+            index = SAVED_CSI.lastIndex;
+          }
+          eraseBudget -= length - col + prefixes.size + suffixes.size;
+          if (eraseBudget < 0) return undefined;
+          const delEnd = col + removed;
+          const splitStart = columns[col] === 1;
+          clearBoundary(col);
+          clearBoundary(delEnd);
+          const limit = Math.min(length, columns.length);
+          if (col < limit) {
+            columns.copyWithin(col, Math.min(delEnd, limit), limit);
+            columns.fill(0, Math.max(col, limit - removed), limit);
+          }
+          // Marks written at the cursor stay with the surviving glyph before it.
+          const shiftDeleted = (marks: Map<number, string>, from: number, keepFrom: number) => {
+            const affected = [...marks].filter(([at]) => at >= from);
+            for (const [at] of affected) marks.delete(at);
+            for (const [at, text] of affected) {
+              if (at >= keepFrom) marks.set(at - removed, text);
+            }
+          };
+          shiftDeleted(prefixes, col === 0 || splitStart ? col : col + 1, delEnd + 1);
+          shiftDeleted(suffixes, col, delEnd);
+          length -= removed;
+          base = undefined;
+          wrotePrefix = false;
+          if (col < clearedPrefix) {
+            clearedPrefix = col;
+            dirtyEnd = Math.min(dirtyEnd, col);
+            if (dirtyStart >= dirtyEnd) {
+              dirtyStart = Infinity;
+              dirtyEnd = 0;
+            }
+          }
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
