@@ -17533,7 +17533,7 @@
   "cba32673d613be50": "Off",
   "7cbf6648fc51999c": "Automatically balance load",
   "0437f14dc850d81d": [["environment"], " load preference"],
-  "a49a651079f9664d": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
+  "98d0edaf88ea6189": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference. A machine that is often offline is used only when no machine that stays online can take the thread, even when set to Prefer.",
   "eee9cceb562f819c": "Couldn't change this setting.",
   "d05c902c7595fac6": "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
   "6dae9abc78e31699": "Turned off. Agents only run in remote environments.",

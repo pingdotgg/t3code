@@ -19218,7 +19218,7 @@
   "cba32673d613be50": "Wyłączone",
   "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
-  "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
+  "98d0edaf88ea6189": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera. Komputer, który często jest offline, jest używany tylko wtedy, gdy żaden komputer pozostający online nie może przejąć wątku, nawet gdy ma ustawienie Preferuj.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
   "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",

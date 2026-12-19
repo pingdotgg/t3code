@@ -17835,7 +17835,7 @@
   "cba32673d613be50": "Désactivé",
   "7cbf6648fc51999c": "Répartir automatiquement la charge",
   "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
-  "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
+  "98d0edaf88ea6189": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine. Une machine souvent hors ligne n'est utilisée que si aucune machine qui reste en ligne ne peut prendre le fil, même réglée sur Privilégier.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
   "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser T3 Code uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",

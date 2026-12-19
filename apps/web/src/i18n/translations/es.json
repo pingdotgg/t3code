@@ -17744,7 +17744,7 @@
   "cba32673d613be50": "Desactivado",
   "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
   "0437f14dc850d81d": ["Preferencia de carga de ", ["environment"]],
-  "a49a651079f9664d": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
+  "98d0edaf88ea6189": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina. Una máquina que suele estar sin conexión solo se usa cuando ninguna máquina que permanece conectada puede tomar el hilo, aunque esté en Preferir.",
   "eee9cceb562f819c": "No se pudo cambiar este ajuste.",
   "d05c902c7595fac6": "Ejecuta agentes en este equipo. Desactívalo para usar T3 Code solo con entornos remotos.",
   "6dae9abc78e31699": "Desactivado. Los agentes solo se ejecutan en entornos remotos.",
