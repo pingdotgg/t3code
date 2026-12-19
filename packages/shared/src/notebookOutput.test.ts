@@ -24,6 +24,10 @@ it.each([
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
   ["\u001b8\ra\n", "a\n"],
+  ["web: FAIL\u0085api: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["web: FAIL\u001bEapi: PASS\r\n", "web: FAIL\napi: PASS\r\n"],
+  ["a\u001bPpay\u0085load\u001b\\b\u001b[K\n", "ab\n"],
+  ["a\u001bPpayload\u001b\\\u0085b\u001b[K\n", "a\nb\n"],
 ])(
   "applies horizontal cursor movement and line erases in a notebook stream (%#)",
   (input, expected) => {
