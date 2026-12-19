@@ -77,6 +77,37 @@ describe("Expo API", () => {
     header: { name: "expo-session", value: Redacted.make("session-secret") },
   };
 
+  const input = {
+    appId: "app-1",
+    platform: "ios",
+    name: "T3 Code",
+    maxRunTimeMinutes: 30,
+    maxIdleTimeMinutes: 10,
+  } as const;
+  const planError =
+    "frameAncestors and corsOrigins are supported on Production and Enterprise plans. This account currently has a subscription to the Starter plan.";
+
+  it.effect.each([
+    ["The Starter plan has reached its concurrent session limit.", 200],
+    [planError, 502],
+  ] as const)("does not repeat session creation on %s (HTTP %i)", ([message, status]) =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          attempts++;
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ errors: [{ message }] }, { status }),
+          );
+        }),
+      );
+      const error = yield* makeExpoApi(http, credential).create(input).pipe(Effect.flip);
+      expect(error.message).toContain(message);
+      expect(attempts).toBe(1);
+    }),
+  );
+
   it.effect("sends the credential and reads session endpoints once the simulator is ready", () =>
     Effect.gen(function* () {
       const requests: Array<{ headers: Record<string, string>; body: unknown }> = [];

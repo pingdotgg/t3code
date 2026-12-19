@@ -286,6 +286,25 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
       Effect.withSpan(`ExpoApi.${operation}`),
     );
 
+  const create = (input: CreateEasSessionInput, preview: boolean) =>
+    call("start a simulator session", (expo) =>
+      expo.T3CreateEasSimulatorSession({
+        input: {
+          appId: input.appId,
+          platform: input.platform === "ios" ? "IOS" : "ANDROID",
+          type: "AGENT_DEVICE",
+          // Expo's daemon and the bundled client must speak the same RPC protocol,
+          // which agent-device can change in a patch release.
+          packageVersion: AGENT_DEVICE_VERSION,
+          name: input.name,
+          maxRunTimeMinutes: input.maxRunTimeMinutes,
+          maxIdleTimeMinutes: input.maxIdleTimeMinutes,
+          // Expo only issues the preview host's API URL when preview access is configured.
+          ...(preview && { corsOrigins: ["http://localhost"] }),
+        },
+      }),
+    ).pipe(Effect.map(({ deviceRunSession }) => deviceRunSession.createDeviceRunSession.id));
+
   return {
     credential,
     viewer: call("read the signed-in account", (expo) => expo.T3ExpoViewer()).pipe(
@@ -311,23 +330,17 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
       ),
     ),
     create: (input: CreateEasSessionInput) =>
-      call("start a simulator session", (expo) =>
-        expo.T3CreateEasSimulatorSession({
-          input: {
-            appId: input.appId,
-            platform: input.platform === "ios" ? "IOS" : "ANDROID",
-            type: "AGENT_DEVICE",
-            // Expo's daemon and the bundled client must speak the same RPC protocol,
-            // which agent-device can change in a patch release.
-            packageVersion: AGENT_DEVICE_VERSION,
-            name: input.name,
-            maxRunTimeMinutes: input.maxRunTimeMinutes,
-            maxIdleTimeMinutes: input.maxIdleTimeMinutes,
-            // Expo only issues the preview host's API URL when preview access is configured.
-            corsOrigins: ["http://localhost"],
-          },
-        }),
-      ).pipe(Effect.map(({ deviceRunSession }) => deviceRunSession.createDeviceRunSession.id)),
+      create(input, true).pipe(
+        // A timed-out or partially successful mutation may already have started a billable session.
+        Effect.catchIf(
+          (error) =>
+            error.rejected === true &&
+            /corsOrigins are supported on Production and Enterprise plans/i.test(
+              error.detail ?? "",
+            ),
+          () => create(input, false),
+        ),
+      ),
     session: (id: string) =>
       call("read a simulator session", (expo) => expo.T3EasSimulatorSession({ id })).pipe(
         Effect.map(({ deviceRunSessions }) => toSession(deviceRunSessions.byId)),
