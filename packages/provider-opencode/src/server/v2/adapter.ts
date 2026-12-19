@@ -1315,10 +1315,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
-      if (completed && kind === "text") {
-        turn.answer = entry.text;
-        turn.closingText = entry;
-      }
+      // OpenCode reports a whitespace-only answer verbatim, so subagent report matching needs it.
+      if (completed && kind === "text") turn.answer = entry.text;
+      // Some models send a "\n\n" text block before tool calls; publishing it leaves an empty message.
+      if (kind === "text" && entry.text.trim().length === 0 && !turn.ordinals.has(nativeId)) return;
+      if (completed && kind === "text") turn.closingText = entry;
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
       const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
