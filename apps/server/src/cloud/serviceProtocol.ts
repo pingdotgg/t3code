@@ -23,8 +23,6 @@ export const SERVICE_STOP_MARKER_FILE = ".service-stopping";
 export const SERVICE_RESTART_PENDING_FILE = ".restart-pending";
 /** Held by a Windows launcher while it runs: Task Scheduler tracks only the task's console host. */
 export const SERVICE_LAUNCHER_LOCK_FILE = "service-launcher.lock";
-/** The PID of the console host a Windows task started the lock's holder under. */
-export const SERVICE_LAUNCHER_CONSOLE_FILE = "service-launcher.console";
 /** Held by a launcher while it has, or is about to start, a server: an SSH launch waits for that
     server instead of starting its own. Released while the launcher idles. */
 export const SERVICE_SERVING_LOCK_FILE = "service-serving.lock";
