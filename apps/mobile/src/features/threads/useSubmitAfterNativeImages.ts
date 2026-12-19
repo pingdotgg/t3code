@@ -99,7 +99,7 @@ function createPasteQueue() {
 }
 
 export function useSubmitAfterNativeImages(props: {
-  readonly draftKey: string;
+  readonly draftKey: string | null;
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
