@@ -577,7 +577,7 @@ const make = Effect.gen(function* () {
         ? facts.connector
         : null;
     const started = yield* restartDeadConnector(dead, order);
-    // A failed early retry must leave the original restart deadline in place.
+    // Nothing else would look again until the next periodic check.
     if (started !== null) {
       const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
         Effect.flatMap(({ streak }) =>
