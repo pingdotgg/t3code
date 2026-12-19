@@ -1469,6 +1469,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    // The orchestrator requeues this one, so it must see it as unread.
+    {
+      codex: "rejects a requeued notice",
+      recorded: false,
+      rejected: true,
+      requeuedIfUnread: true,
+      end: "completed" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1522,7 +1530,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
       const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+        .steer("Use the smaller change.", {
+          messageId: steerMessageId,
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
@@ -1535,7 +1546,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         [
           { messageId: steerMessageId, status: "pending", runId: turn.runId },
           ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  runId: turn.runId,
+                },
+              ]
             : []),
         ],
       );

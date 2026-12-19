@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -47,6 +48,7 @@ import {
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -57,6 +59,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
+import { gitBool } from "./checkpointCaptureIndex.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -119,6 +122,10 @@ export const isAliasOfUpstreamHead = (
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
 const gitProcesses = Semaphore.makeUnsafe(8);
+const reviewDiffGitProcesses = Semaphore.makeUnsafe(4);
+const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork", {
+  defaultValue: () => false,
+});
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
@@ -1961,10 +1968,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.timeoutMs === null || (input.timeoutMs ?? DEFAULT_TIMEOUT_MS) > DEFAULT_TIMEOUT_MS
           ? execution
           : Effect.gen(function* () {
-              const lane = (yield* GitVcsDriver.BackgroundGitWork)
-                ? backgroundGitProcesses
-                : gitProcesses;
-              return yield* lane.withPermits(1)(execution);
+              if (yield* GitVcsDriver.BackgroundGitWork) {
+                return yield* backgroundGitProcesses.withPermit(execution);
+              }
+              // Wait for a review slot before taking a shared slot so queued previews
+              // leave four slots for interactive commands.
+              const bounded = gitProcesses.withPermit(execution);
+              const review = yield* ReviewDiffGitWork;
+              return yield* review ? reviewDiffGitProcesses.withPermit(bounded) : bounded;
             }),
       Effect.withSpan(input.operation, {
         kind: "client",
@@ -7697,12 +7708,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     type FingerprintedContent = {
       readonly meta: ParsedReviewRawMeta;
       readonly binary: boolean;
-      // A blob OID from `--raw`, or hashed worktree bytes (`path` null: a raw symlink target).
+      // A blob OID from `--raw`, or worktree bytes with a path only if Git may convert them.
       readonly newContent:
         | string
         | {
             readonly bytes: Uint8Array;
-            readonly path: string | null;
+            readonly filterPath: string | null;
             // The index holds LF-only text or the empty blob, so it cannot inhibit CRLF conversion.
             readonly lfIndex: boolean;
           };
@@ -7713,6 +7724,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly encoded: string;
       readonly filter: string | null;
       readonly autoEol: boolean | undefined;
+      readonly mayConvert: boolean;
     };
     type ConversionConfig = {
       readonly digest: string;
@@ -7749,7 +7761,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (fields.length % 3 !== 0) return null;
       const byPath = new Map<
         string,
-        { entries: Array<string>; filter: string | null; autoEol?: boolean }
+        { entries: Array<string>; filter: string | null; autoEol?: boolean; mayConvert?: boolean }
       >();
       for (const expectedPath of expectedPaths) {
         byPath.set(expectedPath, { entries: [], filter: null });
@@ -7761,6 +7773,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const entry = byPath.get(filePath);
         if (entry === undefined) return null;
         entry.entries.push(`${attr.length}:${attr}=${value.length}:${value}`);
+        if (attr === "ident" || attr === "working-tree-encoding" || attr === "filter") {
+          entry.mayConvert = true;
+        }
         if (attr === "filter") {
           entry.filter = value;
         } else if (attr === "text") {
@@ -7776,6 +7791,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           encoded: entry.entries.join("\0"),
           filter: entry.filter,
           autoEol: entry.autoEol,
+          mayConvert: entry.mayConvert === true || entry.autoEol !== undefined,
         });
       }
       return parsed;
@@ -7790,7 +7806,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const key = newlineIndex === -1 ? record : record.slice(0, newlineIndex);
         const value = newlineIndex === -1 ? null : record.slice(newlineIndex + 1);
         if (key === "core.autocrlf") {
-          autoCrlf = value === null || /^(?:true|yes|on|1|input)$/i.test(value);
+          autoCrlf = value?.toLowerCase() === "input" || gitBool(value);
         }
         if (!key.startsWith("filter.")) continue;
         // Treat valueless keys (omitting `\n`) as active so malformed config fails closed;
@@ -7993,7 +8009,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   /^100(?:644|755) [0-9a-f]+ 0$/.test(stage) &&
                   // Missing blobs can also report i/none. Accept only the known empty blob.
                   (record.startsWith("i/lf ", tab + 1) ||
-                    stage.endsWith(" e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0")),
+                    stage.endsWith(" e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0") ||
+                    stage.endsWith(
+                      " 473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813 0",
+                    )),
               });
             }
           }
@@ -8225,7 +8244,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       file,
                       oldTag,
                       contentTag: `link-${target.hash}`,
-                      newContent: { bytes: target.bytes, path: null, lfIndex: false },
+                      newContent: { bytes: target.bytes, filterPath: null, lfIndex: false },
                       status: meta.status,
                     };
               }
@@ -8264,7 +8283,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const conversions = new Map<
           ReviewDiffFileStat,
-          { payload: string; encoded: boolean; autoEol: boolean }
+          { payload: string; encoded: boolean; autoEol: boolean; mayConvert: boolean }
         >();
         if (uniqueAttrPaths.size > 0) {
           const [conversionConfig, pathAttrs] = yield* Effect.all(
@@ -8308,6 +8327,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               payload,
               encoded: fileAttrs.encoded.includes(":working-tree-encoding="),
               autoEol: fileAttrs.autoEol ?? conversionConfig.autoCrlf,
+              mayConvert: fileAttrs.mayConvert || conversionConfig.autoCrlf,
             });
           }
         }
@@ -8430,7 +8450,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ? indexByPath?.get(entry.file.path)
                 : { entry: "", lfIndex: false };
             if (index == null) return entry.file;
-            const config = conversions.get(entry.file)!.payload;
+            const { payload: config, mayConvert } = conversions.get(entry.file)!;
             const payload = index.entry === "" ? config : config + "\0idx:" + index.entry;
             let hash = combinedConversionHashCache.get(payload);
             if (hash === undefined) {
@@ -8457,7 +8477,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             return withFingerprint(
               entry.file,
               formatFingerprint(entry.oldTag, `wt-${content!.hash}`, hash, entry.status),
-              { bytes: content!.bytes, path: entry.file.path, lfIndex: index.lfIndex },
+              {
+                bytes: content!.bytes,
+                filterPath: mayConvert ? entry.file.path : null,
+                lfIndex: index.lfIndex,
+              },
             );
           }),
         );
@@ -8472,6 +8496,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Whether a patch section diffed exactly the blobs and modes a fingerprint hashed. Git prints
     // them in the section header, which a pure rename without a mode change omits.
     const patchShowsContent = Effect.fnUntraced(function* (
+      file: ReviewDiffFileStat,
       content: FingerprintedContent | undefined,
       section: string | undefined,
       env: NodeJS.ProcessEnv | undefined,
@@ -8482,6 +8507,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let modes: [string | null, string | null] = [null, null];
       let binary = false;
       let hunks = false;
+      let renamedFrom: string | null = null;
+      let renamedTo: string | null = null;
       for (const line of section.split("\n")) {
         if (line.startsWith("@@")) {
           hunks = true;
@@ -8496,9 +8523,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (mode[1] === "old") modes[0] = mode[2]!;
           else if (mode[1] === "new") modes[1] = mode[2]!;
           else modes = mode[1] === "new file" ? ["000000", mode[2]!] : [mode[2]!, "000000"];
+        } else if (line.startsWith("rename from ")) {
+          renamedFrom = unquoteGitPatchPath(line.slice("rename from ".length));
+        } else if (line.startsWith("rename to ")) {
+          renamedTo = unquoteGitPatchPath(line.slice("rename to ".length));
         } else if (/^Binary files .* differ$/.test(line)) binary = true;
       }
       if (binary !== content.binary || (oids === null && hunks)) return false;
+      if (file.previousPath !== null) {
+        if (renamedFrom !== file.previousPath || renamedTo !== file.path) return false;
+      } else {
+        if (renamedFrom !== null || renamedTo !== null) return false;
+        // Without a rename the a/ and b/ tokens have equal length, even with spaces or C quoting.
+        const header = section.slice("diff --git ".length, section.indexOf("\n"));
+        const middle = Math.floor(header.length / 2);
+        if (
+          header[middle] !== " " ||
+          unquoteGitPatchPath(header.slice(0, middle)) !== `a/${file.path}` ||
+          unquoteGitPatchPath(header.slice(middle + 1)) !== `b/${file.path}`
+        )
+          return false;
+      }
       // No mode in the header: Git saw the same mode on both sides.
       const [oldMode, newMode] =
         modes[0] === null && modes[1] === null ? [meta.oldMode, meta.oldMode] : modes;
@@ -8506,29 +8551,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const [oldOid, newOid] = oids ?? [meta.oldOid, meta.oldOid];
       if (oldOid !== meta.oldOid) return false;
       if (typeof content.newContent === "string") return newOid === content.newContent;
-      const { bytes, path: filterPath, lfIndex } = content.newContent;
-      // Git's CRLF handling also reads the index entry, which `hash-object` never does. Bytes that
-      // hash the same with and without the path's filters leave no conversion to guess.
-      const hashes = yield* Effect.forEach(
-        filterPath === null ? [[]] : [[`--path=${filterPath}`], []],
-        (flags) =>
-          executeGit(
-            "GitVcsDriver.getReviewDiffPreview.hashObject",
-            cwd,
-            ["hash-object", ...flags, "--stdin"],
-            { stdin: bytes, env, allowNonZeroExit: true, maxOutputBytes: 1024 },
-          ).pipe(
-            Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
-            Effect.orElseSucceed(() => ""),
-          ),
-        { concurrency: "unbounded" },
+      const { bytes, filterPath, lfIndex } = content.newContent;
+      const algorithm = newOid.length === 64 ? Digest.sha256 : Digest.sha1;
+      const blob = Buffer.concat([Buffer.from(`blob ${bytes.byteLength}\0`), bytes]);
+      const raw = yield* digest.digest(algorithm, blob).pipe(Effect.orElseSucceed(() => null));
+      if (raw === null) return false;
+      const matchesRaw = Hex.encode(raw) === newOid;
+      if (filterPath === null) return matchesRaw;
+      if (!matchesRaw && (!lfIndex || content.binary)) return false;
+      const filtered = yield* executeGit(
+        "GitVcsDriver.getReviewDiffPreview.hashObject",
+        cwd,
+        ["hash-object", `--path=${filterPath}`, "--stdin"],
+        { stdin: bytes, env, allowNonZeroExit: true, maxOutputBytes: 1024 },
+      ).pipe(
+        Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : "")),
+        Effect.orElseSucceed(() => ""),
       );
-      if (hashes.every((hash) => hash === newOid)) return true;
+      if (filtered !== newOid) return false;
+      if (matchesRaw) return true;
       // Automatic conversion preserves CRLF when the index already contains it. Require a
       // matching stage-0 entry and prove the only transformation was newline normalization.
-      if (!lfIndex || content.binary || hashes[0] !== newOid) return false;
       const converted = yield* digest
-        .digest(newOid.length === 64 ? Digest.sha256 : Digest.sha1, crlfToLfBlobObject(bytes))
+        .digest(algorithm, crlfToLfBlobObject(bytes))
         .pipe(Effect.orElseSucceed(() => null));
       return converted !== null && Hex.encode(converted) === newOid;
     });
@@ -8558,6 +8603,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             files,
             (file, index) =>
               patchShowsContent(
+                file,
                 fingerprintedContent.get(file),
                 sections.length === files.length ? sections[index] : undefined,
                 env,
@@ -11456,7 +11502,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     readRangeContext,
     getReviewBranchCommits,
-    getReviewDiffPreview,
+    getReviewDiffPreview: Effect.fnUntraced(function* (input) {
+      return yield* getReviewDiffPreview(input).pipe(
+        Effect.provideService(ReviewDiffGitWork, true),
+      );
+    }),
     getReviewDiffFileContents,
     readConfigValue,
     readBranchBase,

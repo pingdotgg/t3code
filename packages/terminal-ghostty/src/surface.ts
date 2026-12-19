@@ -776,6 +776,7 @@ export class GhosttyTerminalSurface {
   // Firefox pastes PRIMARY after a middle click the terminal already pasted or reported.
   private middleClickHandled = false;
   private wheelRemainder = 0;
+  private wheelTarget: "viewport" | "mouse" | "alternate" | null = null;
   private touchScroll: {
     pointerId: number;
     startX: number;
@@ -989,6 +990,8 @@ export class GhosttyTerminalSurface {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
+    this.wheelRemainder = 0;
+    this.wheelTarget = null;
     this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
@@ -1554,7 +1557,7 @@ export class GhosttyTerminalSurface {
         snapshot.rowData,
         snapshot.cursorX,
         snapshot.cursorY,
-      ).text;
+      ).text.trimEnd();
     }
     this.options.onData(data);
   };
@@ -1706,9 +1709,17 @@ export class GhosttyTerminalSurface {
       ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
       : { text: "", caret: 0 };
     if (!this.focused) this.clearLineAnnouncement();
-    if (this.lineBeforeHistoryKey !== null && text !== this.lineBeforeHistoryKey) {
-      this.lineBeforeHistoryKey = null;
-      this.lineAnnouncement.textContent = text;
+    // Shells can move cursor-home, erase, and redraw across frames; ignore unchanged or blank frames.
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else {
+        const line = text.trimEnd();
+        if (line.length > 0 && line !== this.lineBeforeHistoryKey) {
+          this.lineBeforeHistoryKey = null;
+          this.lineAnnouncement.textContent = text;
+        }
+      }
     }
     // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
     const description = this.hardwareKeys ? "" : text;
@@ -2215,31 +2226,37 @@ export class GhosttyTerminalSurface {
   private readonly onWheel = (event: WheelEvent) => {
     if (event.deltaY === 0) return;
     event.preventDefault();
-    const delta = terminalWheelDeltaRows(
-      event,
-      this.metrics.height,
-      this.rows,
-      this.wheelRemainder,
-    );
+    const target = this.wheelScrollTarget(event);
+    const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
+    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
+    this.scrollRows(delta.rows, event, target);
+  };
+
+  private wheelScrollTarget(event: MouseEvent): "viewport" | "mouse" | "alternate" {
     if (event.currentTarget === this.scrollbar && !this.scrollbar.hidden) {
       // The visible scrollbar is a local scrollback control, not part of the
       // application's mouse-reporting grid.
-      this.scrollViewport(delta.rows);
-    } else {
-      this.scrollRows(delta.rows, event);
+      return "viewport";
     }
-  };
+    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) return "mouse";
+    if (this.core.isAlternateScreen()) return "alternate";
+    return "viewport";
+  }
 
-  private scrollRows(rows: number, event: MouseEvent): void {
+  private scrollRows(
+    rows: number,
+    event: MouseEvent,
+    target = this.wheelScrollTarget(event),
+  ): void {
     if (rows === 0) return;
-    const magnitude = Math.abs(rows);
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+    if (target === "mouse") {
       const button = rows < 0 ? 4 : 5;
-      this.sendMouse("press", button, event, magnitude);
+      this.sendMouse("press", button, event, Math.abs(rows));
       return;
     }
-    if (this.core.isAlternateScreen()) {
+    if (target === "alternate") {
       // Alternate screens have no scrollback; send arrow keys like xterm.
       this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
       return;
