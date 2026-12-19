@@ -166,7 +166,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
   const pill = shell === null ? null : resolveThreadStatusPill({ thread: shell });
   if (pill !== null) {
     const pillLabel = messages(pill.label);
-    const tone = resolveBotCapsuleTone({ state: status, dotClass: pill.dotClass, joined });
+    const tone = resolveBotCapsuleTone({ state: status, dotClass: pill.dotClass });
     return (
       <BotBandShell
         joined={joined}
@@ -192,7 +192,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
     );
   }
 
-  const idleTone = resolveBotCapsuleTone({ state: "idle", joined });
+  const idleTone = resolveBotCapsuleTone({ state: "idle" });
   return (
     <BotBandShell joined={joined} paneOpen={paneOpen} label={label} onPress={onPress}>
       <BotStatusCapsule
@@ -266,7 +266,7 @@ function WorkingBotBand({
       : gt`Working`;
   const displayText = text ?? fallbackText;
   const dotClass = emotion === null ? "bg-info" : botEmotionDotClass(emotion);
-  const tone = resolveBotCapsuleTone({ state: status, dotClass, joined });
+  const tone = resolveBotCapsuleTone({ state: status, dotClass });
 
   return (
     <BotBandShell
@@ -374,12 +374,13 @@ function BotStatusCapsule({
   readonly textClassName?: string;
   readonly trailing?: ReactNode;
 }) {
+  // SidebarMenuButton truncates its last span, which would clip the surface's outer shadow.
   return (
     <span
       ref={trackCapsuleWidth}
       data-bot-capsule={state}
       className={cn(
-        "relative mx-auto inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full text-xs font-normal text-foreground transform-gpu transition-[transform,color]",
+        "relative mx-auto inline-flex h-(--bot-capsule-height) max-w-full min-w-0 items-center gap-1.5 overflow-visible! rounded-full text-xs font-normal text-foreground transform-gpu transition-[transform,color]",
         state === "idle" ? "px-3" : "px-2.5",
         CAPSULE_MOTION,
         !joined &&

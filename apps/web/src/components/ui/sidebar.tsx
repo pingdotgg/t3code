@@ -903,8 +903,8 @@ const sidebarMenuButtonVariants = cva(
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
-        /** Stands for a pane beside the sidebar; its capsule draws its own surface. */
-        pane: "group/bot-band min-w-0 overflow-visible px-2 py-0 font-medium text-sidebar-muted-foreground/80 transition-none hover:bg-transparent active:bg-transparent",
+        /** Stands for a pane beside the sidebar. Its capsule draws its own surface, and it stacks above the pane's bridge so its focus ring stays whole. */
+        pane: "group/bot-band relative min-w-0 overflow-visible px-2 py-0 font-medium text-sidebar-muted-foreground/80 transition-none hover:bg-transparent active:bg-transparent",
       },
     },
   },

@@ -132,6 +132,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --bot-tab-height: 2.5rem;
+  --bot-capsule-height: 1.75rem;
   --bot-pane-shadow:
     0 18px 40px -10px rgb(0 0 0 / 26%), 0 6px 16px -4px rgb(0 0 0 / 16%), 0 2px 4px rgb(0 0 0 / 10%);
   --bot-bridge-line: color-mix(in srgb, var(--contrast-foreground) 18%, var(--sidebar));
@@ -1260,8 +1261,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    at half alpha, so each part's outline lies just outside its box: the blob's on the capsule's inset
    ring, the edge's on the sidebar's border. */
 [data-slot="bot-pane-bridge"] {
+  --bot-bridge-neck: 1rem;
   position: absolute;
-  top: -6px;
+  top: 0;
   right: calc(-1 * (var(--sidebar-content-inset) + 25px));
   bottom: -24px;
   left: calc(50cqw - var(--bot-pill-width, 0px) / 2 - 8px);
@@ -1276,27 +1278,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: black;
   }
   & > [data-part="blob"] {
-    top: 13px;
+    top: calc((var(--bot-tab-height) - var(--bot-capsule-height)) / 2 + 1px);
     left: 9px;
     width: calc(var(--bot-pill-width, 0px) - 2px);
-    height: 26px;
+    height: calc(var(--bot-capsule-height) - 2px);
   }
   & > [data-part="neck"] {
-    top: 18px;
+    top: calc((var(--bot-tab-height) - var(--bot-bridge-neck)) / 2);
     right: 0;
     left: calc(var(--bot-pill-width, 0px) - 8px);
-    height: 16px;
+    height: var(--bot-bridge-neck);
     transform-origin: left;
     scale: 0 1;
     transition: scale 160ms cubic-bezier(0.5, 0, 0.75, 0) 120ms;
   }
   & > [data-part="edge"] {
-    top: 16px;
+    top: calc((var(--bot-tab-height) - var(--bot-bridge-neck)) / 2 - 2px);
     right: 0;
     bottom: -24px;
     width: 24px;
     border-radius: 0;
-    transform-origin: 50% 10px;
+    transform-origin: 50% calc(var(--bot-bridge-neck) / 2 + 2px);
     scale: 1 0;
     transition: scale 140ms ease-in;
   }
@@ -1358,6 +1360,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The page behind dims while the pane spreads. Base UI unmounts the backdrop when the pane's own
+   transition ends, so the backdrop clears before the pane has folded away. */
+[data-bot-pane-scrim] {
+  transition: opacity 260ms ease-out;
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+  &[data-ending-style] {
+    transition: opacity 150ms linear;
+  }
+}
+
 /* The capsule's own surface steps aside while the bridge's blob stands in for it. */
 [data-bot-capsule] > [data-part="surface"] {
   transition:
@@ -1408,6 +1424,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   [data-bot-pane-bridge][data-starting-style],
   [data-bot-pane-bridge][data-ending-style] {
     opacity: 0;
+  }
+  [data-bot-pane-scrim],
+  [data-bot-pane-scrim][data-ending-style] {
+    transition-duration: 100ms;
   }
   [data-bot-capsule] > [data-part="surface"] {
     transition: opacity 120ms linear;
