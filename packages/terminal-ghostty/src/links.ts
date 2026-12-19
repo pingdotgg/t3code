@@ -170,6 +170,8 @@ const PHP_ERROR_PATTERN = new RegExp(
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+// Bash names the failing script before `: line N:` and does not quote paths with spaces.
+const BASH_SPACED_SCRIPT_PATTERN = /^(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash)(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -672,6 +674,7 @@ function extractUnframedLinks(
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc path or Go frame may instead separate a build prefix or other paths, so
   // its bare paths stay fallbacks.
