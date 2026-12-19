@@ -1,4 +1,4 @@
-import type { Icon } from "@tabler/icons-react-native/types";
+import type { IconProps } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
@@ -159,8 +159,37 @@ import IconWifiOff from "@tabler/icons-react-native/IconWifiOff";
 import IconWorld from "@tabler/icons-react-native/IconWorld";
 import IconX from "@tabler/icons-react-native/IconX";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
+import type { ComponentType } from "react";
 import { StyleSheet, View } from "react-native";
+import { Circle, Rect, Svg } from "react-native-svg";
 import { withUniwind } from "uniwind";
+
+type Icon = ComponentType<IconProps>;
+
+function IconMiniPc({ size = 24, color = "currentColor", strokeWidth = 2, ...props }: IconProps) {
+  return (
+    <Svg {...props} width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={3} y={6} width={18} height={12} rx={2.5} stroke={color} strokeWidth={strokeWidth} />
+      <Circle cx={7.5} cy={12} r={1} fill={color} />
+    </Svg>
+  );
+}
+
+function IconWorkstation({
+  size = 24,
+  color = "currentColor",
+  strokeWidth = 2,
+  ...props
+}: IconProps) {
+  return (
+    <Svg {...props} width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={3} y={5} width={18} height={14} rx={2} stroke={color} strokeWidth={strokeWidth} />
+      <Circle cx={7} cy={15} r={1} fill={color} />
+      <Circle cx={11} cy={15} r={1} fill={color} />
+      <Circle cx={15} cy={15} r={1} fill={color} />
+    </Svg>
+  );
+}
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -260,8 +289,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "line.3.horizontal.decrease": IconFilter,
   "line.3.horizontal.decrease.circle": IconFilter,
   "line.3.horizontal.decrease.circle.fill": IconFilterFilled,
-  macmini: IconServer,
-  macstudio: IconDeviceDesktop,
+  macmini: IconMiniPc,
+  macstudio: IconWorkstation,
   magnifyingglass: IconSearch,
   mic: IconMicrophone,
   paintbrush: IconPalette,
