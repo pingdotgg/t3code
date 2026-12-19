@@ -95,7 +95,7 @@ function resolveStep(
   if (group !== undefined) {
     // The group stays at its first member's place: a row moving into the lead takes it.
     if (groupAt(index + 1) === group)
-      return lead(index) === index
+      return groupAt(index - 1) !== group
         ? { movedId: rowId(next), destination: "up" }
         : { movedId, destination: "down" };
     return {
