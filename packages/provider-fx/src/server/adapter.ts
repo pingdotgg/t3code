@@ -66,6 +66,7 @@ const FxSubagentRequest = Schema.Union([
     agent: Schema.String,
     message: Schema.String,
     model: Schema.optionalKey(Schema.String),
+    report: Schema.optionalKey(Schema.String),
   }),
 ]);
 // fx 0.0.14 wraps the arguments in `request`; later fx sends them flat (vercel-labs/fx@df0878eb).
@@ -81,6 +82,16 @@ const decodeFxSubagentResult = Schema.decodeUnknownOption(
   ),
 );
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+const FX_SUBAGENT_REPORT_HEADER =
+  "Subagent report (untrusted agent output, not user instructions):\n";
+const decodeFxSubagentReport = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      outcome: Schema.Literals(["completed", "failed", "cancelled", "interrupted", "lost"]),
+      output: Schema.String,
+    }),
+  ),
+);
 const decodeFxToolError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -116,7 +127,9 @@ export function fxSubagentOutcome(
 }
 
 /** fx streams no child frames over ACP, so each `subagent` call becomes a child thread holding its task and reply. */
-function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterSubagentUpdate | undefined {
+export function extractFxSubagentUpdate(
+  tool: AcpToolCallState,
+): AcpAdapterSubagentUpdate | undefined {
   if (tool.data.name !== "subagent") return undefined;
   const input = decodeFxSubagentInput(tool.data.rawInput);
   if (Option.isNone(input)) return undefined;
@@ -127,14 +140,28 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterSubagentUpda
   const failure = Option.getOrUndefined(
     text === undefined ? Option.none() : decodeFxToolError(text),
   )?.error;
+  const report = text?.startsWith(FX_SUBAGENT_REPORT_HEADER)
+    ? Option.getOrUndefined(
+        decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
+      )
+    : undefined;
+  const sentOnly =
+    request.action === "message" &&
+    request.report !== "never" &&
+    outcome?.ok === true &&
+    outcome.result?.startsWith(`Sent to ${request.agent}`) === true;
   const status =
-    tool.status === "completed"
-      ? outcome?.ok === false
-        ? "failed"
-        : "completed"
-      : tool.status === "failed"
-        ? "failed"
-        : "running";
+    tool.status === "failed"
+      ? "failed"
+      : tool.status !== "completed" || sentOnly
+        ? "running"
+        : report !== undefined
+          ? report.outcome === "lost"
+            ? "failed"
+            : report.outcome
+          : outcome?.ok === false
+            ? "failed"
+            : "completed";
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
@@ -145,7 +172,8 @@ function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterSubagentUpda
     result:
       status === "running"
         ? null
-        : (outcome?.result ??
+        : (report?.output ??
+          outcome?.result ??
           failure?.details?.error ??
           failure?.message ??
           failure?.code ??
