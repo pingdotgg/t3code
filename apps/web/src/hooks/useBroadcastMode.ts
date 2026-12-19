@@ -79,7 +79,12 @@ export function maskBroadcastText(doc: Document) {
       const { text, parts } = inlineText(root);
       if (!mask) {
         if (isElementOfAnyWindow(root) && !root.matches("input, textarea")) {
-          root.toggleAttribute("data-broadcast-mask", text.search(sensitive) >= 0);
+          // Editors ignore attribute changes only on their root, so the whole editor is hidden.
+          const host = root.closest(editable);
+          (host ?? root).toggleAttribute(
+            "data-broadcast-mask",
+            (host?.textContent ?? text).search(sensitive) >= 0,
+          );
         }
         continue;
       }

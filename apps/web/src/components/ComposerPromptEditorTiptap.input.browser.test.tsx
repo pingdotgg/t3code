@@ -1181,11 +1181,16 @@ it.each([
   },
 );
 
-// regression: Broadcast mode marked the paragraph holding a masked paste, the editor redrew the
+// regression: Broadcast mode marked the paragraph holding a masked address, the editor redrew the
 // marked paragraph, and the redraw was marked again until the window froze
-it("masks a pasted address during Broadcast mode without redrawing the composer forever", async () => {
+it.each([
+  { name: "CSS highlights", highlights: true },
+  { name: "the fallback without CSS highlights", highlights: false },
+])("masks a pasted address with $name without redrawing forever", async ({ highlights }) => {
   await using screen = await mountEditor("");
   const { editor } = screen;
+  using _highlights = highlights ? undefined : vi.spyOn(CSS, "highlights", "get");
+  _highlights?.mockReturnValue(undefined as never);
   const stop = maskBroadcastText(document);
   let mutations = 0;
   // Stops masking after a runaway, so a regression fails here instead of freezing the page.
@@ -1205,9 +1210,13 @@ it("masks a pasted address during Broadcast mode without redrawing the composer 
     clipboardData.setData("text/plain", "Open http://127.0.0.1:3000");
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
-  // Mutation callbacks are microtasks, so every redraw has run once the paste settles.
+  // Mutation callbacks are microtasks, so every redraw has run once the change settles.
   expect(mutations).toBeLessThan(20);
   expect(serializeEditorDoc(editor.state.doc).value).toBe("Open http://127.0.0.1:3000");
+  if (!highlights) {
+    expect(editor.view.dom.hasAttribute("data-broadcast-mask")).toBe(true);
+    return;
+  }
   const masked = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
     range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
   );
