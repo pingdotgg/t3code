@@ -139,6 +139,7 @@ export function useComposerPullRequestSearch(input: {
           environmentId: input.environmentId!,
           input: {
             projectId: input.projectId!,
+            rootRepositoryOnly: true,
             state: "all",
             limit: 200,
             ...(!numeric && query ? { query } : {}),
