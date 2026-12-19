@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { ScopedThreadRef, ServerSettings } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
@@ -8,7 +8,11 @@ import { useGT } from "gt-react";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { deriveBrandedProviderInstanceEntries } from "~/providerInstances";
 import { useQuietThreadShell, type useProject } from "~/state/entities";
-import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -22,7 +26,6 @@ type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS).pipe(
   Atom.withLabel("web-thread-chip-hover-card-empty-providers"),
 );
-const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
 export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
@@ -33,9 +36,7 @@ export function ThreadChipHoverCard(props: {
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.threadRef);
-  const settings = useAtomValue(
-    shell ? serverEnvironment.settingsValueAtom(shell.environmentId) : noEnvironmentSettingsAtom,
-  );
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.threadRef.environmentId));
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );

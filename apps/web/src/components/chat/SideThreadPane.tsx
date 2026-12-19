@@ -37,9 +37,8 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
-import { providersIgnoringCheckedAtAtom } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { serverEnvironment } from "../../state/server";
 import { deriveBrandedProviderInstanceEntries } from "../../providerInstances";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
@@ -186,7 +185,7 @@ export default function SideThreadPane(props: {
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(parentRef.environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(parentRef.environmentId));
-  const providerEntries = deriveBrandedProviderInstanceEntries(providers ?? [], settings);
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers, settings);
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
   const threadMeta = shell?.source ?? projection?.thread ?? null;
