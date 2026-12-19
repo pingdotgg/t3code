@@ -272,13 +272,16 @@ interface MessagesTimelineProps {
     sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
-  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
+  onAskAssistantTextInSideChat?: (
+    citation: AssistantCitation,
+    image?: { readonly name: string; readonly url: string },
+  ) => boolean;
   onSendAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onSendAssistantText?: (
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
-  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => void;
+  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => Promise<void>;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */

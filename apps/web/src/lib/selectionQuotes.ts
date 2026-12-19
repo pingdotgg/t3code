@@ -19,6 +19,9 @@ export type SelectionQuoteAttachment = {
   readonly name: string;
   readonly url: string | null;
   readonly mimeType?: string;
+  /** For attachments outside the message's text source, such as a user message's images. */
+  readonly messageId?: string;
+  readonly sourceKind?: "user" | "error";
 };
 
 export type SelectionQuoteEntry = {
@@ -37,6 +40,7 @@ export type SelectionQuoteMatch = {
   readonly front: boolean;
 };
 
+/** One entry per saved text: the same selection saved with another text is another entry. */
 export function selectionQuoteCitationKey(citation: AssistantCitation): string {
   return JSON.stringify([
     citation.environmentId,
@@ -46,6 +50,7 @@ export function selectionQuoteCitationKey(citation: AssistantCitation): string {
     citation.end,
     citation.text,
     citation.sourceKind ?? "assistant",
+    citation.comment ?? "",
   ]);
 }
 
@@ -64,32 +69,19 @@ function sortSelectionQuotes(entries: ReadonlyArray<SelectionQuoteEntry>): Selec
   return [...favorites, ...recent];
 }
 
-function mergeRecordedCitation(
-  recorded: AssistantCitation | undefined,
-  citation: AssistantCitation,
-): AssistantCitation {
-  if (!recorded) return citation;
-  return citation.comment === undefined && recorded.comment !== undefined
-    ? withAssistantCitationComment(citation, recorded.comment)
-    : citation;
-}
-
 function upsert(
   entries: ReadonlyArray<SelectionQuoteEntry>,
   citation: AssistantCitation,
   patch: { readonly favorite?: boolean; readonly bookmark?: string | null },
   now: number,
-  options?: { readonly touch?: boolean; readonly keepRecordedComment?: boolean },
+  options?: { readonly touch?: boolean },
 ): SelectionQuoteEntry[] {
   const id = selectionQuoteCitationKey(citation);
   const existing = entries.find((entry) => entry.id === id);
   const bookmark = patch.bookmark === null ? undefined : (patch.bookmark ?? existing?.bookmark);
   const entry: SelectionQuoteEntry = {
     id,
-    citation:
-      options?.keepRecordedComment && existing
-        ? mergeRecordedCitation(existing.citation, citation)
-        : citation,
+    citation,
     favorite: patch.favorite ?? existing?.favorite ?? false,
     ...(bookmark ? { bookmark } : {}),
     lastUsedAt: existing && options?.touch !== true ? existing.lastUsedAt : now,
@@ -103,7 +95,7 @@ export function recordSelectionQuote(
   citation: AssistantCitation,
   now: number,
 ): SelectionQuoteEntry[] {
-  return upsert(entries, citation, {}, now, { touch: true, keepRecordedComment: true });
+  return upsert(entries, citation, {}, now, { touch: true });
 }
 
 export function toggleSelectionQuoteFavorite(
@@ -115,7 +107,6 @@ export function toggleSelectionQuoteFavorite(
   const existing = entries.find((entry) => entry.id === id);
   return upsert(entries, citation, { favorite: !(existing?.favorite ?? false) }, now, {
     touch: !existing,
-    keepRecordedComment: true,
   });
 }
 
@@ -125,21 +116,35 @@ export function setSelectionQuoteBookmark(
   bookmark: string | undefined,
   now: number,
 ): SelectionQuoteEntry[] {
-  return upsert(entries, citation, { bookmark: bookmark ?? null }, now, {
-    keepRecordedComment: true,
-  });
+  const existing = findSelectionQuote(entries, citation);
+  return upsert(entries, citation, { bookmark: bookmark ?? null }, now, { touch: !existing });
 }
 
-/** Saves edited quote text on the stored entry without marking it used. */
+/** Replaces a saved entry's text, keeping its favorite, bookmark and place in the list. */
 export function setSelectionQuoteComment(
   entries: ReadonlyArray<SelectionQuoteEntry>,
   citation: AssistantCitation,
   comment: string,
   now: number,
 ): SelectionQuoteEntry[] {
-  return upsert(entries, withAssistantCitationComment(citation, comment), {}, now, {
-    keepRecordedComment: true,
-  });
+  const previous = findSelectionQuote(entries, citation);
+  const edited = withAssistantCitationComment(citation, comment);
+  const rest = previous ? removeSelectionQuote(entries, previous.id) : entries;
+  const merged = findSelectionQuote(rest, edited);
+  return upsert(
+    rest,
+    edited,
+    {
+      favorite: (merged?.favorite ?? false) || (previous?.favorite ?? false),
+      bookmark: merged?.bookmark ?? previous?.bookmark ?? null,
+    },
+    now,
+    { touch: !previous && !merged },
+  ).map((entry) =>
+    previous && !merged && entry.id === selectionQuoteCitationKey(edited)
+      ? { ...entry, lastUsedAt: previous.lastUsedAt }
+      : entry,
+  );
 }
 
 export function removeSelectionQuote(
@@ -309,15 +314,14 @@ export function parseSelectionQuoteEntries(json: string | null): SelectionQuoteE
       if (typeof value !== "object" || value === null) continue;
       const candidate = value as Record<string, unknown>;
       const citation = parseStoredCitation(candidate.citation);
-      if (
-        !citation ||
-        typeof candidate.id !== "string" ||
-        typeof candidate.lastUsedAt !== "number"
-      ) {
+      if (!citation || typeof candidate.lastUsedAt !== "number") {
         continue;
       }
+      // Older versions keyed entries by selection only; rekey so every text is its own entry.
+      const id = selectionQuoteCitationKey(citation);
+      if (entries.some((entry) => entry.id === id)) continue;
       entries.push({
-        id: candidate.id,
+        id,
         citation,
         favorite: candidate.favorite === true,
         ...(typeof candidate.bookmark === "string" && candidate.bookmark

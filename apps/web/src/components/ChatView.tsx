@@ -263,7 +263,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId } from "~/lib/utils";
+import { newMessageId, randomUUID } from "~/lib/utils";
 import {
   isInSideChatPane,
   resolveThreadOpenRoute,
@@ -3470,18 +3470,31 @@ export default function ChatView(props: ChatViewProps) {
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
-  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
-    sideChat.openDraft(formatAssistantCitationForComposer(citation, citation.comment)),
+  const askInSideChatStable = useStableCallback(
+    (citation: AssistantCitation, image?: { readonly name: string; readonly url: string }) =>
+      sideChat.openDraft(
+        formatAssistantCitationForComposer(citation, citation.comment),
+        image
+          ? fetchQuotedImage(image).then((file) => [
+              {
+                type: "image" as const,
+                id: randomUUID(),
+                name: file.name,
+                mimeType: file.type,
+                sizeBytes: file.size,
+                previewUrl: URL.createObjectURL(file),
+                file,
+              },
+            ])
+          : undefined,
+      ),
   );
   // A quoted image joins the composer draft, where the same edit tools as a pasted image apply.
   const quoteImageStable = useStableCallback(
-    (image: { readonly name: string; readonly url: string }) => {
-      void fetch(image.url)
-        .then((response) => response.blob())
-        .then((blob) => new File([blob], image.name, { type: blob.type }))
+    (image: { readonly name: string; readonly url: string }) =>
+      fetchQuotedImage(image)
         .then((file) => composerRef.current?.addDroppedFiles([file]))
-        .catch(() => {});
-    },
+        .catch(() => {}),
   );
   const sendInSideChatStable = useStableCallback((citation: AssistantCitation) => {
     const text = formatAssistantCitationForComposer(citation, citation.comment).trim();
@@ -4974,4 +4987,10 @@ function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
 function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
   usePreviewSession(props.threadRef);
   return null;
+}
+
+function fetchQuotedImage(image: { readonly name: string; readonly url: string }): Promise<File> {
+  return fetch(image.url)
+    .then((response) => response.blob())
+    .then((blob) => new File([blob], image.name, { type: blob.type }));
 }

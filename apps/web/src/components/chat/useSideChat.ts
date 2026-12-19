@@ -22,7 +22,7 @@ import {
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { type ComposerImageAttachment, useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
@@ -38,7 +38,12 @@ export type SideChatMessage = Pick<
 > & { readonly titleSeed: string };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
-type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
+type SideChatStart = {
+  readonly message?: SideChatMessage;
+  readonly draft?: string;
+  /** Images for the unsent draft, where they get the composer's image edit tools. */
+  readonly draftImages?: Promise<ReadonlyArray<ComposerImageAttachment>>;
+};
 
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the thread,
@@ -168,6 +173,8 @@ export function useSideChat(input: {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
+      const images = await (content.draftImages ?? Promise.resolve([])).catch(() => []);
+      if (images.length > 0) drafts.addImages(targetRef, [...images]);
     }
     useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
@@ -183,10 +190,12 @@ export function useSideChat(input: {
   return {
     available: input.threadRef !== null,
     open: useStableCallback((message?: SideChatMessage) => begin(message ? { message } : {})),
-    openDraft: useStableCallback((draft: string) => {
-      if (!input.threadRef || pendingRef.current) return false;
-      void begin({ draft });
-      return true;
-    }),
+    openDraft: useStableCallback(
+      (draft: string, draftImages?: Promise<ReadonlyArray<ComposerImageAttachment>>) => {
+        if (!input.threadRef || pendingRef.current) return false;
+        void begin({ draft, ...(draftImages ? { draftImages } : {}) });
+        return true;
+      },
+    ),
   };
 }

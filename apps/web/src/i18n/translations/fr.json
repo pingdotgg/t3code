@@ -24109,16 +24109,17 @@
   "9adfd04b956230bf": "Enter cites; Alt sends; Shift opens a side chat; Alt+Shift sends the side chat. Tab completes.",
   "5366b3821e676b7c": "Quote, or type to search saved quotes...",
   "f75948ebb1afa828": "Bookmarks",
-  "3b3b6ebfd4ddb0b0": ["Use bookmarked quote: ", ["label"]],
   "9fc6c7c48c1d17b7": "Matching quotes",
-  "7b9a8f960ee0e5a7": "Change the highlighted saved quote's text",
-  "c63553b4b84aaf07": "Change: save the typed text on the highlighted quote or bookmark",
   "d253b9898166cedc": "Change",
   "a43f3bcb49b5dcca": "Favorite this quote to keep it at the top",
   "e0da204a7ed32ccc": "Bookmark: mark this quote with a symbol shown in the bar",
-  "c2c844d34c3d5074": "No saved quote matches.",
   "7c2c8db1aac36f4f": "The symbol shows in the bar above the list whenever this quote has one.",
   "e5cea635724b645c": "Remove bookmark",
   "f3d4bde36f123ba8": "Quote this attachment",
-  "039f9ecfebe3033e": "Quote this attachment in the composer"
+  "039f9ecfebe3033e": "Quote this attachment in the composer",
+  "15b91a155eb4d47c": "Send side chat",
+  "3c1b66a2c683daa3": "Send",
+  "b5060525db19f5dd": "Edit the highlighted saved text",
+  "be4d5e0eab12d468": "Change: edit the highlighted saved text, then Enter saves",
+  "cf5091a488397f1d": ["Cite with bookmarked text: ", ["label"]]
 }

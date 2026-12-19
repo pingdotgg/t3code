@@ -915,7 +915,7 @@ function UserTimelineRow({
           <div
             key={image.id}
             className={cn(
-              "bg-background/70",
+              "group/quote relative bg-background/70",
               image.source?.kind === "snap-shot" && image.previewUrl
                 ? cn(
                     "col-span-2",
@@ -987,6 +987,17 @@ function UserTimelineRow({
               <SnapShotAttachmentDetails
                 source={image.source}
                 onCopySnapshot={() => copySnapshot(image.id)}
+              />
+            ) : null}
+            {image.previewUrl ? (
+              <SelectionQuoteButton
+                attachment={{
+                  name: image.name,
+                  url: image.previewUrl,
+                  messageId: row.message.id,
+                  sourceKind: "user",
+                }}
+                className="absolute end-1 top-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/quote:opacity-100"
               />
             ) : null}
           </div>
@@ -1266,7 +1277,12 @@ function UserTimelineRow({
                             <DownloadIcon />
                           </SharedTooltipTrigger>
                           <SelectionQuoteButton
-                            attachment={{ name: label, url: file.previewUrl ?? null }}
+                            attachment={{
+                              name: label,
+                              url: file.previewUrl ?? null,
+                              messageId: row.message.id,
+                              sourceKind: "user",
+                            }}
                           />
                         </div>
                       );

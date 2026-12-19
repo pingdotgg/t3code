@@ -72,17 +72,20 @@ describe("selection quote history", () => {
     expect(entries[0]?.favorite).toBe(true);
   });
 
-  it("stores bookmark and comment independently on the same quote", () => {
+  it("keeps a bookmark through a text change and each text as its own entry", () => {
     let entries = setSelectionQuoteBookmark([], citation("quoted"), "★", 1);
     entries = setSelectionQuoteComment(entries, citation("quoted"), "look here", 2);
 
+    expect(entries).toHaveLength(1);
     expect(entries[0]?.bookmark).toBe("★");
-    expect(entries[0]?.citation.comment).toBe("look here");
     expect(selectionQuoteLabel(entries[0]!)).toBe("look here");
 
-    entries = setSelectionQuoteBookmark(entries, citation("quoted"), undefined, 3);
+    entries = setSelectionQuoteBookmark(entries, entries[0]!.citation, undefined, 3);
     expect(entries[0]?.bookmark).toBeUndefined();
     expect(entries[0]?.citation.comment).toBe("look here");
+
+    entries = recordSelectionQuote(entries, { ...citation("quoted"), comment: "other text" }, 4);
+    expect(entries.map(selectionQuoteLabel)).toEqual(["other text", "look here"]);
   });
 
   it("distinguishes quotes by source kind and drops removed entries", () => {
