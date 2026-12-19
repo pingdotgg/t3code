@@ -491,6 +491,10 @@ const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   161, 163,
 ]);
 
+// Only the target build knows which of its pending migrations will scan history.
+export const hasPendingLongMigration = (latest: number) =>
+  latest > 0 && migrationManifest.some(([id]) => id > latest && LONG_MIGRATION_IDS.has(id));
+
 // SQLite skips overflow pages during index builds, defeating filesystem read-ahead.
 // Closing another descriptor here would drop SQLite's POSIX locks. Only a child opens the file.
 const migrationPrefetch = Effect.fn("migrationPrefetch")(

@@ -59,12 +59,17 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const db = new NodeSqlite.DatabaseSync(databasePath);
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
-      for (const [id, name] of migrationManifest) insert.run(id, name);
       const preflight = (target = databasePath) =>
         runServicePreflight({ databasePath: target, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
+      for (const [id, name] of migrationManifest) {
+        // The running version cannot know whether a later build will scan history.
+        if (id === 163) expect(preflight()).toMatchObject({ status: "ready", longMigration: true });
+        insert.run(id, name);
+      }
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      expect(preflight()).not.toHaveProperty("longMigration");
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",

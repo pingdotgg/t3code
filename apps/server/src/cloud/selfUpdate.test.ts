@@ -28,6 +28,7 @@ interface HarnessOptions {
   readonly managed?: boolean;
   readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
   readonly preflight?: "ready" | "blocked";
+  readonly longMigration?: boolean;
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
   readonly beforeDownload?: Effect.Effect<void>;
@@ -70,6 +71,22 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   const runner = ProcessRunner.ProcessRunner.of({
     run: (input) =>
       Effect.gen(function* () {
+        if (input.command === "/usr/bin/ionice") {
+          order.push("prewarm");
+          expect(input.args).toEqual([
+            "-c3",
+            "/bin/dd",
+            `if=${config.dbPath}`,
+            "of=/dev/null",
+            "bs=1048576",
+            "count=128",
+          ]);
+          return yield* new ProcessRunner.ProcessTimeoutError({
+            command: input.command,
+            argumentCount: input.args.length,
+            timeoutMs: 90_000,
+          });
+        }
         if (input.command === "busctl") {
           // No user bus: the unit directory falls back to XDG_CONFIG_HOME or ~/.config.
           return {
@@ -121,7 +138,12 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         const result =
           options.preflight === "blocked"
             ? { status: "blocked", version: "1.1.0", reason: "local update required" }
-            : { status: "ready", version: "1.1.0", launcherProtocol: Number(named) };
+            : {
+                status: "ready",
+                version: "1.1.0",
+                launcherProtocol: Number(named),
+                longMigration: options.longMigration,
+              };
         return {
           stdout: JSON.stringify(result),
           stderr: "",
@@ -173,7 +195,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       ),
     ),
   );
-  return { selfUpdate, order, urls, baseDir, preflightProtocols };
+  return { selfUpdate, order, urls, baseDir, preflightProtocols, dbPath: config.dbPath };
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
@@ -341,6 +363,23 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       );
       yield* Deferred.succeed(accepted, "launcher-id");
       expect((yield* Fiber.join(first)).updateId).toBe("launcher-id");
+    }),
+  );
+
+  it.effect("prewarms only at install and still hands off if the read times out", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, dbPath } = yield* makeHarness({ longMigration: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+      yield* fs.writeFileString(dbPath, "");
+      yield* fs.truncate(dbPath, 128 * 1024 * 1024);
+      yield* selfUpdate.update({ targetVersion: "1.1.0", stageOnly: true });
+      expect(order).toEqual(["download", "extract", "preflight"]);
+      yield* selfUpdate
+        .update({ targetVersion: "1.1.0" })
+        .pipe(Effect.provideService(HostProcess.AvailableMemoryBytes, () => 1024 ** 3));
+      expect(order).toEqual(["download", "extract", "preflight", "preflight", "prewarm", "accept"]);
     }),
   );
 

@@ -103,3 +103,6 @@ adds the feature, and remove it in the PR that drops the feature.
   `packages/client-runtime/src/fleetUpdate.ts`, `apps/mobile/src/features/updates/`,
   `apps/mobile/src/components/ui/WorkspaceAppBar.android.tsx`,
   `apps/mobile-nitro/src/features/updates/`.
+- #107 Linux servers warm the database cache before restarting for an update that scans
+  history. The target release flags long migrations during preflight. See
+  `apps/server/src/cloud/servicePreflight.ts`, `selfUpdate.ts`, and `bootService.ts`.

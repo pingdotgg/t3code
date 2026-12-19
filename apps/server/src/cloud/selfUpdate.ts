@@ -44,7 +44,7 @@ import {
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
-import { runStagedServicePreflight } from "./servicePreflight.ts";
+import { prewarmDatabase, runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import {
   compareExactServiceVersions,
@@ -227,6 +227,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
     return yield* Effect.gen(function* () {
       yield* reportProgress("downloading");
+      let longMigration = false;
       const paths = yield* ensurePinnedRuntimeInstalled({
         baseDir: serverConfig.baseDir,
         version: targetVersion,
@@ -245,6 +246,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             targetVersion,
             databasePath: serverConfig.dbPath,
             launcherProtocol,
+            onLongMigration: () => {
+              longMigration = true;
+            },
           }),
       }).pipe(
         Effect.mapError((error) => {
@@ -274,6 +278,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         return { targetVersion, method: "boot-service" as const };
       }
       yield* reportProgress("installing");
+      if (platform === "linux" && longMigration) {
+        yield* prewarmDatabase({ fs, runner, databasePath: serverConfig.dbPath });
+      }
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
           Effect.mapError((error) =>

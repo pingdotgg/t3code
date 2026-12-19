@@ -1,11 +1,13 @@
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { checkMigrationHistory } from "../persistence/Migrations.ts";
+import { checkMigrationHistory, hasPendingLongMigration } from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
@@ -30,6 +32,7 @@ export type ServicePreflightResult =
       readonly version: string;
       /** The launcher protocol the server named; it accepts no other in reply. */
       readonly launcherProtocol: SupportedLauncherProtocol;
+      readonly longMigration?: true;
     }
   | {
       readonly status: "blocked";
@@ -69,10 +72,15 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  const { reason, latest } = checkMigrationHistory(recorded);
+  if (reason !== undefined) return { status: "blocked", version, reason };
 
-  return { status: "ready", version, launcherProtocol };
+  return {
+    status: "ready",
+    version,
+    launcherProtocol,
+    ...(hasPendingLongMigration(latest) ? { longMigration: true } : {}),
+  };
 }
 
 function decodeServicePreflightResult(
@@ -88,7 +96,12 @@ function decodeServicePreflightResult(
     record.launcherProtocol === launcherProtocol &&
     typeof record.version === "string"
   ) {
-    return { status: "ready", version: record.version, launcherProtocol };
+    return {
+      status: "ready",
+      version: record.version,
+      launcherProtocol,
+      ...(record.longMigration === true ? { longMigration: true } : {}),
+    };
   }
   if (
     record.status === "blocked" &&
@@ -100,6 +113,43 @@ function decodeServicePreflightResult(
   return undefined;
 }
 
+// Read sequentially while the old server can still answer requests. A separate process
+// avoids releasing SQLite's POSIX locks when the reader closes its descriptor.
+export const prewarmDatabase = Effect.fn("cloud.service_preflight.prewarm_database")(
+  function* (input: {
+    readonly fs: FileSystem.FileSystem;
+    readonly runner: ProcessRunner.ProcessRunner["Service"];
+    readonly databasePath: string;
+  }) {
+    const info = yield* input.fs.stat(input.databasePath);
+    const MiB = 1024 * 1024;
+    if (info.type !== "File" || Number(info.size) < 128 * MiB) return;
+    const available = yield* HostProcess.AvailableMemoryBytes;
+    // Some containers report the host's entire memory or an effectively unlimited value.
+    const count = Math.min(
+      Math.ceil(Number(info.size) / MiB),
+      Math.floor((available() * 0.75) / MiB),
+      4096,
+    );
+    if (count < 1) return;
+    const result = yield* input.runner.run({
+      command: "/usr/bin/ionice",
+      args: [
+        "-c3",
+        "/bin/dd",
+        `if=${input.databasePath}`,
+        "of=/dev/null",
+        `bs=${MiB}`,
+        `count=${count}`,
+      ],
+      timeout: Duration.seconds(90),
+    });
+    yield* Effect.annotateCurrentSpan({ blocks: count, exitCode: result.code });
+  },
+  // Missing utilities, slow storage and unreadable files must never prevent an update.
+  Effect.ignore(),
+);
+
 /** Asks a staged runtime whether it can run on this database under this launcher protocol. */
 export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_staged")(
   function* (input: {
@@ -108,6 +158,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     readonly targetVersion: string;
     readonly databasePath: string;
     readonly launcherProtocol?: SupportedLauncherProtocol;
+    readonly onLongMigration?: () => void;
   }) {
     // Local installs bring their own launcher. Older builds may predate protocol 4,
     // but every stable release since 0.0.43 accepts 3.
@@ -158,5 +209,6 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
         reason: preflight.reason,
       });
     }
+    if (preflight.longMigration) input.onLongMigration?.();
   },
 );

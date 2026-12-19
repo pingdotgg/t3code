@@ -19,7 +19,7 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { runStagedServicePreflight } from "./servicePreflight.ts";
+import { prewarmDatabase, runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -1394,6 +1394,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     }
 
+    let longMigration = false;
     yield* ensurePinnedRuntimeInstalled({
       ...(options?.onProgress === undefined ? {} : { onProgress: options.onProgress }),
       baseDir: input.baseDir,
@@ -1411,6 +1412,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           runtime,
           targetVersion: input.cliVersion,
           databasePath: dbPath,
+          onLongMigration: () => {
+            longMigration = true;
+          },
         }),
     }).pipe(
       Effect.mapError((error) =>
@@ -1462,6 +1466,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         ? manager.handoff
         : undefined;
     if (installed && start && handoff === undefined) {
+      if (platform === "linux" && longMigration) {
+        yield* prewarmDatabase({ fs, runner, databasePath: dbPath });
+      }
       yield* stopForRestart(manager.stop);
     }
 
