@@ -51,6 +51,13 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each(["'my app/a&b.ts'", "my\\ app/a\\&b.ts"])("resolves the shell argument %s", (arg) => {
+    const links = extractTerminalLinks("cat " + arg);
+    expect(links.map((link) => resolveTerminalLinkTarget(link.text, "/repo"))).toEqual([
+      "/repo/my app/a&b.ts",
+    ]);
+  });
+
   it("ends an escaped-space path at an unescaped shell operator", () => {
     expect(extractTerminalLinks("cat my\\ app/a.ts|grep x").map((link) => link.text)).toEqual([
       "my app/a.ts",
