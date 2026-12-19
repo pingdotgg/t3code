@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useNavigate } from "@tanstack/react-router";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -475,6 +476,7 @@ export function WrappedPage() {
   const relayDiscovery = useRelayEnvironmentDiscovery();
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
   const [started, setStarted] = useState(false);
+  const [frozenModel, setFrozenModel] = useState<WrappedStoryModel | null>(null);
   const [beatIndex, setBeatIndex] = useState(1);
   const [hideMoney, setHideMoney] = useState(false);
   const [connectingRelayIds, setConnectingRelayIds] = useState<ReadonlySet<EnvironmentId>>(
@@ -571,8 +573,9 @@ export function WrappedPage() {
 
   const isExiting = exitingTo !== null;
 
+  const activeModel = frozenModel ?? live.storyModel;
   let content: React.ReactNode;
-  if (!started || live.storyModel === null) {
+  if (!started || activeModel === null) {
     content = (
       <WrappedLaunchScreen
         environments={live.environments}
@@ -586,7 +589,10 @@ export function WrappedPage() {
         }
         canStart={live.storyModel !== null && readyCount > 0}
         allFailedOrDenied={allFailedOrDenied}
-        onStart={() => setStarted(true)}
+        onStart={() => {
+          setFrozenModel(live.storyModel);
+          setStarted(true);
+        }}
         onRetry={handleReconnect}
         onConnectRelay={handleConnectRelay}
         onConnectAllRelay={handleConnectAllRelay}
@@ -594,13 +600,13 @@ export function WrappedPage() {
         onClose={handleClose}
       />
     );
-  } else if (live.storyModel.isEmpty) {
+  } else if (activeModel.isEmpty) {
     content = <NoPromptsScreen onNewThread={handleClose} />;
   } else {
     content = (
       <div data-wrapped-story-bloom="">
         <HorizonGabrielWrapped
-          model={live.storyModel}
+          model={activeModel}
           initialBeatIndex={beatIndex}
           hideMoney={hideMoney}
           setHideMoney={setHideMoney}

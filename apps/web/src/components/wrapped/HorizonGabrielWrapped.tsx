@@ -491,7 +491,9 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
   const topProject = projects[0] ?? null;
   const runnerUps = projects.slice(1);
   const notablePrs = model.notablePullRequests.slice(0, portrait ? 1 : 2);
-  const totalRuns = effectiveProjects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  const topProjSum = effectiveProjects.reduce((sum, p) => sum + p.runs, 0);
+  const totalRuns = Math.max(model.runs, topProjSum, 1);
+  const projectCount = Math.max(model.totalProjects, effectiveProjects.length);
   const topPct = topProject ? Math.round((topProject.runs / totalRuns) * 100) : 0;
 
   const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
@@ -547,14 +549,14 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
           </div>
           <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(280) }}>
             {topProject ? (
-              effectiveProjects.length > 1 ? (
+              projectCount > 1 ? (
                 <T>
                   <b>
                     <Var>{topProject.runs.toLocaleString("en-US")}</Var>
                   </b>{" "}
                   runs on your #1 project (
                   <b>
-                    <Var>{effectiveProjects.length}</Var>
+                    <Var>{projectCount}</Var>
                   </b>{" "}
                   projects total).
                 </T>
@@ -2734,7 +2736,7 @@ function FinaleBeat({
       }))}
       finishLabel={copy.cardFrame}
       setFinish={setFrame}
-      exportPng={() => exportGraphicCardPng(model, frame, hideMoney, copy)}
+      exportPng={() => exportGraphicCardPng(model, layout, frame, hideMoney, copy)}
       copy={copy}
       onBack={onBack}
       onReplay={onReplay}

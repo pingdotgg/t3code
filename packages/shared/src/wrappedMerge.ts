@@ -65,6 +65,7 @@ export interface WrappedMergedSummary {
   readonly activeAgentHours: number;
   readonly longestTurnMinutes: number;
   readonly activeDays: number;
+  readonly totalProjects: number;
   readonly longestStreakDays: number;
   readonly peakHour: number;
   readonly weekendShare: number;
@@ -787,6 +788,7 @@ export function mergeWrappedSummaries(
     activeAgentHours: Math.round((activeAgentSeconds / 3600) * 10) / 10,
     longestTurnMinutes: Math.round(longestTurnSeconds / 60),
     activeDays: sortedActiveDays.length,
+    totalProjects: projectMap.size,
     longestStreakDays,
     peakHour,
     weekendShare,

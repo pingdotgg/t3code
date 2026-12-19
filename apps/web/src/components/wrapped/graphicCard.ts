@@ -225,14 +225,16 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
     track: -0.022,
   });
 
-  // Top projects horizontal share bar (uses all named projects so % and count match Slide 1)
-  const totalProjRuns = effectiveProjects.reduce((sum, p) => sum + p.runs, 0) || 1;
+  // Top projects horizontal share bar (uses true project count and full run total)
+  const topProjSum = effectiveProjects.reduce((sum, p) => sum + p.runs, 0);
+  const totalProjRuns = Math.max(model.runs, topProjSum, 1);
+  const projectCount = Math.max(model.totalProjects, effectiveProjects.length);
   const leftCap = topProject
     ? topProject.title.toUpperCase()
     : `${model.activeDays.toLocaleString("en-US")} DAYS`;
   const rightCap =
-    effectiveProjects.length > 1
-      ? `${effectiveProjects.length} PROJECTS`
+    projectCount > 1
+      ? `${projectCount} PROJECTS`
       : model.netDeletingPullRequests > 0
         ? `${model.netDeletingPullRequests} NET-DELETING`
         : `${model.threads.toLocaleString("en-US")} THREADS`;
@@ -909,9 +911,10 @@ export function buildGraphicCardScene(
 /* No film grain here: the card is flat colour. */
 export function exportGraphicCardPng(
   model: WrappedStoryModel,
+  layout: "land" | "port",
   frame: GraphicFrame,
   hideMoney: boolean,
   copy: WrappedCopy,
 ): Promise<Blob> {
-  return exportScenePng(() => buildGraphicCardScene(model, "land", frame, hideMoney, copy), false);
+  return exportScenePng(() => buildGraphicCardScene(model, layout, frame, hideMoney, copy), false);
 }

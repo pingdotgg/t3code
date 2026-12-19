@@ -114,6 +114,7 @@ export interface WrappedStoryModel {
   readonly linesDeleted: number;
   readonly filesEdited: number;
   readonly topProjects: readonly WrappedProjectStat[];
+  readonly totalProjects: number;
   readonly deepestThread: WrappedDeepestThread | null;
   readonly notablePullRequests: readonly WrappedNotablePullRequest[];
   readonly monthlyOutput: readonly WrappedMonthlyOutput[];
@@ -385,22 +386,23 @@ function resolveBehaviorArchetype(input: {
   readonly timing: WrappedTimingVariant;
 }): WrappedBehaviorArchetype {
   if (input.isShortHistory) return "builder";
-  if (
-    input.peakConcurrentAgents >= 6 ||
-    input.subagentsSpawned >= 50 ||
-    input.maxSubagentFanOut >= 4
-  ) {
-    return "orchestrator";
-  }
   const mobileShare = input.humanPrompts > 0 ? input.mobilePrompts / input.humanPrompts : 0;
-  if (input.mobilePrompts >= 40 && mobileShare >= 0.08) {
+  if (input.mobilePrompts >= 40 && mobileShare >= 0.12) {
     return "mobile-commander";
   }
   if (
-    input.providerHandoffs >= 15 &&
+    input.providerHandoffs >= 25 &&
     (input.modelHabit === "duet" || input.modelHabit === "shuffle")
   ) {
     return "polyglot";
+  }
+  const subagentRatio = input.subagentsSpawned / Math.max(1, input.humanPrompts);
+  if (
+    (input.subagentsSpawned >= 120 && subagentRatio >= 0.15) ||
+    input.peakConcurrentAgents >= 10 ||
+    input.maxSubagentFanOut >= 8
+  ) {
+    return "orchestrator";
   }
   if (input.mergedPullRequests >= 15 && input.subagentsSpawned < 25) {
     return "solo-shipper";
@@ -697,6 +699,7 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     linesDeleted: o.shipping.linesDeleted ?? 0,
     filesEdited: o.shipping.filesEdited ?? 0,
     topProjects: o.topProjects,
+    totalProjects: Math.max(summary.totalProjects, o.topProjects.length),
     deepestThread: o.deepestThread,
     notablePullRequests: o.shipping.notablePullRequests ?? [],
     monthlyOutput,
