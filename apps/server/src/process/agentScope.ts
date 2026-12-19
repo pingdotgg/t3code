@@ -20,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { CGROUP_ROOT, cgroup2MountPoint } from "./cgroup.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -181,10 +182,18 @@ export const make = Effect.gen(function* () {
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
 
+  const cgroupRoot = yield* Effect.cached(
+    fileSystem.readFileString("/proc/self/mountinfo").pipe(
+      Effect.map(cgroup2MountPoint),
+      Effect.orElseSucceed(() => CGROUP_ROOT),
+    ),
+  );
+
   const readCgroupFile = (controlGroup: string, file: string) =>
-    fileSystem
-      .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
-      .pipe(Effect.orElseSucceed(() => ""));
+    cgroupRoot.pipe(
+      Effect.flatMap((root) => fileSystem.readFileString(path.join(root, controlGroup, file))),
+      Effect.orElseSucceed(() => ""),
+    );
 
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
@@ -473,12 +482,13 @@ export const make = Effect.gen(function* () {
     // cgroup.kill (Linux 5.14+) kills the whole tree at once; systemd's kill is the fallback.
     const killedByCgroup =
       controlGroup.length > 0 &&
-      (yield* fileSystem
-        .writeFileString(path.join("/sys/fs/cgroup", controlGroup, "cgroup.kill"), "1")
-        .pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        ));
+      (yield* cgroupRoot.pipe(
+        Effect.flatMap((root) =>
+          fileSystem.writeFileString(path.join(root, controlGroup, "cgroup.kill"), "1"),
+        ),
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      ));
     if (killedByCgroup) return true;
     const killed = yield* run(scope.systemctl, [
       "--user",
@@ -507,8 +517,9 @@ export const make = Effect.gen(function* () {
       sliceControlGroup = controlGroup;
     }
     const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
+    const root = yield* cgroupRoot;
     const entries = yield* fileSystem
-      .readDirectory(path.join("/sys/fs/cgroup", ownedControlGroup))
+      .readDirectory(path.join(root, ownedControlGroup))
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     const threadByUnit = new Map(
       [...scopeByThread].flatMap(([threadId, tracked]) =>
