@@ -443,6 +443,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // Native Codex needs its adjacent host; launchers resolve their own payloads.
   const localKind = Effect.fn("CodexInstallation.localKind")(
     function* (realExecutablePath: string) {
+      // cmd.exe re-parses a batch shim's %*, which breaks the quoted -c overrides managed launches pass.
+      if (platform === "win32" && /\.(?:cmd|bat)$/iu.test(realExecutablePath)) return null;
       if (yield* isLauncherExecutable({ realExecutablePath, platform, fs, path })) {
         return "launcher";
       }
