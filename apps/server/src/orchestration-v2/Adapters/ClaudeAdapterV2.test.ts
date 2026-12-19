@@ -6617,6 +6617,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       title: "warns that a steer Claude never read before Stop was not delivered",
     },
     {
+      // A person's answer to a retained question is sent by the server on their behalf.
+      readBy: "none",
+      creationSource: "server",
+      title: "warns about an unread answer the server sent for a person",
+    },
+    {
+      readBy: "none",
+      requeuedIfUnread: true,
+      title: "asks nobody to resend an unread steer the orchestrator requeues",
+    },
+    {
       readBy: "started",
       title: "leaves a command alone once Claude has read the steer",
     },
@@ -6624,8 +6635,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       readBy: "assistant",
       title: "lets Claude read a steer after moving its foreground command to the background",
     },
-  ] as const)("$title", ({ readBy }) =>
+  ] as const)("$title", ({ readBy, ...row }) =>
     Effect.gen(function* () {
+      const requeued = "requeuedIfUnread" in row;
       const toolUseId = "toolu-unread-steer-bash";
       const moves: string[] = [];
       const harness = yield* makeWakeHarnessWithOptions({
@@ -6681,9 +6693,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         runId: firstInput.runId,
         providerThread: harness.providerThread,
         providerTurnId,
+        ...(requeued ? { requeuedIfUnread: true } : {}),
         message: {
           createdBy: "user",
-          creationSource: "web",
+          creationSource: "creationSource" in row ? row.creationSource : "web",
           messageId: MessageId.make("unread-steer"),
           text: steerText,
           attachments: [],
@@ -6764,8 +6777,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const undelivered = notices.find((message) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(message ?? ""),
       );
-      if (readBy !== "none") {
+      if (readBy !== "none" || requeued) {
         assert.isUndefined(undelivered);
+        // The orchestrator requeues the unread notice from this receipt.
+        if (requeued) {
+          const receipts = harness.events.flatMap((event) =>
+            event.type === "steer.updated" ? [event.status] : [],
+          );
+          assert.equal(receipts.at(-1), "cancelled");
+        }
         return;
       }
       assert.isDefined(

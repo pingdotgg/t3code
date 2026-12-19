@@ -2978,6 +2978,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" },
+    // The orchestrator requeues this one, so it must see it as unread.
+    {
+      codex: "rejects a requeued notice",
+      recorded: false,
+      rejected: true,
+      requeuedIfUnread: true,
+      end: "completed",
+    },
   ] as const)("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const nativeThreadId = `steer-delivery-thread-${scenario.end}-${scenario.recorded}`;
@@ -3062,6 +3070,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         .steerTurn({
           ...turnInput,
           providerTurnId,
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
           message: {
             ...turnInput.message,
             messageId: steerMessageId,
@@ -3082,7 +3091,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { messageId: steerMessageId, status: "pending", runId: turnInput.runId },
           // Still pending at the end means unread: the orchestrator cancels or resends it.
           ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turnInput.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  runId: turnInput.runId,
+                },
+              ]
             : []),
         ],
       );

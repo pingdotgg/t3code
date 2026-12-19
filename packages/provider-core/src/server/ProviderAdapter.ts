@@ -711,6 +711,11 @@ export interface ProviderAdapterV2SteerInput {
   readonly modelSelection?: ModelSelection;
   /** The thread's MCP app notes; the adapter sends those the agent has not seen yet. */
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
+  /**
+   * The orchestrator sends this steer again as a turn if the provider never reads it. Report one
+   * that could not be submitted as `cancelled`, and tell nobody to resend one dropped unread.
+   */
+  readonly requeuedIfUnread?: boolean;
 }
 
 export interface ProviderAdapterV2InterruptInput {
