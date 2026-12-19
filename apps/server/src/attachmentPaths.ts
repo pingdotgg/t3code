@@ -36,7 +36,7 @@ function textSidecars(path: string): [string, ...string[]] {
       `${base}-v4.txt`,
       ...v3,
     ];
-  if (extension === ".ipynb") return [`${base}-v5.txt`, `${base}-v4.txt`, ...v3];
+  if (extension === ".ipynb") return [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
   if (extension === ".odp")
     return [`${base}-v7.txt`, `${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
   if (extension === ".ods" || extension === ".xlsx") return [`${base}-v4.txt`, ...v3];
