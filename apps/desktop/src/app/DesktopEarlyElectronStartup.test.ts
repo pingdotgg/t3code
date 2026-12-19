@@ -6,6 +6,7 @@ import {
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
+  resolveMacDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
@@ -86,6 +87,22 @@ describe("DesktopEarlyElectronStartup", () => {
         null,
       );
     });
+  });
+
+  it("turns off vsync-aligned scroll presentation on macOS, keeping the user's list", () => {
+    const none = { enableFeatures: null, disableFeatures: null };
+    assert.equal(resolveMacDisableFeaturesSwitch(none), "VSyncAlignedPresentationForScrolling");
+    assert.equal(
+      resolveMacDisableFeaturesSwitch({ ...none, disableFeatures: "Foo" }),
+      "Foo,VSyncAlignedPresentationForScrolling",
+    );
+    assert.equal(
+      resolveMacDisableFeaturesSwitch({
+        ...none,
+        enableFeatures: "VSyncAlignedPresentationForScrolling",
+      }),
+      null,
+    );
   });
 });
 
