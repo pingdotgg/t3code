@@ -382,7 +382,7 @@ function SourceControlSectionSkeleton({
   title,
   headerAction,
 }: {
-  readonly id?: string;
+  readonly id?: string | undefined;
   readonly title: ReactNode;
   readonly headerAction?: ReactNode;
 }) {
@@ -599,7 +599,7 @@ export function SourceControlSettingsPanel() {
       ) : environmentId === null || isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
-            id={searchableSetting("source-control").id}
+            id={environmentId === null ? searchableSetting("source-control").id : undefined}
             title={
               <>
                 {gt`Version Control`}
