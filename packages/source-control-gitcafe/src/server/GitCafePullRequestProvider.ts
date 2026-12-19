@@ -284,7 +284,7 @@ export const make = Effect.gen(function* () {
           new PullRequestProviderError({
             provider: SourceControlProviderKind.make("gitcafe"),
             operation,
-            reason: error.reason,
+            reason: error.status === 403 ? "forbidden" : error.reason,
             detail: error.detail,
             cause: error,
           }),

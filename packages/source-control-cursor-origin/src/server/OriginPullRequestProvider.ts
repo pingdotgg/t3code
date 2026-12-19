@@ -173,7 +173,12 @@ export const make = Effect.gen(function* () {
     new PullRequestProviderError({
       provider: SourceControlProviderKind.make("cursor-origin"),
       operation,
-      reason: error.reason === "invalid-response" ? "failed" : error.reason,
+      reason:
+        error.httpStatus === 403
+          ? "forbidden"
+          : error.reason === "invalid-response"
+            ? "failed"
+            : error.reason,
       ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
       detail: error.detail,
       cause: error,

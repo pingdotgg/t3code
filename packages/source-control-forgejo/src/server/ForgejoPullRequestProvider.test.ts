@@ -339,3 +339,26 @@ it.effect("lists organization labels after repository labels, tolerating a perso
     });
   }),
 );
+
+it.effect("reports a denied pull request read as forbidden", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: () =>
+            Effect.fail(
+              new ForgejoCli.ForgejoCliError({
+                command: "fj",
+                cwd: "/forgejo",
+                detail: "403 Forbidden",
+                reason: "forbidden",
+                httpStatus: 403,
+              }),
+            ),
+        }),
+      ),
+    );
+    const error = yield* provider.getChangeRequest(fastForwardOnly).pipe(Effect.flip);
+    assert.strictEqual(error.reason, "forbidden");
+  }),
+);

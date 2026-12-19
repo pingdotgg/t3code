@@ -376,10 +376,11 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect("reports a refused token as unauthenticated and a limit as rate-limited", () =>
+  it.effect("reports a refused token, a denied read and a limit by their reasons", () =>
     Effect.gen(function* () {
       for (const [status, reason] of [
         [401, "unauthenticated"],
+        [403, "forbidden"],
         [429, "rate-limited"],
       ] as const) {
         const server = fakeGitCafe(
