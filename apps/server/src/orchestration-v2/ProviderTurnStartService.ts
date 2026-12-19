@@ -2896,33 +2896,29 @@ export const layer: Layer.Layer<
         acceptedAttempts,
         nativeInputRunIds,
         legacyInputRunIds,
-        missedRunIds,
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
-      // prompt. A handoff whose own prompt was never accepted still owes them, even once injected.
+      // prompt.
       const unansweredRunIds = new Set(
-        [
-          ...effectiveHandoffs,
-          ...projection.contextHandoffs.filter((handoff) => missedRunIds.has(handoff.targetRunId)),
-        ].flatMap((handoff) => {
+        effectiveHandoffs.flatMap((handoff) => {
           if (
             handoff.threadId !== projection.thread.id ||
             handoff.toProviderThreadId !== providerThread.id
           )
             return [];
-          // Merge-back ranges number another thread's runs; matching source provider threads
-          // keeps them, and the destination's own runs, out.
+          // Merge-back ranges number another thread's runs, so only this thread's provider
+          // threads count. The destination's own answers still end what is owed.
           const covered = projection.runs.filter(
             (source) =>
               source.ordinal >= handoff.coveredRunOrdinals.from &&
               source.ordinal <= handoff.coveredRunOrdinals.to &&
               source.ordinal < run.ordinal &&
               source.providerThreadId !== null &&
-              source.providerThreadId !== providerThread.id &&
-              handoff.fromProviderThreadIds.includes(source.providerThreadId),
+              (source.providerThreadId === providerThread.id ||
+                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
           );
           const lastAnswered = Math.max(
             0,
@@ -2937,6 +2933,7 @@ export const layer: Layer.Layer<
           return covered
             .filter(
               (source) =>
+                source.providerThreadId !== providerThread.id &&
                 (source.status === "failed" || source.status === "interrupted") &&
                 source.ordinal > lastAnswered,
             )
