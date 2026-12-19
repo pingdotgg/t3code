@@ -255,7 +255,18 @@ const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+
 // The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
 // column counts from 0, so only the line is read.
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
-const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
+// `SyntaxError: `, or a `[plugin:<name>] ` tag whose name is `[\w:-]+`, ending where the candidate
+// starts. Tested from the end rather than with one unanchored `$`, which makes the engine try every
+// start position in the prefix: with a candidate every few characters that is quadratic.
+const BABEL_PLUGIN_NAME_PATTERN = /^[\w:-]+$/u;
+function isBabelPrefix(before: string): boolean {
+  if (before.endsWith("SyntaxError: ")) return true;
+  if (!before.endsWith("] ")) return false;
+  const open = before.lastIndexOf("[plugin:", before.length - 2);
+  if (open === -1) return false;
+  const name = before.slice(open + "[plugin:".length, before.length - 2);
+  return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
+}
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
 // its column counts from 1, so both are read.
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
@@ -441,6 +452,20 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
+  // Accepted matches never overlap, so sorted by `start` they are sorted by `end`: a candidate can
+  // only collide with a contiguous run, found by binary search. Candidates keep their own order, so
+  // the first one offered still wins.
+  const accepted = [...existing].sort((a, b) => a.start - b.start);
+  const firstOverlapping = (candidate: { start: number; end: number }): number => {
+    let low = 0;
+    let high = accepted.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (accepted[middle]!.end > candidate.start) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
@@ -500,19 +525,20 @@ function collectMatches(
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
+    const before = line.slice(0, start);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? (quotedPath !== undefined
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
-              (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
+              (!continues && isBabelPrefix(before)
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^\[error\] $/u.test(line.slice(0, start))
+              (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
+              (!continues && /^(?:ERROR|WARNING) in $/u.test(before)
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (continues ? null : ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(afterPath)) ??
@@ -548,10 +574,20 @@ function collectMatches(
         candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
     }
 
-    const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
+    const from = firstOverlapping(candidate);
+    let collides = false;
+    for (let index = from; index < accepted.length; index += 1) {
+      const other = accepted[index]!;
+      if (other.start >= candidate.end) break;
+      if (overlaps(candidate, other)) {
+        collides = true;
+        break;
+      }
+    }
     if (collides) continue;
 
     matches.push(candidate);
+    accepted.splice(from, 0, candidate);
   }
 
   return matches;
