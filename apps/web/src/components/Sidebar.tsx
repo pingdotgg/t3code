@@ -1165,6 +1165,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
+  const deletingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -3335,6 +3336,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const attemptDelete = useStableCallback(async (threadRef: ScopedThreadRef) => {
+    const key = scopedThreadKey(threadRef);
+    if (deletingThreadKeysRef.current.has(key)) return;
+    deletingThreadKeysRef.current.add(key);
+    const result = await deleteThread(threadRef).finally(() =>
+      deletingThreadKeysRef.current.delete(key),
+    );
+    if (result._tag === "Success") {
+      removeFromSelection([key]);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to delete thread`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+        }),
+      );
+    }
+  });
+
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -3591,18 +3613,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
-            const result = await deleteThread(threadRef);
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Failed to delete thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
+            await attemptDelete(threadRef);
             return;
           }
           default:
@@ -4183,6 +4194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isRenaming={renamingThreadKey === threadKey}
                           renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                           onContextMenu={handleThreadContextMenu}
+                          onDelete={attemptDelete}
                           onSettle={attemptSettleStable}
                           onActionSweepStart={startActionSweep}
                           onUnsettle={attemptUnsettle}

@@ -59,6 +59,7 @@ import {
   PinOffIcon,
   SquarePenIcon,
   TerminalIcon,
+  Trash2Icon,
   Undo2Icon,
   UnplugIcon,
   XIcon,
@@ -79,6 +80,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { shortcutModifierStore } from "../../shortcutModifierState";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -115,6 +117,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  isQuickDeleteModifier,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   type SidebarSection,
@@ -939,6 +942,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onDelete?: (threadRef: ScopedThreadRef) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1019,6 +1023,76 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+// Watch Shift only while the pointer is over this row. Keep updates local to the button.
+function createQuickDeleteHover() {
+  let hovered = false;
+  let notify: (() => void) | undefined;
+  let stop: (() => void) | undefined;
+  const syncSubscription = () => {
+    stop?.();
+    stop = hovered && notify ? shortcutModifierStore.subscribe(notify) : undefined;
+  };
+  return {
+    subscribe(listener: () => void) {
+      notify = listener;
+      syncSubscription();
+      return () => {
+        notify = undefined;
+        syncSubscription();
+      };
+    },
+    setHovered(next: boolean) {
+      if (hovered === next) return;
+      hovered = next;
+      syncSubscription();
+      notify?.();
+    },
+    getSnapshot: () => hovered && isQuickDeleteModifier(shortcutModifierStore.getSnapshot()),
+  };
+}
+
+function QuickDeleteButton({
+  hover,
+  threadRef,
+  title,
+  onDelete,
+  messages,
+}: {
+  hover: ReturnType<typeof createQuickDeleteHover>;
+  threadRef: ScopedThreadRef;
+  title: string;
+  onDelete: (threadRef: ScopedThreadRef) => void;
+  messages: MessageResolver;
+}) {
+  const visible = useSyncExternalStore(hover.subscribe, hover.getSnapshot);
+  if (!visible) return null;
+  return (
+    <SharedTooltipTrigger
+      side="right"
+      label={messages(msg`This permanently clears conversation history for this thread.`)}
+      render={
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={messages(msg`Delete ${{ title }}`)}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (isQuickDeleteModifier(event)) onDelete(threadRef);
+          }}
+          className="-mr-1 inline-flex h-5 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive hover:bg-destructive/15"
+        />
+      }
+    >
+      <Trash2Icon aria-hidden className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1027,6 +1101,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onCancelRename,
     onCommitRename,
     onContextMenu,
+    onDelete,
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
@@ -1181,6 +1256,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
+  const [quickDelete] = useState(createQuickDeleteHover);
+  const handlePointerEnter = (event: ReactPointerEvent) => {
+    intentPrefetch.onPointerEnter?.(event);
+    if (event.pointerType !== "touch") quickDelete.setHovered(true);
+  };
+  const handlePointerLeave = () => {
+    intentPrefetch.onPointerLeave?.();
+    quickDelete.setHovered(false);
+  };
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef);
   };
@@ -1872,6 +1956,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const deleteButton =
+    onDelete && canOperateThread && !isRenaming && !snoozeMenuOpen && !sortable?.isDragging ? (
+      <QuickDeleteButton
+        hover={quickDelete}
+        threadRef={threadRef}
+        title={thread.title}
+        onDelete={onDelete}
+        messages={messages}
+      />
+    ) : null;
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -1971,8 +2065,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
-              onPointerEnter={intentPrefetch.onPointerEnter}
-              onPointerLeave={intentPrefetch.onPointerLeave}
+              onPointerEnter={handlePointerEnter}
+              onPointerLeave={handlePointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
@@ -2159,7 +2253,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {props.sweepAction !== null ? dragDestination : null}
+            {props.sweepAction !== null ? dragDestination : deleteButton}
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
@@ -2198,8 +2292,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
             onClick={handleClick}
-            onPointerEnter={intentPrefetch.onPointerEnter}
-            onPointerLeave={intentPrefetch.onPointerLeave}
+            onPointerEnter={handlePointerEnter}
+            onPointerLeave={handlePointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}
             onDoubleClick={handleDoubleClick}
             onKeyDown={handleKeyDown}
@@ -2333,7 +2427,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {props.sweepAction !== null ? dragDestination : null}
+            {props.sweepAction !== null ? dragDestination : deleteButton}
           </div>
           {middleFolds ? null : (
             <div
