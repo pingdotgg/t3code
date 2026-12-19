@@ -47,6 +47,66 @@ describe("saved stack navigation", () => {
     ]);
     expect(savedPullRequestStack([link], { ...reference, number: 1 })?.number).toBe(3);
   });
+  it("prefers synced links over newer unsynced links for stacks and layer metadata", () => {
+    const unsynced: ThreadPullRequestLink = {
+      ...link,
+      linkedAt: "2026-09-09T11:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    const unsyncedSibling: ThreadPullRequestLink = {
+      ...unsynced,
+      number: 1,
+      url: "https://github.com/acme/web/pull/1",
+    };
+    const newerSynced: ThreadPullRequestLink = {
+      ...link,
+      snapshot: {
+        ...link.snapshot!,
+        title: "Renamed top",
+        isDraft: true,
+        syncedAt: "2026-09-09T12:00:00Z",
+      },
+    };
+    expect(savedPullRequestStack([link, unsynced], reference)?.layers[1]).toMatchObject({
+      title: "Top layer",
+      isDraft: false,
+    });
+    expect(
+      savedPullRequestStack([link, unsyncedSibling], { ...reference, number: 1 })?.number,
+    ).toBe(3);
+    expect(
+      savedPullRequestStack([link, unsynced, newerSynced], reference)?.layers[1],
+    ).toMatchObject({
+      title: "Renamed top",
+      isDraft: true,
+    });
+    expect(
+      savedPullRequestStack(
+        [
+          link,
+          unsynced,
+          {
+            ...link,
+            stack: null,
+            snapshot: { ...link.snapshot!, syncedAt: "2026-09-09T12:00:00Z" },
+          },
+        ],
+        reference,
+      ),
+    ).toBeNull();
+    const malformedSynced: ThreadPullRequestLink = {
+      ...link,
+      stack: null,
+      snapshot: { ...link.snapshot!, title: "Malformed", syncedAt: "not-a-date" },
+    };
+    expect(
+      savedPullRequestStack([malformedSynced, newerSynced], reference)?.layers[1],
+    ).toMatchObject({
+      title: "Renamed top",
+      isDraft: true,
+    });
+  });
   it("prefers refreshed data and honors a successful absence", () => {
     const saved = savedPullRequestStack([link], reference);
     const query = { data: saved, isSuccess: true, isPending: false, error: null };

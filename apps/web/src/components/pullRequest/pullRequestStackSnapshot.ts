@@ -3,6 +3,15 @@ import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
+function syncedAtMs(link: ThreadPullRequestLink): number {
+  const ms = Date.parse(link.snapshot?.syncedAt ?? link.linkedAt);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function compareBySyncedAt(a: ThreadPullRequestLink, b: ThreadPullRequestLink) {
+  return Number(b.snapshot !== null) - Number(a.snapshot !== null) || syncedAtMs(b) - syncedAtMs(a);
+}
+
 /** Saved membership supports navigation, never action head SHAs. */
 export function savedPullRequestStack(
   links: ReadonlyArray<ThreadPullRequestLink>,
@@ -15,18 +24,16 @@ export function savedPullRequestStack(
       link.host.toLowerCase() === host &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );
-  const exact = matching.filter((link) => link.number === reference.number);
+  const exact = matching.filter(
+    (link) => link.number === reference.number && link.snapshot !== null,
+  );
   const candidates =
     exact.length > 0
       ? exact
       : matching.filter((link) =>
           link.stack?.layers.some((layer) => layer.number === reference.number),
         );
-  const newest = candidates.toSorted(
-    (a, b) =>
-      Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
-      Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
-  )[0];
+  const newest = candidates.toSorted(compareBySyncedAt)[0];
   const stack = newest?.stack;
   if (!stack || !stack.layers.some((layer) => layer.number === reference.number)) return null;
   return {
@@ -37,11 +44,7 @@ export function savedPullRequestStack(
     layers: stack.layers.map((layer) => {
       const snapshot = matching
         .filter((link) => link.number === layer.number)
-        .toSorted(
-          (a, b) =>
-            Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
-            Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
-        )[0]?.snapshot;
+        .toSorted(compareBySyncedAt)[0]?.snapshot;
       return {
         ...layer,
         ...(snapshot ? { title: snapshot.title, isDraft: snapshot.isDraft } : {}),
