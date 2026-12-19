@@ -58,6 +58,7 @@ import {
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
+  sideChatCommandIn,
 } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -639,6 +640,8 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
+  // The draft keeps the `/side` line until its side chat starts, so a second send waits.
+  const startingSplitSideChat = useRef(false);
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -649,6 +652,7 @@ export const Composer = memo(function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const [startingSplit, setStartingSplit] = useState(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -835,7 +839,7 @@ export const Composer = memo(function Composer(props: {
       : picks.current;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
-  const canEdit = !uploading && !savingEdit && !handingOff;
+  const canEdit = !uploading && !savingEdit && !handingOff && !startingSplit;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -1009,7 +1013,8 @@ export const Composer = memo(function Composer(props: {
     !modelUnavailable &&
     !savingEdit &&
     !uploading &&
-    !handingOff;
+    !handingOff &&
+    !startingSplit;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1055,14 +1060,16 @@ export const Composer = memo(function Composer(props: {
   });
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
+  const openSideChat = (ref: ScopedThreadRef) =>
+    navigation.push("Thread", { ...ref, title: m(msg("Side chat")), subtitle: "" });
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || !attachmentsCurrent()) return;
+    if (!canSend || startingSplitSideChat.current || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
-    const records = composerDraftContext(draftKey, text);
+    let typed = draftRef.current;
+    let text = trimMessageText(typed);
+    let records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
         .get(pendingReviewCommentsAtom(props.threadRef))
@@ -1110,20 +1117,61 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
-    const sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    let sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    let splitSideChat: ScopedThreadRef | null = null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
         return;
       }
+      // A split leaves the attachments and context with the thread's text.
       if (
         sideChat.prompt === "" &&
-        sending.length === 0 &&
-        records.length === 0 &&
-        sendingReviewCommentIds.size === 0
+        (sideChat.mainText !== "" ||
+          (sending.length === 0 && records.length === 0 && sendingReviewCommentIds.size === 0))
       ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
         return;
+      }
+      // The side chat starts with the lines from `/side`; the text above it then sends here.
+      if (sideChat.mainText !== "") {
+        startingSplitSideChat.current = true;
+        // The send keeps the attachments it read above, so none may be removed meanwhile.
+        setStartingSplit(true);
+        const started = await startSideChat({
+          source: props.threadRef,
+          prompt: sideChat.prompt,
+          attachments: [],
+          context: undefined,
+          modelSelection: picks.selection,
+          runtimeMode: picks.runtimeMode,
+        }).finally(() => {
+          startingSplitSideChat.current = false;
+          setStartingSplit(false);
+        });
+        if (started._tag === "Failed") {
+          setError(started.message ?? m(msg("Could not start a side chat.")));
+          return;
+        }
+        armLiveActivityForThread(started.ref);
+        // Edits made while the side chat started stay in the draft for the user to send.
+        if (trimMessageText(draftRef.current) !== text) {
+          const command = sideChatCommandIn(draftRef.current) ?? sideChatCommandIn(text);
+          void showAlert(
+            m(msg("Side chat started")),
+            m(
+              msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command }} part and send it again.`,
+            ),
+          );
+          return;
+        }
+        splitSideChat = started.ref;
+        text = sideChat.mainText;
+        records = composerDraftContext(draftKey, text);
+        replaceDraft(text);
+        // The draft now holds the thread's part, which the send clears unless it changes meanwhile.
+        typed = text;
+        sideChat = null;
       }
     }
     if (
@@ -1135,6 +1183,7 @@ export const Composer = memo(function Composer(props: {
     ) {
       setFreshSessionPending(composerKey, true);
       clearDraft();
+      if (splitSideChat) openSideChat(splitSideChat);
       return;
     }
     const feedbackCommand =
@@ -1144,6 +1193,7 @@ export const Composer = memo(function Composer(props: {
     if (feedbackCommand) {
       if (local.activeProviderThreadId === null) {
         void showAlert("Start a Codex thread first", "Send a message before you submit feedback.");
+        if (splitSideChat) openSideChat(splitSideChat);
         return;
       }
       void sendCodexFeedback({
@@ -1153,6 +1203,7 @@ export const Composer = memo(function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
+      if (splitSideChat) openSideChat(splitSideChat);
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
@@ -1297,6 +1348,8 @@ export const Composer = memo(function Composer(props: {
       );
     }
     settle(failure);
+    // Opened once the thread's text is in, so a failure to send it shows here first.
+    if (splitSideChat && failure === null) openSideChat(splitSideChat);
   };
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);

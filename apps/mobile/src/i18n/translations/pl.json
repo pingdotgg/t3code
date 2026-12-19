@@ -12155,6 +12155,12 @@
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
   "41eefa9664feb838": "Zadaj pytanie boczne",
   "a2d531704cf91055": ["Wpisz pytanie po ", ["command"], ", a następnie wyślij je."],
+  "5559824bac3fd40f": "Czat boczny rozpoczęty",
+  "5fe9d3499195be03": [
+    "Twój szkic zmienił się w międzyczasie, więc nie został wysłany. Usuń część z ",
+    ["command"],
+    " i wyślij go ponownie."
+  ],
   "52149553c01146a9": ["Najpierw uruchom wątek ", ["provider"]],
   "bae08e8a0a01c39a": "Wyślij wiadomość przed przesłaniem informacji zwrotnej.",
   "b5b36c15ab6a86c1": "Nie udało się zapisać wiadomości w kolejce.",

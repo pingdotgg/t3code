@@ -10973,6 +10973,12 @@
   "13e193600720c760": "Side chat not started",
   "41eefa9664feb838": "Ask a side question",
   "a2d531704cf91055": ["Type the question after ", ["command"], ", then send it."],
+  "5559824bac3fd40f": "Side chat started",
+  "5fe9d3499195be03": [
+    "Your draft changed meanwhile, so it was not sent. Remove the ",
+    ["command"],
+    " part and send it again."
+  ],
   "52149553c01146a9": ["Start a ", ["provider"], " thread first"],
   "bae08e8a0a01c39a": "Send a message before you submit feedback.",
   "b5b36c15ab6a86c1": "Failed to save the queued message.",

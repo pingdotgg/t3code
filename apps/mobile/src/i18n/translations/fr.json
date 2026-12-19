@@ -11226,6 +11226,12 @@
   "13e193600720c760": "Discussion annexe non démarrée",
   "41eefa9664feb838": "Poser une question annexe",
   "a2d531704cf91055": ["Tapez la question après ", ["command"], ", puis envoyez-la."],
+  "5559824bac3fd40f": "Discussion annexe démarrée",
+  "5fe9d3499195be03": [
+    "Votre brouillon a changé entre-temps, il n’a donc pas été envoyé. Retirez la partie ",
+    ["command"],
+    " et renvoyez-le."
+  ],
   "52149553c01146a9": ["Démarrez d’abord un fil ", ["provider"]],
   "bae08e8a0a01c39a": "Envoyez un message avant de soumettre des commentaires.",
   "b5b36c15ab6a86c1": "Échec de l’enregistrement du message en file d’attente.",

@@ -105,7 +105,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseSideChatCommand,
+  sideChatCommandIn,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -728,8 +732,9 @@ export function useThreadComposerState(input: {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
         sideChatCommand.prompt.length === 0 &&
-        attachments.length === 0 &&
-        (draft.context?.records.length ?? 0) === 0
+        // A split leaves the attachments and context with the thread's text.
+        (sideChatCommand.mainText.length > 0 ||
+          (attachments.length === 0 && (draft.context?.records.length ?? 0) === 0))
       ) {
         Dialog.alert(
           resolve(msg("Ask a side question")),
@@ -737,6 +742,48 @@ export function useThreadComposerState(input: {
         );
       } else if (modelUnavailable) {
         alertModelUnavailable();
+      } else if (sideChatCommand.mainText.length > 0) {
+        // The side chat starts with the lines from `/side`; the text above it then sends here.
+        startingSideChatRef.current = true;
+        const started = await settlePromise(() =>
+          input.startSideChat(
+            { environmentId: thread.environmentId, threadId: thread.id },
+            {
+              ...serializeComposerMessageForServer(sideChatCommand.prompt, undefined),
+              attachments: [],
+              titleSeed: deriveThreadTitleSeed(
+                { text: sideChatCommand.prompt, attachments: [] },
+                resolve,
+              ),
+            },
+            { runtimeMode: draft.runtimeMode ?? thread.runtimeMode, modelSelection },
+          ),
+        );
+        startingSideChatRef.current = false;
+        if (AsyncResult.isSuccess(started) && started.value) {
+          // Edits made while the side chat started stay in the draft for the user to send.
+          const liveText = getComposerDraftSnapshot(threadKey).text;
+          if (liveText !== draft.text) {
+            const command = sideChatCommandIn(liveText) ?? sideChatCommandIn(draft.text);
+            Dialog.alert(
+              resolve(msg("Side chat started")),
+              resolve(
+                msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command }} part and send it again.`,
+              ),
+            );
+            return null;
+          }
+          setComposerDraftText(threadKey, sideChatCommand.mainText);
+          return onSendMessage(followUpOverride, beforeDispatch, onWillEnqueue);
+        }
+        if (AsyncResult.isFailure(started)) {
+          const error = squashAtomCommandFailure(started);
+          const m = await getMessages();
+          Dialog.alert(
+            m(msg("Side chat not started")),
+            errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+          );
+        }
       } else {
         startingSideChatRef.current = true;
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The

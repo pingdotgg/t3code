@@ -77,9 +77,13 @@ export function composerRunsDraftLocally(input: {
   readonly freshSession: boolean;
   readonly fork: boolean;
 }): boolean {
-  if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
+  // The thread's text above a later `/side` line still queues or steers, unless it is a command.
+  if (input.sideChat && parseSideChatCommand(input.text)?.mainText === "") return true;
   if (!input.holdsOnlyText) return false;
-  const commandText = input.commandText ?? input.text;
+  const fullCommandText = input.commandText ?? input.text;
+  const commandText =
+    (input.sideChat ? parseSideChatCommand(fullCommandText)?.mainText : undefined) ??
+    fullCommandText;
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||

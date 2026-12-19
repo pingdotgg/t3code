@@ -11163,6 +11163,12 @@
   "13e193600720c760": "Chat paralelo não iniciado",
   "41eefa9664feb838": "Fazer uma pergunta paralela",
   "a2d531704cf91055": ["Digite a pergunta depois de ", ["command"], " e envie."],
+  "5559824bac3fd40f": "Chat paralelo iniciado",
+  "5fe9d3499195be03": [
+    "Seu rascunho mudou nesse meio-tempo, então não foi enviado. Remova a parte de ",
+    ["command"],
+    " e envie de novo."
+  ],
   "52149553c01146a9": ["Inicie uma thread do ", ["provider"], " primeiro"],
   "bae08e8a0a01c39a": "Envie uma mensagem antes de enviar feedback.",
   "b5b36c15ab6a86c1": "Falha ao salvar a mensagem da fila.",

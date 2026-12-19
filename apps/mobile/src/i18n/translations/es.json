@@ -11175,6 +11175,12 @@
   "13e193600720c760": "Chat lateral no iniciado",
   "41eefa9664feb838": "Haz una pregunta aparte",
   "a2d531704cf91055": ["Escribe la pregunta después de ", ["command"], " y envíala."],
+  "5559824bac3fd40f": "Chat lateral iniciado",
+  "5fe9d3499195be03": [
+    "Tu borrador cambió mientras tanto, así que no se envió. Quita la parte de ",
+    ["command"],
+    " y vuelve a enviarlo."
+  ],
   "52149553c01146a9": ["Primero inicia un hilo de ", ["provider"]],
   "bae08e8a0a01c39a": "Envía un mensaje antes de enviar comentarios.",
   "b5b36c15ab6a86c1": "No se pudo guardar el mensaje en cola.",

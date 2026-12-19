@@ -690,6 +690,47 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
+it("a /side line after the thread's text starts a side chat, then sends that text here", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("side-split", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(
+    page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
+  );
+  await insertText("fix the link");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await insertText("/btw what was that about?");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().flatMap((command) =>
+        command.type === "message.dispatch"
+          ? [{ text: command.text, here: command.threadId === thread.id }]
+          : [],
+      ),
+    ).toEqual([
+      { text: "what was that about?", here: false },
+      { text: "fix the link", here: true },
+    ]),
+  );
+  await expect.element(page.getByRole("button", { name: "Side chat", exact: true })).toBeVisible();
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);

@@ -11205,6 +11205,12 @@
   "13e193600720c760": "Nebenchat nicht gestartet",
   "41eefa9664feb838": "Eine Nebenfrage stellen",
   "a2d531704cf91055": ["Gib die Frage nach ", ["command"], " ein und sende sie dann."],
+  "5559824bac3fd40f": "Nebenchat gestartet",
+  "5fe9d3499195be03": [
+    "Dein Entwurf hat sich inzwischen geändert und wurde nicht gesendet. Entferne den Teil mit ",
+    ["command"],
+    " und sende ihn erneut."
+  ],
   "52149553c01146a9": ["Starte zuerst einen ", ["provider"], "-Thread"],
   "bae08e8a0a01c39a": "Sende eine Nachricht, bevor du Feedback gibst.",
   "b5b36c15ab6a86c1": "Die eingereihte Nachricht konnte nicht gespeichert werden.",

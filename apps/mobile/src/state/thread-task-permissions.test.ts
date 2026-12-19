@@ -519,6 +519,39 @@ describe("mobile task permissions", () => {
     expect(Alert.alert).toHaveBeenCalledOnce();
   });
 
+  it("starts a side chat from a later /side line, then sends the text above it here", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.serverConfig = {
+      ...state.serverConfig,
+      environment: { capabilities: { sideChats: true } },
+    } as ServerConfig;
+    state.draft = { ...state.draft, text: "fix the link\n\n/btw what was that about?" };
+    const startSideChat = vi.fn(async () => true);
+    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBe("message");
+    expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+      { environmentId: "secondary", threadId: "thread" },
+      { text: "what was that about?", attachments: [], titleSeed: "what was that about?" },
+      expect.anything(),
+    );
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ threadId: "thread", text: "fix the link" }),
+    );
+
+    // A chip below the `/side` line stays with the thread; the question keeps its label.
+    vi.clearAllMocks();
+    const chip = "[notes.md](t3-context://v1/file/ctx_3)";
+    state.draft = { ...state.draft, text: `fix the link\n/side what is in ${chip}?` };
+    expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBe("message");
+    expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ text: "what is in notes.md?" }),
+      expect.anything(),
+    );
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: `fix the link\n\n${chip}` }),
+    );
+  });
+
   it("rechecks a retained send callback before clearing or queueing the draft", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

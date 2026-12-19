@@ -203,19 +203,51 @@ describe("serializeComposerFileLink", () => {
 
 describe("parseSideChatCommand", () => {
   it("reads an optional prompt after /side or /btw", () => {
-    expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
+    expect(parseSideChatCommand("/side")).toEqual({ prompt: "", mainText: "" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
       prompt: "why does this fail?\nline two",
+      mainText: "",
     });
-    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
+    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({
+      prompt: "check @src/a.ts",
+      mainText: "",
+    });
   });
 
   it("keeps the first line's indentation of a fragment on the lines after /side", () => {
     expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
       prompt: '    if ready:\n        print("go")',
+      mainText: "",
     });
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
+      mainText: "",
     });
+  });
+
+  it("splits at a /side line after the thread's text", () => {
+    expect(
+      parseSideChatCommand("add the utm to the agent link\n\n  /side what was that\nabout?"),
+    ).toEqual({ prompt: "what was that\nabout?", mainText: "add the utm to the agent link" });
+    expect(parseSideChatCommand("fix it\n/btw")).toEqual({ prompt: "", mainText: "fix it" });
+    expect(parseSideChatCommand("    if ready:\n        go()\n/side why?")).toEqual({
+      prompt: "why?",
+      mainText: "    if ready:\n        go()",
+    });
+  });
+
+  it("keeps a split's chips with the thread and their labels in the side question", () => {
+    const chip = "[notes.md](t3-context://v1/file/ctx_3)";
+    expect(parseSideChatCommand(`fix the link\n/side what is in ${chip}?`)).toEqual({
+      prompt: "what is in notes.md?",
+      mainText: `fix the link\n\n${chip}`,
+    });
+    // A whole-message `/side` keeps its chips, which go to the side chat.
+    expect(parseSideChatCommand(`/side what is in ${chip}?`)?.prompt).toBe(`what is in ${chip}?`);
+  });
+
+  it("ignores /side inside a line", () => {
+    expect(parseSideChatCommand("rename /side to /aside")).toBeNull();
+    expect(parseSideChatCommand("open\n/side/panel.ts")).toBeNull();
   });
 });

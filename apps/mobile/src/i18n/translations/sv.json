@@ -11084,6 +11084,12 @@
   "13e193600720c760": "Sidochatten startades inte",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
+  "5559824bac3fd40f": "Sidochatten startades",
+  "5fe9d3499195be03": [
+    "Ditt utkast ändrades under tiden, så det skickades inte. Ta bort delen med ",
+    ["command"],
+    " och skicka det igen."
+  ],
   "52149553c01146a9": ["Starta en ", ["provider"], "-tråd först"],
   "bae08e8a0a01c39a": "Skicka ett meddelande innan du skickar feedback.",
   "b5b36c15ab6a86c1": "Kunde inte spara det köade meddelandet.",

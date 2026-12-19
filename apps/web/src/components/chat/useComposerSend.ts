@@ -1,6 +1,7 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 
 import {
   isClearComposerCommand,
@@ -156,6 +157,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  replaceComposerContextReferences,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -527,10 +529,11 @@ export function useComposerSend(input: ComposerSendInput) {
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
-    const sideChatCommand =
+    const parsedSideChat =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
         ? parseSideChatCommand(promptAtSend)
         : null;
+    const sideChatCommand = parsedSideChat?.mainText === "" ? parsedSideChat : null;
     const answeringQuestion =
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
     const startsSideChat =
@@ -623,7 +626,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     // Where side chats are unavailable, `/side` text can still be a literal answer.
-    if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
+    if (sideChatDisabledReason !== null && parsedSideChat && !answeringQuestion) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -896,8 +899,79 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    let promptForSend = withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    // A `/side` line after the thread's text starts a side chat with the lines from it; the text
+    // above it then sends here with the attachments and context.
+    // A dictation sent after leaving the thread has no draft to split, so its text sends as is.
+    const sideChatSplit =
+      parsedSideChat && !detachedOverride ? parseSideChatCommand(promptAtSend) : null;
+    if (onSideChat && sideChatSplit && sideChatSplit.mainText !== "") {
+      // `onSideChat` forks the thread on screen, which may have changed while images prepared.
+      if (!isCurrentRouteThread()) return;
+      const { mainText, prompt: sidePrompt } = sideChatSplit;
+      const readPrompt = () =>
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+      const showPrompt = (prompt: string) => {
+        setComposerDraftPrompt(composerDraftTarget, prompt);
+        if (!isCurrentRouteThread()) return;
+        promptRef.current = prompt;
+        composerRef.current?.resetCursorState({ prompt });
+      };
+      showPrompt(mainText);
+      const draftAtStart = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const started = await settlePromise(() =>
+        onSideChat(
+          sidePrompt === ""
+            ? undefined
+            : {
+                text: sidePrompt,
+                attachments: [],
+                titleSeed: deriveThreadTitleSeed({ text: sidePrompt, attachments: [] }, m),
+              },
+        ),
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!(started._tag === "Success" && started.value)) {
+        if (started._tag === "Failure") {
+          const error = squashAtomCommandFailure(started);
+          setThreadError(
+            activeThread.id,
+            error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+          );
+        }
+        // Puts the question back after whatever the draft holds now, so no edit is lost.
+        const livePrompt = readPrompt();
+        // Its chips already moved into the thread's text, so the question keeps only their labels.
+        // The question is read after the command, as the parser reads it.
+        const sideMatch = /^([^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*)([\s\S]*)$/im.exec(
+          promptAtSend,
+        );
+        const sidePart = sideMatch
+          ? `${sideMatch[1]}${replaceComposerContextReferences(sideMatch[2] ?? "", ({ label }) => label)}`
+          : promptAtSend;
+        if (livePrompt === mainText) showPrompt(promptAtSend);
+        else showPrompt(`${livePrompt.trimEnd()}\n\n${sidePart.trimStart()}`.trim());
+        return;
+      }
+      // Edits made while the side chat started, the reply included, stay for the user to send.
+      if (
+        composerDraftContentChanged(
+          draftAtStart,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          activeThread.id,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      promptAtSend = mainText;
+      promptForSend = withReplyReference(mainText, replyTo);
+    }
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend)) {

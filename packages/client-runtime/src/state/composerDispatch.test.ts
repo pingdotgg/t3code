@@ -72,4 +72,10 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, text: "fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
+  // Above a later `/side` line, the thread's text is a command only when it is one on its own.
+  expect(composerRunsDraftLocally({ ...all, text: "/clear\n/side why?" })).toBe(true);
+  expect(composerRunsDraftLocally({ ...all, text: "fix the bug\n/side why?" })).toBe(false);
+  expect(
+    composerRunsDraftLocally({ ...none, freshSession: true, text: "/clear\n/side why?" }),
+  ).toBe(false);
 });
