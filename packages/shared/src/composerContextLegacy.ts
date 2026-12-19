@@ -8,7 +8,10 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { formatComposerContextReference } from "./composerContextReferences.ts";
+import {
+  formatComposerContextReference,
+  sanitizeComposerContextLabel,
+} from "./composerContextReferences.ts";
 
 /** Converts in memory on read; never rewrites event history. */
 
@@ -25,8 +28,9 @@ const TRAILING_ELEMENT =
 const TRAILING_PREVIEW =
   /\n*<preview_annotation>\n((?:(?!\n<\/preview_annotation>)[\s\S])*)\n<\/preview_annotation>\s*$/;
 const REVIEW_OR_CONTEXT_BLOCK =
-  /<review_comment\b([^>]*)>|^<(terminal_context|element_context|preview_annotation)>\n[\s\S]*?\n<\/\2>/gm;
-const REVIEW_ATTRIBUTE = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
+  /<review_comment\b([^<>]*)>|^<(terminal_context|element_context|preview_annotation)>\n[\s\S]*?\n<\/\2>/gm;
+// The value is optional so a name without one is consumed whole, not retried at each letter.
+const REVIEW_ATTRIBUTE = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
 const REVIEW_FENCE = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
 const REVIEW_TOKEN = "\uE000";
 const LEGACY_MARKERS =
@@ -197,7 +201,7 @@ function previewRecord(body: string, index: number): PreviewAnnotationContextRec
       elements.push(details);
     }
   }
-  return {
+  const record = {
     version: 1,
     contextId: legacyId("preview-annotation", index),
     kind: "preview-annotation",
@@ -209,7 +213,9 @@ function previewRecord(body: string, index: number): PreviewAnnotationContextRec
     targetSummary: read("Targets: "),
     styleChanges,
     ...(elements.length > 0 ? { elements } : {}),
-  };
+  } satisfies PreviewAnnotationContextRecord;
+  const hasFields = page || record.annotationId || record.comment || record.targetSummary;
+  return hasFields || styleChanges.length > 0 || elements.length > 0 ? record : null;
 }
 
 function unescapeAttribute(value: string): string {
@@ -227,10 +233,10 @@ function reviewRecord(
 ): ReviewCommentContextRecord | null {
   const attributes: Record<string, string> = {};
   for (const match of rawAttributes.matchAll(REVIEW_ATTRIBUTE)) {
-    attributes[match[1]!] = unescapeAttribute(match[2] ?? "");
+    if (match[2] !== undefined) attributes[match[1]!] = unescapeAttribute(match[2]);
   }
-  const filePath = attributes.filePath?.trim();
-  const sectionId = attributes.sectionId?.trim();
+  const filePath = attributes.filePath;
+  const sectionId = attributes.sectionId;
   const startIndex = attributes.startIndex;
   const endIndex = attributes.endIndex;
   if (!filePath || !sectionId || !/^\d+$/.test(startIndex ?? "") || !/^\d+$/.test(endIndex ?? "")) {
@@ -244,7 +250,7 @@ function reviewRecord(
     version: 1,
     contextId: legacyId("review-comment", index),
     kind: "review-comment",
-    label: `${basename} ${rangeLabel}`,
+    label: sanitizeComposerContextLabel(`${basename} ${rangeLabel}`, "review-comment"),
     sectionId,
     sectionTitle: attributes.sectionTitle?.trim() || "Review",
     filePath,
@@ -269,14 +275,19 @@ function stripTrailing(
 /** Review source can contain literal closing tags inside its dynamically sized code fence. */
 function replaceReviewBlocks(
   text: string,
-  replace: (whole: string, attributes: string, body: string) => string,
+  replace: (whole: string, attributes: string, body: string, start: number) => string,
 ): string {
   const parts: string[] = [];
   const openings = new RegExp(REVIEW_OR_CONTEXT_BLOCK);
+  const lastClose = text.lastIndexOf("</review_comment>");
   let consumed = 0;
   for (let opening = openings.exec(text); opening; opening = openings.exec(text)) {
     // Other context blocks own their payload, including any review-shaped source text.
     if (opening[2]) continue;
+    // Nothing past the last close can be a block, so unfinished tags are never validated.
+    if (openings.lastIndex > lastClose) break;
+    // A tag that could never upgrade is prose; pairing it with a close would swallow a later block.
+    if (!isReviewCommentContextRecord(reviewRecord(opening[1]!, "", 0))) continue;
     const bodyStart = openings.lastIndex;
     const boundaries = /^(`{3,})([^\n]*)$|<\/review_comment>/gm;
     boundaries.lastIndex = bodyStart;
@@ -293,6 +304,7 @@ function replaceReviewBlocks(
             text.slice(opening.index, consumed),
             opening[1]!,
             text.slice(bodyStart, boundary.index),
+            opening.index,
           ),
         );
         openings.lastIndex = consumed;
@@ -303,6 +315,17 @@ function replaceReviewBlocks(
   }
   parts.push(text.slice(consumed));
   return parts.join("");
+}
+
+/** Spans of closed legacy `<review_comment>` blocks with valid opening attributes, in text order. */
+export function legacyReviewCommentSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  if (!text.includes("</review_comment>")) return spans;
+  replaceReviewBlocks(text, (whole, _attributes, _body, start) => {
+    spans.push({ start, end: start + whole.length });
+    return whole;
+  });
+  return spans;
 }
 
 export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext {

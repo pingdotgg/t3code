@@ -1,9 +1,37 @@
-import type { ToolLifecycleItemType } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+  ToolLifecycleItemType,
+} from "@t3tools/contracts";
+
+// The single-command summary written by backgroundWorkNotification, including optional exit code.
+export function commandNotificationLabel(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+) {
+  if (notification.source.kind !== "command") return undefined;
+  const match =
+    /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
+      notification.summary,
+    );
+  return match ? { label: match[1]!, command: match[2]!, suffix: match[3]! } : undefined;
+}
+
+export function truncatedCommandNotificationPrefix(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+): string | undefined {
+  const command = commandNotificationLabel(notification)?.command;
+  return command?.endsWith("…") && command.length > 1 ? command.slice(0, -1) : undefined;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+}
+
+export function commandDescription(input: unknown) {
+  const description = asRecord(input)?.description;
+  return typeof description === "string" && description.trim() ? { description } : {};
 }
 
 function asTrimmedString(value: unknown): string | undefined {
@@ -12,6 +40,26 @@ function asTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "create":
+      return "create";
+    case "modify":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "move":
+      return change.operation;
+  }
 }
 
 export function claudeSkillInvocation(
@@ -44,25 +92,51 @@ export function dynamicToolSurface(toolName: string | null | undefined, input: u
     : undefined;
 }
 
-export function dynamicToolTitle(
+export type DynamicToolTitle =
+  | { readonly kind: "title"; readonly title: string }
+  | { readonly kind: "computer-use" }
+  | { readonly kind: "run-javascript" }
+  | { readonly kind: "skill"; readonly name: string };
+
+export function describeDynamicToolTitle(
   toolName: string | null | undefined,
   input: unknown,
   retainedTitle?: string | null,
-): string | undefined {
+): DynamicToolTitle | undefined {
   if (isJavaScriptReplTool(toolName)) {
     const title = asTrimmedString(retainedTitle);
     const meaningfulTitle =
       title && title.toLowerCase() !== "js" && title.toLowerCase() !== toolName?.toLowerCase()
         ? title
         : undefined;
-    return (
-      asTrimmedString(asRecord(input)?.title) ??
-      meaningfulTitle ??
-      (dynamicToolSurface(toolName, input) === "computer" ? "Computer use" : "Run JavaScript")
-    );
+    const shown = asTrimmedString(asRecord(input)?.title) ?? meaningfulTitle;
+    if (shown) return { kind: "title", title: shown };
+    return dynamicToolSurface(toolName, input) === "computer"
+      ? { kind: "computer-use" }
+      : { kind: "run-javascript" };
   }
   const skill = claudeSkillInvocation(toolName, input);
-  return skill === undefined ? undefined : `Skill: ${skill.name}`;
+  return skill === undefined ? undefined : { kind: "skill", name: skill.name };
+}
+
+export function dynamicToolTitle(
+  toolName: string | null | undefined,
+  input: unknown,
+  retainedTitle?: string | null,
+): string | undefined {
+  const title = describeDynamicToolTitle(toolName, input, retainedTitle);
+  switch (title?.kind) {
+    case undefined:
+      return undefined;
+    case "title":
+      return title.title;
+    case "computer-use":
+      return "Computer use";
+    case "run-javascript":
+      return "Run JavaScript";
+    case "skill":
+      return `Skill: ${title.name}`;
+  }
 }
 
 function recordHasKeys(
@@ -163,8 +237,8 @@ function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth:
     return;
   }
   for (const key of PATH_KEYS) {
-    const candidate = asTrimmedString(record[key]);
-    if (!candidate || seen.has(candidate)) {
+    const candidate = record[key];
+    if (typeof candidate !== "string" || !candidate.trim() || seen.has(candidate)) {
       continue;
     }
     seen.add(candidate);
@@ -364,13 +438,19 @@ function searchTargetName(value: string | undefined): string | undefined {
   return value.split(/[\\/]/u).findLast((part) => part.length > 0 && part !== ".");
 }
 
+export function searchToolLabelParts(data: Record<string, unknown> | undefined) {
+  const input = searchInputRecord(data);
+  return {
+    query: firstInputString(input, SEARCH_QUERY_KEYS),
+    glob: firstInputString(input, SEARCH_GLOB_KEYS),
+    target: searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS)),
+  };
+}
+
 export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
-  const input = searchInputRecord(data);
-  const query = firstInputString(input, SEARCH_QUERY_KEYS);
-  const glob = firstInputString(input, SEARCH_GLOB_KEYS);
-  const target = searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS));
+  const { query, glob, target } = searchToolLabelParts(data);
   if (query && target) {
     return `Searched ${query} in ${target}`;
   }

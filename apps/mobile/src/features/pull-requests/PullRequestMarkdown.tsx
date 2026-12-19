@@ -17,17 +17,21 @@ import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
-} from "@t3tools/client-runtime/pull-request-markdown";
+  resolveRelativeArtifactLink,
+  withHttpsScheme,
+} from "@t3tools/client-runtime/pull-request-references";
 import {
   sourceControlClients,
   type ReferenceAutolink,
 } from "@t3tools/client-runtime/source-control-clients";
-import { linkReferenceAutolinks } from "./pullRequestAutolinks";
+import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { markdownImageSources } from "../../lib/markdownImageSources";
+import { markdownReferenceDefinitions } from "../../lib/markdownDocument";
 import { FilePreviewGallery, useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
 import {
@@ -43,6 +47,7 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
   null,
 );
 const LineBreaksContext = createContext(false);
+const GithubEmojiContext = createContext(false);
 const ChangeRequestUrlContext = createContext<string | null>(null);
 
 export function PullRequestMarkdownRepository(props: {
@@ -69,13 +74,20 @@ export function PullRequestMarkdownRepository(props: {
     : null;
   return (
     <AutolinksContext value={autolinks}>
-      <LineBreaksContext value={lineBreaks}>
-        <ChangeRequestUrlContext value={url ?? null}>
-          <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
-        </ChangeRequestUrlContext>
-      </LineBreaksContext>
+      <GithubEmojiContext value={provider === "github"}>
+        <LineBreaksContext value={lineBreaks}>
+          <ChangeRequestUrlContext value={url ?? null}>
+            <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
+          </ChangeRequestUrlContext>
+        </LineBreaksContext>
+      </GithubEmojiContext>
     </AutolinksContext>
   );
+}
+
+function resolvePullRequestMediaUrl(href: string, changeRequestUrl: string | null) {
+  const url = withHttpsScheme(href);
+  return changeRequestUrl ? resolveChangeRequestMediaUrl(url, changeRequestUrl) : url;
 }
 
 function MarkdownImage(props: {
@@ -108,6 +120,7 @@ function MarkdownImage(props: {
 
 export function PullRequestMarkdown(props: {
   readonly markdown: string;
+  readonly artifactUrl?: string;
   readonly imageGroupMarkdown?: string;
   readonly lineBreaks?: boolean;
   /**
@@ -121,12 +134,15 @@ export function PullRequestMarkdown(props: {
 }) {
   const mediaContext = useContext(PullRequestMediaContext);
   const changeRequestUrl = useContext(ChangeRequestUrlContext);
-  const segments = useMemo(() => splitPullRequestBody(props.markdown), [props.markdown]);
+  const segments = useMemo(
+    () => splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
+    [props.markdown],
+  );
   const [undoneTicks, setUndoneTicks] = useState(0);
   const gallery: FilePreviewItem[] = markdownImageSources(
     props.imageGroupMarkdown ?? props.markdown,
   )
-    .map((href) => (changeRequestUrl ? resolveChangeRequestMediaUrl(href, changeRequestUrl) : href))
+    .map((href) => resolvePullRequestMediaUrl(href, changeRequestUrl))
     .filter(
       (uri) =>
         /^https?:\/\//i.test(uri) &&
@@ -135,6 +151,7 @@ export function PullRequestMarkdown(props: {
     .map((uri) => pullRequestImageSource(uri, mediaContext));
   const segmentProps = {
     gallery,
+    artifactUrl: props.artifactUrl,
     lineBreaks: props.lineBreaks,
     undoneTicks,
     onTaskListChange: props.onTaskListChange,
@@ -151,6 +168,7 @@ export function PullRequestMarkdown(props: {
 
 function PullRequestBodySegmentView(props: {
   readonly segment: PullRequestBodySegment;
+  readonly artifactUrl: string | undefined;
   readonly gallery: FilePreviewItem[];
   readonly lineBreaks: boolean | undefined;
   readonly undoneTicks: number;
@@ -160,18 +178,22 @@ function PullRequestBodySegmentView(props: {
   readonly onTaskListUndone: () => void;
 }) {
   const { segment, onTaskListChange } = props;
+  const autolinks = useContext(AutolinksContext);
+  const githubEmoji = useContext(GithubEmojiContext);
   if (segment.kind === "markdown") {
+    const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
     return (
       <PullRequestMarkdownContent
         key={props.undoneTicks}
-        markdown={segment.text}
+        markdown={prose.markdown}
+        artifactUrl={props.artifactUrl}
         gallery={props.gallery}
         lineBreaks={props.lineBreaks}
         onTaskListItemPress={
           onTaskListChange
             ? (event) => {
                 const offset = markdownTaskMarkerOffset(
-                  segment.text,
+                  prose.markdown,
                   event.index,
                   event.text,
                   event.checked,
@@ -179,7 +201,7 @@ function PullRequestBodySegmentView(props: {
                 const kept =
                   offset !== null &&
                   onTaskListChange({
-                    markerOffset: segment.sourceOffset + offset,
+                    markerOffset: segment.sourceOffset + prose.sourceOffset(offset),
                     checked: event.checked,
                   });
                 if (!kept) props.onTaskListUndone();
@@ -190,7 +212,14 @@ function PullRequestBodySegmentView(props: {
     );
   }
   if (segment.kind === "attachment") {
-    return <PullRequestMedia url={segment.url} kind={segment.media} />;
+    return (
+      <PullRequestMedia
+        key={segment.url}
+        url={segment.url}
+        kind={segment.media}
+        {...(segment.label ? { caption: segment.label } : {})}
+      />
+    );
   }
   return (
     <View style={{ gap: 12 }}>
@@ -213,20 +242,20 @@ function PullRequestBodySegmentView(props: {
 
 function PullRequestMarkdownContent(props: {
   readonly markdown: string;
+  readonly artifactUrl: string | undefined;
   readonly gallery: FilePreviewItem[];
   readonly lineBreaks: boolean | undefined;
   readonly onTaskListItemPress?: SelectableMarkdownTextProps["onTaskListItemPress"];
 }) {
   const hostLineBreaks = useContext(LineBreaksContext);
-  const autolinks = useContext(AutolinksContext);
   const mediaContext = useContext(PullRequestMediaContext);
   const changeRequestUrl = useContext(ChangeRequestUrlContext);
-  const resolveMediaUrl = (href: string) =>
-    changeRequestUrl ? resolveChangeRequestMediaUrl(href, changeRequestUrl) : href;
-  const markdown = linkReferenceAutolinks(props.markdown, autolinks);
+  const resolveMediaUrl = (href: string) => resolvePullRequestMediaUrl(href, changeRequestUrl);
   const openPullRequest = useOpenPullRequest();
   const openLink = (href: string) => {
-    void openPullRequest(href);
+    const link = resolveRelativeArtifactLink(href, props.artifactUrl);
+    if (link) void tryOpenWebLink(link, "pull-request");
+    else void openPullRequest(href);
   };
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const renderImage: MarkdownImageRenderer = (image) => (
@@ -236,7 +265,7 @@ function PullRequestMarkdownContent(props: {
   return (
     <FilePreviewGallery value={props.gallery}>
       <SelectableMarkdownText
-        markdown={markdown}
+        markdown={props.markdown}
         preserveSoftBreaks={props.lineBreaks ?? hostLineBreaks}
         textStyle={styles.nativeTextStyle}
         onLinkPress={openLink}
