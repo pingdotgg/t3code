@@ -220,13 +220,16 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(environmentId);
-  const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: workspaceRoot ?? undefined,
-    activeThreadEnvironmentId: environmentId,
-    primaryEnvironmentId,
-    hostEnvironmentId,
-    remoteOpenMode: remoteOpenState.mode,
-  });
+  // A machine no editor can reach keeps the plain button, which always opens the settings.
+  const showOpenInPicker =
+    remoteOpenState.mode !== "remote-unavailable" &&
+    shouldShowOpenInPicker({
+      activeProjectName: workspaceRoot ?? undefined,
+      activeThreadEnvironmentId: environmentId,
+      primaryEnvironmentId,
+      hostEnvironmentId,
+      remoteOpenMode: remoteOpenState.mode,
+    });
   const labelOf = (id: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const machine = labelOf(environmentId);

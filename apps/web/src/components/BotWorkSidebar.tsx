@@ -102,11 +102,27 @@ function useBotWorkSidebarOpen() {
   };
 }
 
+// The rail and the sidebar's own toggle replace each other, so the one that appears takes the focus.
+let toggleFocusPending = false;
+const receiveToggleFocus = (node: HTMLElement | null) => {
+  if (node === null || !toggleFocusPending) return;
+  toggleFocusPending = false;
+  node.focus();
+};
+
 /** The closed sidebar's tab on the chat's right edge, with how many agents wait on the user. */
 export function BotWorkSidebarRail({ target }: { readonly target: BotTarget }) {
   const { open, setOpen } = useBotWorkSidebarOpen();
   if (open) return null;
-  return <BotWorkRailButton target={target} onOpen={() => setOpen(true)} />;
+  return (
+    <BotWorkRailButton
+      target={target}
+      onOpen={() => {
+        toggleFocusPending = true;
+        setOpen(true);
+      }}
+    />
+  );
 }
 
 function BotWorkRailButton({
@@ -124,6 +140,7 @@ function BotWorkRailButton({
       side="left"
       render={
         <button
+          ref={receiveToggleFocus}
           type="button"
           className="absolute top-2 right-0 z-10 flex w-7 cursor-pointer flex-col items-center gap-1.5 rounded-l-lg border border-r-0 border-border bg-popover py-2 text-muted-foreground shadow-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
           onClick={onOpen}
@@ -167,7 +184,14 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
-      <BotWorkBoard key={target.environmentId} target={target} onClose={() => setOpen(false)} />
+      <BotWorkBoard
+        key={target.environmentId}
+        target={target}
+        onClose={() => {
+          toggleFocusPending = true;
+          setOpen(false);
+        }}
+      />
     </aside>
   );
 }
@@ -322,7 +346,7 @@ function BotWorkBoard({
       <header
         // Level with the pane header beside it, which also drags the window.
         className={cn(
-          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b border-border/60 px-1.5 md:h-(--bot-tab-height)",
+          "flex h-(--workspace-topbar-height) shrink-0 items-center gap-1 border-b border-border/60 px-1.5 md:h-(--bot-tab-height) wco:max-md:pr-(--workspace-native-controls-inset)",
           isElectron && "drag-region",
         )}
       >
@@ -368,6 +392,7 @@ function BotWorkBoard({
           side="bottom"
         >
           <Toggle
+            ref={receiveToggleFocus}
             variant="ghost"
             size="xs"
             pressed
