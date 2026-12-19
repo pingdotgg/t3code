@@ -167,8 +167,11 @@ export class ReadGuestEntry extends Command.Service<ReadGuestEntry>()("guest/Rea
                 );
                 return { credential: credential === "" ? null : credential, shareId };
               }));
+            // Without an invite to redeem, the stream checks the session itself.
             const hasSession =
-              entry.shareId === null ? false : yield* api.guestSession(entry.shareId);
+              entry.shareId === null
+                ? false
+                : entry.credential === null || (yield* api.guestSession(entry.shareId));
             return GuestMessage.CompletedReadEntry({ ...entry, hasSession });
           }),
     ),

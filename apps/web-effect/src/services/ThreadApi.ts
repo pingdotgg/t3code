@@ -1274,6 +1274,7 @@ const make = Effect.gen(function* () {
                   descendants: descendantSubagentShells(merged, input.threadId),
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
                   read: family.read,
+                  childShellsComplete: family.read === "settled" && Option.isSome(state.snapshot),
                   hidden: hiddenThreadIds(ref.environmentId, merged, tags),
                   m: input.m,
                 });

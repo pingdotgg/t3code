@@ -347,7 +347,7 @@ const nonEmpty = (value: string | null | undefined) => {
 export function formatCompactPreview(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = raw
-    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^.\n]+\.\s*/i, "")
+    .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
     .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
     .replace(/[*`#]+/g, "")
     .trim();
@@ -546,6 +546,11 @@ export function deriveSubagentsPanel(input: {
   readonly descendants: ReadonlyArray<Shell>;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
   readonly read: FamilyRead;
+  /**
+   * A settled family read and the loaded shell back `descendants`, so a settled child missing
+   * from them was archived or deleted and leaves the list.
+   */
+  readonly childShellsComplete?: boolean;
   /** Threads the tag filter hides (`hiddenThreadIds`); their rows are left out. */
   readonly hidden?: ReadonlySet<string> | null;
   readonly m: M;
@@ -557,6 +562,7 @@ export function deriveSubagentsPanel(input: {
     shells: input.descendants,
     reopenedRemoteTaskIds: input.reopenedRemoteTaskIds,
     isThreadHidden: hidden === null ? undefined : (threadId) => hidden.has(threadId),
+    childShellsComplete: input.childShellsComplete === true,
     resolve: input.m,
   });
   const parent = input.projection.thread;

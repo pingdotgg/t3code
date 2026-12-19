@@ -151,7 +151,16 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   TickedClock: { now: Schema.Number },
-  PressedForkFromRun: { runId: RunId },
+  /** `sourceThreadId` names the thread an inherited reply came from; this one when omitted. */
+  PressedForkFromRun: { runId: RunId, sourceThreadId: Schema.optional(ThreadId) },
+  /** The composer's `/fork`: `expected` is its draft, and the command spans the range. */
+  RequestedForkLatest: {
+    expected: Schema.String,
+    rangeStart: Schema.Number,
+    rangeEnd: Schema.Number,
+  },
+  /** A page of history toward `/fork`'s reply finished loading. */
+  LoadedForkPage: { failed: Schema.Boolean },
   PressedRetryWorkspacePreparation: { runId: RunId },
   /** The worktree setup card's Open terminal: the drawer opens on the setup script's terminal. */
   RequestedOpenSetupTerminal: { terminalId: Schema.String },

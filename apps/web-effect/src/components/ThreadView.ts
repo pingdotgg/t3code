@@ -134,6 +134,7 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   isResumeCompactionDismissed,
   resumeCompactionDismissal,
@@ -646,6 +647,19 @@ export const ThreadViewModel = Schema.Struct({
    * turns load ("loading"), once the timeline jumped to it ("revealed") and once it was highlighted
    * ("shown"). Each one is new.
    */
+  /**
+   * The composer's `/fork` while its reply is found: "loading" while a page of history toward it
+   * loads, "paged" once one has. `cursor` names the last load, which must make progress.
+   */
+  forkRequest: Schema.NullOr(
+    Schema.Struct({
+      expected: Schema.String,
+      rangeStart: Schema.Number,
+      rangeEnd: Schema.Number,
+      state: Schema.Literals(["pending", "loading", "paged"]),
+      cursor: Schema.NullOr(Schema.String),
+    }),
+  ),
   citationReveal: Schema.NullOr(
     Schema.Struct({
       href: Schema.String,
@@ -1802,6 +1816,25 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
 
 const MAX_CITATION_PAGES = 20;
 
+/** A page of history toward `/fork`'s reply: the turns a jump skipped, else the next older page. */
+class LoadForkPage extends Command.Service<LoadForkPage>()("t3/thread/LoadForkPage", {
+  args: { threadId: ThreadId, gapSeamItemId: Schema.optional(Schema.String) },
+  success: ThreadViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, gapSeamItemId }) =>
+        api.loadEarlier(threadId, gapSeamItemId === undefined ? {} : { gapSeamItemId }).pipe(
+          Effect.match({
+            onSuccess: () => ThreadViewMessage.LoadedForkPage({ failed: false }),
+            onFailure: () => ThreadViewMessage.LoadedForkPage({ failed: true }),
+          }),
+        );
+    }),
+  );
+}
+
 /** Loads history toward a cited response, then says so, for apps/web's loadCitedHistory loop. */
 export class LoadCitedPage extends Command.Service<LoadCitedPage>()("t3/thread/LoadCitedPage", {
   args: { threadId: ThreadId, messageId: Schema.String, nonce: Schema.Number },
@@ -2350,6 +2383,7 @@ const ThreadViewBase = Html.component({
     confirmingArchive: null,
     confirmingBranchRestore: null,
     pendingRewind: null,
+    forkRequest: null,
   }),
 })
   .make({
@@ -2407,6 +2441,7 @@ const ThreadViewBase = Html.component({
         scrollRequest: { rowId: null, nonce: 0 },
         startRequest: 0,
         settledNonce: -1,
+        forkRequest: null,
         citationReveal: null,
         workspaceAccess: null,
         revealTerminalId: null,
@@ -2556,13 +2591,19 @@ const ThreadViewBase = Html.component({
       ReceivedSnapshot: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         if (snapshot === null) return $;
-        const step = revealCitation($, snapshot, $.props, messagesFor($.reads.i18n.locale));
-        // The server's match lands with its loaded turns; reveal it then.
-        const landed = landedFindPatch(step.model, snapshot);
-        return anchorStep(
-          landed === null ? step : step.evolve(landed),
-          snapshot,
-          openAtLastUserMessageOf($.queries.settings),
+        const m = messagesFor($.reads.i18n.locale);
+        return $.combine(
+          ($) => resolveForkRequest($, snapshot, $.props, m),
+          ($) => {
+            const step = revealCitation($, snapshot, $.props, m);
+            // The server's match lands with its loaded turns; reveal it then.
+            const landed = landedFindPatch(step.model, snapshot);
+            return anchorStep(
+              landed === null ? step : step.evolve(landed),
+              snapshot,
+              openAtLastUserMessageOf($.queries.settings),
+            );
+          },
         );
       },
       LoadedClientSettings: ($) => {
@@ -3200,11 +3241,11 @@ const ThreadViewBase = Html.component({
           DismissUserInput.make({ threadId: $.props.threadId, requestId }),
         ),
       TickedClock: ($, { now }) => $.evolve({ nowMs: now }),
-      PressedForkFromRun: ($, { runId }) => {
+      PressedForkFromRun: ($, { runId, sourceThreadId }) => {
         const title = snapshotOf($.queries.thread)?.detail.title;
         return $.evolve({ actionError: null }).run(
           ForkFromRun.make({
-            sourceThreadId: $.props.threadId,
+            sourceThreadId: sourceThreadId ?? $.props.threadId,
             runId,
             ...(title ? { title: `${title} fork` } : {}),
           }),
@@ -3373,6 +3414,27 @@ const ThreadViewBase = Html.component({
       },
       FailedStartSideChat: ($, { message }) =>
         $.evolve({ sideChatStarting: false, actionError: message }),
+      RequestedForkLatest: ($, { expected, rangeStart, rangeEnd }) =>
+        resolveForkRequest(
+          $.evolve({
+            forkRequest: { expected, rangeStart, rangeEnd, state: "pending", cursor: null },
+          }),
+          snapshotOf($.queries.thread),
+          $.props,
+          messagesFor($.reads.i18n.locale),
+        ),
+      LoadedForkPage: ($, { failed }) => {
+        const request = $.model.forkRequest;
+        if (request?.state !== "loading") return $;
+        return failed
+          ? forkUnavailable($.evolve({ forkRequest: null }), messagesFor($.reads.i18n.locale))
+          : resolveForkRequest(
+              $.evolve({ forkRequest: { ...request, state: "paged" } }),
+              snapshotOf($.queries.thread),
+              $.props,
+              messagesFor($.reads.i18n.locale),
+            );
+      },
       LoadedCitedPage: ($, { nonce, failed }) =>
         $.model.citationReveal?.nonce !== nonce || $.model.citationReveal.state !== "loading"
           ? $
@@ -5028,6 +5090,7 @@ const ThreadViewBase = Html.component({
                             promptHistoryMentions: derived.promptHistoryMentions,
                             promptHistoryEarlier: derived.earlierPrompts,
                             request: model.composerRequest,
+                            ...forkPropOf(model, snapshot, hasPendingApproval),
                             ...withSideChatDisabledReason(
                               sideChatDisabledReason(
                                 meta,
@@ -5106,6 +5169,10 @@ const ThreadViewBase = Html.component({
                                     : undefined;
                               case "SentPrompt":
                                 return ThreadViewMessage.SentComposerPrompt();
+                              case "RequestedFork":
+                                return ThreadViewMessage.RequestedForkLatest(event);
+                              case "ConfirmedFork":
+                                return ThreadViewMessage.PressedForkFromRun(event);
                               case "RequestedNextThread":
                                 return ThreadViewMessage.RequestedNextThread();
                               case "FailedSendCommand":
@@ -5402,6 +5469,7 @@ const ThreadViewBase = Html.component({
       ResumeThread.layer,
       GuestShareAction.layer,
       LoadEarlier.layer,
+      LoadForkPage.layer,
       LoadCitedPage.layer,
       RetryThreadStream.layer,
       SearchThreadFind.layer,
@@ -6337,6 +6405,27 @@ const PASTE_TARGETS = [
   "[data-terminal-owner]",
 ].join(",");
 
+/**
+ * The composer's `fork` prop: omitted while a question, approval or queued edit owns its draft,
+ * as apps/web's canRunThreadCommand; otherwise whether `/fork` has a reply to start from.
+ */
+const forkPropOf = (
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  hasPendingApproval: boolean,
+): { readonly fork?: boolean } =>
+  snapshot === null ||
+  hasPendingApproval ||
+  model.editingQueuedRunId !== null ||
+  snapshot.meta.pendingQuestions.length > 0
+    ? {}
+    : {
+        fork:
+          model.operateGranted !== false &&
+          snapshot.meta.forkTarget !== undefined &&
+          snapshot.meta.forkTarget !== null,
+      };
+
 /** Hands the composer an ask. */
 function rewindCommand(
   threadId: ThreadId,
@@ -6356,6 +6445,58 @@ function rewindCommand(
 function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
   const seq = step.model.requestSeq + 1;
   return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });
+}
+
+/** apps/web ChatView's forkEnabled, less what the composer's `fork` prop already rules out. */
+const canForkNow = (model: ThreadViewModel, snapshot: ThreadSnapshot) =>
+  model.operateGranted !== false &&
+  model.editingQueuedRunId === null &&
+  snapshot.meta.pendingQuestions.length === 0 &&
+  !snapshot.rows.some((row) => row._tag === "ApprovalRequest" && row.status === "pending");
+
+const forkUnavailable = <R, L>(step: ThreadViewStep<R, L>, m: M) =>
+  step.send(
+    Toast.Owner,
+    Toast.add({ id: "thread-fork-latest", variant: "info", title: m(FORK_UNAVAILABLE) }),
+  );
+
+/**
+ * apps/web's forkLatest (client-runtime resolveLatestForkTarget): load history until the last
+ * completed reply is known, then have the composer take `/fork` out of the draft it still holds.
+ */
+function resolveForkRequest<R, L>(
+  step: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  props: Pick<ThreadViewProps, "threadId">,
+  m: M,
+) {
+  const request = step.model.forkRequest;
+  if (request === null || request.state === "loading" || snapshot === null) return step;
+  if (request.state === "paged" && snapshot.meta.loadingEarlier) return step;
+  const target = canForkNow(step.model, snapshot) ? (snapshot.meta.forkTarget ?? null) : null;
+  if (target?._tag === "load" && target.cursor !== request.cursor) {
+    return step
+      .evolve({ forkRequest: { ...request, state: "loading", cursor: target.cursor } })
+      .run(
+        LoadForkPage.make({
+          threadId: props.threadId,
+          ...(target.gapSeamItemId === undefined ? {} : { gapSeamItemId: target.gapSeamItemId }),
+        }),
+      );
+  }
+  const done = step.evolve({ forkRequest: null });
+  return target?._tag === "run"
+    ? askComposer(
+        done,
+        ComposerAsk.ConsumeFork({
+          expected: request.expected,
+          rangeStart: request.rangeStart,
+          rangeEnd: request.rangeEnd,
+          sourceThreadId: target.sourceThreadId,
+          runId: target.runId,
+        }),
+      )
+    : forkUnavailable(done, m);
 }
 
 function revealCitation<R, L>(

@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -21,6 +22,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import {
   dividerModelText,
+  latestForkTarget,
   liveWorkEntryLabel,
   projectThreadSnapshot,
   snapshotFromDetail,
@@ -1642,4 +1644,43 @@ it("counts follow-ups queued to one linked-environment thread as one subagent (#
   assert.strictEqual(thinking?._tag === "Thinking" ? thinking.waitingOn : undefined, 2);
   const working = rows.find((row) => row._tag === "Working");
   assert.strictEqual(working?._tag === "Working" ? working.agents : undefined, 2);
+});
+
+it("forks the last completed reply, loading history first where it may be missing, as apps/web (#56335)", () => {
+  const reply = (ordinal: number, id: string, fields: Partial<Projection.TurnItemFields> = {}) =>
+    item(ordinal, {
+      id,
+      type: "assistant_message",
+      messageId: `msg-${id}`,
+      text: id,
+      streaming: false,
+      ...fields,
+    } as Projection.TurnItemFields);
+  const withItems = (visibleTurnItems: typeof projection.visibleTurnItems) => ({
+    ...projection,
+    visibleTurnItems,
+  });
+  const latest = withItems([
+    reply(1, "older", { runId: "run-older" } as Partial<Projection.TurnItemFields>),
+    reply(2, "newest", { runId: "run-newest" } as Partial<Projection.TurnItemFields>),
+    reply(3, "streaming", {
+      status: "running",
+      streaming: true,
+    } as Partial<Projection.TurnItemFields>),
+  ]);
+  assert.deepStrictEqual(latestForkTarget(latest, [], false), {
+    _tag: "run",
+    sourceThreadId: ThreadId.make("thread-1"),
+    runId: RunId.make("run-newest"),
+  });
+  // No reply loaded yet: the next older page, and nothing to fork once history runs out.
+  const none = withItems([]);
+  assert.deepStrictEqual(latestForkTarget(none, [], true), { _tag: "load", cursor: "start:" });
+  assert.strictEqual(latestForkTarget(none, [], false), null);
+  // A reply above a jump's seam may not be the newest: the gap loads first.
+  assert.deepStrictEqual(latestForkTarget(latest, [{ seamItemId: "seam", ordinal: 5 }], false), {
+    _tag: "load",
+    cursor: "gap:seam",
+    gapSeamItemId: "seam",
+  });
 });

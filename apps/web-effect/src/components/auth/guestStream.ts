@@ -136,19 +136,30 @@ export function applyGuestStreamEvent(
   }
 }
 
-/** The guest's messages to show after the transcript, oldest first. */
+const EMPTY_GUEST_MESSAGES: ReadonlyArray<ThreadGuestMessage> = [];
+
+/**
+ * The guest's messages to show after the transcript, oldest first. The transcript is scanned only
+ * when a message could still be unplaced, and an empty answer keeps one identity.
+ */
 export function unplacedGuestMessages(
   messages: ReadonlyArray<ThreadGuestMessage>,
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   awaitingRowIds: ReadonlySet<GuestMessageId>,
 ): ReadonlyArray<ThreadGuestMessage> {
-  const placed = new Set(items.flatMap((row) => guestMessageIdOf(row.item) ?? []));
-  return messages
-    .filter(
-      (message) =>
-        !placed.has(message.id) && (message.status === "pending" || awaitingRowIds.has(message.id)),
-    )
-    .toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+  const candidates = messages.filter(
+    (message) => message.status === "pending" || awaitingRowIds.has(message.id),
+  );
+  if (candidates.length === 0) return EMPTY_GUEST_MESSAGES;
+  const placed = new Set<GuestMessageId>();
+  for (const row of items) {
+    const id = guestMessageIdOf(row.item);
+    if (id !== undefined) placed.add(id);
+  }
+  const unplaced = candidates.filter((message) => !placed.has(message.id));
+  return unplaced.length === 0
+    ? EMPTY_GUEST_MESSAGES
+    : unplaced.toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
 /** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */
