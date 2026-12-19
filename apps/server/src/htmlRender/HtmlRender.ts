@@ -285,247 +285,67 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
-const HTML_COMMENT_AT = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))/y;
-const HTML_TAG_AT = new RegExp(String.raw`<(\/?)([a-z][^\s"'<>/=]*|!)${HTML_TAG_END}`, "iy");
+const HTML_TOKEN = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)([a-z][^\s"'<>/=]*)${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
+  "gi",
+);
 const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
 const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
-const CODE_RAW_ELEMENTS = new Set(["script", "style"]);
-const TEXT_RAW_ELEMENTS = new Set([
-  "textarea",
-  "title",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "noscript",
-]);
-const SVG_HTML_INTEGRATION = new Set(["foreignobject", "desc", "title"]);
-const MATH_HTML_INTEGRATION = new Set(["mi", "mo", "mn", "ms", "mtext"]);
-// HTML5 §13.2.6.5 start tags that break out of SVG/MathML foreign content back to HTML.
-const FOREIGN_BREAKOUT_ELEMENTS = new Set([
-  "b",
-  "big",
-  "blockquote",
-  "body",
-  "br",
-  "center",
-  "code",
-  "dd",
-  "div",
-  "dl",
-  "dt",
-  "em",
-  "embed",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "head",
-  "hr",
-  "i",
-  "img",
-  "li",
-  "listing",
-  "menu",
-  "meta",
-  "nobr",
-  "ol",
-  "p",
-  "pre",
-  "ruby",
-  "s",
-  "small",
-  "span",
-  "strong",
-  "strike",
-  "sub",
-  "sup",
-  "table",
-  "tt",
-  "u",
-  "ul",
-  "var",
-]);
+const CODE_ELEMENT = /^(?:script|style)$/;
+const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
+const FOREIGN_ELEMENT = /^(?:svg|math)$/;
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
     value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
   );
 
-// HTML5 unquoted attribute values consume `/` (e.g. `data-base=/assets/>`), so scan attributes.
-const isSelfClosingTag = (tag: string, nameLength: number) => {
-  if (!tag.endsWith("/>")) return false;
-  let i = 1 + nameLength;
-  const end = tag.length - 1;
-  while (i < end) {
-    while (i < end && /\s/.test(tag[i]!)) i += 1;
-    if (i === end - 1 && tag[i] === "/") return true;
-    if (tag[i] === "/") {
-      i += 1;
-      continue;
-    }
-    while (i < end && !/[\s"'<>/=]/.test(tag[i]!)) i += 1;
-    while (i < end && /\s/.test(tag[i]!)) i += 1;
-    if (tag[i] === "=") {
-      i += 1;
-      while (i < end && /\s/.test(tag[i]!)) i += 1;
-      const quote = tag[i];
-      if (quote === '"' || quote === "'") {
-        i += 1;
-        while (i < end && tag[i] !== quote) i += 1;
-        if (i < end) i += 1;
-      } else {
-        while (i < end && !/[\s>]/.test(tag[i]!)) i += 1;
-      }
-    } else if (i < end && /["'<>]/.test(tag[i]!)) {
-      i += 1;
-    }
-  }
-  return false;
-};
-
-const findCloseTag = (
-  html: string,
-  from: number,
-  tagName: string,
-  foreignBoundary?: "svg" | "math",
-) => {
-  const pattern = new RegExp(
-    foreignBoundary === undefined
-      ? String.raw`</(${tagName})(?=[\s/>])${HTML_TAG_END}`
-      : String.raw`</(${tagName}|${foreignBoundary})(?=[\s/>])${HTML_TAG_END}`,
-    "gi",
-  );
-  pattern.lastIndex = from;
-  const close = pattern.exec(html);
-  if (!close) return { bodyEnd: html.length, nextPos: html.length };
-  return {
-    bodyEnd: close.index,
-    nextPos: close[1]!.toLowerCase() === tagName ? close.index + close[0].length : close.index,
-  };
-};
-
-// A path in text content or a text attribute like `title` is visible text, never an image reference.
+// Text content, comments and text attributes like `title` are visible text, never image references.
 const findLocalImages = (html: string) => {
-  const results: Array<{ readonly start: number; readonly end: number; readonly path: string }> =
-    [];
-  const scanSegment = (source: string, offset: number, decodeAttr: boolean) => {
+  const images: Array<{ readonly start: number; readonly end: number; readonly path: string }> = [];
+  const scan = (offset: number, source: string, inTag: boolean) => {
     for (const match of source.matchAll(LOCAL_IMAGE_PATTERN)) {
       const span = match.indices?.[2] ?? match.indices?.[3];
       if (!span) continue;
-      const [start, end] = span;
-      const rawPath = html.slice(offset + start, offset + end);
-      const path = decodeAttr ? decodeHtmlAttribute(rawPath, true) : rawPath;
-      if (path === rawPath || !isNetworkPath(path)) {
-        results.push({ start: offset + start, end: offset + end, path });
-      }
+      const start = offset + span[0];
+      const end = offset + span[1];
+      const rawPath = html.slice(start, end);
+      const path = inTag ? decodeHtmlAttribute(rawPath, true) : rawPath;
+      if (path === rawPath || !isNetworkPath(path)) images.push({ start, end, path });
     }
   };
-
-  const stack: Array<
-    | { readonly kind: "foreign"; readonly tag: "svg" | "math" }
-    | { readonly kind: "html"; readonly tag: string }
-  > = [];
-  let pos = 0;
-  while (pos < html.length) {
-    const at = html.indexOf("<", pos);
-    if (at === -1) break;
-    if (html.startsWith("<!--", at)) {
-      HTML_COMMENT_AT.lastIndex = at;
-      const comment = HTML_COMMENT_AT.exec(html);
-      pos = comment ? at + comment[0].length : html.length;
+  // Inside SVG/MathML, `title` and friends are ordinary elements and `<x/>` closes itself.
+  let foreignDepth = 0;
+  const tokens = new RegExp(HTML_TOKEN);
+  for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
+    const [source, closing, rawName] = token;
+    const name = rawName?.toLowerCase();
+    if (!name) continue;
+    if (closing) {
+      if (foreignDepth > 0 && FOREIGN_ELEMENT.test(name)) foreignDepth -= 1;
       continue;
     }
-    HTML_TAG_AT.lastIndex = at;
-    const match = HTML_TAG_AT.exec(html);
-    if (!match) {
-      pos = at + 1;
+    scan(token.index, blankPlainTextAttrs(source), true);
+    const selfClosing = source.endsWith("/>");
+    if (FOREIGN_ELEMENT.test(name)) {
+      if (!selfClosing) foreignDepth += 1;
       continue;
     }
-    const tag = match[0];
-    const isClosing = match[1] === "/";
-    const rawName = match[2]!;
-    const tagName = rawName.toLowerCase();
-    const tagEnd = at + tag.length;
-    const top = stack.at(-1);
-
-    if (isClosing) {
-      if (tagName === "svg" || tagName === "math") {
-        for (let i = stack.length - 1; i >= 0; i -= 1) {
-          if (stack[i]!.kind === "foreign" && stack[i]!.tag === tagName) {
-            stack.length = i;
-            break;
-          }
-        }
-      } else if (top?.kind === "html" && top.tag === tagName) {
-        stack.pop();
-      }
-      pos = tagEnd;
-      continue;
-    }
-
-    if (tagName === "!") {
-      pos = tagEnd;
-      continue;
-    }
-
-    scanSegment(blankPlainTextAttrs(tag), at, true);
-
-    if (top?.kind === "foreign") {
-      if (FOREIGN_BREAKOUT_ELEMENTS.has(tagName)) {
-        while (stack.at(-1)?.kind === "foreign") stack.pop();
-        pos = tagEnd;
-        continue;
-      }
-      const selfClosing = isSelfClosingTag(tag, rawName.length);
-      if (!selfClosing) {
-        if (tagName === "svg" || tagName === "math") {
-          stack.push({ kind: "foreign", tag: tagName });
-        } else if (
-          (top.tag === "svg" && SVG_HTML_INTEGRATION.has(tagName)) ||
-          (top.tag === "math" && MATH_HTML_INTEGRATION.has(tagName))
-        ) {
-          stack.push({ kind: "html", tag: tagName });
-        } else if (CODE_RAW_ELEMENTS.has(tagName)) {
-          const { bodyEnd, nextPos } = findCloseTag(html, tagEnd, tagName, top.tag);
-          scanSegment(html.slice(tagEnd, bodyEnd), tagEnd, false);
-          pos = nextPos;
-          continue;
-        }
-      }
-      pos = tagEnd;
-      continue;
-    }
-
-    if (tagName === "svg" || tagName === "math") {
-      if (!isSelfClosingTag(tag, rawName.length)) {
-        stack.push({ kind: "foreign", tag: tagName });
-      }
-      pos = tagEnd;
-      continue;
-    }
-
-    if (CODE_RAW_ELEMENTS.has(tagName)) {
-      const { bodyEnd, nextPos } = findCloseTag(html, tagEnd, tagName);
-      scanSegment(html.slice(tagEnd, bodyEnd), tagEnd, false);
-      pos = nextPos;
-      continue;
-    }
-
-    if (TEXT_RAW_ELEMENTS.has(tagName)) {
-      pos = findCloseTag(html, tagEnd, tagName).nextPos;
-      continue;
-    }
-
-    if (tagName === "plaintext") {
-      break;
-    }
-
-    pos = tagEnd;
+    if (foreignDepth === 0 && name === "plaintext") break;
+    const code = CODE_ELEMENT.test(name);
+    if (foreignDepth > 0 ? !code || selfClosing : !code && !TEXT_ELEMENT.test(name)) continue;
+    const bodyStart = token.index + source.length;
+    const close = new RegExp(
+      String.raw`</(${name}${foreignDepth > 0 ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      "gi",
+    );
+    close.lastIndex = bodyStart;
+    const end = close.exec(html);
+    const bodyEnd = end?.index ?? html.length;
+    if (code) scan(bodyStart, html.slice(bodyStart, bodyEnd), false);
+    tokens.lastIndex = end?.[1]!.toLowerCase() === name ? bodyEnd + end[0].length : bodyEnd;
   }
-  return results;
+  return images;
 };
 
 // Inside a JS string literal a Windows path's backslashes are escaped.
