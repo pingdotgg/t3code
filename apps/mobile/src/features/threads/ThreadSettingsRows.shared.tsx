@@ -14,9 +14,7 @@ export type ModelRowProps = {
   readonly isFavorite: boolean;
   readonly favoritesLoaded: boolean;
   readonly onToggleFavorite: () => void;
-  /** When set, the row shows an eye that hides or restores this model. */
   readonly onToggleHidden?: (() => void) | undefined;
-  /** In manage-hidden mode row presses never select a model. */
   readonly manageHidden?: boolean | undefined;
   readonly showProvider?: boolean;
 };

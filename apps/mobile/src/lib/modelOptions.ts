@@ -52,7 +52,6 @@ export type ModelOption = {
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
   readonly isHidden?: boolean;
-  /** Built-in models can be hidden and restored; custom models are always shown. */
   readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
@@ -529,13 +528,7 @@ function computeModelOptions(
           existing.capabilities,
         ),
       });
-    } else if (
-      // A hidden model adds no row unless hidden rows are being managed. Hidden models are
-      // saved by slug, also for a saved alias.
-      includeHidden ||
-      model?.isCustom ||
-      !hiddenModels.has(slug)
-    ) {
+    } else if (includeHidden || model?.isCustom || !hiddenModels.has(slug)) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
