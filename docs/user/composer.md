@@ -20,7 +20,8 @@ The composer renders Markdown live as you type and reveals raw markers when your
 
 On web and desktop, turn on **Settings → Chat → Vim mode** to edit prompts with vim keys. The composer starts in insert mode, so typing works as usual. Press `Esc` or `Ctrl+[` for normal mode; if a menu or suggestion is open, the first `Esc` closes it.
 
-- Motions, operators, text objects, counts, visual and visual line mode, `.`, registers, marks, macros, `/` search, and `:` commands such as `:s` work as in vim. `Enter` still sends, and in an empty composer `k` and `j` step through earlier prompts, as `ArrowUp` and `ArrowDown` do.
+- Motions, operators, text objects, counts, visual and visual line mode, `.`, registers, marks, macros, `/` search, and `:` commands such as `:s` work as in vim. In an empty composer, `k` and `j` step through earlier prompts, as `ArrowUp` and `ArrowDown` do.
+- In normal mode with no command pending, sending follows **Settings → Chat → Send shortcut**. Use `Enter` unless your setting requires `Cmd+Enter` on macOS or `Ctrl+Enter` elsewhere, either always or only for multiline prompts.
 - Commands act on the text as shown: chips count as one character, and Markdown markers appear only while you type. Yanking and putting keeps chips, styles, headings, and list items.
 - The composer returns to insert mode after you send and when focus leaves it.
 - Yanks stay in the app. Use the `"+` register, as in `"+y`, for the system clipboard (web needs HTTPS or localhost).

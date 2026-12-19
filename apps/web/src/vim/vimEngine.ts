@@ -1,11 +1,14 @@
 import { initVim, type Pos as VimPosition, type Register } from "@replit/codemirror-vim-core";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { getMessages, msg } from "gt-react";
 
 import {
   COMPOSER_VIM_ATOM,
   expandComposerVimAtoms,
   type registerAtoms,
 } from "../composer-vim-projection";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { focusedClipboard } from "../threadPopoutStore";
 import { isMacPlatform } from "~/lib/utils";
 import { normalizeVimMatch, type VimBuffer, type VimMode, vimSearchPattern } from "./vimBuffer";
 import { parseVimrc, VIM_CONTEXTS } from "./vimrc";
@@ -695,7 +698,18 @@ export class VimHost {
     return undefined;
   }
   static writeClipboard(text: string) {
-    void navigator.clipboard?.writeText(expandComposerVimAtoms(text)).catch(() => {});
+    const failed = async () => {
+      const m = await getMessages();
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Failed to copy text to the clipboard.")),
+        }),
+      );
+    };
+    const clipboard = focusedClipboard();
+    if (!clipboard?.writeText) void failed();
+    else void clipboard.writeText(expandComposerVimAtoms(text)).catch(failed);
   }
   static readClipboard(): Promise<string> {
     return (navigator.clipboard?.readText() ?? Promise.resolve("")).then(
@@ -924,6 +938,7 @@ function openDialog(
 
 // The core patch exposes these lifecycle operations without simulating mappable keystrokes.
 export const Vim = initVim(VimHost as any) as ReturnType<typeof initVim> & {
+  userMappings(): Iterable<{ keys: string; context?: string }>;
   clearInputState(host: VimHost): void;
   clearSearchHighlight(host: VimHost): void;
   enterInsertMode(host: VimHost): void;
@@ -957,7 +972,6 @@ export function applyVimrc(source: string) {
     originalOptions.set(name, Vim.getOption(name));
     Vim.setOption(name, value);
   }
-  return mappings;
 }
 
 /** The engine's state for a host; changes identity after an exception in a command. */

@@ -1,18 +1,6 @@
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import type { Transaction } from "@tiptap/pm/state";
-import { Mapping, ReplaceStep, type StepMap } from "@tiptap/pm/transform";
-
-// A bulk edit may coalesce replacements into one step. Bookmarks in the gaps still survive.
-const preciseMaps = new WeakMap<StepMap, StepMap>();
-
-export function recordComposerStepMap(step: StepMap, precise: StepMap) {
-  preciseMaps.set(step, precise);
-}
-
-export function composerBookmarkMapping(tr: Transaction): Mapping {
-  if (!tr.mapping.maps.some((map) => preciseMaps.has(map))) return tr.mapping;
-  return new Mapping(tr.mapping.maps.map((map) => preciseMaps.get(map) ?? map));
-}
+import { ReplaceStep } from "@tiptap/pm/transform";
 
 // Whole-draft rewrites make all edits adjacent; explicit boundaries keep change kinds separate.
 export const COMPOSER_UNDO_GROUP_DELAY = 1000;

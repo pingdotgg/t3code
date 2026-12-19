@@ -161,6 +161,8 @@ it.each([
   { value: "one two", keys: "0cwthree{Escape}w.", expected: "three three" },
   { value: "abc **bold** def", keys: "0wliZ{Escape}0.", expected: "Zabc **bZold** def" },
   { value: "one two", keys: "0cwthree{Escape}u", expected: "one two" },
+  { value: "xABx", keys: "02lma:%s/x/yy/g{Enter}u{Control>}r{/Control}`ax", expected: "yyAyy" },
+  { value: "a\nb\nca\nb\nc", keys: ":%s/a\\nb\\nc/x\\ny/{Enter}", expected: "x\nyx\ny" },
   { value: "a **bold** c", keys: "0wcwnew{Escape}ux", expected: "a **old** c" },
   {
     value: "a **bold** c",
@@ -370,6 +372,15 @@ it("does not put a pending clipboard read into a replacement prompt", async () =
     await moved.promise;
   });
   expect(screen.value()).toBe("recalled");
+  const switched = Promise.withResolvers<string>();
+  clipboard.mockReturnValue(switched.promise);
+  await userEvent.keyboard('"+pi');
+  await act(async () => {
+    switched.resolve("clipboard");
+    await switched.promise;
+  });
+  expect(screen.value()).toBe("recalled");
+  await userEvent.keyboard("{Escape}");
   const blurred = Promise.withResolvers<string>();
   clipboard.mockReturnValue(blurred.promise);
   await userEvent.keyboard('"+p');
@@ -383,7 +394,7 @@ it("does not put a pending clipboard read into a replacement prompt", async () =
   const disabled = Promise.withResolvers<string>();
   clipboard.mockReturnValue(disabled.promise);
   await userEvent.keyboard('{Escape}"+p');
-  expect(clipboard).toHaveBeenCalledTimes(4);
+  expect(clipboard).toHaveBeenCalledTimes(5);
   await screen.rerender(<Composer value="recalled" disabled />);
   await act(async () => {
     disabled.resolve("clipboard");

@@ -124,8 +124,10 @@ export function handleComposerVimKeyDown(
   if (controller) return controller.handleKeyDown(event, hooks);
   const pending = loading.get(view);
   if (!pending || !view.editable || event.isComposing) return false;
-  if (pending.escape)
+  if (pending.escape) {
+    if (event.key === "Tab" || event.key === "PageUp" || event.key === "PageDown") return false;
     return isEscapeKey(event) || (!event.ctrlKey && !event.metaKey && !event.altKey);
+  }
   if (!isEscapeKey(event)) return false;
   if (!hooks.dismiss(event)) pending.escape = true;
   return true;
@@ -150,6 +152,8 @@ export function enableComposerVim(editor: Editor, options: ComposerVimOptions): 
   const onFocusOut = () => {
     pending.escape = false;
   };
+  // Capture-phase navigation must leave Ctrl+[ to the composer even during the import.
+  dom.setAttribute("data-vim-enabled", "true");
   dom.addEventListener("focusout", onFocusOut);
   loading.set(view, pending);
   void import("./composer-vim-controller")
@@ -161,11 +165,15 @@ export function enableComposerVim(editor: Editor, options: ComposerVimOptions): 
     })
     .catch((error) => {
       dom.removeEventListener("focusout", onFocusOut);
-      if (!cancelled) loading.delete(view);
+      if (!cancelled) {
+        loading.delete(view);
+        dom.removeAttribute("data-vim-enabled");
+      }
       console.error("Failed to load composer vim mode", error);
     });
   return () => {
     cancelled = true;
+    dom.removeAttribute("data-vim-enabled");
     dom.removeEventListener("focusout", onFocusOut);
     loading.delete(view);
     controllers.get(dom)?.destroy();
