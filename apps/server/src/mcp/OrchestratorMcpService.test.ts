@@ -42,6 +42,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -3743,6 +3744,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       readonly settings?: TestServerSettingsInput;
       readonly project?: Project;
       readonly disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
+      readonly committedInstanceId?: ProviderInstanceId;
       readonly clientRequestId: string;
     }) =>
       Effect.gen(function* () {
@@ -3811,7 +3813,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               wrapThreads: (real) =>
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
-                  hasReceipt: () => Effect.succeed(false),
+                  hasReceipt: () => Effect.succeed(input.committedInstanceId !== undefined),
+                  getThreadShell: (threadId) =>
+                    input.committedInstanceId !== undefined &&
+                    IdAllocator.isDelegatedTaskThread(threadId)
+                      ? Effect.succeed({
+                          ...liveThreadShell(threadId),
+                          modelSelection: {
+                            instanceId: input.committedInstanceId,
+                            model: antigravityModel,
+                          },
+                        })
+                      : real.getThreadShell(threadId),
                   assertProviderInstanceEnabled: () => Effect.void,
                   isProviderInstanceEnabledForProject: ({ instanceId }) =>
                     Effect.succeed(!(input.disabledInstanceIds?.has(instanceId) ?? false)),
@@ -3883,6 +3896,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             [antigravityBeta, antigravityAlpha, antigravityGamma],
           );
         }),
+    );
+
+    it.effect("replays an accepted retry on its committed instance after the default changes", () =>
+      Effect.gen(function* () {
+        const { selectedInstanceId } = yield* delegateDriver({
+          settings: {
+            defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
+          },
+          committedInstanceId: antigravityGamma,
+          clientRequestId: "delegate-driver-committed-retry",
+        });
+        assert.equal(selectedInstanceId, antigravityGamma);
+      }),
     );
 
     it.effect("keeps same-driver parent inheritance ahead of defaultModelSelection", () =>
