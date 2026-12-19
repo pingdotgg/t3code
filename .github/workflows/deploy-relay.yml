@@ -22,10 +22,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  detect:
+    name: Detect relay changes
+    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      statuses: write
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - name: Checkout relay diff history
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          filter: blob:none
+          sparse-checkout: .github/workflows/deploy-relay.yml
+
+      # Runs are serialized, so the newest earlier run is the last thing that could
+      # have touched production. Skip only when it succeeded, no production
+      # deployment started after it finished (a rerun of an older run keeps its run
+      # number), and no relay input changed since its commit. Anything else plans.
+      - name: Detect relay input changes
+        id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          relevant=true
+          previous=""
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] &&
+            read -r previous finished < <(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-relay.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq "[.workflow_runs[] | select(.run_number < ${RUN_NUMBER})][0] | select(.conclusion == \"success\") | \"\\(.head_sha) \\(.updated_at)\"") &&
+            last_deploy=$(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=production&per_page=1" --jq '.[0].created_at // ""') &&
+            [[ ! "$last_deploy" > "$finished" ]] &&
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$previous" &&
+            git diff --quiet --no-renames "$previous" "$HEAD_SHA" -- \
+              infra/relay packages/client-runtime packages/contracts packages/shared patches \
+              package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json vite.config.ts \
+              .github/workflows/deploy-relay.yml; then
+            relevant=false
+          fi
+          echo "Base commit: ${previous:-none}; relay inputs changed: ${relevant}"
+          echo "relevant=${relevant}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish skipped relay deploy commit status
+        if: steps.diff.outputs.relevant == 'false'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: context.sha,
+              state: "success",
+              context: "Relay deploy / production",
+              description: "Relay production unchanged; deploy skipped.",
+              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            });
+
   plan_prod:
     name: Plan production relay
+    needs: detect
     # A manual run from another branch would deploy that branch to production.
-    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
+    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main' && needs.detect.outputs.relevant == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
@@ -202,7 +268,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.plan_prod.result == 'success' &&
       (needs.verify_staging.result == 'success' || needs.verify_staging.result == 'skipped')
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ${{ needs.plan_prod.outputs.has_changes == 'true' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       id-token: write
@@ -251,6 +317,7 @@ jobs:
       # Secrets in Alchemy state are sealed with infra/state-key's KMS key; this
       # environment's role may only open its own stages.
       - name: Configure AWS credentials for Alchemy state
+        if: needs.plan_prod.outputs.has_changes == 'true'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.ALCHEMY_STATE_ROLE_ARN }}
