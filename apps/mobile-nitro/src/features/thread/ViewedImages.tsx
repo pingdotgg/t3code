@@ -16,6 +16,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
+import { openImagePreview } from "../files/openImagePreview.ts";
 
 const GAP = 8;
 const MAX_SIDE = 480;
@@ -169,14 +170,14 @@ export function ViewedImages(props: {
                   if (/\.svg$/i.test(path)) {
                     navigation.push("ThreadFile", { environmentId, threadId, path });
                   } else if (galleryItems.length > 1 && galleryIndex >= 0) {
-                    navigation.push("ImagePreview", {
+                    openImagePreview(navigation, {
                       environmentId,
                       title: fileBasename(path),
                       items: galleryItems,
                       initialIndex: galleryIndex,
                     });
                   } else {
-                    navigation.push("ImagePreview", {
+                    openImagePreview(navigation, {
                       environmentId,
                       title: fileBasename(path),
                       resource: asset.resource,

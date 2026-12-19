@@ -252,15 +252,6 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
           disabled={pending}
-          onFocus={() =>
-            setCustomSize(
-              (current) =>
-                current ?? {
-                  width: String(setting.width),
-                  height: String(setting.height),
-                },
-            )
-          }
           onChange={(event) => updateCustomDimension("width", event.target.value)}
           aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
@@ -277,20 +268,12 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
           disabled={pending}
-          onFocus={() =>
-            setCustomSize(
-              (current) =>
-                current ?? {
-                  width: String(setting.width),
-                  height: String(setting.height),
-                },
-            )
-          }
           onChange={(event) => updateCustomDimension("height", event.target.value)}
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}
           className={width >= 360 ? "w-14" : "w-13"}
         />
+        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
       <SharedTooltipTrigger

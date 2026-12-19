@@ -102,9 +102,14 @@ func menuElements(
     var attributes: UIMenuElement.Attributes = []
     if item.destructive { attributes.insert(.destructive) }
     if item.disabled { attributes.insert(.disabled) }
+    if item.keepsMenuOpen == true { attributes.insert(.keepsMenuPresented) }
     return UIAction(
       title: item.title, subtitle: subtitle, image: image, attributes: attributes,
       state: item.on ? .on : .off
-    ) { _ in select(item.id) }
+    ) { action in
+      // A menu kept open shows the toggle at once; the next open reads it from the items.
+      if item.keepsMenuOpen == true { action.state = action.state == .on ? .off : .on }
+      select(item.id)
+    }
   }
 }

@@ -1,16 +1,17 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   type EnvironmentId,
   type ScopedThreadRef,
@@ -20,10 +21,12 @@ import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
+  projectSearchPathTerm,
   rankMessageMatches,
   threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -37,7 +40,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -48,7 +51,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -59,6 +62,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -107,11 +111,14 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  toggleBoringSidebar: "folder",
+  threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
+  agents: "person.2",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
@@ -121,6 +128,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
 };
+
+const ROW_MIN_HEIGHT = 50;
 
 function itemIcon(item: CommandPaletteItem): string {
   if (item.kind === "thread") return "text.bubble";
@@ -139,7 +148,8 @@ type PaletteListRow = {
     readonly selected: boolean;
     readonly detail: string | null;
   };
-  status: { readonly text: string };
+  /** `footer` is the note under results that more may still arrive. */
+  status: { readonly text: string; readonly footer: boolean };
 };
 
 type PaletteHandlers = {
@@ -152,32 +162,34 @@ function PaletteRowView(props: PaletteListRow["item"]) {
   const theme = useTheme();
   const handlers = useContext(PaletteHandlersContext);
   const { item, index, selected, detail } = props;
-  const fg = selected ? theme.primaryForeground : theme.foreground;
-  const muted = selected ? theme.primaryForeground : theme.secondary;
+  const fg = theme.foreground;
+  const muted = theme.muted;
 
   return (
-    <View layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 2, paddingBottom: 2 }}>
+    <View layout={{ paddingLeft: 8, paddingRight: 8 }}>
       <Pressable
         onPress={() => handlers?.current.select(item)}
         layout={{
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
-          minHeight: 50,
+          minHeight: ROW_MIN_HEIGHT,
           paddingLeft: 12,
           paddingRight: 12,
-          paddingTop: 6,
-          paddingBottom: 6,
+          paddingTop: 4,
+          paddingBottom: 4,
         }}
         style={{
-          background: selected ? theme.primary : theme.screenClear,
+          // apps/mobile's thread-selected reads as grey on its glass card, but is the sheet's own
+          // color here.
+          background: selected ? theme.splitSelection : theme.screenClear,
           cornerRadius: 12,
           cornerCurve: "continuous",
         }}
       >
-        <View layout={{ flex: 1, gap: 1 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <View layout={{ width: 24, alignItems: "center", justifyContent: "center" }}>
+        <View layout={{ flex: 1 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center" }}>
+            <View layout={{ width: 40, paddingRight: 12, alignItems: "center" }}>
               {item.project ? (
                 <ProjectFavicon
                   environmentId={item.project.environmentId}
@@ -188,14 +200,14 @@ function PaletteRowView(props: PaletteListRow["item"]) {
                   workspaceRoot={item.project.workspaceRoot}
                 />
               ) : (
-                <Icon name={itemIcon(item)} size={18} color={fg} />
+                <Icon name={itemIcon(item)} size={20} color={theme.icon} />
               )}
             </View>
             <Text
               fontSize={16}
-              fontWeight="medium"
               color={fg}
               numberOfLines={1}
+              iosRenderer="label"
               ellipsizeMode="tail"
               layout={{ flex: 1 }}
             >
@@ -203,15 +215,21 @@ function PaletteRowView(props: PaletteListRow["item"]) {
             </Text>
           </View>
           {detail ? (
-            <View layout={{ paddingLeft: 36 }}>
-              <Text fontSize={13} color={muted} numberOfLines={1} ellipsizeMode="tail">
+            <View layout={{ paddingLeft: 40 }}>
+              <Text
+                fontSize={14}
+                color={muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                ellipsizeMode="tail"
+              >
                 {detail}
               </Text>
             </View>
           ) : null}
         </View>
         {index < 9 ? (
-          <Text fontSize={13} color={muted}>
+          <Text fontSize={14} color={muted} textAlign="end" layout={{ minWidth: 32 }}>
             {`⌘${index + 1}`}
           </Text>
         ) : null}
@@ -223,25 +241,31 @@ function PaletteRowView(props: PaletteListRow["item"]) {
 const renderers: ListRenderers<PaletteListRow> = {
   section: ({ item }) => <PaletteSectionHeader title={item.data.title} />,
   item: ({ item }) => <PaletteRowView {...item.data} />,
-  status: ({ item }) => <PaletteStatusRow text={item.data.text} />,
+  status: ({ item }) => <PaletteStatusRow {...item.data} />,
 };
 
 function PaletteSectionHeader(props: { readonly title: string }) {
   const theme = useTheme();
   return (
-    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 4 }}>
-      <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 8, minHeight: 26 }}>
+      <Text fontSize={13} color={theme.muted}>
         {props.title}
       </Text>
     </View>
   );
 }
 
-function PaletteStatusRow(props: { readonly text: string }) {
+function PaletteStatusRow(props: PaletteListRow["status"]) {
   const theme = useTheme();
-  return (
+  return props.footer ? (
+    <View layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 8 }}>
+      <Text fontSize={13} color={theme.muted}>
+        {props.text}
+      </Text>
+    </View>
+  ) : (
     <View layout={{ padding: 20, alignItems: "center" }}>
-      <Text fontSize={15} color={theme.secondary}>
+      <Text fontSize={16} color={theme.muted}>
         {props.text}
       </Text>
     </View>
@@ -257,31 +281,39 @@ function closeWithAction(action?: () => void) {
   dismissCommandPalette();
 }
 
+/** The sheet's root outlives a dismissal; its content mounts only while open, so nothing subscribes after. */
 function CommandPaletteContent() {
+  return useAtomValue(commandPaletteOpenAtom) ? <OpenCommandPaletteContent /> : null;
+}
+
+function OpenCommandPaletteContent() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const isOpen = useAtomValue(commandPaletteOpenAtom);
   const query = useAtomValue(queryAtom);
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
+    prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
+  );
 
   const selection = useAtomValue(selectionAtom);
   const inputRef = useRef<TextInputRef | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
     const timer = setTimeout(() => inputRef.current?.focus(), 60);
     return () => clearTimeout(timer);
-  }, [isOpen]);
+  }, []);
 
   const activeThreadRef: ScopedThreadRef | null = activeRoute.threadRef;
   const activeThread = useAtomValue(
-    activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
+    activeThreadRef
+      ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
+      : NO_THREAD_SHELL,
   );
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
@@ -314,7 +346,7 @@ function CommandPaletteContent() {
   );
 
   const search = useThreadSearch(
-    isOpen ? searchEnvironmentIds : [],
+    searchEnvironmentIds,
     query.startsWith(">") ? "" : query,
     environmentLabels ? { environmentLabels } : {},
   );
@@ -335,15 +367,14 @@ function CommandPaletteContent() {
     appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
       .capabilities.triage === true;
   const canTriage = triagePermitted && triageCapable;
-  const activeServerConfig = useAtomValue(
-    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
-  );
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
   );
-  const shareWithGuestAllowed =
-    activeThreadRef !== null &&
-    canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
+  // Selected, so a provider status push that replaces the config leaves the palette alone.
+  const shareWithGuestAllowed = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
+    (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
+  );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -388,6 +419,22 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Appearance" } }),
       },
       {
+        key: "threadRows",
+        kind: "action",
+        title: m(msg("Thread rows")),
+        searchTerms: [
+          "customize",
+          "layout",
+          "sidebar",
+          "card",
+          "branch",
+          "worktree",
+          "environment",
+          "row height",
+        ],
+        run: () => openAppLink({ kind: "settings", screen: { name: "ThreadRows" } }),
+      },
+      {
         key: "environments",
         kind: "action",
         title: m(msg("Manage environments")),
@@ -400,6 +447,13 @@ function CommandPaletteContent() {
         title: m(msg("Scheduled tasks")),
         searchTerms: ["schedule", "automations", "recurring"],
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
+      },
+      {
+        key: "homeWidgets",
+        kind: "action",
+        title: m(msg("Home Screen widgets")),
+        searchTerms: ["widget"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
       },
       {
         key: "usage",
@@ -433,6 +487,23 @@ function CommandPaletteContent() {
         title: m(msg("Toggle sidebar")),
         searchTerms: ["sidebar", "pane", "left", "split", "list"],
         run: () => runCommand("toggleSidebar"),
+      });
+    }
+
+    if (boringSidebarEnabled !== null) {
+      actions.push({
+        key: "toggleBoringSidebar",
+        kind: "action",
+        title: boringSidebarEnabled
+          ? m(msg("Turn off boring sidebar"))
+          : m(msg("Turn on boring sidebar")),
+        searchTerms: [
+          "toggle boring sidebar",
+          "group by project",
+          "project folders",
+          m(msg("Boring sidebar (group by project)")),
+        ],
+        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
 
@@ -471,6 +542,7 @@ function CommandPaletteContent() {
 
     if (activeThreadRef) {
       const threadActions = [
+        ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],
@@ -497,8 +569,7 @@ function CommandPaletteContent() {
       if (
         canMoveWorkspace &&
         activeThread != null &&
-        activeThread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanChangeProject(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({
@@ -514,59 +585,55 @@ function CommandPaletteContent() {
 
     const projectItems: CommandPaletteItem[] = projects
       .filter((project) => project.archivedAt == null)
-      .map((project) => ({
-        key: `project:${scopedKey(project.environmentId, project.id)}`,
-        kind: "project",
-        project,
-        title: project.title,
-        detail: m(
-          msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
-        ),
-        searchTerms: [project.workspaceRoot, "new thread", "project"],
-        run: () => {
-          beginNewChat();
-          selectNewChatProject(project.environmentId, project.id);
-          openNewChatWithDraft();
-        },
-      }));
-
-    const delegatedUnderParent = new Set<string>();
-    const threadItems: CommandPaletteItem[] = threads
-      .filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          !isShownUnderParent(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            thread.lineage,
-            delegatedUnderParent,
-          ),
-      )
-      .map((thread) => {
-        const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
-        const environment =
-          labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      .map((project) => {
+        const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {
-          key: scopedKey(thread.environmentId, thread.id),
-          kind: "thread",
-          title: thread.title || m(msg("Untitled thread")),
-          detail: [project?.title, environment].filter(Boolean).join(" · "),
-          searchTerms: [],
-          threadSearch: threadSearchSubject(
-            thread,
-            project?.title,
-            presentations.length > 1 ? environment : null,
+          key: `project:${scopedKey(project.environmentId, project.id)}`,
+          kind: "project",
+          project,
+          title: project.title,
+          detail: m(
+            msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
           ),
-          ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
-            ? { secondary: true }
-            : {}),
-          run: () =>
-            openAppLink({
-              kind: "thread",
-              environmentId: thread.environmentId,
-              threadId: thread.id,
-            }),
+          searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
+          run: () => {
+            beginNewChat();
+            selectNewChatProject(project.environmentId, project.id);
+            openNewChatWithDraft();
+          },
         };
       });
+
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+      const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
+      const environment =
+        labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      return {
+        key: scopedKey(thread.environmentId, thread.id),
+        kind: "thread",
+        title: thread.title || m(msg("Untitled thread")),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
+        searchTerms: [],
+        threadSearch: threadSearchSubject(
+          thread,
+          project?.isScratch ? null : project?.title,
+          presentations.length > 1 ? environment : null,
+        ),
+        ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
+          ? { secondary: true }
+          : {}),
+        run: () =>
+          openAppLink({
+            kind: "thread",
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+      };
+    });
 
     threadItems.sort(
       (left, right) =>
@@ -577,6 +644,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
@@ -609,6 +677,7 @@ function CommandPaletteContent() {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
+    { locked: selection !== null || search.isSettled },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
 
@@ -618,10 +687,16 @@ function CommandPaletteContent() {
   );
 
   const results = useMemo(() => {
-    const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now);
+    const ranked = filterCommandPaletteItems(
+      items,
+      query,
+      messageMatchKeys,
+      now,
+      search.query === query.trim() ? contentMatchByKey : undefined,
+    );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, items, messageMatchKeys, now, query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
 
   const selectedIndex = Math.max(
     0,
@@ -644,7 +719,14 @@ function CommandPaletteContent() {
           environmentId: thread.environmentId,
           input: {
             threadId: thread.id,
-            visitedAt: thread.updatedAt,
+            // The palette's rows hold `updatedAt` through streaming ticks.
+            visitedAt:
+              appAtomRegistry.get(
+                environmentThreadShells.threadShellAtom({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                }),
+              )?.updatedAt ?? thread.updatedAt,
             opened: true,
             searchQuery: pickedQuery(query),
           },
@@ -687,19 +769,29 @@ function CommandPaletteContent() {
     };
   });
 
-  const [dataSource] = useState(() =>
-    createListDataSource<PaletteListRow>({
-      isContentEqualByType: {
-        section: (left, right) => left.data.title === right.data.title,
-        status: (left, right) => left.data.text === right.data.text,
-        item: (left, right) =>
-          left.data.item.key === right.data.item.key &&
-          left.data.item.title === right.data.item.title &&
-          left.data.index === right.data.index &&
-          left.data.selected === right.data.selected &&
-          left.data.detail === right.data.detail,
-      },
-    }),
+  // The dispatcher closes over this mount's results.
+  useEffect(
+    () => () => {
+      paletteKeyDispatcher = null;
+    },
+    [],
+  );
+
+  const [dataSource] = useState(
+    () =>
+      new ListDataSource<PaletteListRow>({
+        isContentEqualByType: {
+          section: (left, right) => left.data.title === right.data.title,
+          status: (left, right) =>
+            left.data.text === right.data.text && left.data.footer === right.data.footer,
+          item: (left, right) =>
+            left.data.item.key === right.data.item.key &&
+            left.data.item.title === right.data.item.title &&
+            left.data.index === right.data.index &&
+            left.data.selected === right.data.selected &&
+            left.data.detail === right.data.detail,
+        },
+      }),
   );
 
   const listItems = useMemo(() => {
@@ -708,7 +800,6 @@ function CommandPaletteContent() {
       | { readonly type: "item"; readonly key: string; readonly data: PaletteListRow["item"] }
       | { readonly type: "status"; readonly key: string; readonly data: PaletteListRow["status"] }
     > = [];
-    const firstMessageIndex = results.findIndex((item) => item.fromMessages);
     if (results.length === 0) {
       rows.push({
         type: "status",
@@ -719,14 +810,15 @@ function CommandPaletteContent() {
             : search.failed
               ? m(msg("Couldn't search messages"))
               : m(msg("No results")),
+          footer: false,
         },
       });
     } else {
       results.forEach((item, index) => {
-        if (index === firstMessageIndex) {
+        if (item.fromMessages && !results[index - 1]?.fromMessages) {
           rows.push({
             type: "section",
-            key: "section:messages",
+            key: `section:messages:${item.key}`,
             data: { title: m(msg("In messages")) },
           });
         }
@@ -734,7 +826,7 @@ function CommandPaletteContent() {
         const detail = match
           ? match.snippet
           : item.matchHint
-            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${item.matchHint.text}`
+            ? `${searchMatchHintLabel(item.matchHint.field, m)}: ${textDirectionIsolate(item.matchHint.text)}${item.matchHint.text}${POP_DIRECTIONAL_ISOLATE}`
             : (item.detail ?? null);
         rows.push({
           type: "item",
@@ -751,7 +843,7 @@ function CommandPaletteContent() {
         rows.push({
           type: "status",
           key: "searching-messages",
-          data: { text: m(msg("Searching messages…")) },
+          data: { text: m(msg("Searching messages…")), footer: true },
         });
       }
     }
@@ -762,8 +854,6 @@ function CommandPaletteContent() {
     dataSource.replaceData(listItems);
   }, [dataSource, listItems]);
 
-  if (!isOpen) return null;
-
   return (
     <PaletteHandlersContext.Provider value={handlersRef}>
       <View
@@ -773,24 +863,22 @@ function CommandPaletteContent() {
           paddingRight: insets.right,
           paddingBottom: insets.bottom,
         }}
-        style={{ background: theme.screen }}
+        style={{ background: theme.variables["--color-sheet-solid"] }}
       >
         <View
           layout={{
             flexDirection: "row",
             alignItems: "center",
-            gap: 8,
-            marginLeft: 14,
-            marginRight: 14,
-            marginTop: 8,
-            marginBottom: 6,
-            paddingLeft: 12,
-            paddingRight: 12,
-            height: 42,
+            gap: 6,
+            // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
+            marginTop: 18,
+            marginBottom: 10,
+            paddingLeft: 23,
+            paddingRight: 22,
+            minHeight: 38,
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 12, cornerCurve: "continuous" }}
         >
-          <Icon name="magnifyingglass" size={15} color={theme.secondary} />
+          <Icon name="magnifyingglass" size={15} color={theme.muted} />
           <TextInput
             ref={inputRef}
             defaultValue={query}
@@ -799,14 +887,14 @@ function CommandPaletteContent() {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
             }}
-            layout={{ flex: 1, height: 38 }}
+            layout={{ flex: 1, height: 34 }}
           />
         </View>
         <List
           dataSource={dataSource}
           renderers={renderers}
-          estimatedItemSize={54}
-          contentPadding={{ top: 4, bottom: 16, left: 0, right: 0 }}
+          estimatedItemSize={ROW_MIN_HEIGHT}
+          contentPadding={{ top: 0, bottom: 8, left: 0, right: 0 }}
           layout={{ flex: 1 }}
         />
       </View>
@@ -815,6 +903,12 @@ function CommandPaletteContent() {
 }
 
 const NO_THREAD_SHELL = Atom.make(null);
+// Read only while the palette is open, so it reseeds from live rows on each open. The palette
+// ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
 
 let nativeUIKit: T3UIKit | undefined;
 const uikit = () => (nativeUIKit ??= new T3UIKit());
@@ -849,7 +943,7 @@ export function openCommandPalette(): void {
   }
   uikit().presentSheet(
     paletteController,
-    mNow(msg("Command palette")),
+    "",
     "",
     () => {},
     () => {
