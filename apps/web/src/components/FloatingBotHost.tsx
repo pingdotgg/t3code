@@ -734,13 +734,13 @@ function FloatingBotAirFloatShell({
         setIgnoreMouse(false);
         return;
       }
-      if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
-        setIgnoreMouse(false);
-        return;
-      }
-      // Nothing is drawn in the headroom the window keeps above the box.
+      // Nothing is drawn in the headroom the window keeps above the box, popups included.
       if (event.clientY < (shellRef.current?.getBoundingClientRect().top ?? 0)) {
         setIgnoreMouse(true);
+        return;
+      }
+      if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
+        setIgnoreMouse(false);
         return;
       }
       if (rafIdRef.current !== null) {
