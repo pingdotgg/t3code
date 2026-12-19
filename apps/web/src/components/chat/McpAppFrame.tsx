@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isStandaloneIssueLink } from "@t3tools/client-runtime/issue-links";
 import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -34,16 +35,25 @@ import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
+import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
+import { useOpenIssueLink } from "~/lib/openIssueLink";
+import {
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "~/lib/openPullRequestLink";
+import { issueTrackerEnvironment } from "~/state/issueTrackers";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
@@ -88,6 +98,9 @@ function saveBlob(blob: Blob, name: string) {
   // Browsers may start downloading after the click's task; defer revocation.
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** Read fresh each time: an awaited read can outlast the click's activation. */
+const hasTransientActivation = () => navigator.userActivation?.isActive === true;
 
 export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
@@ -180,10 +193,27 @@ export function McpAppFrame(props: {
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
+  const conversationRef = scopeThreadRef(props.environmentId, props.conversationThreadId);
+  const openChangeRequestLink = useOpenChangeRequestLink(conversationRef);
+  const openIssueLink = useOpenIssueLink(conversationRef);
+  const readTrackers = useAtomQueryRunner(issueTrackerEnvironment.connections, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  // Read ahead, as messages do, so a link the app opens resolves inside the click's activation
+  // window; a browser fallback after a slow read would be blocked as a popup.
+  const issuesEnabled =
+    useServerConfigs().get(props.environmentId)?.environment.capabilities.issues === true;
+  const trackers =
+    useEnvironmentQuery(
+      issuesEnabled
+        ? issueTrackerEnvironment.connections({ environmentId: props.environmentId, input: {} })
+        : null,
+    ).data ?? undefined;
 
   const navigate = useNavigate();
   const view = useOwnerWindow();
-  const openLink = useOpenLink(scopeThreadRef(props.environmentId, props.conversationThreadId));
+  const openLink = useOpenLink(conversationRef);
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
     navigate,
@@ -198,6 +228,11 @@ export function McpAppFrame(props: {
     updateModelContext,
     displayMode,
     toolDefinition,
+    conversationRef,
+    openChangeRequestLink,
+    openIssueLink,
+    readTrackers,
+    trackers,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
 
@@ -334,7 +369,9 @@ export function McpAppFrame(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
-        const { environmentId } = readLive().props;
+        const current = readLive();
+        const { environmentId } = current.props;
+        const isCurrentOpen = startDeferredChangeRequestLinkOpen(current.conversationRef);
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const candidates = threadLinkCandidates(link, environmentId);
@@ -348,7 +385,54 @@ export function McpAppFrame(props: {
           });
           return;
         }
-        await readLive().openLink(url);
+        // Only a standalone tracker's link needs the bindings. They are normally read already;
+        // a click before that read finishes waits for it.
+        const trackers = !isStandaloneIssueLink(url)
+          ? undefined
+          : (current.trackers ??
+            (await current
+              .readTrackers({ environmentId: current.props.environmentId, input: {} })
+              .then((result) => (result._tag === "Success" ? result.value : undefined))));
+        requireCurrentDocument();
+        if (!isCurrentOpen()) return;
+        const click = {
+          metaKey: false,
+          ctrlKey: false,
+          preventDefault: () => undefined,
+          stopPropagation: () => undefined,
+        };
+        if (
+          current.openChangeRequestLink(click, url) ||
+          current.openIssueLink(click, url, undefined, trackers)
+        ) {
+          // The link opened in the conversation's panel, which full screen would cover.
+          setDisplayMode("inline");
+          return;
+        }
+        if (hasTransientActivation()) {
+          await current.openLink(url);
+          return;
+        }
+        // The tracker read outlasted the click's activation, so the browser would block the tab;
+        // the toast's button is a fresh click. Full screen is a top-layer popover that would cover
+        // the toast, so the app returns inline first.
+        setDisplayMode("inline");
+        const id = toastManager.add({
+          title: url,
+          timeout: 15_000,
+          actionProps: {
+            children: m(msg`Open link`),
+            onClick: () => {
+              toastManager.close(id);
+              void current.openLink(url).catch((cause: unknown) => {
+                toastManager.add({
+                  type: "error",
+                  title: cause instanceof Error ? cause.message : m(msg`Unable to open link.`),
+                });
+              });
+            },
+          },
+        });
       },
       sendMessage: async (text) => {
         const send = readLive().props.onSendMessage;
