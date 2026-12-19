@@ -6,7 +6,10 @@ interface FeedRow {
   readonly agentsOnly?: boolean;
 }
 
-/** Rows the feed keeps last while a run goes on or a message waits; new rows join above them. */
+/**
+ * Rows the feed keeps last while a run goes on or a message waits; new rows join above them. They
+ * show work, not messages, and can leave the feed for a render as a run starts, so they never arrive.
+ */
 function staysLast(row: FeedRow): boolean {
   return (
     row.type === "thinking" ||
@@ -51,8 +54,8 @@ export function createFeedArrivalObserver(now: () => number = Date.now) {
       // With no row in common the feed was replaced, as when its first page loads.
       if (lastSettled >= 0) {
         for (let index = lastSettled + 1; index < rows.length; index += 1) {
-          const rowId = rows[index]!.id;
-          if (!known.has(rowId)) arrivedAt.set(rowId, time);
+          const row = rows[index]!;
+          if (!staysLast(row) && !known.has(row.id)) arrivedAt.set(row.id, time);
         }
       }
     }

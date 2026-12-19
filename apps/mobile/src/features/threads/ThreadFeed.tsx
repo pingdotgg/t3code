@@ -213,7 +213,13 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { Easing, FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  css,
+  cubicBezier,
+  FadeIn,
+  FadeInDown,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -3639,10 +3645,20 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
 
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 
-// A row that joins the end of the bot's conversation rises into its place.
-const ROW_ARRIVAL = FadeInDown.duration(260)
-  .easing(Easing.out(Easing.cubic))
-  .withInitialValues({ transform: [{ translateY: 16 }] });
+// Reanimated's `entering` holds a new view at opacity 0 until the UI thread starts it, which left
+// arriving rows blank under load. A CSS animation starts right after the commit that mounts the
+// row, so the row's own style is the first keyframe for the frame in between.
+const ROW_ARRIVAL_STYLE = {
+  opacity: 0,
+  transform: [{ translateY: 16 }],
+  animationName: css.keyframes({
+    from: { opacity: 0, transform: [{ translateY: 16 }] },
+    to: { opacity: 1, transform: [{ translateY: 0 }] },
+  }),
+  animationDuration: 260,
+  animationTimingFunction: cubicBezier(0.33, 1, 0.68, 1),
+  animationFillMode: "forwards",
+} as const;
 
 function DisclosureRow(props: {
   itemKey: string;
@@ -3691,7 +3707,6 @@ function DisclosureRow(props: {
   return (
     <Animated.View
       collapsable={false}
-      {...(props.arriving && layout === null ? { entering: ROW_ARRIVAL } : {})}
       style={
         layout
           ? {
@@ -3706,7 +3721,9 @@ function DisclosureRow(props: {
             }
           : props.dimmed
             ? SYNC_DIMMED_STYLE
-            : undefined
+            : props.arriving
+              ? ROW_ARRIVAL_STYLE
+              : undefined
       }
     >
       {props.children}
