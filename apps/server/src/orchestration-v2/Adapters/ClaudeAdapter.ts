@@ -114,10 +114,7 @@ import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import {
-  gitMaintenanceEnv,
-  mergeProcessEnv,
-} from "@t3tools/provider-core/server/instanceEnvironment";
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -1646,29 +1643,6 @@ export interface ClaudeAgentSdkBindings {
   readonly query?: typeof query;
 }
 
-const hasDefinedEnvKey = (
-  env: Readonly<Record<string, unknown>> | undefined,
-  canonical: string,
-  platform: NodeJS.Platform,
-): boolean => {
-  if (env === undefined) return false;
-  if (platform !== "win32") return typeof env[canonical] === "string";
-  return Object.entries(env).some(
-    ([name, value]) => typeof value === "string" && name.toUpperCase() === canonical,
-  );
-};
-
-const stringEnvRecord = (
-  env: Readonly<Record<string, unknown>> | undefined,
-): NodeJS.ProcessEnv | undefined => {
-  if (env === undefined) return undefined;
-  const result: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (typeof value === "string") result[name] = value;
-  }
-  return result;
-};
-
 export const makeClaudeQueryRunner = (
   sdk: ClaudeAgentSdkBindings = {},
 ): Effect.Effect<ClaudeAgentSdkQueryRunnerShape, never, ClaudeQueryRunnerLayerEnv> => {
@@ -1876,13 +1850,12 @@ export const makeClaudeQueryRunner = (
         endsOnFailedRequest = claudeHistoryEndsOnFailedRequest(history);
         resumeSessionAt = claudeResumeSessionAt(history) ?? resumeSessionAt;
       }
-      const environment = sdkOptions.env ?? hostEnvironment;
       const queryOptions = {
         ...sdkOptions,
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
-          ...environment,
-          ...gitMaintenanceEnv(environment, platform),
+          ...(sdkOptions.env ?? hostEnvironment),
+          ...gitMaintenanceEnv(sdkOptions.env ?? hostEnvironment, platform),
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {
@@ -1892,7 +1865,10 @@ export const makeClaudeQueryRunner = (
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
           // Claude keys task lists by session, so /clear would start an empty one.
-          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(environment, input.threadId),
+          CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+            sdkOptions.env ?? hostEnvironment,
+            input.threadId,
+          ),
         },
       };
       // The SDK can prepend a scope wrapper to native binaries; script entries run through node.
@@ -2951,7 +2927,6 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
-  readonly gitMaintenanceSettingsEnv?: Readonly<Record<string, string>>;
   /**
    * The adapter found Claude in Chrome and no explicit choice, so the process starts with
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
@@ -3028,7 +3003,6 @@ export function makeClaudeQueryOptions(input: {
   // A settings file path cannot take extra keys, so it goes through unchanged.
   const effectiveQuerySettings =
     (input.toolSearchOverride === undefined &&
-      input.gitMaintenanceSettingsEnv === undefined &&
       aliasOverrideEnv === undefined &&
       autoCompactWindow === undefined) ||
     typeof compactQuerySettings === "string"
@@ -3045,7 +3019,6 @@ export function makeClaudeQueryOptions(input: {
             ...(input.toolSearchOverride === undefined
               ? {}
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
-            ...input.gitMaintenanceSettingsEnv,
           },
         } as ClaudeSdkSettings);
   const browserInstructions =
@@ -6967,11 +6940,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);
-    const settingsEnvs = [
+    const envSources = [
       launchArgSettings?.env,
       ...contents.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
+      adapterOptions.environment,
     ];
-    const envSources = [...settingsEnvs, adapterOptions.environment];
     const readEnv = (name: string) => {
       for (const source of envSources) {
         const value = source?.[name];
@@ -6979,27 +6952,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
       return undefined;
     };
-    return { contents, readEnv, envSources, settingsEnvs };
-  });
-  const resolveGitMaintenanceSettingsEnv = Effect.fn(
-    "ClaudeAdapter.resolveGitMaintenanceSettingsEnv",
-  )(function* (
-    cwd: string | null,
-    launchArgSettings: ClaudeSdkSettings | undefined,
-    baseEnvironment: NodeJS.ProcessEnv,
-  ) {
-    const { settingsEnvs } = yield* readSettingsSnapshot(cwd, launchArgSettings);
-    if (
-      !settingsEnvs.some((source) => hasDefinedEnvKey(source, "GIT_CONFIG_COUNT", hostPlatform))
-    ) {
-      return undefined;
-    }
-    let folded: NodeJS.ProcessEnv = baseEnvironment;
-    for (let index = settingsEnvs.length - 1; index >= 0; index -= 1) {
-      folded = mergeProcessEnv(folded, stringEnvRecord(settingsEnvs[index]), hostPlatform);
-    }
-    const patch = gitMaintenanceEnv(folded, hostPlatform);
-    return Object.keys(patch).length === 0 ? undefined : patch;
+    return { contents, readEnv, envSources };
   });
   const mcpWaitVariables = [
     "MCP_TIMEOUT",
@@ -16257,37 +16210,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             compiledSelection = compileClaudeModelSelection(turnInput.modelSelection, catalog);
           }
 
-          const turnBaseEnvironment = {
-            ...adapterOptions.environment,
-            ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
-          };
           // Read before closing the live process so a bad path leaves it running.
-          const [
-            appendSystemPromptFileText,
-            startupEnvSettings,
-            gitMaintenanceSettingsEnv,
-            claudeInChrome,
-          ] = yield* Effect.all(
-            [
-              readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
-                cwd: turnInput.runtimePolicy.cwd,
-                fileSystem,
-                path,
-              }),
-              resolveStartupSettings(turnInput.runtimePolicy.cwd, launchArgSettings),
-              resolveGitMaintenanceSettingsEnv(
-                turnInput.runtimePolicy.cwd,
-                launchArgSettings,
-                turnBaseEnvironment,
-              ),
-              resolveClaudeInChrome(
-                mcpSession?.capabilities?.has("preview") === true,
-                turnInput.runtimePolicy.cwd,
-              ),
-            ],
-            { concurrency: "unbounded" },
-          );
+          const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome] =
+            yield* Effect.all(
+              [
+                readClaudeAppendSystemPromptFile({
+                  settings: adapterOptions.settings,
+                  cwd: turnInput.runtimePolicy.cwd,
+                  fileSystem,
+                  path,
+                }),
+                resolveStartupSettings(turnInput.runtimePolicy.cwd, launchArgSettings),
+                resolveClaudeInChrome(
+                  mcpSession?.capabilities?.has("preview") === true,
+                  turnInput.runtimePolicy.cwd,
+                ),
+              ],
+              { concurrency: "unbounded" },
+            );
           const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
@@ -16347,7 +16287,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              turnBaseEnvironment,
+              {
+                ...adapterOptions.environment,
+                ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+              },
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -16380,7 +16323,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
-            ...(gitMaintenanceSettingsEnv === undefined ? {} : { gitMaintenanceSettingsEnv }),
             claudeInChrome,
           });
           if (shouldResume) {
