@@ -26,7 +26,6 @@ import {
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
-import { m } from "../i18n/messages";
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import { abortComposerDraftOperations } from "./composerDraftOperations";
@@ -145,8 +144,8 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   setThreadComposerError(
     threadKey,
     recovery === "kept"
-      ? m(msg("That message already started. Your edit is back in the composer."))
-      : m(msg("That message already started, so the edit was discarded.")),
+      ? msg("That message already started. Your edit is back in the composer.")
+      : msg("That message already started, so the edit was discarded."),
   );
 }
 
@@ -266,17 +265,18 @@ export function resolveQueuedEditPayload(input: {
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: undefined };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
-  const records = rebound.records.filter(
+  const records = (rebound?.records ?? []).filter(
     (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
   );
+  // An omitted context keeps the message's old records, so clearing the last one is sent explicitly.
+  const clearsRecords = records.length === 0 && (input.edit.context?.records.length ?? 0) > 0;
   return {
     attachments,
-    context: records.length > 0 ? { version: 1, records } : undefined,
+    context: records.length > 0 || clearsRecords ? { version: 1, records } : undefined,
   };
 }
