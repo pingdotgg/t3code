@@ -11,9 +11,9 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
+ * A guest share lets one unauthenticated browser watch a thread over T3 Connect. The thread
+ * projection holds this public state; the credentials are derived from the share id with a
+ * server key and never stored.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
@@ -40,8 +40,22 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+/** What the owner lets a new link's guest do. */
+export const GuestShareAccess = Schema.Literals(["view", "full"]);
+export type GuestShareAccess = typeof GuestShareAccess.Type;
+
+/**
+ * `view` only watches. `full` sends messages straight to the agent, stops turns and answers the
+ * agent's questions and approvals. `propose` is how links made before access levels work: each
+ * message waits for the owner to send or dismiss it.
+ */
+export const ThreadGuestShareAccess = Schema.Literals(["view", "propose", "full"]);
+export type ThreadGuestShareAccess = typeof ThreadGuestShareAccess.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
+  /** Absent on links made before access levels, which work as `propose`. */
+  access: Schema.optional(ThreadGuestShareAccess),
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
@@ -52,10 +66,20 @@ export const ThreadGuestShare = Schema.Struct({
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
+export const guestShareAccess = (share: Pick<ThreadGuestShare, "access">): ThreadGuestShareAccess =>
+  share.access ?? "propose";
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  /**
+   * Absent from clients older than access levels, which get the `propose` link they describe. A
+   * server older than access levels ignores it and makes a `propose` link.
+   */
+  access: Schema.optional(GuestShareAccess),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
