@@ -100,8 +100,9 @@ const PSQL_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
+// The path runs to the line, spaces included.
 const XMLLINT_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
 // libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
