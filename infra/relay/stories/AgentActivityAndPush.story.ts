@@ -392,6 +392,118 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "writes pushes and Live Activity content in each device's language, and repaints the card when that language changes",
+    () => {
+      const alice = Story.User.ref("user_locale");
+      const box = Story.Host.ref("env-locale-1");
+      const iphone = (locale: string) =>
+        Story.Device.ios("ios-locale", { pushToStartToken: "pts-locale", locale });
+      const pushOnlyPad = (locale: string) =>
+        Story.Device.ios("ios-pad-locale", {
+          pushToken: "push-pad-locale",
+          preferences: { liveActivitiesEnabled: false },
+          locale,
+        });
+      const pixel = Story.Device.android("android-locale", {
+        pushToken: "fcm-locale",
+        locale: "pl-PL",
+      });
+
+      const requestsTo = (
+        requests: ReadonlyArray<{ readonly url: string; readonly bodyText: string }>,
+        token: string,
+      ) =>
+        requests
+          .filter((req) => req.url.endsWith(`/3/device/${token}`))
+          .map((req) => JSON.parse(req.bodyText));
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, iphone("en-US")),
+        Story.ok(),
+        Story.User.registerDevice(alice, pushOnlyPad("en-US")),
+        Story.ok(),
+        Story.User.registerDevice(alice, pixel),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, "ios-locale", "la-locale"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread-1"),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread-2"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.drainFcm(),
+        Story.expect("English card carries no translated text", ({ ctx }) => {
+          const updates = requestsTo(ctx.http.apnsRequests, "la-locale");
+          expect(updates.length).toBeGreaterThan(0);
+          for (const update of updates) {
+            expect(JSON.parse(update.aps["content-state"].props)).not.toHaveProperty("text");
+          }
+        }),
+        Story.External.clearRecorded("apns"),
+        Story.External.clearRecorded("fcm"),
+
+        // The same language leaves an unchanged card alone; a new one repaints it once, silently.
+        Story.User.registerDevice(alice, iphone("en-US")),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("unchanged language sends no card update", ({ ctx }) => {
+          expect(requestsTo(ctx.http.apnsRequests, "la-locale")).toEqual([]);
+        }),
+        Story.User.registerDevice(alice, iphone("zh-Hans-CN")),
+        Story.ok(),
+        Story.drainApns(),
+        Story.User.registerDevice(alice, iphone("zh-Hans-CN")),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("card repainted once in Chinese without an alert", ({ ctx }) => {
+          const updates = requestsTo(ctx.http.apnsRequests, "la-locale");
+          expect(updates).toHaveLength(1);
+          expect(updates[0].aps.alert).toBeUndefined();
+          const props = JSON.parse(updates[0].aps["content-state"].props);
+          expect(props.activities[0].status).toBe("工作中");
+          expect(props.text).toMatchObject({
+            workCompleted: "智能体工作已完成",
+            activeAgents: { "2": "2 个活跃智能体" },
+          });
+        }),
+
+        // A push queued in English is rewritten if the device switches before delivery.
+        Story.External.clearRecorded("apns"),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "thread-1", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread-2", { phase: "waiting_for_approval" }),
+        Story.ok(),
+        Story.User.registerDevice(alice, pushOnlyPad("zh")),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect("queued push delivered in the current language", ({ ctx }) => {
+          const pushes = requestsTo(ctx.http.apnsRequests, "push-pad-locale");
+          expect(pushes.length).toBeGreaterThan(0);
+          for (const push of pushes) {
+            expect(push.aps.alert).toMatchObject({
+              title: "Ship feature",
+              body: "待批准：T3 Code",
+            });
+          }
+        }),
+
+        // Android parses the row status, so only the alert is translated.
+        Story.drainFcm(),
+        Story.expect("Polish plural alert with English row keys", ({ ctx }) => {
+          const alerts = ctx.http.fcmRequests
+            .map((req) => JSON.parse(req.bodyText).message.data)
+            .filter((data) => data.alert_id !== undefined);
+          expect(alerts).toHaveLength(1);
+          expect(alerts[0].alert_title).toBe("2 agenty wymagają uwagi");
+          expect(alerts[0].activity_line_0.split("\t")[0]).toBe("Approval");
+        }),
+      );
+    },
+  );
+
+  it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",
     () => {
       const daysAgo = (days: number) =>

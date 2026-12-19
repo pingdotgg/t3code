@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+import { setActiveLocale } from "./messages";
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -36,6 +37,7 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     let cancelled = false;
     async function activate() {
       let next = formattingLocale;
+      let displayed = catalogLocale;
       try {
         await setLocale(catalogLocale);
       } catch (error) {
@@ -44,9 +46,11 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
         if (started.current) return;
         await setLocale(DEFAULT_LOCALE);
         next = DEFAULT_LOCALE;
+        displayed = DEFAULT_LOCALE;
       }
       if (cancelled) return;
       started.current = true;
+      setActiveLocale(displayed);
       setDisplayedFormat(next);
     }
     void activate();

@@ -88,6 +88,7 @@ export interface DeviceRef {
   readonly pushToken?: string | null;
   readonly pushToStartToken?: string | null;
   readonly preferences: DevicePreferences;
+  readonly locale?: string;
 }
 
 export interface LinkedHostState {
