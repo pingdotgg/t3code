@@ -115,7 +115,8 @@ function AudioChip(props: AudioPreviewProps) {
   const [playingSrc, setPlayingSrc] = useState<string | null>(null);
   const playing = playingSrc !== null;
   const src = playingSrc ?? props.src;
-  const [ready, setReady] = useState(false);
+  const [readySrc, setReadySrc] = useState<string | null>(null);
+  const ready = readySrc === src;
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
@@ -155,12 +156,12 @@ function AudioChip(props: AudioPreviewProps) {
         src={src}
         aria-label={props.name}
         onLoadedMetadata={(event) => {
-          setReady(true);
+          setReadySrc(src);
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
         }}
-        onLoadedData={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
+        onLoadedData={() => setReadySrc(src)}
+        onCanPlay={() => setReadySrc(src)}
         onDurationChange={(event) => {
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
@@ -173,7 +174,7 @@ function AudioChip(props: AudioPreviewProps) {
           if (src === props.src) props.onError?.();
           else {
             setPlayingSrc(null);
-            setReady(false);
+            setReadySrc(null);
           }
         }}
       />
