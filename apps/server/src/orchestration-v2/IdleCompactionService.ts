@@ -111,6 +111,11 @@ export const make = Effect.gen(function* () {
             contextTransferStatuses: ["pending"],
           },
         );
+        const { turnItems: compactions } = yield* projections.getThreadRecords(
+          threadId,
+          ["turnItems"],
+          { turnItemTypes: ["compaction"], turnItemStatuses: ["completed"] },
+        );
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
@@ -134,7 +139,10 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const window = idleCompactionWindow(
+          { ...records, turnItems: [...records.turnItems, ...compactions] },
+          nowMs,
+        );
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm.
         const compactNow = nextRunMs !== null && nextRunMs > window.endMs;
