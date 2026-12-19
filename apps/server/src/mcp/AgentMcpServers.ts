@@ -328,7 +328,7 @@ function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "d
     name,
     transport.type,
     ...(transport.type === "stdio" ? [transport.command, ...transport.args] : [transport.url]),
-    ...values.flatMap(({ name: key, value }) => [key, value]),
+    ...values.flatMap(({ name: key, value, sensitive }) => [key, value, sensitive ? "1" : "0"]),
   ]
     .map(exact)
     .join("");

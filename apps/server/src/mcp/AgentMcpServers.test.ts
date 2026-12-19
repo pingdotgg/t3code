@@ -351,3 +351,87 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
     assert.deepStrictEqual(names, ["managed-home"]);
   }),
 );
+
+it.effect("keeps empty and redacted secret values apart while still merging matching ones", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(
+      path.join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          tracker: {
+            type: "http",
+            url: "https://tracker.example/mcp",
+            headers: { Authorization: "" },
+          },
+          empty: { command: "echo", args: [], env: { API_TOKEN: "" } },
+          secret: { command: "echo", args: [], env: { API_TOKEN: "sk-a" } },
+        },
+      }),
+    );
+    yield* fs.makeDirectory(path.join(home, ".cursor"));
+    yield* fs.writeFileString(
+      path.join(home, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          tracker: {
+            type: "http",
+            url: "https://tracker.example/mcp",
+            headers: { Authorization: "Bearer sk-live-123" },
+          },
+          empty: { command: "echo", args: [], env: { API_TOKEN: "" } },
+          secret: { command: "echo", args: [], env: { API_TOKEN: "sk-b" } },
+        },
+      }),
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    assert.deepStrictEqual(
+      servers.map(({ name, transport, valuesToEnter, sources }) => ({
+        name,
+        values: transport?.type === "stdio" ? transport.env : transport?.headers,
+        valuesToEnter,
+        agents: sources.map(({ agent }) => agent),
+      })),
+      [
+        {
+          name: "tracker",
+          values: [{ name: "Authorization", value: "", sensitive: false }],
+          valuesToEnter: [],
+          agents: ["Claude"],
+        },
+        {
+          name: "empty",
+          values: [{ name: "API_TOKEN", value: "", sensitive: false }],
+          valuesToEnter: [],
+          agents: ["Claude", "Grok Build"],
+        },
+        {
+          name: "secret",
+          values: [{ name: "API_TOKEN", value: "", sensitive: true }],
+          valuesToEnter: ["API_TOKEN"],
+          agents: ["Claude", "Grok Build"],
+        },
+        {
+          name: "tracker",
+          values: [{ name: "Authorization", value: "", sensitive: true }],
+          valuesToEnter: ["Authorization header"],
+          agents: ["Grok Build"],
+        },
+      ],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
