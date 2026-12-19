@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -197,6 +198,41 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("a mobile resume on a slow link waits for its probe instead of reconnecting", () => {
+    const box = Story.Host.define("env-slow-resume", {
+      label: "Slow Link",
+      httpBaseUrl: "http://192.168.1.61:3773",
+    });
+
+    const firstFrame = Deferred.makeUnsafe<void>();
+
+    return Story.make({ name: "slow-link-resume-keeps-socket", hosts: [box] })(
+      // The connect itself measures the link: its first frame takes a round trip to arrive.
+      Story.Host.configure(box, "hold the first frame", (host) => {
+        host.setDeferInitialConfig(firstFrame);
+      }),
+      Story.Client.registerBearer(box, { bearerToken: "slow-tok" }),
+      Story.Client.awaitPhase(box, "connecting", (state) => state.stage === "synchronizing"),
+      Story.advance("300 millis"),
+      Story.do("send the first frame", () => Deferred.succeed(firstFrame, undefined)),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      // A probe sent as the app wakes queues behind other frames, so it takes two round trips.
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "600 millis" }),
+
+      // Mobile sends no other wakeup first, so this is the first probe of the session.
+      Auth.rememberCounts(box),
+      Story.Network.wakeup("application-active-probe"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Auth.expectCounts(box, {
+        descriptorFetchesDelta: 0,
+        wsTicketFetchesDelta: 0,
+        socketsDelta: 0,
+      }),
+    );
+  });
 
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",

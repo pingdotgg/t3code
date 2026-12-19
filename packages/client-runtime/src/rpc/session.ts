@@ -309,6 +309,11 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /**
+   * How long this socket's last answered probe took. Until one is answered, how long its first
+   * frame took after it opened.
+   */
+  readonly probeRoundTripMs?: Effect.Effect<Option.Option<number>>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -575,11 +580,23 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    const socketClock = yield* Clock.Clock;
+    let openedAtNanos: bigint | undefined;
+    // The first frame answers the first request, so a session knows its link
+    // before any probe, at no extra frame.
+    let probeRoundTripMs: number | undefined;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
+      socket.addEventListener("open", () => {
+        openedAtNanos = socketClock.monotonicTimeNanosUnsafe();
+      });
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        if (inboundFrames === 1 && openedAtNanos !== undefined) {
+          probeRoundTripMs =
+            Number(socketClock.monotonicTimeNanosUnsafe() - openedAtNanos) / 1_000_000;
+        }
       });
       return socket;
     };
@@ -1094,9 +1111,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.flatMap(() =>
         Effect.gen(function* () {
           const requestedAtMs = yield* Clock.currentTimeMillis;
+          const sentAt = yield* Clock.monotonicTimeNanos;
           const result = yield* protocolClient[WS_METHODS.serverProbe]({}).pipe(
             Effect.mapError(mapRpcError),
           );
+          probeRoundTripMs = Number((yield* Clock.monotonicTimeNanos) - sentAt) / 1_000_000;
           if (result.serverTime !== undefined) {
             recordServerClock(connection.environmentId, {
               serverTimeMs: Date.parse(result.serverTime),
@@ -1118,6 +1137,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      probeRoundTripMs: Effect.sync(() => Option.fromUndefinedOr(probeRoundTripMs)),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;
