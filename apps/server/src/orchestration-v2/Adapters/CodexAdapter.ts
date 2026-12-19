@@ -5987,6 +5987,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
                 turnItem: updated,
+                // The failed run may have already stopped consuming events.
+                sessionScoped: true,
               });
             }
             const update = codexRateLimitsToUpdate(payload.rateLimits, previous);

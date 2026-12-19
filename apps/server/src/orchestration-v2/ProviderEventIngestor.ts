@@ -35,6 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitCooldownStore from "../usage/UsageLimitCooldownStore.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -297,6 +298,7 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const cooldowns = yield* UsageLimitCooldownStore.UsageLimitCooldownStore;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -1002,8 +1004,16 @@ export const layer: Layer.Layer<
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (storedEvents.length === 0) return;
-                  // Native children report their final failure without a root terminal.
                   const { event } = input;
+                  if (
+                    event.type === "turn_item.updated" &&
+                    event.turnItem.type === "error" &&
+                    event.turnItem.failure.class === "usage_limit" &&
+                    event.turnItem.failure.resetAt
+                  ) {
+                    cooldowns.resolveReset(event.turnItem.id, event.turnItem.failure.resetAt);
+                  }
+                  // Native children report their final failure without a root terminal.
                   const terminal =
                     event.type === "turn_item.updated" &&
                     event.retryModel &&
@@ -1015,6 +1025,32 @@ export const layer: Layer.Layer<
                   if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+                  // Codex can reroute a turn to another model; its limit is the one reached.
+                  const model =
+                    event.type === "turn.terminal"
+                      ? ((yield* storedProviderTurn(input.threadId, event.providerTurnId).pipe(
+                          Effect.orElseSucceed(() => undefined),
+                        ))?.model ?? input.analyticsContext?.modelSelection.model)
+                      : undefined;
+                  if (model !== undefined) {
+                    // The stored failure includes the reset recovered from the hub, if any.
+                    const item = storedEvents.findLast(
+                      ({ event }) =>
+                        event.type === "turn-item.updated" && event.payload.type === "error",
+                    )?.event;
+                    const failureItem =
+                      item?.type === "turn-item.updated" && item.payload.type === "error"
+                        ? item.payload
+                        : undefined;
+                    cooldowns.record(
+                      input.providerInstanceId,
+                      model,
+                      failureItem?.failure.resetAt ?? terminal.failure.resetAt ?? null,
+                      DateTime.toEpochMillis(yield* DateTime.now),
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                      failureItem?.id,
+                    );
+                  }
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot
                     .refreshUsage()
@@ -1093,6 +1129,20 @@ export const layer: Layer.Layer<
                       providerTurn = event.payload;
                   }
                   if (providerTurn === undefined) return;
+                  // Either adapter event can commit the root turn's completion first.
+                  if (
+                    providerTurn.status === "completed" &&
+                    providerTurn.runAttemptId !== null &&
+                    providerTurn.nativeTurnRef !== null &&
+                    input.analyticsContext
+                  ) {
+                    const instance = yield* instances.getInstance(input.providerInstanceId);
+                    cooldowns.clear(
+                      input.providerInstanceId,
+                      providerTurn.model ?? input.analyticsContext.modelSelection.model,
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                    );
+                  }
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
@@ -1122,4 +1172,4 @@ export const layer: Layer.Layer<
         ),
     });
   }),
-);
+).pipe(Layer.provide(UsageLimitCooldownStore.layer));
