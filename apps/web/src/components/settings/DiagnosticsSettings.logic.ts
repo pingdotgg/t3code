@@ -11,9 +11,12 @@ export function formatDiagnosticsDuration(value: number): string {
 }
 
 export function formatProcessName(command: string): string {
-  const firstToken = command.trim().split(/\s+/)[0];
+  const trimmed = command.trim();
+  const firstToken = trimmed.split(/\s+/)[0];
   if (!firstToken) return command;
   const normalized = firstToken.replace(/^['"]|['"]$/g, "");
+  // Current servers send bare process names, which can contain spaces but never a path separator.
+  if (!/[\\/]/.test(trimmed)) return trimmed;
   const segments = normalized.split(/[\\/]/).filter(Boolean);
   return segments.at(-1) ?? normalized;
 }
