@@ -27,7 +27,6 @@ import * as Schema from "effect/Schema";
 import {
   ArrowDownUpIcon,
   ArrowUpRightIcon,
-  ChevronRightIcon,
   EyeIcon,
   EyeOffIcon,
   HashIcon,
@@ -37,7 +36,7 @@ import {
 } from "lucide-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import { memo, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useRef, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -65,6 +64,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { Button } from "../ui/button";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { openLinkPullRequestDialog } from "./LinkPullRequestDialog";
@@ -522,58 +522,6 @@ const linkKey = ({ host, repository, number }: PullRequestRef | ThreadPullReques
   `${host}/${repository}#${number}`;
 const lineKey = (line: PullRequestListLine) => linkKey(line.link);
 
-function LinkedSectionHeader({
-  title,
-  count,
-  collapsed,
-  onToggle,
-  controlsId,
-  trailing,
-  actions,
-  divider = false,
-}: {
-  title: ReactNode;
-  count: number;
-  collapsed: boolean;
-  onToggle: () => void;
-  controlsId?: string;
-  trailing?: ReactNode;
-  actions?: ReactNode;
-  divider?: boolean;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex min-h-7 min-w-0 items-center gap-2 pb-0.5 sm:min-h-6",
-        (trailing || actions) && "pr-1",
-        divider && "mt-1.5 border-t border-border/60 pt-1.5",
-      )}
-    >
-      <h2 className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium text-muted-foreground">
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-controls={controlsId}
-          onClick={onToggle}
-          className="flex min-w-0 shrink-0 grow cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 motion-reduce:transition-none",
-              !collapsed && "rotate-90",
-            )}
-          />
-          <span className="shrink-0">{title}</span>
-          <span className="shrink-0 tabular-nums text-muted-foreground/70">{count}</span>
-        </button>
-        {trailing ? <span className="flex min-w-0 font-normal">{trailing}</span> : null}
-      </h2>
-      {actions}
-    </div>
-  );
-}
-
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const configs = useServerConfigs();
@@ -636,7 +584,6 @@ const linkedLiveStatusesAtom = Atom.family((key: string) => {
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const resolve = useMessages();
-  const issuesListId = useId();
   const listRef = useRef<LegendListRef | null>(null);
   const lastHeaderSizeRef = useRef<number | null>(null);
   const thread = useQuietThreadShell(threadRef);
@@ -650,8 +597,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   );
   const threadKey = scopedThreadKey(threadRef);
   const threadCollapsed = collapsedSections[threadKey];
-  const issuesCollapsed = threadCollapsed?.issues === true;
-  const pullRequestsCollapsed = threadCollapsed?.pullRequests === true;
   const toggleSection = (section: LinkedItemsSection, nextCollapsed: boolean) => {
     writeLocalStorageValue(
       COLLAPSED_SECTIONS_STORAGE_KEY,
@@ -665,6 +610,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const links = visibleThreadPullRequests(rawLinks);
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
+  const canCollapse = issues.length > 0 && linkCount > 0;
+  const issuesCollapsed = canCollapse && threadCollapsed?.issues === true;
+  const pullRequestsCollapsed = canCollapse && threadCollapsed?.pullRequests === true;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
   // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
   const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
@@ -795,8 +743,15 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const handleMetricsChange = (metrics: { headerSize: number; footerSize: number }) => {
     const previous = lastHeaderSizeRef.current;
     lastHeaderSizeRef.current = metrics.headerSize;
-    if (previous !== null && previous !== metrics.headerSize && !pullRequestsCollapsed) {
-      // LegendList updates headerSize without recalculating which data rows are now in view.
+    const scroll = listRef.current?.getState().scroll ?? 0;
+    if (
+      previous !== null &&
+      previous > 0 &&
+      metrics.headerSize < previous &&
+      scroll < previous &&
+      !pullRequestsCollapsed
+    ) {
+      // LegendList shrinks headerSize without recalculating which data rows entered the viewport.
       listRef.current?.clearCaches({ mode: "sizes" });
     }
   };
@@ -849,40 +804,79 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           extraData={rowInputs}
           onMetricsChange={handleMetricsChange}
           ListHeaderComponent={
-            <>
-              {issues.length > 0 ? (
+            canCollapse ? (
+              <>
                 <section aria-label={gt`Linked issues`} className="flex flex-col">
-                  <LinkedSectionHeader
-                    title={<T>Issues</T>}
-                    count={issues.length}
-                    collapsed={issuesCollapsed}
-                    onToggle={() => toggleSection("issues", !issuesCollapsed)}
-                    controlsId={issuesListId}
-                  />
-                  <div id={issuesListId} hidden={issuesCollapsed} className="flex flex-col">
-                    {issuesCollapsed ? null : (
-                      <ThreadDetailsIssueRows
-                        links={issues}
-                        threadRef={threadRef}
-                        compact={false}
-                        mountScope="linked-items"
-                      />
-                    )}
-                  </div>
+                  <h2>
+                    <CollapsibleSectionHeader
+                      variant="panel"
+                      expanded={!issuesCollapsed}
+                      onClick={() => toggleSection("issues", !issuesCollapsed)}
+                      accessory={<span className="font-normal tabular-nums">{issues.length}</span>}
+                    >
+                      <T>Issues</T>
+                    </CollapsibleSectionHeader>
+                  </h2>
+                  {issuesCollapsed ? null : (
+                    <ThreadDetailsIssueRows
+                      links={issues}
+                      threadRef={threadRef}
+                      compact={false}
+                      mountScope="linked-items"
+                    />
+                  )}
                 </section>
-              ) : null}
-              {linkCount > 0 ? (
-                <LinkedSectionHeader
-                  title={<T>Pull requests</T>}
-                  count={linkCount}
-                  collapsed={pullRequestsCollapsed}
-                  onToggle={() => toggleSection("pullRequests", !pullRequestsCollapsed)}
-                  trailing={sharedRepositoryLabel}
-                  actions={pullRequestsCollapsed ? null : sortMenu}
-                  divider={issues.length > 0}
+                <div
+                  className={cn(
+                    "mt-1.5 flex min-w-0 items-center gap-1 border-t border-border/60 pt-1",
+                    sortMenu !== null && "pe-1",
+                  )}
+                >
+                  <h2 className="min-w-0 flex-1">
+                    <CollapsibleSectionHeader
+                      variant="panel"
+                      expanded={!pullRequestsCollapsed}
+                      onClick={() => toggleSection("pullRequests", !pullRequestsCollapsed)}
+                      accessory={
+                        <>
+                          {sharedRepositoryLabel}
+                          <span className="shrink-0 font-normal tabular-nums">{linkCount}</span>
+                        </>
+                      }
+                    >
+                      <T>Pull requests</T>
+                    </CollapsibleSectionHeader>
+                  </h2>
+                  {sortMenu}
+                </div>
+              </>
+            ) : issues.length > 0 ? (
+              <section aria-label={gt`Linked issues`} className="flex flex-col">
+                <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                  <T>Issues</T>
+                </h2>
+                <ThreadDetailsIssueRows
+                  links={issues}
+                  threadRef={threadRef}
+                  compact={false}
+                  mountScope="linked-items"
                 />
-              ) : null}
-            </>
+              </section>
+            ) : sharedRepositoryLabel !== null || sortMenu !== null ? (
+              <div
+                className={cn(
+                  "flex min-w-0 items-center justify-end gap-2 pe-1 ps-2",
+                  sortMenu === null ? "pt-0.5 pb-1" : "pb-0.5",
+                )}
+              >
+                {sharedRepositoryLabel !== null ? (
+                  <h2 className="flex min-w-0 flex-1 text-xs text-muted-foreground">
+                    {sharedRepositoryLabel}
+                  </h2>
+                ) : null}
+                {sortMenu}
+              </div>
+            ) : null
           }
           renderItem={({ item: line }) => (
             <LinkRow
