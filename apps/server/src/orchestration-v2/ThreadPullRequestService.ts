@@ -138,18 +138,20 @@ export const make = Effect.gen(function* () {
   const noPullRequestRechecks = makeNoPullRequestRechecks();
   const missingRepositoryCooldowns = new Map<string, number>();
 
-  const isRepositoryInCooldown = (repository: string, nowMs: number): boolean => {
-    const key = repository.toLowerCase();
-    const until = missingRepositoryCooldowns.get(key);
+  const isRepositoryInCooldown = (canonicalRepositoryKey: string, nowMs: number): boolean => {
+    const until = missingRepositoryCooldowns.get(canonicalRepositoryKey);
     if (until === undefined) return false;
     if (nowMs >= until) {
-      missingRepositoryCooldowns.delete(key);
+      missingRepositoryCooldowns.delete(canonicalRepositoryKey);
       return false;
     }
     return true;
   };
-  const recordMissingRepositoryCooldown = (repository: string, nowMs: number) => {
-    missingRepositoryCooldowns.set(repository.toLowerCase(), nowMs + MISSING_REPOSITORY_COOLDOWN_MS);
+  const recordMissingRepositoryCooldown = (canonicalRepositoryKey: string, nowMs: number) => {
+    missingRepositoryCooldowns.set(
+      canonicalRepositoryKey,
+      nowMs + MISSING_REPOSITORY_COOLDOWN_MS,
+    );
   };
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
@@ -349,11 +351,17 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          const canonicalRepositoryKey =
+            resolvedProject.repositoryIdentity != null
+              ? sourceControlDefinitions.canonicalRepositoryKey(
+                  resolvedProject.repositoryIdentity.canonicalKey,
+                )
+              : null;
           if (
             first.branch !== null &&
-            repository !== null &&
+            canonicalRepositoryKey !== null &&
             !request.refresh &&
-            isRepositoryInCooldown(repository, nowMs)
+            isRepositoryInCooldown(canonicalRepositoryKey, nowMs)
           ) {
             return finishBackfill(group);
           }
@@ -370,15 +378,15 @@ export const make = Effect.gen(function* () {
                   .pipe(
                     Effect.tap(() =>
                       Effect.sync(() => {
-                        if (repository !== null) {
-                          missingRepositoryCooldowns.delete(repository.toLowerCase());
+                        if (canonicalRepositoryKey !== null) {
+                          missingRepositoryCooldowns.delete(canonicalRepositoryKey);
                         }
                       }),
                     ),
                     Effect.tapCause((cause) =>
                       Effect.sync(() => {
-                        if (repository !== null && isMissingRepositoryCause(cause)) {
-                          recordMissingRepositoryCooldown(repository, nowMs);
+                        if (canonicalRepositoryKey !== null && isMissingRepositoryCause(cause)) {
+                          recordMissingRepositoryCooldown(canonicalRepositoryKey, nowMs);
                         }
                       }),
                     ),
