@@ -6,7 +6,9 @@ import type {
   PreviewSessionSnapshot,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
+import { isNetworkPath } from "@t3tools/shared/path";
 import {
   type AtomCommandResult,
   mapAtomCommandResult,
@@ -114,17 +116,23 @@ export async function openUrlInPreview<E>(input: {
   });
 }
 
-export async function openFileInPreview<AssetError, PreviewError>(input: {
+interface FilePreviewUrlInput<AssetError> {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly projects?: ReadonlyArray<EnvironmentProject>;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
     readonly input: { readonly resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
-  readonly openPreview: OpenPreviewMutation<PreviewError>;
-}): Promise<
+}
+
+export async function openFileInPreview<AssetError, PreviewError>(
+  input: FilePreviewUrlInput<AssetError> & {
+    readonly openPreview: OpenPreviewMutation<PreviewError>;
+  },
+): Promise<
   AtomCommandResult<
     void,
     AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
@@ -142,17 +150,42 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const result = await createFilePreviewUrl(input);
+  if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+  return openUrlInPreview({
+    threadRef: hostRef,
+    url: result.value,
+    openPreview: input.openPreview,
+  });
+}
+
+function filePreviewResource(input: FilePreviewUrlInput<unknown>): AssetResource {
+  const {
+    filePath: path,
+    threadRef: { environmentId, threadId },
+  } = input;
+  if (mediaFileReference(path, input.workspaceRoot).relativePath !== undefined) {
+    return { _tag: "workspace-file", threadId, path };
+  }
+  // Only a known project can supply a root for HTML dependencies. Absolute
+  // paths in a draft workspace request get an exact-file grant instead.
+  if (input.projects && !isNetworkPath(path) && /\.html?$/i.test(path)) {
+    for (const project of input.projects) {
+      if (project.environmentId !== environmentId) continue;
+      const cwd = project.workspaceRoot;
+      const { relativePath } = mediaFileReference(path, cwd);
+      if (relativePath) return { _tag: "draft-workspace-file", cwd, path: `./${relativePath}` };
+    }
+  }
+  return { _tag: "media-file", threadId, path };
+}
+
+export async function createFilePreviewUrl<AssetError>(
+  input: FilePreviewUrlInput<AssetError>,
+): Promise<AtomCommandResult<string, AssetError>> {
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
+    input: { resource: filePreviewResource(input) },
   });
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
@@ -163,9 +196,5 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
-  return openUrlInPreview({
-    threadRef: hostRef,
-    url: assetUrl,
-    openPreview: input.openPreview,
-  });
+  return AsyncResult.success(assetUrl);
 }
