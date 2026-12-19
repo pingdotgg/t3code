@@ -3540,6 +3540,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
         const detachedAwaitedToolIds = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+        // Ended detached awaited command ids not yet claimed by an offered continuation wake.
+        const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        // Ended detached awaited command ids owned by the currently offered continuation wake.
+        const activeContinuationEndedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           flavor.postSettleCommandHold?.isCommand(tool) === true;
@@ -3632,6 +3636,48 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...pendingAgentBackgroundTerminals(sessionId),
           ];
           if (Equal.equals(previous.pendingBackgroundTasks ?? [], pendingBackgroundTasks)) return;
+          const refreshed: OrchestrationV2ProviderThread = {
+            ...previous,
+            // The settled turn's snapshot is still cached as active; no turn runs now.
+            ...(previous.status === "active" ? { status: "idle" as const } : {}),
+            pendingBackgroundTasks,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(sessionId, refreshed),
+          );
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver,
+            providerThread: refreshed,
+          });
+        });
+        // Drops specific finished detached awaited commands from a settled thread's roster when
+        // no wake turn will run to clear them, preserving still-running or separately-waking work.
+        const reconcileSettledDetachedAwaitedTasks = Effect.fnUntraced(function* (
+          sessionId: string,
+          endedToolCallIds: ReadonlySet<string>,
+        ) {
+          if (endedToolCallIds.size === 0) return;
+          const active = yield* Ref.get(activeTurn);
+          if (active !== null && !active.finalized && active.nativeThreadId === sessionId) return;
+          if (sessionId !== (yield* Ref.get(activeSessionId))) return;
+          const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
+          if (previous === undefined) return;
+          const listed = previous.pendingBackgroundTasks ?? [];
+          if (!listed.some((task) => task.awaited === true && endedToolCallIds.has(task.taskId))) {
+            return;
+          }
+          const runningAwaitedIds = new Set(
+            (yield* pendingDetachedAwaitedTasks(sessionId)).map((task) => task.taskId),
+          );
+          const pendingBackgroundTasks = listed.filter(
+            (task) =>
+              task.awaited !== true ||
+              !endedToolCallIds.has(task.taskId) ||
+              runningAwaitedIds.has(task.taskId),
+          );
+          if (pendingBackgroundTasks.length === listed.length) return;
           const refreshed: OrchestrationV2ProviderThread = {
             ...previous,
             // The settled turn's snapshot is still cached as active; no turn runs now.
@@ -3939,6 +3985,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
+              yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (carryover !== null) {
@@ -7697,7 +7745,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
 
         const offerContinuationRun = Effect.fnUntraced(function* (
-          _sessionId: string,
+          sessionId: string,
           source: "worker" | "provider" = "provider",
         ) {
           if (continuationRequests === undefined) {
@@ -7707,9 +7755,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
-              if (yield* Ref.get(continuationRequested)) return Option.none();
+              if (yield* Ref.get(continuationRequested)) {
+                // This completion piggybacks on the already-offered wake, so attach its ids to it.
+                const unassigned = yield* Ref.getAndSet(
+                  unassignedEndedDetachedAwaitedIds,
+                  new Set(),
+                );
+                if (unassigned.size > 0) {
+                  yield* Ref.update(
+                    activeContinuationEndedAwaitedIds,
+                    (current) => new Set([...current, ...unassigned]),
+                  );
+                }
+                return Option.none();
+              }
               const route = yield* Ref.get(lastTurnRoute);
               if (route === null) return Option.none();
+              const claimed = yield* Ref.getAndSet(unassignedEndedDetachedAwaitedIds, new Set());
+              yield* Ref.set(activeContinuationEndedAwaitedIds, claimed);
               yield* Ref.set(continuationRequested, source);
               const generation = yield* Ref.updateAndGet(
                 continuationGeneration,
@@ -7731,14 +7794,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
           });
-          const clearIfCurrent = () =>
-            continuationPermit.withPermit(
-              Effect.gen(function* () {
-                if ((yield* Ref.get(continuationGeneration)) === generation) {
-                  yield* Ref.set(continuationRequested, false);
-                }
-              }),
+          const clearOwner = Effect.gen(function* () {
+            if ((yield* Ref.get(continuationGeneration)) !== generation) return;
+            yield* Ref.set(continuationRequested, false);
+            const ownedEndedIds = yield* Ref.getAndSet(
+              activeContinuationEndedAwaitedIds,
+              new Set(),
             );
+            if (!(yield* Ref.get(stoppedRunQuarantine))) {
+              yield* reconcileSettledDetachedAwaitedTasks(sessionId, ownedEndedIds);
+            }
+          });
+          const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
@@ -7750,13 +7817,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
                 Effect.gen(function* () {
-                  const clearIfOwner = Effect.gen(function* () {
-                    if ((yield* Ref.get(continuationGeneration)) === generation) {
-                      yield* Ref.set(continuationRequested, false);
-                    }
-                  });
                   if (yield* Ref.get(stoppedRunQuarantine)) {
-                    yield* clearIfOwner;
+                    yield* clearOwner;
                     return Option.none();
                   }
                   if ((yield* Ref.get(continuationGeneration)) !== generation) {
@@ -7766,7 +7828,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // Retain the dispatch flag until continuation starts so late frames cannot enqueue duplicates.
                   const exit = yield* Effect.exit(effect);
                   if (Exit.isFailure(exit)) {
-                    yield* clearIfOwner;
+                    yield* clearOwner;
                     return yield* Effect.failCause(exit.cause);
                   }
                   return Option.some(exit.value);
@@ -7877,13 +7939,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           notification: EffectAcpSchema.SessionNotification,
           active: ActiveAcpTurn | null,
         ) {
+          const none = { projected: false, detachedAwaitedEnded: false } as const;
           const update = notification.update;
           if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
-            return false;
+            return none;
           }
-          if (active?.finalized === false && active.tools.has(update.toolCallId)) return false;
-          if (yield* Ref.get(stoppedRunQuarantine)) return false;
-          if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return false;
+          if (active?.finalized === false && active.tools.has(update.toolCallId)) return none;
+          if (yield* Ref.get(stoppedRunQuarantine)) return none;
+          if (notification.sessionId !== (yield* Ref.get(activeSessionId))) return none;
           const owner =
             (active?.finalized === true &&
             active.finalizedStatus === "completed" &&
@@ -7891,13 +7954,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             active.tools.has(update.toolCallId)
               ? active
               : undefined) ?? (yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId);
-          if (owner === undefined) return false;
+          if (owner === undefined) return none;
           for (const event of parseSessionUpdateEvent(notification).events) {
             if (event._tag === "ToolCallUpdated") yield* emitTool(owner, event.toolCall);
           }
           const updatedTool = owner.tools.get(update.toolCallId);
           const updatedStatus =
             updatedTool === undefined ? undefined : toolStatus(updatedTool.status);
+          let detachedAwaitedEnded = false;
           if (updatedStatus === "pending" || updatedStatus === "running") {
             const progressAt = yield* Clock.currentTimeMillis;
             yield* Ref.update(detachedAwaitedToolIds, (current) =>
@@ -7908,6 +7972,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } else {
             const wasAwaited = (yield* Ref.get(detachedAwaitedToolIds)).has(update.toolCallId);
             if (wasAwaited) {
+              detachedAwaitedEnded = true;
               yield* Ref.update(detachedAwaitedToolIds, (current) => {
                 if (!current.has(update.toolCallId)) return current;
                 const next = new Map(current);
@@ -7917,31 +7982,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // When continuations are enabled, the wake turn's finalize clears the roster once
               // the agent reacts; clearing early can finalize a delegated child before its reply.
               if (active === null && !postSettleContinuationEnabled) {
-                const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+                yield* reconcileSettledDetachedAwaitedTasks(
                   owner.nativeThreadId,
+                  new Set([update.toolCallId]),
                 );
-                if (previous !== undefined) {
-                  const pendingBackgroundTasks = yield* pendingDetachedAwaitedTasks(
-                    owner.nativeThreadId,
-                  );
-                  const refreshed: OrchestrationV2ProviderThread = {
-                    ...previous,
-                    pendingBackgroundTasks,
-                    updatedAt: yield* DateTime.now,
-                  };
-                  yield* Ref.update(providerThreadByNativeSessionId, (current) =>
-                    new Map(current).set(owner.nativeThreadId, refreshed),
-                  );
-                  yield* emitProviderEvent({
-                    type: "provider_thread.updated",
-                    driver,
-                    providerThread: refreshed,
-                  });
-                }
+              } else if (active === null && postSettleContinuationEnabled) {
+                yield* Ref.update(unassignedEndedDetachedAwaitedIds, (current) =>
+                  new Set(current).add(update.toolCallId),
+                );
               }
             }
           }
-          return true;
+          return { projected: true, detachedAwaitedEnded } as const;
         });
 
         const bufferPostSettleWake = Effect.fnUntraced(function* (
@@ -7952,6 +8004,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered: false,
               offerContinuation: false,
               stopProcessing: false,
+              detachedAwaitedEnded: false,
             };
           }
           if (yield* Ref.get(stoppedRunQuarantine)) {
@@ -7959,6 +8012,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered: false,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded: false,
             };
           }
           const rootSessionId = yield* Ref.get(activeSessionId);
@@ -7967,17 +8021,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered: false,
               offerContinuation: false,
               stopProcessing: false,
+              detachedAwaitedEnded: false,
             };
           }
-          const projectedDetachedUnawaitedTool = yield* projectDetachedUnawaitedTool(
-            notification,
-            null,
-          );
+          const { projected: projectedDetachedUnawaitedTool, detachedAwaitedEnded } =
+            yield* projectDetachedUnawaitedTool(notification, null);
           if (!acpPostSettleWakeEvidence(notification, flavor)) {
             return {
               buffered: false,
               offerContinuation: false,
               stopProcessing: projectedDetachedUnawaitedTool,
+              detachedAwaitedEnded,
             };
           }
           const update = notification.update;
@@ -8033,6 +8087,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded,
             };
           }
           if (backgroundWorkRunning) {
@@ -8040,6 +8095,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded,
             };
           }
           if (alreadyHandledToolUpdate) {
@@ -8050,6 +8106,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded,
             };
           }
           // Preserve wake frames for other tasks until their completion offers.
@@ -8058,12 +8115,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               buffered,
               offerContinuation: false,
               stopProcessing: true,
+              detachedAwaitedEnded,
             };
           }
           return {
             buffered,
             offerContinuation: true,
             stopProcessing: true,
+            detachedAwaitedEnded,
           };
         });
 
@@ -8340,7 +8399,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* projectExtractedContextUsage(notification, true);
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
-          if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
+          if (
+            context !== null &&
+            (yield* projectDetachedUnawaitedTool(notification, context)).projected
+          ) {
             // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
             if (
               context.finalized &&
@@ -8504,6 +8566,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (yield* Ref.get(stoppedRunQuarantine)) {
               return;
             }
+            const generationBefore = yield* Ref.get(continuationGeneration);
             const bufferOutcome = yield* bufferPostSettleWake(notification);
             // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
             const carryover = yield* Ref.get(carryoverSubagents);
@@ -8571,6 +8634,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const continuationOffered = bufferOutcome.offerContinuation
               ? yield* offerContinuationRun(notification.sessionId)
               : false;
+            if (bufferOutcome.detachedAwaitedEnded && !continuationOffered) {
+              yield* continuationPermit.withPermit(
+                Effect.gen(function* () {
+                  if (
+                    (yield* Ref.get(continuationGeneration)) === generationBefore &&
+                    !(yield* Ref.get(continuationRequested)) &&
+                    (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                    !(yield* Ref.get(stoppedRunQuarantine))
+                  ) {
+                    const unassigned = yield* Ref.getAndSet(
+                      unassignedEndedDetachedAwaitedIds,
+                      new Set(),
+                    );
+                    yield* reconcileSettledDetachedAwaitedTasks(notification.sessionId, unassigned);
+                  }
+                }),
+              );
+            }
             const wakeOutcome = { ...bufferOutcome, continuationOffered };
             if (carryoverTerminalized && !wakeOutcome.buffered) {
               if (
@@ -11354,6 +11435,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
+              yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {
@@ -12863,6 +12946,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (preserveBufferedContinuation) return wasRequested;
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
                 yield* Ref.set(continuationRequested, false);
+                yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
+                yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
                 return wasRequested;
               }),
             );

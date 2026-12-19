@@ -100,8 +100,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v20.txt");
-        expect(NodeFS.readFileSync(path + "-v20.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v21.txt");
+        expect(NodeFS.readFileSync(path + "-v21.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -550,6 +550,8 @@ describe("DocumentText", () => {
       const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
       const group = (base: string, properties = "") =>
         `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+      const derivative = (base: string) =>
+        `<eq:sSup><eq:e>${base}</eq:e><eq:sup>${mathRun("′")}</eq:sup></eq:sSup>`;
       const square = (base: string) =>
         `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
       // The shape Pandoc emits for an annotated overbrace.
@@ -562,6 +564,15 @@ describe("DocumentText", () => {
           "above[→](A)",
         ],
         [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
+        [
+          derivative(
+            `<eq:f><eq:num>${mathRun("a")}</eq:num><eq:den>${mathRun("b")}</eq:den></eq:f>`,
+          ),
+          "(a/b)′",
+        ],
+        [derivative(mathRun("(a)+(b)")), "((a)+(b))′"],
+        [derivative(mathRun("(a+b)")), "(a+b)′"],
+        [derivative(mathRun("f")), "f′"],
         [square("y"), "y^2"],
         [
           `<eq:sSubSup><eq:e>${mathRun("\u200b")}</eq:e><eq:sub>${mathRun("6")}</eq:sub><eq:sup>${mathRun("14")}</eq:sup></eq:sSubSup>${mathRun("C")}`,
@@ -591,11 +602,11 @@ describe("DocumentText", () => {
               },
         );
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const stale = path + (word ? "-v25.txt" : "-v22.txt");
+        const stale = path + (word ? "-v26.txt" : "-v23.txt");
         NodeFS.writeFileSync(stale, "614C");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v26.txt" : "-v23.txt");
+        const current = path + (word ? "-v27.txt" : "-v24.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -932,6 +943,9 @@ describe("DocumentText", () => {
               '<mn>1</mn><mspace width="1vw"/><mn>.5</mn><mo>≠</mo>' +
               '<mn>1.</mn><mspace width="1em"/><mn>5</mn><mo>≠</mo>' +
               '<mn>1</mn><mspace width="0em"/><mn>2</mn><mspace width="-0.167em"/><mn>3</mn></math>.</p>' +
+              '<p>Derivatives: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              "<msup><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>′</mo></msup><mo>,</mo>" +
+              "<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mo>′</mo></msup></math>.</p>" +
               '<p>Padded scripts: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<msubsup><mi>x</mi><mphantom><mn>1</mn></mphantom><mn>2</mn></msubsup><mo>+</mo>" +
               "<msubsup><mi>x</mi><mi>i</mi><mphantom><mn>2</mn></mphantom></msubsup><mo>+</mo>" +
@@ -984,6 +998,7 @@ describe("DocumentText", () => {
             'A = (1, 2; [empty], 3)\t1 2, "1, 2"; """1, 2""", "A, (""1, 2"", 3)"',
             "Changes: 42,−42 7.",
             "Rows: 1 23≠12 3≠1 .5≠1. 5≠123.",
+            "Derivatives: (a/b)′,(a+b)′.",
             "Padded scripts: x^2+x_i+f′.",
             "Capacity: 2^10 values.",
             "Scale: 2^(1/2) x.",
@@ -1032,6 +1047,7 @@ describe("DocumentText", () => {
         if (!verifiedViaWorker.has(item.ext)) {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "docx") {
+            NodeFS.writeFileSync(path + "-v25.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
             NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
             NodeFS.writeFileSync(path + "-v3.txt", "23 1/2");
@@ -1056,6 +1072,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v24.txt", "The note lost its chart.");
           }
           if (item.ext === "odt") {
+            NodeFS.writeFileSync(path + "-v10.txt", "614C");
+            NodeFS.writeFileSync(path + "-v9.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
             NodeFS.writeFileSync(path + "-v2.txt", "Revenue100200");
             NodeFS.writeFileSync(path + "-v3.txt", "log216 = 4; H2O");
@@ -1066,6 +1084,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
           }
           if (item.ext === "odp") {
+            NodeFS.writeFileSync(path + "-v6.txt", "614C");
+            NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
@@ -1082,6 +1102,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
           }
           if (item.ext === "pptx") {
+            NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
             NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
             NodeFS.writeFileSync(path + "-v3.txt", "3125");
@@ -1102,6 +1123,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "expx+y vs sincosx");
           }
           if (item.ext === "epub") {
+            NodeFS.writeFileSync(path + "-v19.txt", "a/b′");
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
             NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
             NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
@@ -1118,17 +1140,17 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v16.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯.");
             NodeFS.writeFileSync(path + "-v17.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
-            NodeFS.writeFileSync(path + "-v19.txt", "Carbon: 614C vs 614C.");
+            NodeFS.writeFileSync(path + "-v20.txt", "Carbon: 614C vs 614C.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v10.txt"
+              ? path + "-v11.txt"
               : item.ext === "docx"
-                ? path + "-v26.txt"
+                ? path + "-v27.txt"
                 : item.ext === "pptx"
-                  ? path + "-v23.txt"
+                  ? path + "-v24.txt"
                   : item.ext === "epub"
-                    ? path + "-v20.txt"
+                    ? path + "-v21.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
