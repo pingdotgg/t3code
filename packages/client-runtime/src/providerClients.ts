@@ -61,6 +61,9 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Claude "],
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
+    // Claude's SDK lists bundled skills without model-invocation metadata, so name the ones
+    // the model can run; the rest (e.g. /verify) stay start-only.
+    inlineSlashCommands: ["code-review", "simplify", "run"],
   },
   cursorClient,
   fxClient,

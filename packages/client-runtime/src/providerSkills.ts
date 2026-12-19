@@ -112,15 +112,11 @@ export function dedupeSlashMenuItems<
   return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
 }
 
-// Claude's SDK lists bundled skills as commands without model-invocation metadata.
-// Keep unknown and user-only commands start-only until that metadata is available.
-const CLAUDE_INLINE_SKILL_COMMANDS = new Set(["code-review", "simplify", "run"]);
-
 export function isProviderSlashCommandInline(
   driver: ProviderDriverKind | null | undefined,
   command: Pick<ServerProviderSlashCommand, "name">,
 ): boolean {
-  return driver === "claudeAgent" && CLAUDE_INLINE_SKILL_COMMANDS.has(command.name);
+  return getProviderClient(driver)?.inlineSlashCommands?.includes(command.name) ?? false;
 }
 
 export function resolveProviderSkillSourceKind(

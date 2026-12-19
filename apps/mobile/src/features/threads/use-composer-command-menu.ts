@@ -164,7 +164,7 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
-  // Only the model picker and Claude's inline skill commands work inside a message.
+  // Only the model picker and a provider's inline commands work inside a message.
   if (input.atMessageStart && input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],

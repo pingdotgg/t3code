@@ -301,7 +301,7 @@ function slashItems(input: {
       });
     }
   };
-  // Providers expand commands only at the start of a message, except Claude's inline skill
+  // Providers expand commands only at the start of a message, except a provider's inline
   // commands, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
