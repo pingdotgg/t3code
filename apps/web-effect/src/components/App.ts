@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -132,6 +132,7 @@ import {
   type AppState,
   appSignedIn,
   groupedShells,
+  sidebarShells,
   mostRecentProject,
   otherConfigArgs,
   waitsForPrimary,
@@ -296,18 +297,33 @@ const tagHiddenThread = (model: AppState) => {
   );
 };
 
+/** The project groups the sidebar lists, without the machines its environment filter hides. */
+const sidebarProjectGroups = (model: AppState, primaryId: EnvironmentId | null) =>
+  groupedShells(
+    sidebarShells(model.shells, model.excludedEnvironmentIds),
+    model.projectGrouping,
+    primaryId,
+  ).groups.projects;
+
 /**
  * apps/web's New with the sidebar filtered to one project: a new thread there, in the member
  * the thread or draft on screen is in. Null when the filter names no single project.
  */
 const scopedNewThreadRoute = (model: AppState) => {
-  if (model.folderSidebar) return null;
+  const primaryId = Option.getOrNull(primaryEnvironmentOf(model));
+  const projects = sidebarProjectGroups(model, primaryId);
+  const open = projects.filter((project) => project.archived !== true);
+  // apps/web: with machines hidden, the one project left open is where New starts.
+  const onlyShown =
+    model.excludedEnvironmentIds.length > 0 && open.length === 1
+      ? open[0]?.layoutKeys?.project
+      : undefined;
+  if (model.folderSidebar && onlyShown === undefined) return null;
   const active = activeThreadOf(model);
   const item = active === null ? null : threadContextOf(model, active).item;
-  const primaryId = Option.getOrNull(primaryEnvironmentOf(model));
   const project = scopedNewThreadProject({
-    scopeKeys: model.projectScopeKeys,
-    projects: groupedShells(model.shells, model.projectGrouping, primaryId).groups.projects,
+    scopeKeys: onlyShown === undefined ? model.projectScopeKeys : [onlyShown],
+    projects,
     viewed: routeProjectOf(
       model.route,
       item === null ? null : { environmentId: item.environmentId, projectId: item.projectId },
@@ -637,6 +653,7 @@ export const AppNoDeps = Html.component({
         workflowsCollapsedSidebar: false,
         sidebarCollapsePreview: false,
         projectScopeKeys: readUiState().sidebarProjectScopeKeys,
+        excludedEnvironmentIds: readUiState().sidebarExcludedEnvironmentIds,
         unlistedThread: null,
         commandPaletteOpen: false,
         paletteOpened: false,
@@ -1269,6 +1286,8 @@ export const AppNoDeps = Html.component({
       PreviewedSidebarCollapse: ($, { collapsing }) =>
         $.evolve({ sidebarCollapsePreview: collapsing }),
       ChangedSidebarProjectScope: ($, { keys }) => $.evolve({ projectScopeKeys: keys }),
+      ChangedSidebarEnvironmentFilter: ($, { excluded }) =>
+        $.evolve({ excludedEnvironmentIds: excluded }),
       RequestedToggleDiffPanel: ($) => {
         const write = rightPanelToggle($.model, $.reads);
         return write === null ? $ : $.run(write);
@@ -1686,15 +1705,14 @@ export const AppNoDeps = Html.component({
             if (scoped !== null) {
               return $.run(Router.push(AppRoute, scoped).pipe(Command.asNoop));
             }
-            const groups = groupedShells(
-              state.shells,
-              state.projectGrouping,
+            const groups = sidebarProjectGroups(
+              state,
               Option.getOrNull(primaryEnvironmentOf($.model)),
-            ).groups.projects;
+            );
             // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
-            // one open group, or none at all, needs no picker.
+            // one open group, or none at all, needs no picker unless machines are hidden.
             const open = groups.filter((project) => project.archived !== true).length;
-            if (open === 1 || groups.length === 0) {
+            if (state.excludedEnvironmentIds.length === 0 && (open === 1 || groups.length === 0)) {
               return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
             }
             return $.evolve({

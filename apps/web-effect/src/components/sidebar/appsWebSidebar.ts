@@ -1,4 +1,5 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 
 import { LEGACY_PROJECT_EXPANSION_DEFAULT_KEY } from "../../lib/appsWebUiState.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";
@@ -43,6 +44,28 @@ export const scopeRefsOf = (
     const project = projects.find((candidate) => candidate.layoutKeys?.project === key);
     return project === undefined ? [] : [project.ref];
   });
+
+/**
+ * apps/web's filterSidebarProjectScopeKeysByEnvironment: the project filter once `excluded` hides
+ * its machines. Only a project the change hides drops out; one already hidden or not loaded keeps
+ * its key, and hiding every machine keeps them all, so switching hosts through none keeps it.
+ */
+export const environmentScopeKeys = (input: {
+  readonly keys: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<Pick<SidebarProject, "ref" | "groupMembers" | "layoutKeys">>;
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  readonly excluded: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<string> => {
+  if (input.environmentIds.every((id) => input.excluded.has(id))) return input.keys;
+  const hidden = new Set(
+    input.projects.flatMap((project) =>
+      (project.groupMembers ?? [project.ref]).every((ref) => input.excluded.has(ref.environmentId))
+        ? [project.layoutKeys?.project ?? projectKey(project.ref)]
+        : [],
+    ),
+  );
+  return input.keys.filter((key) => !hidden.has(key));
+};
 
 /**
  * apps/web's resolveScopedNewThreadProjectRef: with the filter on one open project, New starts

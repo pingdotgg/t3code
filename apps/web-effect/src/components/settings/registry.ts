@@ -117,7 +117,12 @@ export function renderSettingsSection<Msg>(
     case "about":
       return AboutSettings(h, core);
     case "keybindings":
-      return KeybindingsSettings(h, {});
+      return KeybindingsSettings(h, {
+        props: {
+          projectScoped:
+            (props.projectScope ?? null) !== null || (props.checkoutScope ?? null) !== null,
+        },
+      });
     case "open-source-licenses":
       return OpenSourceLicensesSettings(h, { props });
     case "connections":

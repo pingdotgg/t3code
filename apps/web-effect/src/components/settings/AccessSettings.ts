@@ -1598,12 +1598,15 @@ const AuthorizedClients = (
                     : "shrink-0 text-muted-foreground transition-transform duration-150",
                 ),
                 h.span.class("shrink-0 text-sm font-medium").children(m(msg("Authorized clients"))),
-                value
+                // apps/web: Loading until the access list arrives, never "0 clients" meanwhile.
+                value || AsyncResult.isInitial(access) || access.waiting
                   ? h.span
                       .class(
                         "min-w-10 grow truncate text-xs text-muted-foreground contain-inline-size",
                       )
-                      .children(summarize(value.clientSessions, links, m))
+                      .children(
+                        value ? summarize(value.clientSessions, links, m) : m(msg("Loading…")),
+                      )
                   : null,
               ),
             !canWrite

@@ -11,6 +11,7 @@ import { parseUiState } from "../../lib/appsWebUiState.ts";
 import { firstInProjectOrder, groupProjects } from "../../lib/projectGroups.ts";
 import type { ProjectItem } from "../../model.ts";
 import {
+  environmentScopeKeys,
   folderExpanded,
   inProjectOrder,
   scopedNewThreadProject,
@@ -65,6 +66,46 @@ describe("New with the sidebar filtered", () => {
     assert.deepStrictEqual(newIn([appKey], project("notes-env", "notes", "/repo/notes")), app.ref);
     assert.isNull(newIn([appKey, notes.layoutKeys!.project], null));
     assert.isNull(newIn([], null));
+  });
+});
+
+describe("the sidebar's environment filter", () => {
+  it("keeps the project when switching hosts through an empty selection, as apps/web", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const buildBox = EnvironmentId.make("build-box");
+    const environmentIds = [laptop, buildBox];
+    const shown = (excluded: ReadonlyArray<EnvironmentId>) =>
+      groupProjects(
+        [
+          project("laptop", "app", "/repo/app", true),
+          project("build-box", "app-2", "/srv/app", true),
+        ].filter((candidate) => !excluded.includes(candidate.environmentId)),
+        [],
+        { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+        laptop,
+      ).projects.map(sidebarProjectOf);
+    const keysAfter = (
+      keys: ReadonlyArray<string>,
+      before: ReadonlyArray<EnvironmentId>,
+      excluded: ReadonlyArray<EnvironmentId>,
+    ) =>
+      environmentScopeKeys({
+        keys,
+        projects: shown(before),
+        environmentIds,
+        excluded: new Set(excluded),
+      });
+    const keys = [shown([buildBox])[0]!.layoutKeys!.project];
+    // Hiding the only machine the filtered project shows on drops it from the filter.
+    assert.deepStrictEqual(keysAfter(keys, [buildBox], [laptop]), []);
+    // Hiding every machine on the way to another keeps it, and it comes back on that machine.
+    const saved = keysAfter(keys, [buildBox], environmentIds);
+    assert.deepStrictEqual(saved, keys);
+    const restored = keysAfter(saved, environmentIds, [laptop]);
+    assert.deepStrictEqual(restored, keys);
+    assert.deepStrictEqual(scopeRefsOf(restored, shown([laptop])), [
+      { environmentId: buildBox, projectId: ProjectId.make("app-2") },
+    ]);
   });
 });
 

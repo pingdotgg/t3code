@@ -202,6 +202,19 @@ it.effect("keybindings record a shortcut, build a when clause, and reset to defa
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("keybindings stay read-only while a project is selected, as apps/web (#59776)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, {
+      ...props("keybindings"),
+      projectScope: "github.com/acme/app",
+    });
+    yield* play
+      .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Add keybinding" })).toBeDisabled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect(
   "Labs asks first-time visitors to accept that its features are unstable, as apps/web",
   () =>
@@ -448,6 +461,32 @@ it.effect("a new theme named like an installed one adds its other palette, as ap
       .expect(Locator.text("“Dusk” already has a dark palette. Pick another name."))
       .toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "voice keeps this device's preferences read-only while a project is selected, as apps/web (#59872)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("voice"),
+        projectScope: "github.com/acme/app",
+      });
+      const locked = (locator: Locator.Locator) =>
+        Locator.inside(Locator.attr("inert", ""), locator);
+      yield* play.expect(locked(Locator.attr("aria-label", "Clean up transcripts"))).toExist();
+      yield* play
+        .expect(locked(Locator.attr("aria-label", "Add a word or phrase to the Dictionary")))
+        .toExist();
+      yield* play.expect(locked(Locator.attr("aria-label", "Read-aloud provider"))).toExist();
+      yield* play
+        .expect(
+          Locator.attr(
+            "aria-description",
+            "Saved on this device. Select All projects to change it.",
+          ),
+        )
+        .toExist();
+    }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect("voice tells an unchosen destination apart from a saved Off", () =>
@@ -763,6 +802,24 @@ it.effect("General's Language row switches the app's language live", () =>
     yield* play.expect(Locator.text("Chat")).toExist();
     yield* play.expect(Locator.text("Tastenkürzel zum Senden")).toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings/general" }))),
+);
+
+it.effect(
+  "settings says Loading, not Reconnect, while the scope's machine connects, as apps/web (#59909)",
+  () =>
+    Effect.gen(function* () {
+      const other = EnvironmentId.make("env-other");
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("beta"),
+        scope: other,
+        environments: [
+          { environmentId: T3ServerFixtures.memoryEnvironmentId, label: "Local", primary: true },
+          { environmentId: other, label: "Other", primary: false, offline: true, connecting: true },
+        ],
+      });
+      yield* play.expect(Locator.text("Loading…")).toExist();
+      yield* play.expect(Locator.text("Reconnect Other to change its settings.")).toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
 );
 
 it.effect("a server setting saves on the machine the scope picker chose", () => {

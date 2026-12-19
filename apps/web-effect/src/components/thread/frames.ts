@@ -11,7 +11,6 @@ import {
   type McpAppHost,
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   htmlRenderFileName,
@@ -52,6 +51,7 @@ import { createElement, Minimize2 } from "lucide";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { nativeTitlebarHeight } from "../../lib/nativeTitlebar.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -318,24 +318,6 @@ const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 // Activation left by input elsewhere in T3 must not open full screen.
 const PAGE_ACTIVATION_MS = 5_000;
-// macOS has no overlay API; its traffic lights sit in a 52px strip.
-const MACOS_TITLEBAR_HEIGHT = 52;
-
-// Chromium's window controls overlay, which TypeScript's DOM types omit.
-interface NavigatorWithOverlay extends Navigator {
-  readonly windowControlsOverlay?: {
-    readonly visible: boolean;
-    getTitlebarAreaRect(): DOMRect;
-  };
-}
-
-/** apps/web useNativeTitlebarHeight: the native window controls' strip over the page. */
-export const nativeTitlebarHeight = () => {
-  if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
-  const host: NavigatorWithOverlay = navigator;
-  const overlay = host.windowControlsOverlay;
-  return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
-};
 
 /** What an MCP app asks of the thread that shows it. */
 export const McpAppEvent = UiSchema.TaggedEnum({

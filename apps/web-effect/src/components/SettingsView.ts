@@ -16,6 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { appModalTitlebarInsets } from "../lib/nativeTitlebar.ts";
 import * as Stream from "effect/Stream";
 
 import type { M } from "gt-i18n";
@@ -78,6 +79,7 @@ import {
   LucideIcon,
   PlainButton,
   Settings,
+  Spinner,
   Toast,
 } from "../ui/index.ts";
 import { keybindingsOf, shortcutLabelForCommand } from "../lib/keybindings.ts";
@@ -144,6 +146,8 @@ export const SettingsProps = Schema.Struct({
         pinned: Schema.optional(Schema.Boolean),
         /** Saved but not connected: the scope picker lists it, and no page reads it. */
         offline: Schema.optional(Schema.Boolean),
+        /** Not connected yet but on its way, so its pages say Loading, not Reconnect. */
+        connecting: Schema.optional(Schema.Boolean),
         /** Its machine or OS icon, or the one its owner set, once its server config loads. */
         machine: Schema.optional(EnvironmentMachineKind),
         /** Switched off on this device: Sharing & access lists it only while it is chosen. */
@@ -1616,11 +1620,20 @@ const SettingsViewBase = SettingsDef.make({
       showScope && activeSection !== "projects" && activeSection !== "scheduled-tasks"
         ? offlineScopeOf(h.props)
         : undefined;
-    const targetNotice = searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
-      agentFeedback: agentFeedbackSupport(h.queries.environmentConfigs),
-    });
-    const offlineNotice =
-      targetNotice === null && offlineScope !== undefined
+    // apps/web's configPending: the scope's machine is still connecting, so the page says Loading
+    // rather than Reconnect or unsupported.
+    const configPending = offlineScope?.connecting === true;
+    const targetNotice = configPending
+      ? null
+      : searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
+          agentFeedback: agentFeedbackSupport(h.queries.environmentConfigs),
+        });
+    const offlineNotice = configPending
+      ? h.p
+          .attr("role", "status")
+          .class("inline-flex items-center gap-2 text-sm text-muted-foreground")
+          .children(Spinner(h, { tone: "muted" }).attr("aria-hidden", "true"), m(msg("Loading…")))
+      : targetNotice === null && offlineScope !== undefined
         ? h.p
             .class("text-sm text-muted-foreground")
             .children(m(msg`Reconnect ${{ label: offlineScope.label }} to change its settings.`))
@@ -1970,8 +1983,9 @@ const SettingsViewDialog = Html.component({
               .viewport(
                 h.div
                   .attr("data-slot", "dialog-viewport")
+                  .attr("style", appModalTitlebarInsets())
                   .class(
-                    "fixed inset-0 z-50 flex items-center justify-center [--app-modal-sm-top:1.5rem] sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10",
+                    "fixed inset-0 z-50 flex items-center justify-center sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10 lg:pt-(--app-modal-lg-top)",
                   ),
               )
               .children(

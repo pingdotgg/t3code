@@ -18,8 +18,22 @@ import { Settings } from "../../ui/index.ts";
 const PROJECT_SCOPED_KEYS: ReadonlySet<string> = new Set(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
 export const ENVIRONMENT_WIDE_NOTE = msg(
-  "Environment-wide setting. Select an environment to change it.",
+  "Environment-wide setting. Select All projects to change it.",
 );
+
+/** apps/web's lock on a preference saved on this device, which a project scope can't change. */
+export const DEVICE_PREFERENCE_NOTE = msg(
+  "Saved on this device. Select All projects to change it.",
+);
+
+/** Why device preferences are read-only in the page's scope: a project or checkout is picked. */
+export const devicePreferenceLock = (
+  props: Pick<SettingsSectionProps, "projectScope" | "checkoutScope">,
+  m: Messages,
+): string | null =>
+  (props.projectScope ?? null) !== null || (props.checkoutScope ?? null) !== null
+    ? m(DEVICE_PREFERENCE_NOTE)
+    : null;
 
 /** The page's environment's project ids in the picked project group, or [] for all projects. */
 export function projectScopeMembers(props: SettingsSectionProps): ReadonlyArray<ProjectId> {
@@ -115,3 +129,30 @@ export const EnvironmentRow = <M, C extends View.Children<M> = []>(
         }
       : options,
   );
+
+/**
+ * A settings row saved on this device: its control inert, with `lock` as the reason, under a
+ * project scope. An editor below the row locks itself with `lockedBlock`.
+ */
+export const DeviceRow = <M, C extends View.Children<M> = []>(
+  h: Html.H<M>,
+  lock: string | null,
+  options: Parameters<typeof Settings.Row<M, C>>[1],
+) =>
+  lock === null || options.control === undefined
+    ? Settings.Row(h, options)
+    : Settings.Row(h, {
+        ...options,
+        reset: null,
+        control: Settings.InertControl(h, {
+          control: options.control,
+          reason: lock,
+          label: options.title,
+        }),
+      });
+
+/** An editor under a device-preference row, kept visible but unusable, saying why on hover. */
+export const lockedBlock = <M>(h: Html.H<M>, lock: string | null, editor: View.Input<M>) =>
+  lock === null
+    ? editor
+    : h.div.attr("inert", "").attr("title", lock).class("block w-full opacity-50").children(editor);

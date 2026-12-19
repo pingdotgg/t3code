@@ -38,3 +38,12 @@ it("rejects as unavailable when plain http also refuses the copy command, as app
     if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
   }
 });
+
+it("copies with the command when the async clipboard refuses, as apps/web (#59201)", async () => {
+  using _write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
+  using execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+  await writeClipboardText("http://192.168.1.5:3773/pair#token=PAIRCODE");
+  expect(execCommand).toHaveBeenCalledWith("copy");
+});

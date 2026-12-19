@@ -38,6 +38,18 @@ export const SidebarProps = Schema.Struct({
   /** Each machine's kind by environment id, whose glyph the recent threads list shows. */
   environmentMachines: Schema.optional(Schema.Record(Schema.String, EnvironmentMachineKind)),
   selectedThread: Schema.NullOr(ScopedThreadRef),
+  /**
+   * apps/web's environment filter: every machine it lists and the ones whose projects and threads
+   * App left out of `projects` and `threads`.
+   */
+  environmentFilter: Schema.optional(
+    Schema.Struct({
+      environments: Schema.Array(
+        Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
+      ),
+      excluded: Schema.Array(EnvironmentId),
+    }),
+  ),
   /** The primary environment, whose server searches thread messages; `null` until it is known. */
   primaryEnvironmentId: Schema.NullOr(EnvironmentId),
   /**
@@ -241,6 +253,8 @@ export const SidebarModel = Schema.Struct({
   /** The project filter row the arrow keys moved to, by `projectKey`. */
   projectActive: Schema.NullOr(Schema.String),
   projectScope: Schema.Array(ScopedProjectRef),
+  /** The project filter's environment list is open, as apps/web opens it while one is hidden. */
+  environmentFilterExpanded: Schema.Boolean,
   addProjectPath: Schema.NullOr(Schema.String),
   /** The filter as apps/web's UI state keeps it, by group key; `projectScope` is its rows. */
   projectScopeKeys: Schema.Array(Schema.String),
@@ -488,6 +502,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledWorking: {},
   PressedShowMoreSettled: {},
   ToggledProjectFilter: {},
+  ToggledEnvironmentFilterList: {},
+  ChangedEnvironmentFilter: { excluded: Schema.Array(EnvironmentId) },
   UpdatedProjectQuery: { value: Schema.String },
   SelectedProjectFilter: { project: Schema.NullOr(ScopedProjectRef) },
   ToggledProjectInFilter: { project: ScopedProjectRef },
@@ -781,6 +797,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedRevealTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },
   /** The project filter changed, by apps/web's group keys; thread notifications follow it. */
   ChangedProjectScope: { keys: Schema.Array(Schema.String) },
+  /** The machines the environment filter hides changed; App leaves their rows out. */
+  ChangedEnvironmentFilter: { excluded: Schema.Array(EnvironmentId) },
 });
 export type SidebarEvents = typeof SidebarEvents.Type;
 

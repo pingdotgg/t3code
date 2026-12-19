@@ -16,6 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+
+import { ENVIRONMENT_WIDE_NOTE } from "./DataProjectScope.ts";
 import * as Stream from "effect/Stream";
 import { CircleX, Minus } from "lucide";
 
@@ -1104,6 +1106,8 @@ const initialModel: KeybindingsSettingsModel = {
 
 export const KeybindingsSettings = Html.component({
   name: "KeybindingsSettings",
+  /** A project or checkout is picked in the scope sentence: keybindings are environment-wide. */
+  props: Schema.Struct({ projectScoped: Schema.optional(Schema.Boolean) }),
   model: KeybindingsSettingsModel,
   message: KeybindingsSettingsMessage,
   // Optional so a page renders English when mounted without App, as in its tests.
@@ -1299,7 +1303,8 @@ export const KeybindingsSettings = Html.component({
         anchored.add(anchor);
         anchors.set(row.id, anchor);
       }
-      const canWrite = model.server !== null;
+      const projectScoped = h.props.projectScoped === true;
+      const canWrite = model.server !== null && !projectScoped;
       const canOpenFile = canWrite && (model.server?.availableEditors.length ?? 0) > 0;
       const browserNotice = m(
         msg("The browser may claim some shortcuts first. The desktop app receives them all."),
@@ -1354,34 +1359,39 @@ export const KeybindingsSettings = Html.component({
             ),
           ],
         }),
-        model.server === null && model.serverError
-          ? h.p
-              .class("text-xs text-muted-foreground")
-              .children(m(msg("Connect an environment to change keybindings.")))
-          : null,
+        projectScoped
+          ? h.p.class("text-xs text-muted-foreground").children(m(ENVIRONMENT_WIDE_NOTE))
+          : model.server === null && model.serverError
+            ? h.p
+                .class("text-xs text-muted-foreground")
+                .children(m(msg("Connect an environment to change keybindings.")))
+            : null,
         model.server && model.server.keybindingIssues.length > 0
           ? Alert(h, { variant: "error" }).children(model.server.keybindingIssues.join(" "))
           : null,
-        h.div.class("flex flex-col gap-8").children(
-          model.draft?.rowId === NEW_ROW_ID
-            ? NewKeybindingRow(h, m, model, rows, model.draft, sendShortcut)
-            : null,
-          groups.length > 0
-            ? groups.map((group) =>
-                h.div.key(group.id).children(
-                  Settings.Section(h, {
-                    id: `keybinding-group-${group.id}`,
-                    title: m(group.title),
-                    children: group.rows.map((row) =>
-                      KeybindingRowView(h, m, model, rows, row, anchors.get(row.id)),
-                    ),
-                  }),
-                ),
-              )
-            : h.div
-                .class("rounded-xl border border-border")
-                .children(Empty(h, { title: m(msg("No keybindings match your search.")) })),
-        ),
+        h.div
+          .class("flex flex-col gap-8")
+          .attr("inert", projectScoped ? "" : undefined)
+          .children(
+            model.draft?.rowId === NEW_ROW_ID
+              ? NewKeybindingRow(h, m, model, rows, model.draft, sendShortcut)
+              : null,
+            groups.length > 0
+              ? groups.map((group) =>
+                  h.div.key(group.id).children(
+                    Settings.Section(h, {
+                      id: `keybinding-group-${group.id}`,
+                      title: m(group.title),
+                      children: group.rows.map((row) =>
+                        KeybindingRowView(h, m, model, rows, row, anchors.get(row.id)),
+                      ),
+                    }),
+                  ),
+                )
+              : h.div
+                  .class("rounded-xl border border-border")
+                  .children(Empty(h, { title: m(msg("No keybindings match your search.")) })),
+          ),
       );
     },
   })

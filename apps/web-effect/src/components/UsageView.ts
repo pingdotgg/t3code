@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import { appModalTitlebarInsets } from "../lib/nativeTitlebar.ts";
 import { msg, plural, part } from "gt-i18n";
 import { RefreshCw, X } from "lucide";
 
@@ -1561,7 +1562,10 @@ const UsageViewBase = Html.component({
                 .viewport(
                   h.div
                     .attr("data-slot", "dialog-viewport")
-                    .class("fixed inset-0 z-50 flex items-center justify-center sm:p-6 lg:p-10"),
+                    .attr("style", appModalTitlebarInsets())
+                    .class(
+                      "fixed inset-0 z-50 flex items-center justify-center sm:p-6 sm:pt-(--app-modal-sm-top) lg:p-10 lg:pt-(--app-modal-lg-top)",
+                    ),
                 )
                 .children(
                   dialog

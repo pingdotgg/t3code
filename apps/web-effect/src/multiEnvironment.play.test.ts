@@ -6,7 +6,10 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+
 import { AppNoDeps } from "./components/App.ts";
+import * as ComposerApi from "./services/ComposerApi.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute, threadRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
@@ -121,6 +124,73 @@ it.effect("groups one repository across machines and filters pull requests by se
     ),
   );
 });
+
+// Another repository, only on the build box, so it is a project of its own.
+const buildBoxShell = shellOn(
+  EnvironmentId.make("remote-env"),
+  "proj-box",
+  "api",
+  "Build box thread",
+);
+const apiOnBuildBox: ShellState = {
+  ...buildBoxShell,
+  projects: buildBoxShell.projects.map((project) => ({ ...project, repositoryIdentity: null })),
+};
+
+it.effect(
+  "hides and restores a machine's threads and drafts from the project picker, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      yield* composer.saveDraft(
+        `new:${projectKey({ environmentId: EnvironmentId.make("remote-env"), projectId: ProjectId.make("proj-box") })}`,
+        { text: "Unsent on the build box", attachments: [], previews: {}, imageBytes: {} },
+      );
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const draft = Locator.text("Unsent on the build box");
+      const remoteThread = Locator.text("Build box thread");
+      yield* play.expect(draft).toExist();
+      yield* play.expect(remoteThread).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
+      yield* play.click(HtmlLocator.role("button", { name: "All environments" }));
+      yield* play.click(HtmlLocator.role("checkbox", { name: "Build box" }));
+      yield* play.expect(Locator.text("Local thread")).toExist();
+      yield* play.expect(remoteThread).toBeAbsent();
+      yield* play.expect(draft).toBeAbsent();
+      // The trigger names the machines left while it hides one.
+      yield* play.expect(HtmlLocator.role("button", { name: "Projects · Local" })).toExist();
+
+      // With one project left in view, New starts there instead of asking which project.
+      yield* play.keydown(HtmlLocator.label("Search projects"), "Escape");
+      yield* play.click(HtmlLocator.role("button", { name: "New thread" }));
+      assert.match((yield* Router.Router).location().url, /^\/draft\//);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Projects · Local" }));
+      yield* play.click(HtmlLocator.role("checkbox", { name: "All environments" }));
+      yield* play.expect(remoteThread).toExist();
+      yield* play.expect(draft).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTest({
+          url: "/",
+          environments: [
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+            {
+              environmentId: EnvironmentId.make("remote-env"),
+              label: "Build box",
+              primary: false,
+              phase: "connected",
+              error: null,
+              address: "https://build-box.example",
+            },
+          ],
+          seeds: { "remote-env": { shell: apiOnBuildBox } },
+          server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+        }),
+      ),
+    ),
+);
 
 it.effect("a thread on a checkout added after the rename heads with the renamed name", () => {
   return Effect.gen(function* () {

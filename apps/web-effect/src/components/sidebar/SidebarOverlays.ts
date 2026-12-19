@@ -4,6 +4,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
@@ -13,6 +14,9 @@ import type { M } from "gt-i18n";
 import {
   ArrowRightLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Server,
   CircleAlert,
   Folder,
   FolderPlus,
@@ -28,6 +32,7 @@ import {
 import {
   Alert,
   Button,
+  Checkbox,
   PlainButton,
   Dialog,
   InlineButton,
@@ -73,6 +78,7 @@ import {
   SidebarMessage,
   type SidebarMenu,
   type SidebarModel,
+  type SidebarProps,
   type UnsentDraft,
 } from "./sidebarSchema.ts";
 
@@ -223,6 +229,136 @@ function ScopeRowAction(h: H, title: string, onPress: SidebarMessage, icon: Luci
     .children(LucideIcon(h, icon, { size: 14 }).attr("class", "size-3.5"));
 }
 
+/** apps/web's environment filter as the project filter shows it: which machines it lists and hides. */
+export const environmentFilterOf = (m: M, filter: SidebarProps["environmentFilter"]) => {
+  const environments = filter?.environments ?? [];
+  const excluded = filter?.excluded ?? [];
+  const selected = environments.filter(
+    (environment) => !excluded.includes(environment.environmentId),
+  );
+  const filtered = selected.length < environments.length;
+  const count = selected.length;
+  return {
+    environments,
+    excluded,
+    selectedCount: count,
+    filtered,
+    // apps/web lists the machines once there are two, or while one is hidden.
+    shown: environments.length > 1 || filtered,
+    label: !filtered
+      ? m(msg("All environments"))
+      : count === 0
+        ? m(msg("No environments"))
+        : count === 1
+          ? selected[0]!.label
+          : m(
+              msg`${plural({ count }, { one: part`${{ count }} environments`, other: part`${{ count }} environments` })}`,
+            ),
+  };
+};
+type EnvironmentFilter = ReturnType<typeof environmentFilterOf>;
+
+const ENVIRONMENT_ROW =
+  "flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base hover:bg-accent sm:min-h-7 sm:text-sm";
+
+/** apps/web's SidebarEnvironmentFilter: the machines under the project list, each one a checkbox. */
+function EnvironmentFilterSection(
+  h: H,
+  m: M,
+  model: SidebarModel,
+  filter: EnvironmentFilter,
+  machines: Readonly<Record<string, EnvironmentMachineKind>>,
+  primaryEnvironmentId: string | null,
+) {
+  const allSelected = filter.selectedCount === filter.environments.length;
+  const expanded = model.environmentFilterExpanded;
+  return h.div
+    .key("environment-filter")
+    .class("shrink-0 border-t border-border/70 p-1")
+    .children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-expanded", expanded ? "true" : "false")
+        .attr("aria-controls", ENVIRONMENT_FILTER_ID)
+        .class(
+          "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:min-h-7 sm:text-sm",
+        )
+        .on("click", SidebarMessage.ToggledEnvironmentFilterList())
+        .children(
+          LucideIcon(h, Server, { size: 16 }).attr(
+            "class",
+            "size-4 shrink-0 text-muted-foreground",
+          ),
+          h.span.class("min-w-0 flex-1 truncate").children(filter.label),
+          LucideIcon(h, expanded ? ChevronUp : ChevronDown, { size: 14 }).attr(
+            "class",
+            "size-3.5 shrink-0 text-muted-foreground",
+          ),
+        ),
+      expanded &&
+        h.div
+          .attr("id", ENVIRONMENT_FILTER_ID)
+          .attr("role", "group")
+          .attr("aria-label", m(msg("Filter environments")))
+          .class("max-h-[min(14rem,calc(var(--available-height)-10rem))] overflow-y-auto")
+          .children(
+            h.label
+              .key("all")
+              .class(ENVIRONMENT_ROW)
+              .children(
+                Checkbox(h, {
+                  key: "environment-filter:all",
+                  checked: allSelected,
+                  indeterminate: !allSelected && filter.selectedCount > 0,
+                  label: m(msg("All environments")),
+                  onCheckedChange: (checked) =>
+                    SidebarMessage.ChangedEnvironmentFilter({
+                      excluded: checked
+                        ? []
+                        : [
+                            ...new Set([
+                              ...filter.excluded,
+                              ...filter.environments.map(
+                                (environment) => environment.environmentId,
+                              ),
+                            ]),
+                          ],
+                    }),
+                }),
+                h.span.children(m(msg("All environments"))),
+              ),
+            ...filter.environments.map((environment) => {
+              const id = environment.environmentId;
+              return h.label
+                .key(id)
+                .class(ENVIRONMENT_ROW)
+                .children(
+                  Checkbox(h, {
+                    key: `environment-filter:${id}`,
+                    checked: !filter.excluded.includes(id),
+                    label: environment.label,
+                    onCheckedChange: (checked) =>
+                      SidebarMessage.ChangedEnvironmentFilter({
+                        excluded: checked
+                          ? filter.excluded.filter((candidate) => candidate !== id)
+                          : [...filter.excluded, id],
+                      }),
+                  }),
+                  MachineIcon(h, machines[id] ?? "server", 14).attr(
+                    "class",
+                    "size-3.5 shrink-0 text-muted-foreground",
+                  ),
+                  h.span.class("min-w-0 flex-1 truncate").children(environment.label),
+                  id === primaryEnvironmentId &&
+                    h.span.class("text-xs text-muted-foreground").children(m(msg("This machine"))),
+                );
+            }),
+          ),
+    );
+}
+
+const ENVIRONMENT_FILTER_ID = "sidebar-environment-filter";
+
 /** apps/web's project scope combobox popup: a search field over Add project, All projects and the projects. */
 export function ProjectScopePopover(
   h: H,
@@ -231,6 +367,9 @@ export function ProjectScopePopover(
   projects: ReadonlyArray<SidebarProject>,
   popover: Pick<Popover.PopoverParts, "portal" | "positioner" | "popup">,
   keybindings: ResolvedKeybindingsConfig,
+  environmentFilter: EnvironmentFilter,
+  machines: Readonly<Record<string, EnvironmentMachineKind>>,
+  primaryEnvironmentId: string | null,
 ) {
   const visible = filterProjectsByQuery(projects, model.projectQuery);
   const active = visible.some((project) => projectKey(project.ref) === model.projectActive)
@@ -387,7 +526,9 @@ export function ProjectScopePopover(
   };
   return Popover.Content(h, popover, {
     padding: "none",
-    popupClass: "flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden",
+    popupClass: `flex w-[min(18rem,var(--available-width))] flex-col overflow-hidden${
+      environmentFilter.shown ? " max-h-(--available-height)" : ""
+    }`,
     popupAttributes: { "aria-label": m(msg("Projects")) },
     children: [
       h.label.class("block min-w-0 shrink-0 cursor-text px-3 pt-2.5").children(
@@ -492,6 +633,8 @@ export function ProjectScopePopover(
                 ),
             ),
       }),
+      environmentFilter.shown &&
+        EnvironmentFilterSection(h, m, model, environmentFilter, machines, primaryEnvironmentId),
     ],
   });
 }
@@ -999,7 +1142,7 @@ export function ThreadGroupDialog(
   memberCount = 0,
 ) {
   const removing = dialog.kind === "dissolve";
-  const name = dialog.name.trim();
+  const name = threadGroupName(dialog.name) ?? "";
   const named =
     dialog.kind === "add"
       ? groups.find((group) => group.name.toLowerCase() === name.toLowerCase())
@@ -1138,7 +1281,7 @@ function GroupIconPreview(
   dialog: NonNullable<SidebarModel["groupDialog"]>,
   memberCount: number,
 ) {
-  const shownName = dialog.name.trim() || (dialog.group?.name ?? "");
+  const shownName = threadGroupName(dialog.name) ?? dialog.group?.name ?? "";
   return h.div.class("space-y-1.5").children(
     h.div.class("flex h-6 items-center justify-between gap-2").children(
       h.span.class("text-sm font-medium").children(m(msg("Preview"))),

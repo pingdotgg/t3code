@@ -393,6 +393,36 @@ const computeGrouped = (
   };
 };
 
+const sidebarFiltered = new WeakMap<
+  Shells,
+  { readonly excluded: ReadonlyArray<EnvironmentId>; readonly value: Shells }
+>();
+
+/** The shells the sidebar lists: apps/web's environment filter hides its machines' rows. */
+export function sidebarShells(shells: Shells, excluded: ReadonlyArray<EnvironmentId>): Shells {
+  if (excluded.length === 0) return shells;
+  const cached = sidebarFiltered.get(shells);
+  if (
+    cached !== undefined &&
+    cached.excluded.length === excluded.length &&
+    cached.excluded.every((id, index) => id === excluded[index])
+  ) {
+    return cached.value;
+  }
+  const hidden = new Set(excluded);
+  const shown = <A extends { readonly environmentId: EnvironmentId }>(items: ReadonlyArray<A>) =>
+    items.filter((item) => !hidden.has(item.environmentId));
+  const value: Shells = {
+    ...shells,
+    projects: shown(shells.projects),
+    threads: shown(shells.threads),
+    archivedThreads: shown(shells.archivedThreads),
+    olderSettledCuts: shown(shells.olderSettledCuts),
+  };
+  sidebarFiltered.set(shells, { excluded, value });
+  return value;
+}
+
 /** The sidebar's and palette's project groups and rows; a repository on two machines is one. */
 export function groupedShells(
   shells: Shells,
