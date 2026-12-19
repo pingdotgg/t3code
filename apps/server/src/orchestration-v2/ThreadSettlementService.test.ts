@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -355,6 +356,87 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + DAY_MS }),
     ).toEqual(at(-1_000));
+  });
+
+  it("defers auto-settlement while usage-limit auto-resume is armed and anchors inactivity at reset", () => {
+    const runId = RunId.make("run-limited");
+    const resetAt = DateTime.formatIso(at(3 * DAY_MS));
+    const armed = shell({
+      status: "failed",
+      latestRunId: runId,
+      latestRunCompletedAt: at(-4 * DAY_MS),
+      limitRecovery: { runId, resetAt, autoResume: true, snooze: false },
+    });
+    const input = {
+      thread: armed,
+      pullRequest: null,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: 3,
+      autoSettleOnMerge: true,
+    };
+
+    // Reset is still ahead: neither inactivity nor PR merge auto-settles the thread.
+    expect(ThreadSettlementService.isAutoSettlementCandidate(armed, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+      }),
+    ).toBeNull();
+
+    // Disarmed, stale runId, or non-failed status still settles normally.
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...armed, limitRecovery: { runId, resetAt, autoResume: false, snooze: false } },
+      }),
+    ).toEqual(at(-4 * DAY_MS));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...armed, latestRunId: RunId.make("run-newer") },
+      }),
+    ).toEqual(at(-4 * DAY_MS));
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...armed, status: "completed" },
+      }),
+    ).toEqual(at(-4 * DAY_MS));
+
+    // Once the reset passes, inactivity counts from the reset time rather than the failure time.
+    const pastReset = at(-4 * DAY_MS);
+    const expiredRecovery = {
+      ...armed,
+      latestRunCompletedAt: at(-10 * DAY_MS),
+      limitRecovery: {
+        runId,
+        resetAt: DateTime.formatIso(pastReset),
+        autoResume: true,
+        snooze: false,
+      },
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: {
+          ...expiredRecovery,
+          limitRecovery: {
+            runId,
+            resetAt: DateTime.formatIso(at(-DAY_MS)),
+            autoResume: true,
+            snooze: false,
+          },
+        },
+      }),
+    ).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: expiredRecovery,
+      }),
+    ).toEqual(pastReset);
   });
 
   it("settles on merge only after the user's last action and preserves the activity time", () => {

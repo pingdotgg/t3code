@@ -685,3 +685,73 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
     );
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect(
+  "sql: settlement candidates preserve armed limitRecovery past held queued follow-ups and clear it on provider switch",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const futureReset = DateTime.formatIso(DateTime.add(now, { days: 3 }));
+      const threadId = yield* createThread("armed-limit-recovery");
+      const failedRunId = yield* createRun(threadId, "failed", 1);
+      // A held queued follow-up has a higher ordinal than the failed run carrying recovery.
+      yield* createRun(threadId, "queued", 2);
+      yield* store.apply({
+        id: EventId.make("event:settlement:armed-limit-recovery"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          ...(yield* store.getThread(threadId)),
+          limitRecovery: {
+            runId: failedRunId,
+            resetAt: futureReset,
+            autoResume: true,
+            snooze: false,
+          },
+        },
+      });
+      const [candidate] = yield* store.getSettlementCandidates(threadId);
+      assert.isDefined(candidate);
+      assert.equal(candidate.armedLimitRecoveryResetAt, futureReset);
+      assert.isFalse(isAutoSettlementCandidate(candidate, DateTime.toEpochMillis(now)));
+      // At the reset itself, inactivity is anchored to the reset rather than the old failure.
+      assert.isNull(
+        resolveAutoSettlementAt({
+          thread: candidate,
+          pullRequest: null,
+          nowMs: DateTime.toEpochMillis(DateTime.add(now, { days: 3 })),
+          autoSettleAfterDays: 3,
+          autoSettleOnMerge: false,
+        }),
+      );
+      assert.deepEqual(
+        resolveAutoSettlementAt({
+          thread: candidate,
+          pullRequest: null,
+          nowMs: DateTime.toEpochMillis(DateTime.add(now, { days: 7 })),
+          autoSettleAfterDays: 3,
+          autoSettleOnMerge: false,
+        }),
+        DateTime.makeUnsafe(futureReset),
+      );
+
+      // Switching the thread to another provider invalidates the old provider's recovery.
+      const switchedProvider = ProviderInstanceId.make("claude");
+      yield* store.apply({
+        id: EventId.make("event:settlement:armed-limit-recovery-switch"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          ...(yield* store.getThread(threadId)),
+          providerInstanceId: switchedProvider,
+          modelSelection: { instanceId: switchedProvider, model: "claude-opus" },
+        },
+      });
+      const [switched] = yield* store.getSettlementCandidates(threadId);
+      assert.isDefined(switched);
+      assert.isNull(switched.armedLimitRecoveryResetAt);
+      assert.isTrue(isAutoSettlementCandidate(switched, DateTime.toEpochMillis(now)));
+    }).pipe(Effect.provide(layerSql)),
+);
