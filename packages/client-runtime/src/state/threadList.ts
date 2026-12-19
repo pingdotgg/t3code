@@ -124,8 +124,8 @@ export function resolveThreadListSection(input: {
 }): ThreadListSection {
   if (input.snoozed) return "snoozed";
   if (input.settled) return "settled";
-  if (input.pinned) return "pinned";
   if (input.working) return "working";
+  if (input.pinned) return "pinned";
   return "active";
 }
 
@@ -231,19 +231,11 @@ export function partitionThreadList<T extends PartitionableThread>(
     }
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
-    const isPinned = thread.pinnedAt != null;
     const section = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,
-      pinned: isPinned,
-      // A group stays in place while its members work, so its threads never wait in Working.
-      working:
-        !isSnoozed &&
-        !isSettled &&
-        !isPinned &&
-        workingShelfEnabled &&
-        !thread.group &&
-        checkWorking(thread),
+      pinned: thread.pinnedAt != null,
+      working: !isSnoozed && !isSettled && workingShelfEnabled && checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }

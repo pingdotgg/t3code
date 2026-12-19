@@ -768,7 +768,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
               const orderKey = optimisticDrop.assignedKeys.get(threadKey);
               return optimisticDrop.section === "pinned" &&
                 orderKey !== undefined &&
-                thread.pinnedAt == null
+                thread.pinnedAt == null &&
+                !(workingShelfEnabled && isThreadWorking(thread))
                 ? {
                     section: "pinned",
                     thread: {
@@ -789,13 +790,11 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
               ? { ...projected, group: optimisticDrop.group.to }
               : projected;
             const section: SidebarSection =
-              optimisticDrop.section === "pinned"
-                ? "pinned"
-                : optimisticDrop.section === "settled"
-                  ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
-                    ? "working"
-                    : "active";
+              optimisticDrop.section !== "settled" &&
+              workingShelfEnabled &&
+              isThreadWorking(grouped)
+                ? "working"
+                : optimisticDrop.section;
             return {
               section,
               thread: optimisticDrop.clearsSnooze
