@@ -33,10 +33,23 @@ describe("extractTerminalLinks", () => {
       ),
     ).toEqual(["./release tools/deploy:3"]);
     expect(
+      extractTerminalLinks("release tools/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["release tools/deploy:3"]);
+    expect(
       extractTerminalLinks("[web] ./scripts/deploy: line 3: missing_tool: command not found").map(
         (link) => link.text,
       ),
     ).toEqual(["./scripts/deploy:3"]);
+  });
+
+  it.each([
+    ["web-1  | ./scripts/deploy: line 3: x", "./scripts/deploy:3"],
+    ["web-1  | /opt/app/deploy: line 3: x", "/opt/app/deploy:3"],
+    ["web-1  | scripts/deploy: line 3: x", "scripts/deploy:3"],
+  ])("keeps a compose prefix out of the Bash script link in %s", (line, expected) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([expected]);
   });
 
   it.each([
