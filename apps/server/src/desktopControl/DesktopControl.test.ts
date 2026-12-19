@@ -138,7 +138,7 @@ describe("DesktopControl", () => {
         thread,
       );
       const [click, , circle] = sent[0]!;
-      expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
+      expect(click!.kind === "click" && click!.at?.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
       expect(circle).toMatchObject({
         kind: "ink",
         shape: "circle",
@@ -326,8 +326,9 @@ describe("DesktopControl", () => {
           yield* TestClock.adjust("1 second");
           expect(captures).toEqual([{ quiet: true }, { quiet: true }]);
 
-          // The pointer is on display 1; the newest frame is the look.
-          yield* desktop.observe({ display: 1 }, thread);
+          // The pointer is on display 1; omitting display picks display 1 and reuses the cached frame.
+          const look = yield* desktop.observe({}, thread);
+          expect(look.display).toBe(1);
           expect(captures).toHaveLength(2);
 
           yield* Queue.offer(prompts, { kind: "closed" });
@@ -338,6 +339,19 @@ describe("DesktopControl", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect("user mouse takeover interrupts the batch softly without ending the turn", () => {
+    const { interrupted, layer } = setup({
+      act: { results: [{ status: "done" }], stopped: "user-input" },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
+      expect(result.stopped).toContain("Blocked or interrupted by user input");
+      expect(result.results.map((r) => r.status)).toEqual(["done", "skipped"]);
+      expect(interrupted).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("refuses while turned off in Settings, or off macOS", () => {
     const off = setup({ enabled: false });
