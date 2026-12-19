@@ -588,6 +588,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
+    ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
+    ]);
+  });
+
   it("leaves a bare name before other text after a line number unlinked", () => {
     expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
   });
