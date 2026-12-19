@@ -1,7 +1,6 @@
 import { AuthProvidersManageScope } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,11 +13,7 @@ import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
-import {
-  EMPTY_SERVER_PROVIDERS,
-  providersIgnoringCheckedAtAtom,
-  serverEnvironment,
-} from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -28,7 +23,6 @@ import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { SettingsRow } from "./settingsLayout";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
-const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 export function AddCodexAccountDialog({
   environmentId,
@@ -54,10 +48,8 @@ export function AddCodexAccountDialog({
   const displayName = `ChatGPT - ${name.trim()}`;
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
   const [pending, setPending] = useState(false);
-  const provider = useAtomValue(
-    instanceId ? providersIgnoringCheckedAtAtom(environmentId) : EMPTY_PROVIDERS_ATOM,
-    (providers) =>
-      instanceId ? providers.find((candidate) => candidate.instanceId === instanceId) : undefined,
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(environmentId), (providers) =>
+    providers.find((candidate) => candidate.instanceId === instanceId),
   );
   // Closes itself once the new account connects; the owner unmounts it after
   // the close animation.
