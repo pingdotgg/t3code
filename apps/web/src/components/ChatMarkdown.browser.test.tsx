@@ -535,6 +535,24 @@ describe("ChatMarkdown code block language", () => {
   });
 });
 
+describe("ChatMarkdown raw HTML code block", () => {
+  it("keeps the lines of a raw HTML code block split by <br>", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text={"<pre><code>npm install<br>npm test</code></pre>"} />,
+    );
+
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe(
+        "npm install\nnpm test",
+      ),
+    );
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await screen.getByRole("button", { name: "Copy code" }).click();
+    expect(write).toHaveBeenCalledWith("npm install\nnpm test");
+  });
+});
+
 describe("ChatMarkdown favicon privacy", () => {
   it("requests no third-party favicon for public or private links across updates", async () => {
     setup();
