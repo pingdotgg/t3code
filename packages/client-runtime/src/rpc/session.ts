@@ -150,6 +150,7 @@ function withIdleOnlyClientPings(
       let consumerWaiter: ((effect: Effect.Effect<PullResult, PullError>) => void) | undefined;
       let demandWaiter: ((effect: Effect.Effect<void>) => void) | undefined;
 
+      const pingCohort = options.pingCohort;
       const wakeForCoalescedPing = () => {
         if (closed) return;
         coalescedPingRequested = true;
@@ -158,7 +159,13 @@ function withIdleOnlyClientPings(
         pingWakeup = undefined;
         wake(Effect.void);
       };
-      const leavePingCohort = options.pingCohort?.join(wakeForCoalescedPing);
+      const leavePingCohort =
+        pingCohort === undefined
+          ? undefined
+          : yield* Effect.acquireRelease(
+              Effect.sync(() => pingCohort.join(wakeForCoalescedPing)),
+              (leave) => Effect.sync(leave),
+            );
 
       const waitForCoalescedPing = Effect.callback<void>((resume) => {
         if (coalescedPingRequested || closed) return resume(Effect.void);
@@ -169,7 +176,7 @@ function withIdleOnlyClientPings(
       });
 
       const sleepForPing = (delayNanos: bigint) =>
-        options.pingCohort === undefined
+        pingCohort === undefined
           ? Effect.sleep(Duration.nanos(delayNanos))
           : Effect.raceFirst(Effect.sleep(Duration.nanos(delayNanos)), waitForCoalescedPing);
 
