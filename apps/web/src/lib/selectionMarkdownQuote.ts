@@ -20,7 +20,10 @@ export function formatMarkdownBlockquote(markdown: string): string {
 function resolveInsertionOutsideCodeFence(
   prompt: string,
   cursor: number,
+  richText: boolean,
 ): { readonly start: number; readonly closingFence: string | null } {
+  // Plain-text prompts render as CommonMark, where a fence may be indented up to three spaces.
+  const fenceLine = (line: string) => (richText ? line : line.replace(/^ {1,3}/, ""));
   const lines = prompt.split("\n");
   let offset = 0;
   let openFence: string | null = null;
@@ -33,7 +36,7 @@ function resolveInsertionOutsideCodeFence(
     offset = lineEnd + 1;
 
     if (openFence === null) {
-      const opening = parseOpeningFence(line);
+      const opening = parseOpeningFence(fenceLine(line));
       if (opening) {
         openFence = opening.fence;
         if (cursor > lineStart && cursor <= lineEnd) {
@@ -47,7 +50,7 @@ function resolveInsertionOutsideCodeFence(
       cursorInsideFence = true;
     }
 
-    if (isClosingFence(line, openFence)) {
+    if (isClosingFence(fenceLine(line), openFence)) {
       if (cursorInsideFence) {
         return { start: lineEnd, closingFence: null };
       }
@@ -71,7 +74,7 @@ export function buildMarkdownQuoteInsertion(input: {
   if (quote.length === 0) return null;
 
   const clampedCursor = Math.max(0, Math.min(input.prompt.length, input.cursor));
-  const resolved = resolveInsertionOutsideCodeFence(input.prompt, clampedCursor);
+  const resolved = resolveInsertionOutsideCodeFence(input.prompt, clampedCursor, input.richText);
   const before = input.prompt.slice(0, resolved.start);
   const after = input.prompt.slice(resolved.start);
 
