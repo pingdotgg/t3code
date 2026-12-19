@@ -8,7 +8,12 @@ import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 import { beforeEach, vi } from "vite-plus/test";
 
-import { resolveChromiumKeys, unwrapWindowsDpapiKey } from "./ChromiumKeys.ts";
+import {
+  makeWindowsDpapiUnwrapper,
+  resolveChromiumKeys,
+  unwrapWindowsDpapiKey,
+  WindowsDpapiUnwrapper,
+} from "./ChromiumKeys.ts";
 import { LinuxBrowserSecretPath } from "./LinuxBrowserSecret.ts";
 import { BROWSER_IMPORT_SOURCES } from "./Sources.ts";
 
@@ -102,13 +107,40 @@ describe("Linux Chromium secrets", () => {
   });
 });
 
+const WINDOWS_KEY = Buffer.from("0123456789abcdef0123456789abcdef");
+
+const fakeKoffi = (input: { readonly ok: number; readonly freed: Array<unknown> }) =>
+  ({
+    struct: () => ({}),
+    pointer: () => ({}),
+    out: () => ({}),
+    decode: (_pointer: unknown, _type: string, length: number) => WINDOWS_KEY.subarray(0, length),
+    load: (library: string) => ({
+      func: () =>
+        library === "kernel32.dll"
+          ? (pointer: unknown) => input.freed.push(pointer)
+          : {
+              async: (...args: Array<unknown>) => {
+                const output = args[6] as { cbData: number; pbData: unknown };
+                const callback = args[7] as (error: Error | null, ok: number) => void;
+                if (input.ok) {
+                  output.cbData = WINDOWS_KEY.length;
+                  output.pbData = "native-buffer";
+                }
+                callback(null, input.ok);
+              },
+            },
+    }),
+  }) as unknown as typeof import("koffi");
+
+const noSpawn = ChildProcessSpawner.make(() => Effect.die("PowerShell should not be spawned"));
+
 describe("Windows Chromium secrets", () => {
   it.effect("unwraps the binary key through PowerShell without placing it in argv", () => {
     let captured: CapturedCommand | undefined;
     const wrapped = Buffer.from("wrapped-key");
-    const key = Buffer.from("0123456789abcdef0123456789abcdef");
     return Effect.gen(function* () {
-      expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(key);
+      expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(WINDOWS_KEY);
       expect(captured?.command).toBe(
         "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       );
@@ -116,8 +148,46 @@ describe("Windows Chromium secrets", () => {
       expect(captured?.args.join(" ")).not.toContain(wrapped.toString("base64"));
     }).pipe(
       Effect.provide(
-        layerHelper({ stdout: key.toString("base64"), capture: (value) => (captured = value) }),
+        layerHelper({
+          stdout: WINDOWS_KEY.toString("base64"),
+          capture: (value) => (captured = value),
+        }),
       ),
+      Effect.provideService(WindowsDpapiUnwrapper, null),
+      Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
+    );
+  });
+
+  it.effect("unwraps through crypt32 without PowerShell and frees the native buffer", () => {
+    const freed: Array<unknown> = [];
+    const unwrapper = makeWindowsDpapiUnwrapper(async () => fakeKoffi({ ok: 1, freed }));
+    return Effect.gen(function* () {
+      expect(yield* unwrapWindowsDpapiKey(Buffer.from("wrapped-key"))).toEqual(WINDOWS_KEY);
+      expect(freed).toEqual(["native-buffer"]);
+    }).pipe(
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+    );
+  });
+
+  it.effect("fails without PowerShell when crypt32 rejects the key", () => {
+    const unwrapper = makeWindowsDpapiUnwrapper(async () => fakeKoffi({ ok: 0, freed: [] }));
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(unwrapWindowsDpapiKey(Buffer.from("wrapped-key")));
+      expect(error.reason).toBe("readFailed");
+    }).pipe(
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+    );
+  });
+
+  it.effect("falls back to PowerShell when crypt32 cannot be bound", () => {
+    const unwrapper = makeWindowsDpapiUnwrapper(() => Promise.reject(new Error("no koffi")));
+    return Effect.gen(function* () {
+      expect(yield* unwrapWindowsDpapiKey(Buffer.from("wrapped-key"))).toEqual(WINDOWS_KEY);
+    }).pipe(
+      Effect.provide(layerHelper({ stdout: WINDOWS_KEY.toString("base64") })),
+      Effect.provideService(WindowsDpapiUnwrapper, unwrapper),
       Effect.provideService(HostProcess.Environment, { SystemRoot: "C:\\Windows" }),
     );
   });
