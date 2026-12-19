@@ -3261,4 +3261,26 @@ html[data-floating-bot-window="true"] body {
       }
     }
   }
+
+  /*
+   * The outline of the islands' box, one gap outside it, shown while the pointer is in the box.
+   * Any app can be behind the panel, so the line has a light and a dark tone.
+   */
+  .floating-bot-box-outline {
+    position: absolute;
+    inset: -6px;
+    border: 1px solid rgb(255 255 255 / 55%);
+    border-radius: 30px;
+    outline: 1px solid rgb(0 0 0 / 22%);
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+
+    [data-pointer-inside] > & {
+      opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
 }

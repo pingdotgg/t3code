@@ -10539,6 +10539,7 @@
       "v": "v"
     }
   ],
+  "6c9d758466296e19": "Actualizando etiquetas de estado",
   "6cfcdea92cfd773f": "Control de versiones",
   "913eaa8bec3d6292": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "aef65e1ba59f67a4": [["item"], " seleccionado."],
@@ -12747,6 +12748,10 @@
   "ba30c99f384b47e2": ["'", ["path"], "' no existe."],
   "889dc706634b035f": "No se puede cargar la carpeta.",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automatización \"", ["title"], "\" activada"],
+  "c5b6652b6c185ba1": "Automatización activada",
+  "9fe82cc5ff72fe82": "Contraer",
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",
   "7227c80299491e90": "Enviado",

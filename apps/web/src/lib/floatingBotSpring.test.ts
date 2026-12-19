@@ -63,7 +63,7 @@ describe("floatingBotSpring", () => {
     });
   });
 
-  it("hands scrolling bubbles to the feed mask, cut only where it hides them, and keeps empty air click-through", () => {
+  it("hands scrolling bubbles to the feed mask, cut only where it hides them, and takes the mouse in the whole box", () => {
     const frame = buildFloatingBotGlassFrame({
       elements: [
         // Scrolled far above the viewport — omitted
@@ -82,6 +82,7 @@ describe("floatingBotSpring", () => {
         bottom: 280,
         fade: computeFloatingBotFeedFade({ scrollTop: 300, distanceFromBottom: 0 }),
       },
+      box: { x: 12, y: 24, width: 380, height: 312 },
       openOpacity: 1,
       isDark: true,
     });
@@ -104,13 +105,8 @@ describe("floatingBotSpring", () => {
       fadeOutStart: 280,
       fadeOutEnd: 302,
     });
-    // The interactive envelope spans the visible bubbles and the dock, not the air above them
-    expect(frame.interactiveRect).toEqual({
-      x: 12,
-      y: 40,
-      width: 380,
-      height: 296,
-    });
+    // The air between and above the bubbles takes the mouse too, so a press there moves the panel
+    expect(frame.interactiveRect).toEqual({ x: 12, y: 24, width: 380, height: 312 });
 
     // Dense stacks (>40 rects) always retain the pending card, the dock, and the newest bubbles
     const denseFrame = buildFloatingBotGlassFrame({
@@ -127,6 +123,7 @@ describe("floatingBotSpring", () => {
         { role: "composer", x: 12, y: 524, width: 380, height: 48, cornerRadius: 20 },
       ],
       feedClip: { top: 40, bottom: 520, fade: NO_FLOATING_BOT_FEED_FADE },
+      box: null,
       openOpacity: 1,
       isDark: false,
     });
@@ -140,6 +137,7 @@ describe("floatingBotSpring", () => {
     const shortFrame = buildFloatingBotGlassFrame({
       elements: [{ role: "bubble", x: 12, y: 0, width: 300, height: 200, cornerRadius: 16 }],
       feedClip: { top: 40, bottom: 70, fade: shortFade },
+      box: null,
       openOpacity: 1,
       isDark: false,
     });

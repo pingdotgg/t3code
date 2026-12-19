@@ -10647,6 +10647,7 @@
       "v": "v"
     }
   ],
+  "6c9d758466296e19": "Statuslabels werden aktualisiert",
   "6cfcdea92cfd773f": "Versionskontrolle",
   "913eaa8bec3d6292": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "aef65e1ba59f67a4": [["item"], " aufgenommen."],
@@ -12878,6 +12879,10 @@
   "ba30c99f384b47e2": ["'", ["path"], "' existiert nicht."],
   "889dc706634b035f": "Ordner kann nicht geladen werden.",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automatisierung „", ["title"], "“ ausgelöst"],
+  "c5b6652b6c185ba1": "Automatisierung ausgelöst",
+  "9fe82cc5ff72fe82": "Einklappen",
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",

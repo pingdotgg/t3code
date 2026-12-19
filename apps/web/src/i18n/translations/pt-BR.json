@@ -10580,6 +10580,7 @@
       "v": "v"
     }
   ],
+  "6c9d758466296e19": "Atualizando rótulos de status",
   "6cfcdea92cfd773f": "Controle de versão",
   "913eaa8bec3d6292": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "aef65e1ba59f67a4": [["item"], " selecionado."],
@@ -12789,6 +12790,10 @@
   "ba30c99f384b47e2": ["'", ["path"], "' não existe."],
   "889dc706634b035f": "Não foi possível carregar a pasta.",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automação \"", ["title"], "\" acionada"],
+  "c5b6652b6c185ba1": "Automação acionada",
+  "9fe82cc5ff72fe82": "Recolher",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "7227c80299491e90": "Enviada",
