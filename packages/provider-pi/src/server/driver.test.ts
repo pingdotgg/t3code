@@ -109,7 +109,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
             ),
           ).pipe(Effect.asVoid);
         }),
-        stdout: version ? Stream.succeed(encoder.encode("pi 1.0.2\n")) : Stream.fromQueue(stdout),
+        stdout: version ? Stream.succeed(encoder.encode("pi 1.0.4\n")) : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -177,7 +177,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       );
       assert.equal(workspaceLaunch!.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
-      // network refresh at launch.
+      // network refresh or connect MCP servers, which refresh their OAuth tokens on connect.
       assert.isFalse(launches.some((launch) => launch.options.cwd === "/machine"));
       for (const isLaunch of [
         (cwd: string | undefined) => cwd?.endsWith("/pi-status-probe") === true,
@@ -187,8 +187,8 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           (launch) => isLaunch(launch.options.cwd) && launch.args.includes("--mode"),
         );
         assert.deepEqual(
-          discovery?.args.filter((arg) => arg === "--offline"),
-          ["--offline"],
+          discovery?.args.filter((arg) => arg === "--offline" || arg === "--no-mcp"),
+          ["--offline", "--no-mcp"],
         );
       }
     }),

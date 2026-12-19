@@ -147,6 +147,7 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
+  piVersion: string | null,
   cwd?: string,
   textGenerationLaunch = false,
 ) {
@@ -159,6 +160,7 @@ const makePiDiscoveryConnection = Effect.fnUntraced(function* (
     disableExtensions: textGenerationLaunch,
     disableTools: textGenerationLaunch,
     shortLived: true,
+    piVersion,
   });
   const connection = yield* makePiRpcConnection({
     command: piSettings.binaryPath || "pi",
@@ -192,10 +194,17 @@ const readPiInventory = Effect.fn("PiProviderStatus.readPiInventory")(function* 
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
+  piVersion: string | null,
   timeoutMs: number,
   cwd?: string,
 ) {
-  const connection = yield* makePiDiscoveryConnection(piSettings, environment, launchArgs, cwd);
+  const connection = yield* makePiDiscoveryConnection(
+    piSettings,
+    environment,
+    launchArgs,
+    piVersion,
+    cwd,
+  );
   const stateData = yield* connection.request({ type: "get_state" }, timeoutMs);
   const modelsData = yield* connection.request({ type: "get_available_models" }, timeoutMs);
   const commandsData = yield* connection
@@ -212,12 +221,14 @@ const discoverPiTextGenerationModelSlugs = Effect.fn(
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
+  piVersion: string | null,
   cwd?: string,
 ) {
   const connection = yield* makePiDiscoveryConnection(
     piSettings,
     environment,
     launchArgs,
+    piVersion,
     cwd,
     true,
   );
@@ -230,6 +241,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
+  piVersion: string | null,
   cwd?: string,
 ) {
   const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
@@ -239,6 +251,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     piSettings,
     environment,
     launchArgs,
+    piVersion,
     cwd,
   ).pipe(
     // Pi exits before answering when launch args name a provider only an extension registers.
@@ -258,6 +271,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     piSettings,
     environment,
     launchArgs,
+    piVersion,
     timeoutMs,
     cwd,
   ).pipe(
@@ -270,7 +284,14 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         (error.operation === "read" || error.operation === "exit") &&
         !launchArgs.some((arg) => PI_PROJECT_TRUST_ARGUMENTS.has(arg)),
       () =>
-        readPiInventory(piSettings, environment, [...launchArgs, "--no-approve"], timeoutMs, cwd),
+        readPiInventory(
+          piSettings,
+          environment,
+          [...launchArgs, "--no-approve"],
+          piVersion,
+          timeoutMs,
+          cwd,
+        ),
     ),
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
@@ -307,7 +328,12 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
 }, Effect.scoped);
 
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
+  function* (
+    piSettings: PiSettings,
+    environment: NodeJS.ProcessEnv,
+    piVersion: string | null,
+    cwd: string,
+  ) {
     const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
@@ -316,6 +342,7 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
       piSettings,
       providerProbeEnvironment(environment),
       launchArgs.args,
+      piVersion,
       cwd,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.
@@ -585,6 +612,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     piSettings,
     probeEnvironment,
     resolvedLaunchArgs.args,
+    version,
     cwd,
   ).pipe(
     Effect.timeoutOption(
