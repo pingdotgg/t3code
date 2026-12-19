@@ -117,6 +117,7 @@ export function BotCleanFeed({
           onPruneOptimisticMessages={ignore}
           fadeRef={fadeRef}
           onGeometryChange={ignore}
+          onGeometryFrame={ignore}
         />
       )}
       <div className="chat-composer-lane scrollbar-gutter-both max-h-3/5 shrink-0 overflow-y-auto">
