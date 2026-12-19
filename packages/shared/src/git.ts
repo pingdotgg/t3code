@@ -371,6 +371,9 @@ function foldRefSearchText(value: string): string {
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
 // literal match (`café` in `café` + U+0327), so both comparisons count.
 export function refSearchMatches(name: string, query: string): boolean {
+  if (!/[^\p{ASCII}]/u.test(name) && !/[^\p{ASCII}]/u.test(query))
+    return name.toLowerCase().includes(query.toLowerCase());
+
   return (
     foldRefSearchText(name).includes(foldRefSearchText(query)) ||
     foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
