@@ -1,0 +1,73 @@
+# T3 Code Android cold-start Baseline Profile
+# Derived from cold-start ART profiles captured on Galaxy S25 Ultra (Android 16).
+# Neither React Native nor Expo ships library baseline profiles; covering their
+# cold-start packages plus Compose and Kotlin reflection lets Play Store cloud
+# profiles and ProfileInstaller AOT-compile one-shot launch paths at install.
+
+# App entrypoint & native bridge
+Lcom/t3tools/t3code/**;
+HSPLcom/t3tools/t3code/**;->**(**)**
+
+# React Native Bridgeless / Fabric / Hermes / Yoga / SoLoader
+Lcom/facebook/react/**;
+HSPLcom/facebook/react/**;->**(**)**
+Lcom/facebook/hermes/**;
+HSPLcom/facebook/hermes/**;->**(**)**
+Lcom/facebook/soloader/**;
+HSPLcom/facebook/soloader/**;->**(**)**
+Lcom/facebook/jni/**;
+HSPLcom/facebook/jni/**;->**(**)**
+Lcom/facebook/yoga/**;
+HSPLcom/facebook/yoga/**;->**(**)**
+
+# Expo Modules Core, Kotlin reflection registration, Updates, Compose UI, T3 native controls
+Lexpo/modules/kotlin/**;
+HSPLexpo/modules/kotlin/**;->**(**)**
+Lexpo/modules/core/**;
+HSPLexpo/modules/core/**;->**(**)**
+Lio/github/expo/**;
+HSPLio/github/expo/**;->**(**)**
+Lkotlin/reflect/jvm/**;
+HSPLkotlin/reflect/jvm/**;->**(**)**
+Lexpo/modules/ui/**;
+HSPLexpo/modules/ui/**;->**(**)**
+Lexpo/modules/updates/**;
+HSPLexpo/modules/updates/**;->**(**)**
+Lexpo/modules/appmetrics/**;
+HSPLexpo/modules/appmetrics/**;->**(**)**
+Lexpo/modules/t3nativecontrols/**;
+HSPLexpo/modules/t3nativecontrols/**;->**(**)**
+Lexpo/modules/sqlite/**;
+HSPLexpo/modules/sqlite/**;->**(**)**
+Lexpo/modules/splashscreen/**;
+HSPLexpo/modules/splashscreen/**;->**(**)**
+Lexpo/modules/constants/**;
+HSPLexpo/modules/constants/**;->**(**)**
+Lexpo/modules/linking/**;
+HSPLexpo/modules/linking/**;->**(**)**
+Lexpo/modules/securestore/**;
+HSPLexpo/modules/securestore/**;->**(**)**
+
+# Jetpack Compose cold-start rendering (Material 3 / UI / Runtime / Foundation)
+Landroidx/compose/ui/**;
+HSPLandroidx/compose/ui/**;->**(**)**
+Landroidx/compose/runtime/**;
+HSPLandroidx/compose/runtime/**;->**(**)**
+Landroidx/compose/material3/**;
+HSPLandroidx/compose/material3/**;->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/foundation/**;->**(**)**
+Landroidx/compose/animation/**;
+HSPLandroidx/compose/animation/**;->**(**)**
+
+# Navigation, gestures, animations & SVG used on first screen
+Lcom/swmansion/rnscreens/**;
+HSPLcom/swmansion/rnscreens/**;->**(**)**
+Lcom/swmansion/gesturehandler/**;
+HSPLcom/swmansion/gesturehandler/**;->**(**)**
+Lcom/swmansion/reanimated/**;
+HSPLcom/swmansion/reanimated/**;->**(**)**
+Lcom/swmansion/worklets/**;
+HSPLcom/swmansion/worklets/**;->**(**)**
+Lcom/horcrux/svg/**;
+HSPLcom/horcrux/svg/**;->**(**)**
