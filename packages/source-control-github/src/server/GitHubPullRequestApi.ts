@@ -1832,14 +1832,17 @@ export const make = Effect.gen(function* () {
     ) {
       const { owner, name } = parseRepositorySelector(target.repository);
       const readPage = (after: string | null) =>
-        client.PullRequestBaseMergeRules({ owner, name, ref: `refs/heads/${branch}`, after }).pipe(
-          graphql(target),
-          Effect.map((result) => result.repository),
-          Effect.flatMap(found(target)),
-          Effect.map((repository) => ({ repository, ref: repository.ref })),
-        );
+        client
+          .PullRequestBaseMergeRules({ owner, name, ref: `refs/heads/${branch}`, branch, after })
+          .pipe(
+            graphql(target),
+            Effect.map((result) => result.repository),
+            Effect.flatMap(found(target)),
+            Effect.map((repository) => ({ repository, ref: repository.ref })),
+          );
       const first = prefetched ?? (yield* readPage(null));
       let capabilities = toRepositoryMergeCapabilities(first.repository);
+      let usesMergeQueue = "mergeQueue" in first.repository && first.repository.mergeQueue != null;
       if (first.ref?.refUpdateRule?.requiresLinearHistory) {
         capabilities = { ...capabilities, merge: false };
       }
@@ -1847,6 +1850,7 @@ export const make = Effect.gen(function* () {
       const seen = new Set<string>();
       while (rules != null) {
         capabilities = applyPullRequestMergeRules(capabilities, rules);
+        usesMergeQueue ||= rules.nodes?.some((rule) => rule?.type === "MERGE_QUEUE") ?? false;
         if (!rules.pageInfo.hasNextPage) break;
         const after: string | null = rules.pageInfo.endCursor;
         if (after === null || seen.has(after)) {
@@ -1856,7 +1860,7 @@ export const make = Effect.gen(function* () {
         const next = yield* readPage(after);
         rules = yield* found(target)(next.ref?.rules ?? null);
       }
-      return capabilities;
+      return { capabilities, usesMergeQueue };
     },
   );
 
@@ -1874,7 +1878,7 @@ export const make = Effect.gen(function* () {
       target,
       branch,
       branch === pr.baseRefName ? { repository, ref: pr.baseRef } : undefined,
-    );
+    ).pipe(Effect.map((result) => result.capabilities));
   };
 
   // Checks access applies to the repository. A hidden reviewer only affects its pull request.
@@ -3170,12 +3174,23 @@ export const make = Effect.gen(function* () {
             ...input,
             action,
             stackNumber,
-            resolveMergeMethod: (branch) =>
-              readBranchMergeCapabilities({ ...target, allowReserve: true }, branch).pipe(
-                Effect.flatMap((capabilities) =>
-                  resolveGitHubMergeMethod(branch, capabilities, input.mergeMethod),
-                ),
-              ),
+            resolveMerge: Effect.fn("GitHubPullRequestApi.resolveStackMerge")(function* (
+              branch: string,
+            ) {
+              const { capabilities, usesMergeQueue } = yield* readBranchMergeCapabilities(
+                { ...target, allowReserve: true },
+                branch,
+              );
+              // The queue chooses its own method and rejects even a repository default.
+              if (action === "merge" && usesMergeQueue)
+                return { merge_action: "merge_queue" } as const;
+              const method = yield* resolveGitHubMergeMethod(
+                branch,
+                capabilities,
+                input.mergeMethod,
+              );
+              return { merge_action: "default", merge_method: method } as const;
+            }),
           }).pipe(
             Effect.provideService(GitHubRest.GitHubRest, api),
             Effect.provideService(GitHubAppAccess.GitHubAppAccess, appAccess),

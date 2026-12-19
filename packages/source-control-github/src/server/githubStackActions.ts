@@ -116,9 +116,13 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   stackNumber: number;
   expectedStackHeads?: ReadonlyArray<PullRequestStackHead>;
   action: PullRequestAction;
-  resolveMergeMethod: (
+  resolveMerge: (
     branch: string,
-  ) => Effect.Effect<Exclude<PullRequestMergeMethod, "fast-forward">, E>;
+  ) => Effect.Effect<
+    | { merge_action: "merge_queue"; merge_method?: never }
+    | { merge_action: "default"; merge_method: Exclude<PullRequestMergeMethod, "fast-forward"> },
+    E
+  >;
 }) {
   const api = yield* GitHubRest.GitHubRest;
   const identity = {
@@ -236,9 +240,9 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   }
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
-  const mergeMethod = yield* input.resolveMergeMethod(stack.base);
+  const merge = yield* input.resolveMerge(stack.base);
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.
-  if (input.action === "enable-auto-merge") return mergeMethod;
+  if (input.action === "enable-auto-merge") return merge.merge_method;
   const decode = (raw: string) =>
     decodeMergeResponse(raw).pipe(
       Effect.mapError((cause) => new GitHubStackResponseInvalidError({ ...identity, cause })),
@@ -248,11 +252,7 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
     operation: "runGitHubStackAction",
     method: "PUT",
     path: `${endpoint}/pulls/${input.number}/merge-async`,
-    body: {
-      merge_method: mergeMethod,
-      merge_action: "default",
-      sha: target.headSha,
-    },
+    body: { ...merge, sha: target.headSha },
   });
   let result = yield* decode(request.body);
   const deadline = (yield* Clock.currentTimeMillis) + 5 * 60_000;
