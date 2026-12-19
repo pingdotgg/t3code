@@ -208,17 +208,16 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
-  // How far the bottom overlays (the composer) reach up from this view's bottom edge at rest,
-  // measured from their top edge so the gap they float above (navigation inset plus margin)
-  // counts too. Overlays floating in the upper half, like the browser preview, cover no list end.
+  // How far the bottom accessory (the composer, always the last riding child) reaches up from this
+  // view's bottom edge at rest, from its top edge so the gap it floats above counts too. Earlier
+  // overlays such as the browser preview are anchored to the top and cover no list end.
   private fun bottomOverlayReachPx(): Int {
-    var reach = 0
-    for (i in 0 until childCount) {
+    for (i in childCount - 1 downTo 0) {
       val child = getChildAt(i)
-      if (child.visibility == View.GONE || !isRiding(child) || child.bottom <= height / 2) continue
-      reach = max(reach, height - child.top)
+      if (child.visibility == View.GONE || !isRiding(child)) continue
+      return if (child.bottom > height / 2) height - child.top else 0
     }
-    return reach
+    return 0
   }
 
   private fun applyInsetsToChildren() {
