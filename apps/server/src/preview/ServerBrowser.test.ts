@@ -4137,3 +4137,96 @@ it.live(
       }),
     ).pipe(Effect.provide(layer)),
 );
+it.live("only the controlling viewer can sign in the requesting top-level document", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { browser, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const attach = { ...viewerInput(tabId, true), passkeys: true };
+      const viewer = yield* browser.attachViewer(attach);
+      const watcher = yield* browser.attachViewer(attach);
+      yield* viewer.input({ type: "takeControl" });
+      yield* Effect.promise(async () => {
+        await page.route("https://login.example.com/**", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: "<iframe srcdoc='child'></iframe>",
+          }),
+        );
+        await page.goto("https://login.example.com/");
+      });
+      const evaluate = (expression: string) => Effect.promise(() => page.evaluate(expression));
+      expect(
+        yield* evaluate("PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()"),
+      ).toBe(true);
+      expect(yield* evaluate("PublicKeyCredential.getClientCapabilities()")).toMatchObject({
+        passkeyPlatformAuthenticator: true,
+        userVerifyingPlatformAuthenticator: true,
+      });
+      // A same-process subframe can call the raw CDP binding even without the shim.
+      yield* evaluate(`frames[0].__t3PreviewPasskey(JSON.stringify({
+        seq: 99, options: { challenge: "AA", allowCredentials: [], timeout: 60000, userVerification: "preferred" }
+      }))`);
+      const start = Effect.gen(function* () {
+        yield* evaluate(`{
+          window.abort = new AbortController();
+          window.result = navigator.credentials.get({
+            publicKey: { rpId: "example.com", challenge: new Uint8Array([0, 255]),
+              allowCredentials: [{ type: "public-key", id: new Uint8Array([1]) }] },
+            signal: abort.signal
+          }).then(credential => credential.toJSON(), error => error.name);
+          void 0;
+        }`);
+        while (true) {
+          const event = yield* Queue.take(viewer.output);
+          if (event._tag === "frame") yield* event.ack;
+          if (event._tag === "passkey") return event.request;
+        }
+      });
+      const first = yield* start;
+      expect(first).toMatchObject({
+        origin: "https://login.example.com",
+        options: { rpId: "example.com", challenge: "AP8", allowCredentials: ["AQ"] },
+      });
+      expect((yield* Queue.clear(watcher.output)).some((event) => event._tag === "passkey")).toBe(
+        false,
+      );
+      const answer = {
+        type: "passkeyResult",
+        id: first.id,
+        assertion: {
+          credentialId: "AQ",
+          clientDataJSON: "Ag",
+          authenticatorData: "Aw",
+          signature: "BA",
+          userHandle: null,
+        },
+      };
+      yield* watcher.input(answer);
+      yield* viewer.input({ type: "releaseControl" });
+      expect(yield* evaluate("result")).toBe("NotAllowedError");
+      yield* viewer.input({ type: "takeControl" });
+      const second = yield* start;
+      yield* viewer.input(answer);
+      yield* evaluate("abort.abort()");
+      expect(yield* evaluate("result")).toBe("AbortError");
+      const third = yield* start;
+      yield* viewer.input({ ...answer, id: second.id, assertion: null });
+      yield* viewer.input({ ...answer, id: third.id });
+      expect(yield* evaluate("result")).toMatchObject({ id: "AQ", response: { signature: "BA" } });
+      const fourth = yield* start;
+      yield* Effect.promise(() => page.goto("https://login.example.com/next"));
+      yield* viewer.input({ ...answer, id: fourth.id });
+      const last = yield* start;
+      expect(last.id).not.toBe(fourth.id);
+      yield* viewer.setPaused(true);
+      expect(yield* evaluate("result")).toBe("NotAllowedError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);

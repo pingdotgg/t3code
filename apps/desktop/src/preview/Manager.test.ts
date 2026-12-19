@@ -210,6 +210,8 @@ const managerLayer = (
         bridgeEnabled: false,
         installSessionHandlers: () => {},
         attachGuest: () => () => {},
+        getPasskey: async () => null,
+        cancelPasskey: () => {},
       }),
     ),
     Layer.provideMerge(

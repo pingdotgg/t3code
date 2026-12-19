@@ -124,6 +124,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
           ...(paused ? { paused: true } : {}),
+          ...(canOperate && params.get("passkeys") === "1" ? { passkeys: true } : {}),
         })
         .pipe(
           Effect.map((viewer) => ({ _tag: "attached" as const, viewer })),
@@ -235,6 +236,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "control":
             case "clipboard":
             case "download":
+            case "passkey":
+            case "passkeyClosed":
             case "fileChooser":
             case "fileChooserClosed":
             case "selectMenu":

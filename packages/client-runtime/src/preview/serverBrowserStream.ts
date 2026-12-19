@@ -3,9 +3,13 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+  PreviewPasskeyAssertion,
+  PreviewPasskeyRequest,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -230,6 +234,10 @@ export interface PreviewStreamEvents {
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
+  readonly onPasskey?: (
+    request: PreviewPasskeyRequest,
+    signal: AbortSignal,
+  ) => Promise<PreviewPasskeyAssertion | null>;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
   readonly onPopup?: (tabId: string) => void;
@@ -259,6 +267,8 @@ export interface PreviewStreamClient {
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+const decodePasskeyRequest = Schema.decodeUnknownOption(PreviewPasskeyRequest);
+const decodePasskeyAssertion = Schema.decodeUnknownOption(PreviewPasskeyAssertion);
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -267,6 +277,7 @@ export function createPreviewStreamClient(
   let maxWidth = Math.max(1, Math.round(target.maxWidth));
   let maxHeight = Math.max(1, Math.round(target.maxHeight));
   let frameCapSupported = false;
+  const onPasskey = target.interactive === false ? undefined : events.onPasskey;
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
@@ -275,6 +286,7 @@ export function createPreviewStreamClient(
       maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
+    if (onPasskey) query.set("passkeys", "1");
     if (paused) query.set("paused", "true");
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
@@ -285,6 +297,7 @@ export function createPreviewStreamClient(
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+  let passkey: { id: string; controller: AbortController } | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
   let pausedFrame: ArrayBuffer | null = null;
 
@@ -299,6 +312,40 @@ export function createPreviewStreamClient(
     if (selectMenu === null) return;
     selectMenu = null;
     events.onSelectMenu?.(null);
+  };
+  const cancelPasskey = () => {
+    const pending = passkey;
+    passkey = null;
+    pending?.controller.abort();
+  };
+
+  const requestPasskey = async (ws: WebSocket, generation: unknown, raw: unknown) => {
+    if (
+      !onPasskey ||
+      paused ||
+      !control?.canOperate ||
+      control.controller !== "you" ||
+      control.generation !== generation
+    )
+      return;
+    const request = Option.getOrNull(decodePasskeyRequest(raw));
+    if (!request || passkey) return;
+    const { id } = request;
+    const controller = new AbortController();
+    passkey = { id, controller };
+    let assertion: PreviewPasskeyAssertion | null = null;
+    try {
+      assertion = Option.getOrNull(
+        decodePasskeyAssertion(await onPasskey(request, controller.signal)),
+      );
+    } catch {
+      // Never send native errors to the remote page.
+    }
+    if (passkey?.controller !== controller) return;
+    passkey = null;
+    if (socket === ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "passkeyResult", id, assertion }));
+    }
   };
 
   const connect = () => {
@@ -346,6 +393,7 @@ export function createPreviewStreamClient(
         canOperate,
         controller,
         generation,
+        request,
         dialog,
         text,
         id,
@@ -362,6 +410,10 @@ export function createPreviewStreamClient(
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+      } else if (type === "passkey") {
+        void requestPasskey(ws, generation, request);
+      } else if (type === "passkeyClosed" && typeof id === "string") {
+        if (passkey?.id === id) cancelPasskey();
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -446,6 +498,8 @@ export function createPreviewStreamClient(
           generation,
           dialog,
         };
+        if (!canOperate || controller !== "you" || control?.generation !== generation)
+          cancelPasskey();
         control = nextControl;
         events.onControl?.(nextControl);
       }
@@ -454,6 +508,7 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      cancelPasskey();
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
@@ -492,12 +547,14 @@ export function createPreviewStreamClient(
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
       if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (input.type === "releaseControl") cancelPasskey();
       socket.send(JSON.stringify(input));
       return true;
     },
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
       paused = nextPaused;
+      if (paused) cancelPasskey();
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }
@@ -521,6 +578,7 @@ export function createPreviewStreamClient(
       const ws = socket;
       socket = null;
       control = null;
+      cancelPasskey();
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();

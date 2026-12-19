@@ -30,6 +30,8 @@ import {
   DesktopPreviewWebviewConfigSchema,
   PreviewAnnotationSubmissionResultSchema,
   PreviewCaptureFailure,
+  DesktopPreviewPasskeyRequest,
+  PreviewPasskeyAssertion,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewForwardedShortcut,
@@ -45,6 +47,7 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as BrowserImport from "../../preview/BrowserImport/BrowserImport.ts";
 import * as LoopbackTunnel from "../../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../../preview/Manager.ts";
+import * as PreviewPasskeys from "../../preview/Passkeys.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
@@ -84,6 +87,32 @@ const setForwardedShortcuts = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.setForwardedShortcuts")(function* (shortcuts) {
     const manager = yield* PreviewManager.PreviewManager;
     yield* manager.setForwardedShortcuts(shortcuts);
+  }),
+});
+
+const isPasskeyRequest = Schema.is(DesktopPreviewPasskeyRequest);
+const isPasskeyAssertion = Schema.is(PreviewPasskeyAssertion);
+const getPasskey = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_GET_PASSKEY_CHANNEL,
+  // A schema error returned over IPC could include the challenge or credential IDs.
+  payload: Schema.Unknown,
+  result: Schema.NullOr(PreviewPasskeyAssertion),
+  handler: Effect.fn("desktop.ipc.preview.getPasskey")(function* (request, event) {
+    if (!isPasskeyRequest(request)) return null;
+    const host = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (Option.isNone(host) || host.value.webContents.mainFrame !== event?.senderFrame) return null;
+    const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+    const assertion = yield* Effect.promise(() => passkeys.getPasskey(host.value, request));
+    return isPasskeyAssertion(assertion) ? assertion : null;
+  }),
+});
+
+const cancelPasskey = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_CANCEL_PASSKEY_CHANNEL,
+  payload: DesktopPreviewPasskeyRequest.fields.id,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.cancelPasskey")(function* (id) {
+    (yield* PreviewPasskeys.PreviewPasskeys).cancelPasskey(id);
   }),
 });
 
@@ -557,6 +586,8 @@ const saveRecording = DesktopIpc.makeIpcMethod({
 });
 
 export const methods = [
+  getPasskey,
+  cancelPasskey,
   setForwardedShortcuts,
   updateAnnotationVoice,
   createTab,

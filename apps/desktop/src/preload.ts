@@ -3,6 +3,7 @@ import type {
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
+  DesktopPreviewPasskeyRequest,
   DesktopPreviewPointerEvent,
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
@@ -13,6 +14,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { PASSKEY_BRIDGE_ARGUMENT } from "./preview/GuestProtocol.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
@@ -422,6 +424,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
   preview: {
+    ...(process.argv?.includes(PASSKEY_BRIDGE_ARGUMENT)
+      ? {
+          getPasskey: (request: DesktopPreviewPasskeyRequest) =>
+            ipcRenderer.invoke(IpcChannels.PREVIEW_GET_PASSKEY_CHANNEL, request),
+          cancelPasskey: (id: string) =>
+            ipcRenderer.invoke(IpcChannels.PREVIEW_CANCEL_PASSKEY_CHANNEL, id),
+        }
+      : {}),
     setForwardedShortcuts: (shortcuts) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, shortcuts),
     createTab: (tabId, defaults) =>

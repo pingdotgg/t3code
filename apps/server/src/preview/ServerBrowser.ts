@@ -93,6 +93,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
+import { serverBrowserPasskeys, type PasskeyOutput } from "./ServerBrowserPasskeys.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -339,6 +340,7 @@ export class ServerBrowserLaunchError extends Schema.TaggedError<ServerBrowserLa
 }
 
 export type ServerBrowserViewerOutput =
+  | PasskeyOutput
   | {
       readonly _tag: "frame";
       readonly data: Uint8Array;
@@ -421,6 +423,7 @@ export class ServerBrowser extends Context.Service<
       readonly quality: number;
       readonly canOperate: boolean;
       readonly paused?: boolean;
+      readonly passkeys?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -450,6 +453,7 @@ export class ServerBrowser extends Context.Service<
 >()("t3/preview/ServerBrowser") {}
 
 interface ViewerState {
+  readonly passkeys: boolean;
   readonly id: string;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
@@ -515,6 +519,7 @@ interface PendingDialog {
 }
 
 interface ServerTab {
+  readonly passkeys: ReturnType<typeof serverBrowserPasskeys>;
   readonly threadId: ThreadId;
   readonly tabId: string;
   readonly page: Page;
@@ -1454,11 +1459,20 @@ const make = Effect.gen(function* () {
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
-    );
+    const control = new SessionControl(snapshot.automationOwner ?? null, () => {
+      ServerBrowserPage.invalidateRefs(page);
+      tab.passkeys.cancel();
+    });
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
+      passkeys: serverBrowserPasskeys(
+        cdp,
+        () =>
+          [...tab.viewers].find(
+            (viewer) => viewer.passkeys && !viewer.paused && viewer.id === control.controller,
+          ),
+        () => control.generation,
+      ),
       threadId: ThreadId.make(snapshot.threadId),
       tabId: snapshot.tabId,
       page,
@@ -1605,6 +1619,7 @@ const make = Effect.gen(function* () {
         tab.stoppedGeneration === tab.navigationGeneration;
       tab.pendingInitialRequestUrl = null;
       navigationGenerations.set(request, ++tab.navigationGeneration);
+      tab.passkeys.cancel();
       clearAbortedNavigation(tab);
       // A new navigation abandons a pending sign-in; release its paused request.
       if (tab.dialog?.type === "auth") {
@@ -3941,7 +3956,10 @@ const make = Effect.gen(function* () {
         scheduleSettle();
       }
     };
+    const passkeys = input.canOperate && input.passkeys === true && !tab.desktop;
+    if (passkeys) yield* Effect.promise(tab.passkeys.install);
     const viewer: ViewerState = {
+      passkeys,
       id: NodeCrypto.randomUUID(),
       canOperate: input.canOperate,
       pressedKeys: new Map(),
@@ -3967,6 +3985,8 @@ const make = Effect.gen(function* () {
             "control",
             "viewport",
             "fileChooser",
+            "passkey",
+            "passkeyClosed",
             "selectMenu",
             "selectMenuClosed",
           ].includes(next._tag)
@@ -4102,6 +4122,7 @@ const make = Effect.gen(function* () {
           if (viewerClosed || streamPaused === paused) return;
           streamPaused = paused;
           viewer.paused = paused;
+          if (paused && tab.control.controller === viewer.id) tab.passkeys.cancel();
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {
@@ -4169,7 +4190,9 @@ const make = Effect.gen(function* () {
           const message = asRecord(raw);
           if (!message) return;
           try {
-            if (message.type === "takeControl") {
+            if (message.type === "passkeyResult") {
+              tab.passkeys.answer(viewer, message.id, message.assertion);
+            } else if (message.type === "takeControl") {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
               await taking;

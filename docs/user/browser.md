@@ -10,6 +10,12 @@ T3 Code includes a built-in preview browser beside your conversation so you and 
 - **Default browser (macOS)**: You can set the desktop app as your [default web browser](./default-browser.md).
 - **From the terminal**: On Linux hosts, pages that commands in a thread's terminal open, like sign-in links, can open as tabs here. On the desktop app this follows **Open links in** ([details](./terminal.md#links-that-open-a-browser)).
 
+## Sign in to a streamed tab with a Mac passkey
+
+This requires a macOS desktop build signed with Apple's browser passkey entitlement and a host that supports passkey requests. In a streamed tab, choose **Take control** if needed, then click the site's passkey sign-in button. Check the site and environment in the Mac prompt before choosing **Use Passkey**. If the site checked for passkeys before you took control, reload it first.
+
+Only approve a request on a computer you trust. Your passkey stays on your Mac, but the remote browser gets a signed-in session that other people or agents with control can use. This works for existing passkeys on top-level HTTPS sites. Registration, embedded sign-in forms, and localhost are unsupported.
+
 ## Profiles, viewports, and settings
 
 Configure defaults in **Settings → Browser**:

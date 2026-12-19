@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
+import { type PreviewPasskeyAssertion, PreviewPasskeyRequest } from "./preview.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -1376,7 +1377,16 @@ export const DesktopPreviewPickElementInputSchema = Schema.Struct({
   voice: Schema.optional(DesktopPreviewAnnotationVoiceConfigSchema),
 });
 
+export const DesktopPreviewPasskeyRequest = Schema.Struct({
+  ...PreviewPasskeyRequest.fields,
+  environmentLabel: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  environmentId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_.-]{1,128}$/)),
+});
+export type DesktopPreviewPasskeyRequest = typeof DesktopPreviewPasskeyRequest.Type;
+
 export interface DesktopPreviewBridge {
+  getPasskey?: (request: DesktopPreviewPasskeyRequest) => Promise<PreviewPasskeyAssertion | null>;
+  cancelPasskey?: (id: string) => Promise<void>;
   setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;

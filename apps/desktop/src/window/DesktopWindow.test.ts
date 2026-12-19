@@ -373,6 +373,8 @@ function layerTest(input: {
           bridgeEnabled: input.previewPasskeyBridgeEnabled ?? false,
           installSessionHandlers: () => {},
           attachGuest: () => () => {},
+          getPasskey: async () => null,
+          cancelPasskey: () => {},
         }),
         Layer.mock(PreviewManager.PreviewManager)({
           getBrowserSession: () => Effect.succeed({} as Electron.Session),

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- Ceremonies settle inside IPC handlers, outside an Effect runtime.
+import type { DesktopPreviewPasskeyRequest, PreviewPasskeyAssertion } from "@t3tools/contracts";
 import type { IpcMainInvokeEvent, Session, WebContents, WebFrameMain } from "electron";
 import { app, BrowserWindow, dialog, webContents as electronWebContents } from "electron";
 import { msg } from "gt-i18n";
@@ -7,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { parse } from "tldts";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
@@ -47,6 +49,11 @@ export class PreviewPasskeys extends Context.Service<
     readonly configure: Effect.Effect<void>;
     readonly installSessionHandlers: (session: Session) => void;
     readonly attachGuest: (guest: WebContents) => () => void;
+    readonly getPasskey: (
+      host: BrowserWindow,
+      request: DesktopPreviewPasskeyRequest,
+    ) => Promise<PreviewPasskeyAssertion | null>;
+    readonly cancelPasskey: (id: string) => void;
   }
 >()("@t3tools/desktop/preview/Passkeys/PreviewPasskeys") {}
 
@@ -83,6 +90,33 @@ const chooseAccount = async (details: Electron.SelectWebauthnAccountDetails) => 
   return details.accounts[response]?.credentialId;
 };
 
+const confirmRemoteSignIn = (
+  host: BrowserWindow,
+  { origin, environmentId, environmentLabel }: DesktopPreviewPasskeyRequest,
+  signal: AbortSignal,
+) => {
+  const label = environmentLabel
+    ?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+    .trim()
+    .slice(0, 60);
+  const environment = label ? `${label} (${environmentId.slice(0, 8)})` : environmentId;
+  return dialog.showMessageBox(host, {
+    type: "warning",
+    message: m(msg`Sign in to ${{ origin }} in the remote browser?`),
+    detail:
+      m(
+        msg(
+          "Only continue if you trust the remote computer. Anyone who controls that browser can use your signed-in session.",
+        ),
+      ) + `\n\n${environment}`,
+    buttons: [m(msg("Use Passkey")), m(msg("Cancel"))],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    signal,
+  });
+};
+
 const NATIVE_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const NATIVE_MAX_TIMEOUT_MS = 60 * 60 * 1000;
 
@@ -111,6 +145,19 @@ const isTrustworthyOrigin = (origin: string) => {
   );
 };
 
+const remoteRpId = ({ origin, options }: DesktopPreviewPasskeyRequest) => {
+  if (!URL.canParse(origin)) return null;
+  const page = new URL(origin);
+  if (page.protocol !== "https:" || page.origin !== origin) return null;
+  const { domain, hostname } = parse(page.hostname, { allowPrivateDomains: true });
+  if (!domain || hostname !== page.hostname || hostname.endsWith(".localhost")) return null;
+
+  // The RP can be a parent of the host, but never above its registrable domain.
+  const rpId = options.rpId ?? hostname;
+  if (rpId !== hostname && !hostname.endsWith(`.${rpId}`)) return null;
+  return rpId === domain || rpId.endsWith(`.${domain}`) ? rpId : null;
+};
+
 // Chromium already delegates to Windows Hello.
 const backendFor = (platform: NodeJS.Platform): PasskeyBackend | undefined =>
   platform === "darwin" ? macPasskeyBackend : undefined;
@@ -133,9 +180,71 @@ const make = Effect.gen(function* () {
   const backend = metadata?.browserPasskeys === true ? backendFor(environment.platform) : undefined;
   const bridgeEnabled = backend !== undefined;
   const sessionsWithHandlers = new WeakSet<Session>();
+  let remote: { id: string; controller: AbortController } | undefined;
 
   return PreviewPasskeys.of({
     bridgeEnabled,
+    cancelPasskey: (id) => {
+      if (remote?.id === id) remote.controller.abort();
+    },
+    getPasskey: async (host, request) => {
+      if (!backend || remote || host.isDestroyed() || !host.isFocused()) return null;
+      const rpId = remoteRpId(request);
+      if (!rpId) return null;
+
+      const { options, origin } = request;
+      const frame = host.webContents.mainFrame;
+      const controller = new AbortController();
+      remote = { id: request.id, controller };
+      const deadline = performance.now() + options.timeout;
+      const timer = setTimeout(() => controller.abort(), options.timeout);
+      const current = () =>
+        !controller.signal.aborted &&
+        performance.now() < deadline &&
+        !host.isDestroyed() &&
+        host.isFocused() &&
+        !frame.isDestroyed() &&
+        host.webContents.mainFrame === frame;
+      try {
+        const { response } = await confirmRemoteSignIn(host, request, controller.signal);
+        const timeout = Math.floor(deadline - performance.now());
+        if (response !== 0 || !current() || timeout <= 0) return null;
+
+        // The native sheet cannot be cancelled from JS. Keep the slot until it settles
+        // and discard its answer if control or the originating document changed.
+        const result = await withDeadline(
+          backend.get(
+            {
+              challenge: Buffer.from(options.challenge, "base64url"),
+              rpId,
+              allowCredentials: options.allowCredentials.map((id) => ({
+                type: "public-key",
+                id: Buffer.from(id, "base64url"),
+              })),
+              userVerification: "required",
+              timeout,
+            },
+            { origin, nativeWindowHandle: host.getNativeWindowHandle() },
+          ),
+          ceremonyDeadline(timeout),
+        );
+        if (!current() || !result.success || !("signature" in result.data)) return null;
+        const { credentialId, clientDataJSON, authenticatorData, signature, userHandle } =
+          result.data;
+        return {
+          credentialId,
+          clientDataJSON,
+          authenticatorData,
+          signature,
+          userHandle: userHandle || null,
+        };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+        remote = undefined;
+      }
+    },
     configure: Effect.gen(function* () {
       if (keychainAccessGroup === undefined) return;
       yield* Effect.try({
