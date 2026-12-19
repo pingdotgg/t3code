@@ -164,6 +164,19 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
+
+  it("does not update a desktop-managed server when no confirm dialog host is mounted", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(success("desktop-app"));
+
+    await using screen = await renderAction({
+      selfUpdate: "desktop-managed",
+      desktopAppUpdate: true,
+    });
+    await click(screen, "Update");
+
+    expect(testState.updateServer).not.toHaveBeenCalled();
+  });
 });
 
 describe("ServerUpdatesAction", () => {
@@ -221,5 +234,23 @@ describe("ServerUpdatesAction", () => {
     expect(testState.toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: "success", title: "Office updated" }),
     );
+  });
+
+  it("does not update desktop-managed servers when no confirm dialog host is mounted", async () => {
+    using _state = setup();
+    testState.updateServer.mockResolvedValue(success("desktop-app"));
+    await using screen = await mount([
+      {
+        environmentId: "batch-desktop" as EnvironmentId,
+        serverLabel: "Mac",
+        selfUpdate: "desktop-managed",
+        desktopAppUpdate: true,
+        targetVersion: "0.0.31",
+      },
+    ]);
+    await click(screen, "Update all");
+
+    expect(testState.updateServer).not.toHaveBeenCalled();
+    expect(button(screen, "Update all")!.disabled).toBe(false);
   });
 });
