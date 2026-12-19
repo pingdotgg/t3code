@@ -29,11 +29,30 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { AgentScope, AgentScopeThreadId, RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
+import {
+  trackAgentProcess,
+  AgentScope,
+  AgentScopeThreadId,
+  RAISE_OOM_SCORE_LINE,
+} from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import {
+  AcpProcessGroupTerminationError,
+  makePosixProcessTreeController,
+  posixProcessIsZombie,
+  type AcpPosixProcessIdentity,
+  type AcpPosixProcessTreeController,
+} from "./posixProcessTree.ts";
+export {
+  AcpProcessGroupTerminationError,
+  makePosixProcessTreeController,
+  posixProcessIsZombie,
+  type AcpPosixProcessIdentity,
+  type AcpPosixProcessTreeController,
+};
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -137,7 +156,10 @@ export interface AcpSessionRuntimeOptions {
     readonly title?: string;
     readonly version: string;
   };
-  readonly authMethodId?: string;
+  /** A function picks the method from the negotiated agent's advertised `authMethods`. */
+  readonly authMethodId?:
+    | string
+    | ((initializeResult: EffectAcpSchema.InitializeResponse) => string | undefined);
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -187,39 +209,7 @@ export interface AcpSessionRequestLogEvent {
   readonly cause?: Cause.Cause<EffectAcpErrors.AcpError>;
 }
 
-export class AcpProcessGroupTerminationError extends Schema.TaggedError<AcpProcessGroupTerminationError>()(
-  "AcpProcessGroupTerminationError",
-  {
-    detail: Schema.String,
-    pid: Schema.optionalKey(Schema.Int),
-    exitCode: Schema.optionalKey(Schema.Number),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return this.detail;
-  }
-}
-
 const isAcpProcessGroupTerminationError = Schema.is(AcpProcessGroupTerminationError);
-
-export interface AcpPosixProcessIdentity {
-  readonly executable: string | undefined;
-  readonly pgid: number;
-  readonly pid: number;
-  readonly ppid: number;
-  readonly sid: number;
-  readonly state?: string;
-  readonly startTime: string;
-}
-
-export interface AcpPosixProcessTreeController {
-  readonly childPidsOf: (pid: number) => ReadonlyArray<number>;
-  readonly childrenOf: (pid: number) => ReadonlyArray<AcpPosixProcessIdentity>;
-  readonly identity: (pid: number) => AcpPosixProcessIdentity | undefined;
-  readonly snapshot: () => ReadonlyArray<AcpPosixProcessIdentity>;
-  readonly signalProcess: (pid: number, signal: NodeJS.Signals) => void;
-}
 
 export interface AcpLinuxCgroupLease {
   readonly contains: (pid: number) => boolean;
@@ -569,91 +559,6 @@ export function signalLinuxCgroupRootTerm(input: {
   } catch {}
 }
 
-function readLinuxProcessIdentity(pid: number): AcpPosixProcessIdentity | undefined {
-  try {
-    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const commandEnd = stat.lastIndexOf(")");
-    if (commandEnd < 0) return undefined;
-    const fields = stat
-      .slice(commandEnd + 2)
-      .trim()
-      .split(/\s+/);
-    // After comm: state, ppid, pgrp, session, … starttime (field 22 / index 19).
-    const state = fields[0];
-    const ppid = Number(fields[1]);
-    const pgid = Number(fields[2]);
-    const sid = Number(fields[3]);
-    const startTime = fields[19];
-    if (
-      state === undefined ||
-      !Number.isSafeInteger(ppid) ||
-      !Number.isSafeInteger(pgid) ||
-      !Number.isSafeInteger(sid) ||
-      startTime === undefined
-    ) {
-      return undefined;
-    }
-    let executable: string | undefined;
-    try {
-      executable = NodeFS.readlinkSync(`/proc/${pid}/exe`);
-    } catch {
-      executable = undefined;
-    }
-    return { executable, pgid, pid, ppid, sid, startTime, state };
-  } catch {
-    return undefined;
-  }
-}
-
-/** Linux zombies keep pid/starttime until reaped; they are not live survivors. */
-export function posixProcessIsZombie(process: AcpPosixProcessIdentity): boolean {
-  return process.state === "Z";
-}
-
-function readLinuxChildPids(pid: number): ReadonlyArray<number> {
-  const childPids = new Set<number>();
-  let taskIds: ReadonlyArray<string> = [];
-  try {
-    taskIds = NodeFS.readdirSync(`/proc/${pid}/task`).filter((entry) =>
-      /^[1-9][0-9]*$/.test(entry),
-    );
-  } catch {
-    return [];
-  }
-  for (const taskId of taskIds) {
-    try {
-      for (const childPid of NodeFS.readFileSync(`/proc/${pid}/task/${taskId}/children`, "utf8")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .map(Number)) {
-        childPids.add(childPid);
-      }
-    } catch {}
-  }
-  return [...childPids];
-}
-
-function makeLinuxProcessTreeController(): AcpPosixProcessTreeController {
-  return {
-    childPidsOf: readLinuxChildPids,
-    childrenOf: (pid) =>
-      readLinuxChildPids(pid).flatMap((childPid) => {
-        const identity = readLinuxProcessIdentity(childPid);
-        return identity === undefined ? [] : [identity];
-      }),
-    identity: readLinuxProcessIdentity,
-    snapshot: () =>
-      // By name only: withFileTypes lstats entries, which throws when a process exits mid-scan.
-      NodeFS.readdirSync("/proc").flatMap((entry) => {
-        if (!/^[1-9][0-9]*$/.test(entry)) return [];
-        const identity = readLinuxProcessIdentity(Number(entry));
-        return identity === undefined ? [] : [identity];
-      }),
-    signalProcess: (pid, signal) => process.kill(pid, signal),
-  };
-}
-
 function observePosixOwnershipLedger(input: {
   readonly childQueues: Map<number, Array<number>>;
   readonly controller: AcpPosixProcessTreeController;
@@ -764,15 +669,6 @@ function observePosixOwnershipLedgerContinuously(input: {
       yield* Effect.sleep(`${Math.max(5, targetInterval - (completedAt - startedAt))} millis`);
     }),
   ).pipe(withWallClock);
-}
-
-export function makePosixProcessTreeController(
-  platform: NodeJS.Platform,
-): AcpPosixProcessTreeController {
-  if (platform === "linux") return makeLinuxProcessTreeController();
-  throw new AcpProcessGroupTerminationError({
-    detail: `Detached ACP descendant ownership is unsupported on ${platform}`,
-  });
 }
 
 function samePosixProcessIdentity(
@@ -938,11 +834,23 @@ export function terminatePosixOwnedProcessTree(input: {
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
+    // Keyed by object: a queued candidate can predate a reparent recorded for its pid.
+    const depths = new Map<AcpPosixProcessIdentity, number>();
+    const depthOf = (candidate: AcpPosixProcessIdentity) => {
+      let depth = depths.get(candidate);
+      if (depth === undefined) {
+        depth = processDepth(candidate, ledgerByPid);
+        depths.set(candidate, depth);
+      }
+      return depth;
+    };
+    const sortPending = () => pending.sort((left, right) => depthOf(right) - depthOf(left));
     const pending = [...ledger.values()].filter(
       (candidate) =>
         (includeRoot || candidate.pid !== input.rootPid) &&
         samePosixProcessIdentity(candidate, byPid.get(candidate.pid)),
     );
+    sortPending();
     const retainedByPid = new Map(
       [...ledger.values()]
         .filter((owned) => samePosixProcessIdentity(owned, byPid.get(owned.pid)))
@@ -950,9 +858,6 @@ export function terminatePosixOwnedProcessTree(input: {
     );
     const signalled = new Set<number>();
     while (pending.length > 0) {
-      pending.sort(
-        (left, right) => processDepth(right, ledgerByPid) - processDepth(left, ledgerByPid),
-      );
       const candidate = pending.shift();
       if (candidate === undefined || signalled.has(candidate.pid)) continue;
       const observed = input.controller.identity(candidate.pid);
@@ -966,6 +871,7 @@ export function terminatePosixOwnedProcessTree(input: {
       ) {
         continue;
       }
+      let resort = false;
       for (const child of input.controller.childrenOf(candidate.pid)) {
         if (child.ppid !== candidate.pid) continue;
         const reservedPid = retainedByPid.get(child.pid);
@@ -978,6 +884,10 @@ export function terminatePosixOwnedProcessTree(input: {
                 parentStartTime: observed.startTime,
               }
             : { ...reservedPid, ...child };
+        if (ledgerByPid.get(child.pid)?.ppid !== owned.ppid) {
+          depths.clear();
+          resort = true;
+        }
         ledger.set(processIdentityKey(child), owned);
         ledgerByPid.set(child.pid, owned);
         retainedByPid.set(child.pid, owned);
@@ -988,8 +898,10 @@ export function terminatePosixOwnedProcessTree(input: {
           samePosixProcessIdentity(owned, input.controller.identity(child.pid))
         ) {
           pending.push(owned);
+          resort = true;
         }
       }
+      if (resort) sortPending();
       try {
         // Node lacks pidfd_send_signal, so starttime checks still leave a read-to-kill race.
         input.controller.signalProcess(candidate.pid, signal);
@@ -1595,6 +1507,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
+  yield* trackAgentProcess(agentScope, runtimeScope, child.pid, "acp", yield* AgentScopeThreadId);
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
     yield* agentScope.hold(scopeUnit, child.pid);
@@ -1927,6 +1840,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     // ACP v1 agents send session notices and compaction updates only to clients that advertise
     // them; v2 needs no capability.
     session: { ...options.clientCapabilities?.session, notices: {}, compaction: {} },
+    ...(options.clientCapabilities?.plan ? { plan: options.clientCapabilities.plan } : {}),
     ...(options.clientCapabilities?.auth ? { auth: options.clientCapabilities.auth } : {}),
     ...(options.clientCapabilities?.elicitation
       ? { elicitation: options.clientCapabilities.elicitation }
@@ -2444,12 +2358,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    const configuredAuthMethodId = (
+      typeof options.authMethodId === "function"
+        ? options.authMethodId(initializeResult)
+        : options.authMethodId
+    )?.trim();
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
         authRequiredError: EffectAcpErrors.AcpError,
       ): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-        const configuredAuthMethodId = options.authMethodId?.trim();
         const authMethod = selectAcpAgentAuthMethod(
           initializeResult.authMethods,
           configuredAuthMethodId,
@@ -2526,6 +2444,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
+            method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
           });
         }
@@ -2551,7 +2470,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
       const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
+        methodId: configuredAuthMethodId ?? "",
       } satisfies EffectAcpSchema.AuthenticateRequest;
       yield* runLoggedRequest(
         "authenticate",

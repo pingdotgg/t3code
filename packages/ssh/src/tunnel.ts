@@ -9,6 +9,11 @@ import type {
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
+import {
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+} from "@t3tools/shared/databaseMigrationLog";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
@@ -65,6 +70,7 @@ const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
+const REMOTE_MIGRATION_GRACE_MS = 120_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
@@ -91,15 +97,16 @@ const REMOTE_UPDATE_WAIT_MS =
 // last poll adds a reuse probe.
 const REMOTE_OWNER_WAIT_MS =
   REMOTE_READY_TIMEOUT_MS + REMOTE_REUSE_READY_TIMEOUT_MS + SSH_READY_PROBE_TIMEOUT_MS;
-// A launch holds the home lock through up to two reuse probes, readiness, three
-// server exit waits, the runtime record wait, the update wait, and the owner
-// wait; each probe may overrun its deadline by one request.
+// The lock covers two reuse probes, readiness, migration grace, three server exit waits,
+// the runtime record wait, the update wait and the owner wait. Each probe can overrun
+// its deadline by one request.
 const REMOTE_LAUNCH_LOCK_WAIT_SECONDS = Math.ceil(
   (REMOTE_READY_TIMEOUT_MS +
+    REMOTE_MIGRATION_GRACE_MS +
     2 * REMOTE_REUSE_READY_TIMEOUT_MS +
     3 * REMOTE_PID_EXIT_WAIT_MS +
     REMOTE_RUNTIME_RECORD_WAIT_SECONDS * 1000 +
-    4 * SSH_READY_PROBE_TIMEOUT_MS +
+    5 * SSH_READY_PROBE_TIMEOUT_MS +
     REMOTE_UPDATE_WAIT_MS +
     REMOTE_OWNER_WAIT_MS) /
     1000,
@@ -108,6 +115,7 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_LAUNCH_LOCK_WAIT_SECONDS * 1000 +
   REMOTE_UPDATE_WAIT_MS +
   REMOTE_OWNER_WAIT_MS +
+  REMOTE_MIGRATION_GRACE_MS +
   REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 
 export interface RemoteT3RunnerOptions {
@@ -360,6 +368,7 @@ function probe() {
         response.once("end", () => {
           resolve(response.statusCode >= 200 && response.statusCode < 300 ? "ready" : "not-ready");
         });
+        response.once("close", () => resolve("not-ready"));
       },
     );
     request.once("timeout", () => {
@@ -645,6 +654,9 @@ fi`;
 
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
 const REMOTE_LAUNCH_SCRIPT = `set -eu
+# sh -s executes complete commands as they arrive. Parse the entire launch before
+# taking the lock, then exit without waiting for SSH to deliver EOF.
+{
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
@@ -810,6 +822,16 @@ server_running() {
     *Z*) return 1 ;;
   esac
 }
+# Only a fresh launch owns this log. A migration can take minutes before HTTP starts.
+server_migrating() {
+  server_running "$REMOTE_PID" &&
+    grep -Fq -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} "$LOG_FILE" &&
+    ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
+}
+wait_for_new_server() {
+  wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0
+  server_migrating && wait_ready "@@T3_MIGRATION_GRACE_MS@@"
+}
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
   [ "$T3_ARCHIVE_MODE" = "1" ] &&
@@ -819,7 +841,9 @@ keeps_running_server() {
 # The server publishes its runtime record only after it answers, so one that
 # has published and now refuses every connection has closed its listener to
 # shut down; a starting server has not published yet. Exit 2 means refused.
+# READY_STATUS 0 means it just answered, so reuse need not wait again.
 managed_server_stopping() {
+  READY_STATUS=1
   [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ] || return 1
   READY_STATUS=0
   wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@" || READY_STATUS=$?
@@ -856,6 +880,43 @@ process.exitCode =
   held(path.join(home, "userdata", "server-owner.sqlite"))
     ? 0
     : 1;
+NODE
+}
+# A home shared between machines has one owner lock for all of them. The server
+# also locks a file named <boot and PID namespace>@<hostname> (serverOwnerMachine.ts),
+# so one held under another machine's name is a server that no PID or loopback
+# port here reaches. Prints that hostname. Linux only.
+owner_elsewhere() {
+  if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    "$RUNNER_FILE" __ssh-helper owner-elsewhere "$DEFAULT_SERVER_HOME" 2>/dev/null
+    return
+  fi
+  node - "$DEFAULT_SERVER_HOME/userdata/server-owner-machines" 2>/dev/null <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const dir = process.argv[2];
+const machine = (
+  fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() +
+  "-" +
+  fs.readlinkSync("/proc/self/ns/pid")
+).replace(/[^a-z0-9-]/gi, "");
+for (const entry of fs.readdirSync(dir)) {
+  const at = entry.indexOf("@");
+  if (at <= 0 || !entry.endsWith(".sqlite") || entry.slice(0, at) === machine) continue;
+  let db;
+  try {
+    db = new DatabaseSync(path.join(dir, entry), { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 0; SELECT 1 FROM sqlite_schema;");
+  } catch (error) {
+    if (error?.errcode === 5) {
+      process.stdout.write(entry.slice(at + 1, -".sqlite".length));
+      break;
+    }
+  } finally {
+    db?.close();
+  }
+}
 NODE
 }
 resolve_default_runtime_port() {
@@ -1033,7 +1094,7 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
-  elif ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
+  elif [ "$READY_STATUS" -ne 0 ] && ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
     printf 'Remote T3 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
@@ -1100,6 +1161,11 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
+  OWNER_HOST="$(owner_elsewhere || true)"
+  if [ -n "$OWNER_HOST" ]; then
+    printf 'The T3 server that holds %s runs on %s, which shares this home directory, so no server was started here. To use T3 on both machines, stop that server and replace %s with a symlink to a directory on a disk the machines do not share. Each machine then has its own T3 home.\\n' "$DEFAULT_SERVER_HOME" "$OWNER_HOST" "$DEFAULT_SERVER_HOME" >&2
+    exit 1
+  fi
   if [ "$OWNER_WAITED" -ge @@T3_READY_TIMEOUT_SECONDS@@ ] || [ "$(date +%s)" -ge "$OWNER_DEADLINE" ]; then
     printf 'A T3 server or boot service holds %s but did not become ready, so no second server was started. Retry once it has started.\\n' "$DEFAULT_SERVER_HOME" >&2
     exit 1
@@ -1133,7 +1199,11 @@ if [ -z "$REMOTE_PORT" ]; then
   else
     rm -f "$STATE_DIR/launcher"
   fi
-  if ! wait_ready "@@T3_READY_TIMEOUT_MS@@"; then
+  if ! wait_for_new_server; then
+    if server_migrating; then
+      printf 'The remote T3 server is still upgrading its database. It was left running. Retry the connection later.\\n' >&2
+      exit 1
+    fi
     printf 'Remote T3 server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
@@ -1173,6 +1243,8 @@ if [ "$REMOTE_HOST" = "::1" ]; then
   REMOTE_HOST_FIELD='"remoteHost":"::1",'
 fi
 printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}"
+exit 0
+}
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
@@ -1306,6 +1378,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
     T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
     T3_READY_TIMEOUT_MS: String(REMOTE_READY_TIMEOUT_MS),
+    T3_MIGRATION_GRACE_MS: String(REMOTE_MIGRATION_GRACE_MS),
     T3_READY_TIMEOUT_SECONDS: String(REMOTE_READY_TIMEOUT_MS / 1000),
     T3_REUSE_READY_TIMEOUT_MS: String(REMOTE_REUSE_READY_TIMEOUT_MS),
     T3_READY_PROBE_TIMEOUT_MS: String(SSH_READY_PROBE_TIMEOUT_MS),
@@ -1377,9 +1450,10 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
       stdin: buildRemoteLaunchScript(runner),
+      // The fixed archive budget must cover migration grace for the lock holder and our launch.
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS + 2 * REMOTE_MIGRATION_GRACE_MS,
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1973,8 +2047,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     pendingClaims.delete(entry);
     if (!pending.retained && tunnels.get(entry.key) === entry) {
       // An alias can move during onboarding. Close this forward without dialing the alias again.
+      // Keep the preferred local port so a later rebuild reuses it and stored loopback URLs stay valid.
       tunnels.delete(entry.key);
-      preferredPorts.delete(entry.key);
       yield* closeTunnelEntry(entry);
     }
   });

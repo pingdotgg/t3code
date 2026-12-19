@@ -1,7 +1,7 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
-import { msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 
@@ -58,6 +58,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`final answers only`,
   ],
   SettingsThreadRows: [
+    msg("Swipe actions"),
+    msg("Full swipe"),
     msg({ context: "settings search keyword" })`thread list`,
     msg({ context: "settings search keyword" })`customize`,
     msg({ context: "settings search keyword" })`layout`,
@@ -90,6 +92,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
   SettingsVoice: [
+    msg("Raw audio"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,
     msg({ context: "settings search keyword" })`transcription`,
@@ -154,6 +157,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`queue`,
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
+    msg({ context: "settings search keyword" })`attachments`,
+    msg({ context: "settings search keyword" })`resize image attachments`,
+    msg({ context: "settings search keyword" })`image resizing`,
+    msg({ context: "settings search keyword" })`downscale`,
+    msg({ context: "settings search keyword" })`2000px`,
+    msg({ context: "settings search keyword" })`full resolution`,
+    msg({ context: "settings search keyword" })`original size`,
     msg({ context: "settings search keyword" })`haptics`,
     msg({ context: "settings search keyword" })`streaming haptics`,
     msg({ context: "settings search keyword" })`vibration`,
@@ -200,7 +210,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`background compaction`,
-    msg({ context: "settings search keyword" })`agent feedback`,
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
@@ -226,6 +235,7 @@ const termsById: ReadonlyMap<string, readonly (string | Msg)[]> = new Map(
 export interface SettingsSearchRow {
   readonly id: string;
   readonly label: string;
+  readonly terms?: readonly (string | Msg)[];
 }
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {
@@ -240,7 +250,7 @@ export interface SettingsSearchSection<Row extends SettingsSearchRow> {
 export function filterSettingsSections<
   Row extends SettingsSearchRow,
   Section extends SettingsSearchSection<Row>,
->(sections: readonly Section[], query: string, resolve: MessageResolver = m): Section[] {
+>(sections: readonly Section[], query: string, resolve: MessageResolver = mSource): Section[] {
   const normalizedQuery = foldSearchQuery(query);
   const rows = sections.flatMap((section) =>
     section.rows.map((row) => ({ row, section: section.title })),
@@ -254,6 +264,7 @@ export function filterSettingsSections<
               row.label,
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
+              ...(row.terms ?? []).map((term) => resolve(term)),
             ],
             options,
           ),

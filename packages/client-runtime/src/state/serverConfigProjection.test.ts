@@ -34,6 +34,24 @@ describe("reuseUnchanged", () => {
     expect(next[0]!.models).toBe(previous[0]!.models);
     const dropped = reuseUnchanged({ a: 1, b: 2 }, { a: 1 });
     expect(dropped).toEqual({ a: 1 });
+
+    const beforeModel = {
+      slug: "opus",
+      aliases: ["claude-opus"],
+      capabilities: { reasoning: true },
+      badge: "new",
+    };
+    const afterModel = {
+      slug: "opus",
+      aliases: ["claude-opus"],
+      capabilities: { reasoning: true },
+    };
+    const pruned = reuseUnchanged(beforeModel, afterModel);
+    expect(pruned).toEqual(afterModel);
+    expect(pruned).not.toBe(beforeModel);
+    expect(pruned).not.toBe(afterModel);
+    expect(pruned.aliases).toBe(beforeModel.aliases);
+    expect(pruned.capabilities).toBe(beforeModel.capabilities);
   });
 });
 

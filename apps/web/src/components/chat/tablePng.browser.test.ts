@@ -105,4 +105,32 @@ describe("renderTablePng", () => {
     const done = table.querySelectorAll("td")[1]!.getBoundingClientRect();
     expect(pixels.hasInk(new DOMRect(done.left, done.top, 20, done.height))).toBe(false);
   });
+
+  it("inlines stylesheet SVG fill and stroke while keeping url() gradients and defs", async () => {
+    const style = document.createElement("style");
+    style.textContent = [
+      ".t-svg-fill { fill: rgb(217, 119, 87); stroke: rgb(217, 119, 87); }",
+      ".t-svg-fill .t-detail { fill: rgb(255, 255, 255); stroke: none; }",
+      ".t-svg-stroke { fill: none; stroke: rgb(80, 220, 120); stroke-width: 4; }",
+    ].join("\n");
+    document.head.append(style);
+    using _cleanup = { [Symbol.dispose]: () => style.remove() };
+    using mounted = mountTable(
+      `<tr>
+        <td style="padding: 8px"><svg id="pkg" fill="none" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><linearGradient id="t-grad"><stop offset="0%" stop-color="rgb(40, 120, 255)"/><stop offset="100%" stop-color="rgb(40, 120, 255)"/></linearGradient></defs><rect x="0" y="0" width="8" height="24"/><rect class="t-detail" x="8" y="0" width="8" height="24"/><rect fill="url(#t-grad)" x="16" y="0" width="8" height="24"/></svg></td>
+        <td style="padding: 8px"><svg id="use-svg" class="t-svg-fill" width="24" height="24" viewBox="0 0 24 24"><defs><rect id="t-u" width="24" height="24"/></defs><use href="#t-u" fill="rgb(80, 160, 255)"/></svg></td>
+        <td style="padding: 8px"><svg id="line-svg" class="t-svg-stroke" width="24" height="24" viewBox="0 0 24 24"><line x1="0" y1="12" x2="24" y2="12"/></svg></td>
+      </tr>`,
+    );
+    const { table } = mounted;
+    const pixels = await readPng(await renderTablePng(table), table);
+    const pkg = document.getElementById("pkg")!.getBoundingClientRect();
+    const useSvg = document.getElementById("use-svg")!.getBoundingClientRect();
+    const lineSvg = document.getElementById("line-svg")!.getBoundingClientRect();
+    expect(pixels.at(pkg.left + 4, pkg.top + 12)).toEqual([217, 119, 87]);
+    expect(pixels.at(pkg.left + 12, pkg.top + 12)).toEqual([255, 255, 255]);
+    expect(pixels.at(pkg.left + 20, pkg.top + 12)).toEqual([40, 120, 255]);
+    expect(pixels.at(useSvg.left + 12, useSvg.top + 12)).toEqual([80, 160, 255]);
+    expect(pixels.at(lineSvg.left + 12, lineSvg.top + 12)).toEqual([80, 220, 120]);
+  });
 });
