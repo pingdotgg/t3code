@@ -24093,19 +24093,52 @@
     ],
     " Restore archived threads in Settings → Archive."
   ],
-  "4b6172890cda1538": [
-    "Archived ",
+  "db31012bb4a6e7ea": "La connexion a été perdue.",
+  "7f915be588985bc5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "one": ["Jusqu’à ", ["count"], " fil n’a pas été archivé."],
+        "other": ["Jusqu’à ", ["count"], " fils n’ont pas été archivés."]
+      }
+    ]
+  ],
+  "65d33e344d8ff609": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n’a pas été archivé."],
+        "other": [["count"], " fils n’ont pas été archivés."]
+      }
+    ]
+  ],
+  "d7168085c40678f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil archivé"],
+        "other": [["count"], " fils archivés"]
       }
     ],
-    ", but another environment failed"
+    ", mais ",
+    ["environment"],
+    " a échoué"
   ],
-  "f2326310d961b93b": "Failed to archive older threads",
+  "f318075b3fa226a7": ["Impossible d’archiver les fils sur ", ["environment"]],
+  "6fa17d8847740204": [
+    "Arrêté après l’archivage de ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
   "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
   "2cf8c7d6f8692bdb": "Awaiting commit",
   "da1a0ddf8f0d5cea": "Awaiting push",
@@ -24138,6 +24171,7 @@
     ]
   ],
   "9d675686afab38bc": "Will archive",
+  "9e0e71048f2e77ca": "Archivé",
   "d0ff4099e6940fbe": [
     "Also archive “",
     {
@@ -24155,6 +24189,7 @@
   "0bd329de7750c1c2": "This thread cannot be archived right now.",
   "22842290546b5d97": "Not included from this scope:",
   "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "aba7e8025f1ab49b": "Arrêt…",
   "2d7cdf1c5ee9f0aa": "Archiving…",
   "c6e1d4f94545dc5a": "Archive",
   "cc53b5d390836046": ["Ton du message du bot : ", ["emotion"]],

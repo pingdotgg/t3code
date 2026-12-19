@@ -22375,19 +22375,50 @@
     ],
     " Restore archived threads in Settings → Archive."
   ],
-  "4b6172890cda1538": [
-    "Archived ",
+  "db31012bb4a6e7ea": "连接已断开。",
+  "7f915be588985bc5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "other": ["最多 ", ["count"], " 个会话未归档。"]
+      }
+    ]
+  ],
+  "65d33e344d8ff609": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话未归档。"]
+      }
+    ]
+  ],
+  "d7168085c40678f4": [
+    "已归档 ",
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话"]
       }
     ],
-    ", but another environment failed"
+    "，但 ",
+    ["environment"],
+    " 失败"
   ],
-  "f2326310d961b93b": "Failed to archive older threads",
+  "f318075b3fa226a7": ["无法归档 ", ["environment"], " 上的会话"],
+  "6fa17d8847740204": [
+    "已归档 ",
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个会话"]
+      }
+    ],
+    " 后停止"
+  ],
   "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
   "2cf8c7d6f8692bdb": "Awaiting commit",
   "da1a0ddf8f0d5cea": "Awaiting push",
@@ -22420,6 +22451,7 @@
     ]
   ],
   "9d675686afab38bc": "Will archive",
+  "9e0e71048f2e77ca": "已归档",
   "d0ff4099e6940fbe": [
     "Also archive “",
     {
@@ -22437,6 +22469,7 @@
   "0bd329de7750c1c2": "This thread cannot be archived right now.",
   "22842290546b5d97": "Not included from this scope:",
   "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "aba7e8025f1ab49b": "正在停止…",
   "2d7cdf1c5ee9f0aa": "Archiving…",
   "c6e1d4f94545dc5a": "Archive",
   "cc53b5d390836046": ["机器人消息情绪：", ["emotion"]],

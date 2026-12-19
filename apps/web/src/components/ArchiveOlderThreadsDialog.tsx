@@ -10,7 +10,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import type { OrchestrationV2ArchiveOlderThreadsResult } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ArchiveOlderThreadsResult } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
@@ -28,9 +28,10 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import {
-  aggregateArchiveOlderExecution,
   aggregateArchiveOlderPreview,
   computeArchiveOlderTotal,
+  runArchiveOlderEnvironment,
+  summarizeArchiveOlderRun,
   totalArchiveOlderSkipped,
   type AggregatedArchiveOlderPreview,
   type ArchiveOlderEnvironmentTarget,
@@ -55,12 +56,21 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
 
-const useArchiveOlderRequest = create<{
-  request: (ArchiveOlderThreadsPlanRequest & { readonly key: string }) | null;
-}>(() => ({ request: null }));
+type OpenArchiveOlderRequest = ArchiveOlderThreadsPlanRequest & {
+  readonly key: string;
+  /** Aborted when the dialog closes in any way, which stops its run on the servers. */
+  readonly stop: AbortController;
+};
+
+const useArchiveOlderRequest = create<{ request: OpenArchiveOlderRequest | null }>(() => ({
+  request: null,
+}));
 
 export function openArchiveOlderThreadsDialog(request: ArchiveOlderThreadsPlanRequest) {
-  useArchiveOlderRequest.setState({ request: { ...request, key: randomUUID() } });
+  useArchiveOlderRequest.getState().request?.stop.abort();
+  useArchiveOlderRequest.setState({
+    request: { ...request, key: randomUUID(), stop: new AbortController() },
+  });
 }
 
 export function ArchiveOlderThreadsDialogHost() {
@@ -68,6 +78,7 @@ export function ArchiveOlderThreadsDialogHost() {
   const [retryCount, setRetryCount] = useState(0);
   if (!request) return null;
   const close = () => {
+    request.stop.abort();
     if (useArchiveOlderRequest.getState().request === request) {
       useArchiveOlderRequest.setState({ request: null });
     }
@@ -161,7 +172,7 @@ function ArchiveOlderThreadsDialog({
   close,
   onRetry,
 }: {
-  readonly request: ArchiveOlderThreadsPlanRequest;
+  readonly request: OpenArchiveOlderRequest;
   readonly close: () => void;
   readonly onRetry: () => void;
 }) {
@@ -176,7 +187,11 @@ function ArchiveOlderThreadsDialog({
   });
 
   const [includeAnchor, setIncludeAnchor] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [run, setRun] = useState<{
+    readonly archivedCount: number;
+    readonly stopping: boolean;
+  } | null>(null);
+  const busy = run !== null;
   const [previewState, setPreviewState] = useState<PreviewState>(() =>
     request.environments.length === 0
       ? {
@@ -316,9 +331,14 @@ function ArchiveOlderThreadsDialog({
     )} Restore archived threads in Settings → Archive.`;
   };
 
+  const requestStop = () => {
+    request.stop.abort();
+    setRun((current) => (current === null ? null : { ...current, stopping: true }));
+  };
+
   const handleConfirm = async () => {
     if (busy || previewState.status !== "ready" || totalToArchive === 0) return;
-    setBusy(true);
+    setRun({ archivedCount: 0, stopping: false });
 
     const environmentsToRun = previewState.perEnv.filter(
       ({ env, result }) =>
@@ -329,39 +349,30 @@ function ArchiveOlderThreadsDialog({
       .filter((entry) => !environmentsToRun.includes(entry))
       .map((entry) => entry.result.skipped);
 
-    const responses = await Promise.all(
-      environmentsToRun.map(async ({ env }) => ({
-        env,
-        result: await runArchiveOlder({
-          environmentId: env.environmentId,
-          input: {
-            dryRun: false,
-            target:
-              effectiveIncludeAnchor && env.ownsAnchor
-                ? { ...env.target, includeAnchor: true }
-                : env.target,
+    const archivedByEnvironment = new Map<EnvironmentId, number>();
+    const runs = await Promise.all(
+      environmentsToRun.map(({ env, result }) => {
+        const includeAnchorHere = effectiveIncludeAnchor && env.ownsAnchor;
+        return runArchiveOlderEnvironment({
+          env,
+          includeAnchor: includeAnchorHere,
+          plannedCount: result.eligibleCount + (includeAnchorHere ? 1 : 0),
+          stop: request.stop.signal,
+          call: (input, signal) =>
+            runArchiveOlder(
+              { environmentId: env.environmentId, input },
+              signal === undefined ? undefined : { signal },
+            ),
+          onProgress: (archivedCount) => {
+            archivedByEnvironment.set(env.environmentId, archivedCount);
+            const total = [...archivedByEnvironment.values()].reduce((sum, n) => sum + n, 0);
+            setRun((current) => (current === null ? null : { ...current, archivedCount: total }));
           },
-        }),
-      })),
+        });
+      }),
     );
 
-    const succeeded: Array<{
-      readonly environmentId: ArchiveOlderEnvironmentTarget["environmentId"];
-      readonly result: OrchestrationV2ArchiveOlderThreadsResult;
-    }> = [];
-    let firstError: unknown = null;
-    for (const response of responses) {
-      if (response.result._tag === "Success") {
-        succeeded.push({
-          environmentId: response.env.environmentId,
-          result: response.result.value,
-        });
-      } else if (!isAtomCommandInterrupted(response.result) && firstError === null) {
-        firstError = squashAtomCommandFailure(response.result);
-      }
-    }
-
-    const summary = aggregateArchiveOlderExecution(succeeded, untouchedSkipped);
+    const summary = summarizeArchiveOlderRun(runs, untouchedSkipped);
     for (const environmentId of summary.archivedEnvironmentIds) {
       refreshArchivedThreadsForEnvironment(environmentId);
     }
@@ -387,7 +398,21 @@ function ArchiveOlderThreadsDialog({
 
     close();
 
-    if (firstError !== null) {
+    const failure = summary.failures[0];
+    if (failure !== undefined) {
+      const reason = failure.connectionLost
+        ? gt`The connection was lost.`
+        : (thrownErrorMessage(failure.error, m) ?? gt`An error occurred.`);
+      const upToLeft =
+        summary.leftCount > 0
+          ? gt`${plural(
+              { count: summary.leftCount },
+              {
+                one: part`Up to ${{ count: summary.leftCount }} thread was not archived.`,
+                other: part`Up to ${{ count: summary.leftCount }} threads were not archived.`,
+              },
+            )}`
+          : null;
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -399,21 +424,39 @@ function ArchiveOlderThreadsDialog({
                     one: part`${{ count: summary.archivedCount }} thread`,
                     other: part`${{ count: summary.archivedCount }} threads`,
                   },
-                )}, but another environment failed`
-              : gt`Failed to archive older threads`,
-          description: thrownErrorMessage(firstError, m) ?? gt`An error occurred.`,
+                )}, but ${{ environment: failure.label }} failed`
+              : gt`Failed to archive threads on ${{ environment: failure.label }}`,
+          description: upToLeft === null ? reason : `${reason} ${upToLeft}`,
         }),
       );
       return;
     }
 
+    const leftDescription =
+      summary.leftCount > 0
+        ? gt`${plural(
+            { count: summary.leftCount },
+            {
+              one: part`${{ count: summary.leftCount }} thread was not archived.`,
+              other: part`${{ count: summary.leftCount }} threads were not archived.`,
+            },
+          )}`
+        : null;
+    const stopped = leftDescription !== null;
     let completionToastId: ReturnType<typeof toastManager.add> | null = null;
     completionToastId = toastManager.add(
       stackedThreadToast({
-        type: summary.archivedCount > 0 ? "success" : "info",
+        type: summary.archivedCount > 0 && !stopped ? "success" : "info",
         timeout: 8_000,
-        title:
-          summary.archivedCount > 0
+        title: stopped
+          ? gt`Stopped after archiving ${plural(
+              { count: summary.archivedCount },
+              {
+                one: part`${{ count: summary.archivedCount }} thread`,
+                other: part`${{ count: summary.archivedCount }} threads`,
+              },
+            )}`
+          : summary.archivedCount > 0
             ? gt`Archived ${plural(
                 { count: summary.archivedCount },
                 {
@@ -422,7 +465,7 @@ function ArchiveOlderThreadsDialog({
                 },
               )}`
             : gt`No threads archived`,
-        description: describeSkippedToast(summary.skipped),
+        description: leftDescription ?? describeSkippedToast(summary.skipped),
         ...(summary.archivedCount > 0
           ? {
               actionVariant: "outline" as const,
@@ -443,7 +486,9 @@ function ArchiveOlderThreadsDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (open) return;
+        if (busy) requestStop();
+        else close();
       }}
     >
       <DialogPopup className="sm:max-w-md">
@@ -528,18 +573,20 @@ function ArchiveOlderThreadsDialog({
                     <div className="space-y-1.5">
                       <div className="flex items-baseline justify-between gap-3">
                         <span className="text-muted-foreground">
-                          <T>Will archive</T>
+                          {run === null ? <T>Will archive</T> : <T>Archived</T>}
                         </span>
                         <span className="font-semibold text-foreground tabular-nums">
-                          {totalToArchive > 0
-                            ? gt`${plural(
-                                { count: totalToArchive },
-                                {
-                                  one: part`${{ count: totalToArchive }} thread`,
-                                  other: part`${{ count: totalToArchive }} threads`,
-                                },
-                              )}`
-                            : gt`No eligible threads`}
+                          {run !== null
+                            ? `${run.archivedCount} / ${totalToArchive}`
+                            : totalToArchive > 0
+                              ? gt`${plural(
+                                  { count: totalToArchive },
+                                  {
+                                    one: part`${{ count: totalToArchive }} thread`,
+                                    other: part`${{ count: totalToArchive }} threads`,
+                                  },
+                                )}`
+                              : gt`No eligible threads`}
                         </span>
                       </div>
                       {skippedTotal > 0 ? (
@@ -639,9 +686,22 @@ function ArchiveOlderThreadsDialog({
             </div>
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>
-              <T>Cancel</T>
-            </Button>
+            {run === null ? (
+              <Button type="button" variant="outline" onClick={close}>
+                <T>Cancel</T>
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" disabled={run.stopping} onClick={requestStop}>
+                {run.stopping ? (
+                  <>
+                    <Spinner size="xs" />
+                    <T>Stopping…</T>
+                  </>
+                ) : (
+                  <T>Stop</T>
+                )}
+              </Button>
+            )}
             <Button
               type="submit"
               disabled={busy || previewState.status !== "ready" || totalToArchive === 0}

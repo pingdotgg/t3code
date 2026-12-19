@@ -7,6 +7,8 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2ArchiveOlderThreadsResult,
+  type OrchestrationV2ArchiveOlderThreadsTarget,
   type OrchestrationV2Command,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -925,6 +927,118 @@ it.effect(
       expect(
         (yield* orchestrator.getThreadProjection(bulkOlderIds[0]!)).thread.archivedAt,
       ).toBeNull();
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "archiveOlderThreads with a limit continues each call after the last one's threads",
+  () => {
+    const projectId = ProjectId.make("project:bulk-archive:batches");
+    const layer = makeLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const baseMs = Date.parse("2026-06-01T12:00:00.000Z");
+      const atOffsetMinutes = (minutes: number) => DateTime.makeUnsafe(baseMs + minutes * 60_000);
+      const createAndSettle = (id: string, settledAt: DateTime.Utc) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make(id);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId,
+            projectId,
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make(`settle:${id}`),
+            threadId,
+            settledAt,
+          });
+          return threadId;
+        });
+
+      const anchorTime = atOffsetMinutes(80);
+      const anchorId = yield* createAndSettle("batch-anchor", anchorTime);
+      const olderIds: ThreadId[] = [];
+      for (let i = 0; i < 7; i += 1) {
+        olderIds.push(yield* createAndSettle(`batch-old-${i}`, atOffsetMinutes(70 - i)));
+      }
+      const runningId = olderIds[2]!;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("batch:run"),
+        threadId: runningId,
+        messageId: MessageId.make("batch:msg"),
+        text: "Still working",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:batch-resettled-running"),
+            type: "thread.settled",
+            threadId: runningId,
+            occurredAt: atOffsetMinutes(68),
+            payload: {
+              ...(yield* orchestrator.getThreadProjection(runningId)).thread,
+              settledOverride: "settled",
+              settledAt: atOffsetMinutes(68),
+            },
+          },
+        ],
+      });
+
+      const results: OrchestrationV2ArchiveOlderThreadsResult[] = [];
+      let target: OrchestrationV2ArchiveOlderThreadsTarget | undefined = {
+        type: "settled_before",
+        before: { settledAt: DateTime.formatIso(anchorTime), threadId: anchorId },
+        anchorThreadId: anchorId,
+        includeAnchor: true,
+      };
+      while (target !== undefined && results.length < 10) {
+        const result: OrchestrationV2ArchiveOlderThreadsResult = yield* threads.archiveOlderThreads(
+          {
+            dryRun: false,
+            target,
+            limit: 3,
+          },
+        );
+        results.push(result);
+        target = result.next;
+      }
+
+      // The running thread takes a place in the first call, is counted once, and is never retried.
+      expect(results.map((result) => [result.archivedCount, result.anchorArchived])).toEqual([
+        [3, true],
+        [3, false],
+        [1, false],
+      ]);
+      expect(results.map((result) => result.skipped)).toEqual([
+        { running: 1, delegatedTasks: 0, pinned: 0, unavailable: 0 },
+        { running: 0, delegatedTasks: 0, pinned: 0, unavailable: 0 },
+        { running: 0, delegatedTasks: 0, pinned: 0, unavailable: 0 },
+      ]);
+      for (const archivedId of [anchorId, ...olderIds.filter((id) => id !== runningId)]) {
+        expect(
+          (yield* orchestrator.getThreadProjection(archivedId)).thread.archivedAt,
+        ).not.toBeNull();
+      }
+      expect((yield* orchestrator.getThreadProjection(runningId)).thread.archivedAt).toBeNull();
     }).pipe(Effect.provide(layer));
   },
 );
