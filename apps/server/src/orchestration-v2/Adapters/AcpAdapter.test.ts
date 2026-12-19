@@ -2977,6 +2977,76 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("appends a late chunk to its own terminal after other terminals exit", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("lateChunk.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("both", "run both", "execute", "in_progress", {
+                content: [
+                  { type: "terminal", terminalId: "a" },
+                  { type: "terminal", terminalId: "b" },
+                ],
+              }),
+            );
+            for (const [terminalId, text] of [
+              ["a", "done"],
+              ["b", "bee"],
+              ...Array.from({ length: 8 }, (_, i) => [`other-${i}`, "x"]),
+            ]) {
+              yield* ctrl.emitSessionUpdate(u.termChunk(terminalId!, text!));
+              yield* ctrl.emitSessionUpdate(u.term(terminalId!, { exitStatus: { exitCode: 0 } }));
+            }
+            yield* ctrl.emitSessionUpdate(
+              u.tcu("both", { content: [{ type: "terminal", terminalId: "a" }] }),
+            );
+            yield* ctrl.emitSessionUpdate(u.termChunk("a", "!"));
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const outputs = acp
+        .items()
+        .flatMap((i) =>
+          i.type === "command_execution" && i.title !== "Terminal" ? [i.output ?? ""] : [],
+        );
+      assert.equal(outputs.at(-1), "done!");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps a tool's output when a chunk arrives after its terminal output was dropped",
+    () =>
+      Effect.gen(function* () {
+        const noisy = (fill: string) => fill.repeat(4 * 320 * 1024);
+        const acp = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("evicted.onPrompt")(function* (_p, _o, ctrl) {
+              for (let index = 0; index < 10; index += 1) {
+                const terminalId = `noisy-${index}`;
+                yield* ctrl.emitSessionUpdate(u.term(terminalId, { command: `build ${index}` }));
+                yield* ctrl.emitSessionUpdate(u.termChunk(terminalId, noisy(`${index}`)));
+                yield* ctrl.emitSessionUpdate(u.term(terminalId, { exitStatus: { exitCode: 0 } }));
+              }
+              yield* ctrl.emitSessionUpdate(u.termChunk("noisy-0", "late"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("noisy-9", "late"));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acp.thread.turn("run");
+        const lastOutput = (title: string) =>
+          acp
+            .items()
+            .flatMap((i) => (i.type === "command_execution" && i.title === title ? [i.output] : []))
+            .at(-1);
+        assert.equal(lastOutput("build 0"), noisy("0").slice(-320 * 1024));
+        assert.equal(lastOutput("build 9"), `${noisy("9")}late`.slice(-320 * 1024));
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;

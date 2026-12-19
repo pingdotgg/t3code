@@ -5,6 +5,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import {
   decideToolCallUpdateEmission,
   applyAcpAgentTerminalUpdate,
+  makeAcpAgentTerminals,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
   mergeToolCallState,
@@ -1223,6 +1224,60 @@ describe("AcpRuntimeModel", () => {
     expect(state!.outputBytes).toBeLessThanOrEqual(4 * projectedChars);
     expect(state!.outputBytes).toBe(Buffer.byteLength(state!.output));
     expect(state!.output.slice(-projectedChars)).toBe(full.slice(-projectedChars));
+  });
+
+  describe("makeAcpAgentTerminals", () => {
+    const chunk = (terminalId: string, text: string) =>
+      ({
+        sessionUpdate: "terminal_output_chunk",
+        terminalId,
+        data: Buffer.from(text).toString("base64"),
+      }) as const;
+    const exit = (terminalId: string) =>
+      ({ sessionUpdate: "terminal_update", terminalId, exitStatus: { exitCode: 0 } }) as const;
+    const full = "x".repeat(4 * 320 * 1024);
+
+    it("drops the output of the least recently updated exited terminals past the budget", () => {
+      const terminals = makeAcpAgentTerminals(() => false);
+      terminals.apply("s", chunk("running", full));
+      for (let index = 0; index < 12; index += 1) {
+        terminals.apply("s", chunk(`t${index}`, full));
+        terminals.apply("s", exit(`t${index}`));
+      }
+      // A late patch makes t4 the most recent, so it outlives the terminals after it.
+      terminals.apply("s", chunk("t4", "!"));
+      terminals.apply("s", chunk("t12", full));
+      terminals.apply("s", exit("t12"));
+
+      const retained = Array.from({ length: 13 }, (_, index) => terminals.get("s", `t${index}`)!);
+      expect(retained.flatMap((state, index) => (state.outputEvicted ? [] : [index]))).toEqual([
+        4, 6, 7, 8, 9, 10, 11, 12,
+      ]);
+      expect(retained.every((state) => state.exitStatus?.exitCode === 0)).toBe(true);
+      expect(terminals.get("s", "running")!.output).toBe(full);
+      expect(terminals.get("s", "t4")!.output.endsWith("x!")).toBe(true);
+
+      // A chunk has nothing to append to; a snapshot replaces the output and is kept.
+      expect(terminals.apply("s", chunk("t0", "late")).output).toBe("");
+      const replaced = terminals.apply("s", {
+        sessionUpdate: "terminal_update",
+        terminalId: "t0",
+        output: { data: Buffer.from("fresh").toString("base64") },
+      });
+      expect([replaced.output, replaced.outputEvicted]).toEqual(["fresh", undefined]);
+    });
+
+    it("forgets exited terminals past the count, except pinned ones", () => {
+      const terminals = makeAcpAgentTerminals((terminalId) => terminalId === "t0");
+      for (let index = 0; index < 300; index += 1) {
+        terminals.apply("s", chunk(`t${index}`, "ok"));
+        terminals.apply("s", exit(`t${index}`));
+      }
+      expect(terminals.get("s", "t0")?.exitStatus).toEqual({ exitCode: 0 });
+      expect(terminals.get("s", "t1")).toBeUndefined();
+      expect(terminals.get("s", "t44")).toBeUndefined();
+      expect(terminals.get("s", "t45")?.output).toBe("ok");
+    });
   });
 
   it("projects binary ACP content without retaining encoded payloads", () => {

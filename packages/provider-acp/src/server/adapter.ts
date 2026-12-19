@@ -96,7 +96,7 @@ import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresen
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
-  applyAcpAgentTerminalUpdate,
+  makeAcpAgentTerminals,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
@@ -115,7 +115,6 @@ import {
   withTrackedPermissionToolCall,
   type AcpPermissionRequest,
   type AcpPlanUpdate,
-  type AcpAgentTerminalState,
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
@@ -3000,7 +2999,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
-        const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
+        // A roster terminal reads as running again once its exit status is forgotten.
+        const agentTerminals = makeAcpAgentTerminals((terminalId) =>
+          (agentBackgroundWork ?? []).some(
+            (work) => work.type === "terminal" && work.terminalId === terminalId,
+          ),
+        );
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
           readonly toolCallId: string;
@@ -3049,7 +3053,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ).flatMap((terminalId) => {
             const command =
               clientTerminals?.readCommandLine(terminalId) ??
-              agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.command;
+              agentTerminals.get(sessionId, terminalId)?.command;
             return command === undefined ? [] : [command];
           });
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
@@ -3606,8 +3610,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (work) =>
               work.type !== "terminal" ||
               typeof work.terminalId !== "string" ||
-              agentTerminalsById.get(sessionScopedId(sessionId, work.terminalId))?.exitStatus ===
-                undefined,
+              agentTerminals.get(sessionId, work.terminalId)?.exitStatus === undefined,
           );
         const pendingAgentBackgroundTerminals = (
           sessionId: string,
@@ -3617,9 +3620,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const taskId = work.terminalId.trim();
             if (taskId === "") return [];
             const description =
-              agentTerminalsById
-                .get(sessionScopedId(sessionId, work.terminalId))
-                ?.command?.trim() || undefined;
+              agentTerminals.get(sessionId, work.terminalId)?.command?.trim() || undefined;
             return [
               {
                 taskId,
@@ -8151,12 +8152,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
-          agentTerminalsById.set(terminalKey, next);
+          const next = agentTerminals.apply(notification.sessionId, update);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
+          // Its tools keep the output they already show; projecting would blank it.
+          if (next.outputEvicted) return true;
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)

@@ -62,6 +62,8 @@ export interface AcpAgentTerminalState {
   readonly outputBytes: number;
   readonly exitStatus?: EffectAcpSchema.TerminalExitStatus;
   readonly pendingOutputBytes?: Uint8Array;
+  /** The exited terminal's output was dropped to bound memory, so `output` is not what it wrote. */
+  readonly outputEvicted?: true;
 }
 
 type AcpAgentTerminalUpdate = Extract<
@@ -75,6 +77,9 @@ export const MAX_AGENT_TERMINAL_OUTPUT_CHARS = 320 * 1024;
 const MAX_ACP_TERMINAL_OUTPUT_BYTES = 4 * MAX_AGENT_TERMINAL_OUTPUT_CHARS;
 const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 256 * 1024;
 const MAX_ACP_TERMINAL_FRAME_BYTES = 16 * 1024 * 1024;
+// Agents patch a terminal after it exits, so exited output is kept, least recently updated first out.
+const MAX_EXITED_AGENT_TERMINAL_OUTPUT_BYTES = 8 * MAX_ACP_TERMINAL_OUTPUT_BYTES;
+const MAX_EXITED_AGENT_TERMINALS = 256;
 
 function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   if (encoded.length > Math.ceil(MAX_ACP_TERMINAL_FRAME_BYTES / 3) * 4) {
@@ -159,6 +164,8 @@ export function applyAcpAgentTerminalUpdate(
 ): AcpAgentTerminalState {
   const current = previous ?? { output: "", outputBytes: 0 };
   if (update.sessionUpdate === "terminal_output_chunk") {
+    // A chunk appends, and the text it would append to is gone.
+    if (current.outputEvicted) return current;
     const decoded = decodeTerminalOutputChunk(current.pendingOutputBytes, update.data);
     if (decoded === undefined) return current;
     const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = current;
@@ -189,7 +196,11 @@ export function applyAcpAgentTerminalUpdate(
         ? { text: "" }
         : decodeTerminalOutputChunk(undefined, update.output.data);
     if (decoded !== undefined) {
-      const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
+      const {
+        pendingOutputBytes: _pendingOutputBytes,
+        outputEvicted: _outputEvicted,
+        ...withoutPendingOutputBytes
+      } = next;
       next = {
         ...withoutPendingOutputBytes,
         ...appendTerminalOutput("", 0, decoded.text),
@@ -200,7 +211,7 @@ export function applyAcpAgentTerminalUpdate(
     }
   }
   if (update.exitStatus === null) {
-    const { exitStatus: _exitStatus, ...withoutExitStatus } = next;
+    const { exitStatus: _exitStatus, outputEvicted: _outputEvicted, ...withoutExitStatus } = next;
     next = withoutExitStatus;
   } else if (update.exitStatus !== undefined) {
     const pendingText =
@@ -215,6 +226,57 @@ export function applyAcpAgentTerminalUpdate(
     };
   }
   return next;
+}
+
+/**
+ * Agent terminal states for one adapter session. Running terminals are kept whole. Exited ones
+ * keep their output within a byte budget and their command and exit status within a count, so a
+ * long session does not hold every command it ever ran. `isPinned` names terminals whose exit
+ * status must outlive the count.
+ */
+export function makeAcpAgentTerminals(isPinned: (terminalId: string) => boolean) {
+  const terminals = new Map<
+    string,
+    { readonly terminalId: string; readonly state: AcpAgentTerminalState }
+  >();
+  // Exited terminals, least recently updated first.
+  const exited = new Set<string>();
+  let exitedOutputBytes = 0;
+  const keyOf = (sessionId: string, terminalId: string): string =>
+    JSON.stringify([sessionId, terminalId]);
+  return {
+    get: (sessionId: string, terminalId: string): AcpAgentTerminalState | undefined =>
+      terminals.get(keyOf(sessionId, terminalId))?.state,
+    apply: (sessionId: string, update: AcpAgentTerminalUpdate): AcpAgentTerminalState => {
+      const key = keyOf(sessionId, update.terminalId);
+      const previous = terminals.get(key)?.state;
+      const next = applyAcpAgentTerminalUpdate(previous, update);
+      if (exited.delete(key)) exitedOutputBytes -= previous?.outputBytes ?? 0;
+      terminals.set(key, { terminalId: update.terminalId, state: next });
+      if (next.exitStatus === undefined) return next;
+      exited.add(key);
+      exitedOutputBytes += next.outputBytes;
+      for (const oldest of exited) {
+        if (exitedOutputBytes <= MAX_EXITED_AGENT_TERMINAL_OUTPUT_BYTES) break;
+        const entry = terminals.get(oldest);
+        if (entry === undefined || entry.state.outputBytes === 0) continue;
+        exitedOutputBytes -= entry.state.outputBytes;
+        terminals.set(oldest, {
+          ...entry,
+          state: { ...entry.state, output: "", outputBytes: 0, outputEvicted: true },
+        });
+      }
+      for (const oldest of exited) {
+        if (exited.size <= MAX_EXITED_AGENT_TERMINALS) break;
+        const entry = terminals.get(oldest);
+        if (oldest === key || (entry !== undefined && isPinned(entry.terminalId))) continue;
+        exitedOutputBytes -= entry?.state.outputBytes ?? 0;
+        exited.delete(oldest);
+        terminals.delete(oldest);
+      }
+      return next;
+    },
+  };
 }
 
 export type AcpPlanUpdate =
