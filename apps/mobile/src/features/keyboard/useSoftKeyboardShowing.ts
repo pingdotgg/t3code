@@ -1,22 +1,24 @@
 import { useSyncExternalStore } from "react";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 
-// `useKeyboardState` only flips on willShow and didHide. This follows the will-events, so a
-// layout that makes room for the keyboard gives it back as soon as the keyboard starts hiding.
+// Follows the will-events, so a layout that makes room for the keyboard gives it back as soon as
+// the keyboard starts hiding. Android's inset re-sync (e.g. on activity recreation after the
+// keyboard closed while the app was away) emits only didShow/didHide, so those count too.
 let keyboardShowing = KeyboardController.isVisible();
 function subscribeKeyboardShowing(onChange: () => void) {
   keyboardShowing = KeyboardController.isVisible();
-  const willShow = KeyboardEvents.addListener("keyboardWillShow", () => {
-    keyboardShowing = true;
+  const set = (showing: boolean) => () => {
+    keyboardShowing = showing;
     onChange();
-  });
-  const willHide = KeyboardEvents.addListener("keyboardWillHide", () => {
-    keyboardShowing = false;
-    onChange();
-  });
+  };
+  const subscriptions = [
+    KeyboardEvents.addListener("keyboardWillShow", set(true)),
+    KeyboardEvents.addListener("keyboardDidShow", set(true)),
+    KeyboardEvents.addListener("keyboardWillHide", set(false)),
+    KeyboardEvents.addListener("keyboardDidHide", set(false)),
+  ];
   return () => {
-    willShow.remove();
-    willHide.remove();
+    for (const subscription of subscriptions) subscription.remove();
   };
 }
 const getKeyboardShowing = () => keyboardShowing;
