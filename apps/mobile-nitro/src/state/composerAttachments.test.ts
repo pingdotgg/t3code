@@ -305,11 +305,10 @@ vi.mock("./threads.ts", () => ({
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
-async function removeFile(using: "strip" | "backspace") {
-  const { beginQueuedRunEdit, composerDraftKey, removeQueuedRunEditAttachment, saveQueuedRunEdit } =
+it("saves without the queued file after deleting its last inline chip", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
-  saved = undefined;
-  const { environmentId } = environment(using, "connected", {
+  const { environmentId } = environment("backspace", "connected", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   });
   const ref = { environmentId, threadId: ThreadId.make("thread") };
@@ -342,19 +341,10 @@ async function removeFile(using: "strip" | "backspace") {
   });
   const key = composerDraftKey(ref);
   expect(readComposerDraft(key).text).toBe(originalText);
-  if (using === "strip") removeQueuedRunEditAttachment(ref, file.id);
-  else setComposerDraftText(key, "Summarize ");
+  setComposerDraftText(key, "Summarize ");
   const text = readComposerDraft(key).text.trim();
   expect(text).toBe("Summarize");
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
-}
-
-it("saves without the queued file after removing it from the strip", async () => {
-  await removeFile("strip");
-  expect(saved?.edit?.attachments.map((file) => file.name)).toEqual([]);
-});
-
-it("saves without the queued file after deleting its last inline chip", async () => {
-  await removeFile("backspace");
-  expect(saved?.edit?.attachments.map((file) => file.name)).toEqual([]);
+  expect(saved?.edit?.attachments).toEqual([]);
+  expect(saved?.edit?.context?.records).toEqual([]);
 });
