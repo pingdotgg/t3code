@@ -125,12 +125,15 @@ const GitCafeComment = Schema.Struct({
   author: Actor,
   body: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
+  updatedAt: Schema.optional(IsoDateTime),
   path: Schema.NullOr(Schema.String),
   // Only positive lines anchor review threads; the API allows any integer.
   line: Schema.NullOr(Schema.Int),
   side: Schema.NullOr(Schema.Literals(["left", "right"])),
   commitOid: Schema.NullOr(Schema.String),
   resolvedAt: Schema.NullOr(IsoDateTime),
+  hiddenAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  deletedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   capabilities: Schema.optional(CommentCapabilities),
 });
 type GitCafeComment = typeof GitCafeComment.Type;
@@ -477,6 +480,7 @@ const REVIEW_STATES = {
 
 export function toActivity(input: {
   readonly comments: typeof GitCafeComments.Type;
+  readonly previousComments?: ReadonlyArray<PullRequestComment> | undefined;
   readonly reviews: typeof GitCafeReviews.Type;
   readonly commits: typeof GitCafeCommits.Type;
   readonly reactions?: typeof GitCafeReactions.Type;
@@ -485,11 +489,21 @@ export function toActivity(input: {
 }): ProviderChangeRequestActivity {
   const { host } = input;
   const reactions = input.reactions === undefined ? undefined : toReactions(input.reactions, host);
+  const previous = new Map(input.previousComments?.map((comment) => [comment.id, comment]));
+  const editTime = (comment: GitCafeComment) => {
+    const before = previous.get(comment.id);
+    if (before?.body === (comment.body ?? "")) return before.editedAt;
+    const { createdAt, updatedAt, resolvedAt, hiddenAt, deletedAt } = comment;
+    const priorTimes = [createdAt, hiddenAt, deletedAt, before ? null : resolvedAt];
+    const isEdit = priorTimes.every((at) => !at || Date.parse(updatedAt ?? "") > Date.parse(at));
+    return isEdit ? updatedAt : undefined;
+  };
   const remark = (comment: GitCafeComment) => ({
     id: comment.id,
     author: toActor(comment.author, host),
     body: comment.body ?? "",
     createdAt: comment.createdAt,
+    editedAt: editTime(comment),
     url: null,
     ...(comment.capabilities === undefined ? {} : { canEdit: comment.capabilities.edit }),
     ...(reactions === undefined ? {} : { reactions: reactions.byComment.get(comment.id) ?? [] }),
