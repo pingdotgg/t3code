@@ -417,6 +417,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       capabilities: CAPABILITIES,
       standalone: DESCRIPTOR,
       parseIssueUrl: parseLinearIssueUrl,
+      fetchMedia: linear.fetchUpload,
 
       probeCredential: ({ token }) =>
         linear.viewer(token).pipe(

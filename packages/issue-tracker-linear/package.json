@@ -7,6 +7,10 @@
       "types": "./src/shared/issueUrl.ts",
       "import": "./src/shared/issueUrl.ts"
     },
+    "./shared/mediaUrl": {
+      "types": "./src/shared/mediaUrl.ts",
+      "import": "./src/shared/mediaUrl.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"

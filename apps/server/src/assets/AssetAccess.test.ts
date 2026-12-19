@@ -55,6 +55,12 @@ import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
@@ -221,6 +227,27 @@ const layerTest = Layer.mergeAll(
   ),
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const layerAssetRouteTest = layerAssetRoute.pipe(
+  Layer.provide(IssueService.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.succeed(
+        IssueTrackerRegistry.IssueTrackerRegistry,
+        IssueTrackerRegistry.fromTrackers([]),
+      ),
+      IssueTrackerBindings.layer,
+      RuntimeLayer.layerProjectService,
+    ),
+  ),
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectEnrichmentService.layer,
+      ServerSettings.layerTest(),
+      SqlitePersistence.layerMemory,
+    ),
+  ),
+);
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
   describe("readMcpAppHtml", () => {
@@ -1975,7 +2002,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         }).pipe(Effect.provide(shared));
 
         const { handler, dispose } = HttpRouter.toWebHandler(
-          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          layerAssetRouteTest.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
           { disableLogger: true },
         );
         yield* Effect.addFinalizer(() => Effect.promise(dispose));
@@ -2041,7 +2068,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           }).pipe(Effect.provide(shared));
 
           const { handler, dispose } = HttpRouter.toWebHandler(
-            layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+            layerAssetRouteTest.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
             { disableLogger: true },
           );
           yield* Effect.addFinalizer(() => Effect.promise(dispose));

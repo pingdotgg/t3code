@@ -3,6 +3,7 @@ import type {
   AssetImageDimensions,
   AssetResource,
   EnvironmentId,
+  ISSUE_TRACKER_MEDIA_ASSET,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -399,6 +400,7 @@ type ChatMarkdownAssetResource = Extract<
       | "draft-workspace-file"
       | "media-file"
       | typeof SOURCE_CONTROL_MEDIA_ASSET
+      | typeof ISSUE_TRACKER_MEDIA_ASSET
       | "tool-output-image";
   }
 >;

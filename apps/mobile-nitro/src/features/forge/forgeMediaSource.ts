@@ -1,10 +1,6 @@
 import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { credentialedMedia } from "@t3tools/client-runtime/credentialed-media";
+import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 
 import type { AssetUrlState } from "../../state/assets.ts";
 
@@ -24,17 +20,9 @@ export function forgeMediaSource(
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
   const direct = withHttpsScheme(url);
-  const fetchUrl = sourceControlClients.mediaUrl(direct)?.fetchUrl;
-  return location && fetchUrl
-    ? {
-        environmentId: location.environmentId,
-        resource: {
-          _tag: SOURCE_CONTROL_MEDIA_ASSET,
-          cwd: location.cwd,
-          url: fetchUrl,
-          ...(location.repository ? { repository: location.repository } : {}),
-        },
-      }
+  const media = location && credentialedMedia(direct, location);
+  return location && media
+    ? { environmentId: location.environmentId, resource: media.resource }
     : { url: direct };
 }
 
