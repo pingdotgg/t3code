@@ -1533,9 +1533,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
   // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
-  const expansionLimit = Math.max(256, 4 * line.length);
-  let repeatBudget = expansionLimit;
-  let tabCredited = 0;
+  let repeatBudget = Math.max(256, 4 * line.length);
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1694,36 +1692,30 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if (command === "I") {
-          // Bound padding on short lines, and let the padding it adds be erased like REP output.
-          plainParts = undefined;
-          const next = Math.min(
-            nextTabStop(col, distance),
-            Math.max(length, col, columnLimit, expansionLimit),
-          );
-          // Credit each padded column once so repeated tabs cannot grow the budget past linear.
-          eraseBudget += Math.max(0, next - Math.max(length, columnLimit, tabCredited));
-          tabCredited = Math.max(tabCredited, next);
-          moveTo(next);
-        } else if (command === "Z") {
+        else if (command === "Z") {
           // Backtab from an exact stop moves to the preceding stop.
           const next = Math.max(0, (Math.ceil(col / TAB_WIDTH) - distance) * TAB_WIDTH);
           if (next !== col) {
             plainParts = undefined;
             moveTo(next);
           }
-        } else if ("CDGHf".includes(command!)) {
-          if ("CDG".includes(command!)) plainParts = undefined;
+        } else if ("CDGHIf".includes(command!)) {
+          if ("CDGI".includes(command!)) plainParts = undefined;
           const next =
-            command === "C"
-              ? col + distance
-              : command === "D"
-                ? col - distance
-                : command === "G"
-                  ? distance - 1
-                  : (second || 1) - 1;
+            command === "I"
+              ? nextTabStop(col, distance)
+              : command === "C"
+                ? col + distance
+                : command === "D"
+                  ? col - distance
+                  : command === "G"
+                    ? distance - 1
+                    : (second || 1) - 1;
           // Keep existing columns addressable without expanding short lines far beyond their input.
-          moveTo(Math.max(0, Math.min(Math.max(length, col, columnLimit), next)));
+          const limit = Math.max(length, col, columnLimit);
+          // A tab may still reach the stop just past that limit, as a literal tab can.
+          const reach = command === "I" ? Math.ceil(limit / TAB_WIDTH) * TAB_WIDTH : limit;
+          moveTo(Math.max(0, Math.min(reach, next)));
         }
         continue;
       }

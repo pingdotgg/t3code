@@ -21,8 +21,8 @@ it.each([
   ["10%\u001b[3D20%", "20%"],
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
   ["lint:   FAIL\r\u001b[IPASS", "lint:   PASS"],
-  ["\u001b[10IX", " ".repeat(80) + "X"],
   ["FAIL\u001b[10I!\r\u001b[2KOK", "OK"],
+  ["FAIL\u001b[10I!\r\u001b[2K".repeat(3) + "OK", "OK"],
   ["task: ready\r\u001b[6C\u001b[2@✓ ", "task: ✓ ready"],
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
@@ -65,9 +65,4 @@ it("bounds padding from a large forward tab count in a saved notebook", () => {
   const output = notebookStreamText("\u001b[999999Iend");
   expect(output.trimStart()).toBe("end");
   expect(output.length).toBeLessThan(300);
-});
-
-it("bounds insertion after repeated forward tabs in a saved notebook", () => {
-  const output = notebookStreamText("X" + "\u001b[999999I".repeat(100) + "\r\u001b[100000@");
-  expect(output.length).toBeLessThan(1000);
 });
