@@ -23,6 +23,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { maskBroadcastText } from "~/hooks/useBroadcastMode";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -1179,3 +1180,36 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+// regression: Broadcast mode marked the paragraph holding a masked paste, the editor redrew the
+// marked paragraph, and the redraw was marked again until the window froze
+it("masks a pasted address during Broadcast mode without redrawing the composer forever", async () => {
+  await using screen = await mountEditor("");
+  const { editor } = screen;
+  const stop = maskBroadcastText(document);
+  let mutations = 0;
+  // Stops masking after a runaway, so a regression fails here instead of freezing the page.
+  const watch = new MutationObserver((changes) => {
+    mutations += changes.length;
+    if (mutations > 100) stop?.();
+  });
+  watch.observe(editor.view.dom, { subtree: true, childList: true, attributes: true });
+  using _mask = {
+    [Symbol.dispose]: () => {
+      watch.disconnect();
+      stop?.();
+    },
+  };
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Open http://127.0.0.1:3000");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  // Mutation callbacks are microtasks, so every redraw has run once the paste settles.
+  expect(mutations).toBeLessThan(20);
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Open http://127.0.0.1:3000");
+  const masked = Array.from(CSS.highlights.get("broadcast") ?? [], (range) =>
+    range.startContainer.textContent?.slice(range.startOffset, range.endOffset),
+  );
+  expect(masked).toEqual(["127.0.0.1"]);
+});
