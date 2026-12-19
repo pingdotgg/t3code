@@ -58,6 +58,14 @@ export function applyCoreAppearance(settings: ClientSettings, typographyAdvanced
     `${Math.max(contrast - 100, 0) / 4}%`,
   );
   root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
+  // Fully opaque glass shows nothing behind it, so it keeps no backdrop filter compositing.
+  if (settings.glassOpacity === 100) {
+    root.style.setProperty("--glass-blur", "0px");
+    root.style.setProperty("--glass-backdrop-filter", "none");
+  } else {
+    root.style.removeProperty("--glass-blur");
+    root.style.removeProperty("--glass-backdrop-filter");
+  }
   root.style.setProperty("--panel-animation-duration", `${settings.panelAnimationDurationMs}ms`);
 
   const sans = appearanceFontStack(settings.fontFamilySans, DEFAULT_SANS_FONT_STACK);

@@ -1044,10 +1044,20 @@ html[data-theme-id="iris"] {
   }
 }
 
+@utility glass-backdrop {
+  -webkit-backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+  backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
@@ -1056,8 +1066,7 @@ html[data-theme-id="iris"] {
 
 @utility dialog-glass {
   background: color-mix(in srgb, var(--t3-canvas) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
   border-color: color-mix(
     in srgb,
     color-mix(in srgb, var(--t3-text) 10%, transparent),
@@ -1083,8 +1092,8 @@ html[data-theme-id="iris"] {
 
 @utility dialog-backdrop {
   background: color-mix(in srgb, var(--t3-canvas) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(4px));
+  backdrop-filter: var(--glass-backdrop-filter, blur(4px));
 
   @variant dark {
     background: color-mix(in srgb, var(--t3-canvas) 64%, transparent);
@@ -1101,8 +1110,8 @@ html[data-theme-id="iris"] {
     var(--dropdown-glass-surface) 18%,
     color-mix(in srgb, var(--dropdown-glass-surface) var(--glass-opacity), transparent)
   );
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
+  backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
   border: 1px solid
     color-mix(
       in srgb,

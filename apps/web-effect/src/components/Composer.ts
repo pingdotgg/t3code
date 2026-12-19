@@ -7966,7 +7966,7 @@ const SURFACE_VARS = [
 ].join(" ");
 
 const SURFACE =
-  "relative z-10 rounded-2xl p-px bg-(--chat-composer-glass-surface)/(--glass-opacity) shadow-composer backdrop-blur-(--glass-blur) backdrop-saturate-(--glass-saturation) after:pointer-events-none after:absolute after:inset-0 after:z-1 after:rounded-[inherit] after:border dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-(color:--chat-composer-highlight)";
+  "relative z-10 rounded-2xl p-px bg-(--chat-composer-glass-surface)/(--glass-opacity) shadow-composer glass-backdrop after:pointer-events-none after:absolute after:inset-0 after:z-1 after:rounded-[inherit] after:border dark:shadow-none dark:after:inset-shadow-2xs dark:after:inset-shadow-(color:--chat-composer-highlight)";
 
 const SendArrow = <M>(h: Html.H<M>) =>
   h
