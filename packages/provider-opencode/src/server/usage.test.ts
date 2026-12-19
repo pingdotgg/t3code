@@ -349,6 +349,49 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("gives NVIDIA-provider models a rate model LiteLLM prices", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+      );
+      const created = 1780000000000;
+      const models = [
+        "z-ai/glm-5.3-flash",
+        "minimaxai/minimax-m3.1-flash",
+        "moonshotai/kimi-k3.1-pro",
+      ];
+      for (const [seq, id] of models.entries()) {
+        yield* db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+          `assistant-${seq}`,
+          "session-1",
+          "assistant",
+          seq,
+          created + seq,
+          JSON.stringify({
+            time: { created: created + seq },
+            agent: "build",
+            model: { id, providerID: "nvidia", variant: "default" },
+            content: [],
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      }
+
+      const result = yield* readOpenCodeUsage(dir, 0);
+      // LiteLLM's nvidia_nim entries carry no prices and bare names are ambiguous across resellers.
+      assert.deepStrictEqual(
+        result.files.flatMap((file) => file.records).map((record) => record.rateModel),
+        ["zai/glm-5.3-flash", "minimax/minimax-m3.1-flash", "moonshot/kimi-k3.1-pro"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rereads only new OpenCode 2 messages after a WAL checkpoint", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -552,13 +595,13 @@ describe("openCodeUsageReader", () => {
       // Disk cache file is written into stateDir so a cold restart can reuse it.
       yield* awaitOpenCodeUsageCachePersisted(stateDir);
       const persisted = yield* fileSystem.readFileString(
-        path.join(stateDir, "usage-opencode-cache-v2.json"),
+        path.join(stateDir, "usage-opencode-cache-v1.json"),
       );
       assert.include(persisted, "msg-cache-1");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reparses free gateway models that a v1 cache saved as unpriced", () =>
+  it.effect("reparses free gateway models that an older cache saved as unpriced", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -618,14 +661,14 @@ describe("openCodeUsageReader", () => {
       });
 
       yield* scanWithFreshModule();
-      // Rewrite the saved snapshot the way a server before the fix stored it: version 1, no cost.
+      // Rewrite the saved snapshot the way a server before the fix stored it: version 2, no cost.
       const [cacheName] = yield* fileSystem.readDirectory(stateDir);
       const cachePath = path.join(stateDir, cacheName!);
       const cache = JSON.parse(yield* fileSystem.readFileString(cachePath)) as {
         version: number;
         databases: Record<string, { r: unknown[][] }>;
       };
-      cache.version = 1;
+      cache.version = 2;
       for (const snapshot of Object.values(cache.databases)) {
         for (const row of snapshot.r) row[9] = null;
       }
