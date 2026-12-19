@@ -3,10 +3,12 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
@@ -20,13 +22,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -186,58 +191,125 @@ it.effect(
     ),
 );
 
-it.effect("a newer foreground success on another model releases an account-wide quota hold", () =>
-  Effect.gen(function* () {
-    const launches = yield* DelegateLaunches.DelegateLaunches;
-    const instanceId = ProviderInstanceId.make("codex");
-    const failedAt = yield* DateTime.now;
-    yield* launches.observe(
-      instanceId,
-      {
-        id: TurnItemId.make("usage-limit"),
-        providerThreadId,
-        startedAt: failedAt,
-        updatedAt: failedAt,
-        status: "failed",
-        failure: {
-          class: "usage_limit",
-          code: "usageLimitExceeded",
-          message: "You've hit your usage limit.",
-          retryable: false,
-          resetAt: DateTime.formatIso(DateTime.add(failedAt, { hours: 1 })),
-        },
-      },
-      { timedRetries: new Map(), model: "model-a" },
-    );
-    const delegate = yield* launches
-      .acquire(
-        instanceId,
-        threadId,
-        RunAttemptId.make("delegate"),
-        { capacity: 1, release: Effect.void },
-        "model-b",
-      )
-      .pipe(
-        Effect.flatMap((admission) => admission.valid),
-        Effect.scoped,
-        Effect.forkScoped,
+it.effect(
+  "a newer foreground success on another model releases a failure-only quota hold, not a reported one",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("codex");
+      const reportChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+      const reports = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+      const report = (usedPercent: number, resetsAt: DateTime.Utc) =>
+        Effect.gen(function* () {
+          const checkedAt = DateTime.formatIso(yield* DateTime.now);
+          const snapshot = [
+            {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt,
+              models: [],
+              slashCommands: [],
+              skills: [],
+              usageLimits: {
+                checkedAt,
+                windows: [
+                  {
+                    id: "weekly",
+                    kind: "weekly",
+                    label: "Weekly",
+                    usedPercent,
+                    resetsAt: DateTime.formatIso(resetsAt),
+                  },
+                ],
+              },
+            },
+          ] satisfies ReadonlyArray<ServerProvider>;
+          yield* Ref.set(reports, snapshot);
+          yield* PubSub.publish(reportChanges, snapshot);
+          yield* TestClock.adjust(1);
+        });
+      const layer = DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            ProviderInstanceRegistry.layerEmpty,
+            Layer.succeed(ProviderRegistry.ProviderRegistry, {
+              getProviders: Ref.get(reports),
+              streamChanges: Stream.fromPubSub(reportChanges),
+            } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+          ),
+        ),
       );
-    const succeed = (attempt: string, startedAt: number) =>
-      launches.finish(RunAttemptId.make(attempt), true, {
-        instanceId,
-        model: "model-b",
-        startedAt,
-      });
-    yield* succeed("sent-before-limit", DateTime.toEpochMillis(failedAt) - 1);
-    yield* TestClock.adjust(1);
-    assert.isUndefined(delegate.pollUnsafe());
-    yield* succeed("sent-after-limit", DateTime.toEpochMillis(failedAt) + 1);
-    yield* TestClock.adjust(1);
-    assert.isDefined(delegate.pollUnsafe());
-    assert.isTrue(yield* Fiber.join(delegate));
-  }).pipe(
-    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
-  ),
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const limitHit = Effect.gen(function* () {
+          const failedAt = yield* DateTime.now;
+          yield* launches.observe(
+            instanceId,
+            {
+              id: TurnItemId.make(`usage-limit-${DateTime.toEpochMillis(failedAt)}`),
+              providerThreadId,
+              startedAt: failedAt,
+              updatedAt: failedAt,
+              status: "failed",
+              failure: {
+                class: "usage_limit",
+                code: "usageLimitExceeded",
+                message: "You've hit your usage limit.",
+                retryable: false,
+                resetAt: DateTime.formatIso(DateTime.add(failedAt, { hours: 1 })),
+              },
+            },
+            { timedRetries: new Map(), model: "gpt-main" },
+          );
+          yield* TestClock.adjust(1);
+          return DateTime.toEpochMillis(failedAt);
+        });
+        const delegate = (attempt: string) =>
+          launches
+            .acquire(
+              instanceId,
+              threadId,
+              RunAttemptId.make(attempt),
+              { capacity: 1, release: Effect.void },
+              "gpt-main",
+            )
+            .pipe(
+              Effect.flatMap((admission) => admission.valid),
+              Effect.scoped,
+              Effect.forkScoped,
+            );
+        const succeed = (attempt: string, startedAt: number) =>
+          launches
+            .finish(RunAttemptId.make(attempt), true, {
+              instanceId,
+              model: "gpt-spark",
+              startedAt,
+            })
+            .pipe(Effect.andThen(TestClock.adjust(1)));
+
+        const failedAt = yield* limitHit;
+        const afterFailure = yield* delegate("after-failure");
+        yield* succeed("sent-before-limit", failedAt - 1);
+        assert.isUndefined(afterFailure.pollUnsafe());
+        yield* succeed("sent-after-limit", failedAt + 1);
+        assert.isTrue(yield* Fiber.join(afterFailure));
+        yield* launches.finish(RunAttemptId.make("after-failure"), true);
+
+        yield* limitHit;
+        const refill = DateTime.add(yield* DateTime.now, { days: 3 });
+        yield* report(100, refill);
+        const afterReport = yield* delegate("after-report");
+        yield* succeed("spark-after-report", DateTime.toEpochMillis(yield* DateTime.now));
+        yield* TestClock.adjust("1 minute");
+        assert.isUndefined(afterReport.pollUnsafe());
+        yield* report(0, refill);
+        assert.isTrue(yield* Fiber.join(afterReport));
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 const lockedIndexMessage =

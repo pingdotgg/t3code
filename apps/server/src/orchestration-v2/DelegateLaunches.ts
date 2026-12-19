@@ -163,6 +163,8 @@ interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
+  /** A full usage report showed the limit, not just a failed turn. */
+  readonly confirmed?: true;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -263,6 +265,7 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      ...(confirmed && { confirmed: true }),
     };
   }
   return next;
@@ -333,7 +336,8 @@ function clearHoldsBefore(
   now: number,
 ) {
   let cleared = false;
-  if (account.quota && served.startedAt > account.quota.at) {
+  // A model with its own allowance, such as Codex Spark, cannot lift a reported account limit.
+  if (account.quota && !account.quota.confirmed && served.startedAt > account.quota.at) {
     delete account.quota;
     account.pressure = transition(account.pressure, now, { type: "quota-opened" });
     cleared = true;
@@ -971,7 +975,9 @@ const make = Effect.gen(function* () {
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (!previous || quota.reset > previous.reset) account.quota = quota;
+        if (!previous || quota.reset > previous.reset)
+          account.quota =
+            previous?.confirmed && previous.reset > now ? { ...quota, confirmed: true } : quota;
         else if (previous.reset && quota.at > previous.at)
           account.quota = { ...previous, at: quota.at };
         else if (!previous.reset && !quota.reset) {
