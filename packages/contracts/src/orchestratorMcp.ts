@@ -951,6 +951,12 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
+  runMissed: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Fixed-time schedules: catch up once after an offline restart. Default false; updates keep it.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -976,6 +982,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
   sendMode: ScheduledTask.fields.sendMode,
+  runMissed: ScheduledTask.fields.runMissed,
   schedule: ScheduledTaskSchedule,
   nextRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
@@ -1022,6 +1029,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  runMissed: OrchestratorMcpScheduleTaskInput.fields.runMissed,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

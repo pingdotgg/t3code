@@ -15635,5 +15635,9 @@
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
   "54316810152fb707": "Wymusić push z lease?",
-  "59f69aa8e21840be": "Wymuś push z lease"
+  "59f69aa8e21840be": "Wymuś push z lease",
+  "72fff45acbd2cdd0": "Uruchom pominięte harmonogramy po restarcie",
+  "ff9f34532b90c95c": "Jeśli serwer był offline, uruchom raz po ponownym uruchomieniu, nawet jeśli pominięto wiele wykonań.",
+  "689c99cb9fbc09a1": "Uruchom pominięte harmonogramy po restarcie",
+  "53a85879e12645fe": "Jeśli serwer był offline, uruchom raz po ponownym uruchomieniu, nawet jeśli pominięto wiele wykonań."
 }

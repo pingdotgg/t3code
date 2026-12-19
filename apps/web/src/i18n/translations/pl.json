@@ -25498,5 +25498,7 @@
   "0a95d6bdb72d3ba4": "Commit i wymuszony push z lease",
   "59f69aa8e21840be": "Wymuś push z lease",
   "550ec76451c8c4da": "Wymuszony push przepisuje zdalną historię stosu do tej gałęzi włącznie. Publikacja zostanie przerwana, jeśli gałąź zdalna ponownie się zmieni.",
-  "32196d6d3f48b672": "Zabezpieczenie lease blokuje push, jeśli gałąź zmieniła się od ostatniego pobrania w tym środowisku."
+  "32196d6d3f48b672": "Zabezpieczenie lease blokuje push, jeśli gałąź zmieniła się od ostatniego pobrania w tym środowisku.",
+  "689c99cb9fbc09a1": "Uruchom pominięte harmonogramy po restarcie",
+  "53a85879e12645fe": "Jeśli serwer był offline, uruchom raz po ponownym uruchomieniu, nawet jeśli pominięto wiele wykonań."
 }

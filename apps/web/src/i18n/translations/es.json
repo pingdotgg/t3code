@@ -23805,5 +23805,7 @@
   "0a95d6bdb72d3ba4": "Commit y push forzado con lease",
   "59f69aa8e21840be": "Push forzado con lease",
   "550ec76451c8c4da": "El push forzado reescribe el historial remoto de la pila hasta esta rama incluida. La publicación se detiene si una rama remota vuelve a cambiar.",
-  "32196d6d3f48b672": "La protección lease impide el push si la rama cambió desde la última descarga en este entorno."
+  "32196d6d3f48b672": "La protección lease impide el push si la rama cambió desde la última descarga en este entorno.",
+  "689c99cb9fbc09a1": "Ejecutar programaciones perdidas tras reiniciar",
+  "53a85879e12645fe": "Si el servidor estaba desconectado, se ejecuta una vez al iniciarse de nuevo, aunque se hayan perdido varias ejecuciones."
 }

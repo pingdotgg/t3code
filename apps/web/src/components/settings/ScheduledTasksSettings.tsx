@@ -216,6 +216,7 @@ const EMPTY_DRAFT: DraftState = {
   threadId: "",
   savedThreadId: "",
   threadMode: "new_thread",
+  runMissed: false,
   sendMode: "queue",
   workspaceMode: "worktree",
   baseRef: "",
@@ -1662,6 +1663,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersRunMissed =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskRunMissed === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
@@ -1859,6 +1862,7 @@ function ScheduledTaskEditorForm({
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
+      ...(offersRunMissed ? { runMissed: draft.runMissed } : {}),
       schedule,
       projectId: selectedProjectId as ProjectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
@@ -2558,6 +2562,31 @@ function ScheduledTaskEditorForm({
               </div>
             )}
           </div>
+
+          {offersRunMissed && draft.scheduleMode === "fixed" ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <Label htmlFor="scheduled-task-run-missed">
+                  <T>Run missed schedules after restart</T>
+                </Label>
+                <p
+                  id="scheduled-task-run-missed-description"
+                  className="text-sm text-muted-foreground"
+                >
+                  <T>
+                    If the server was offline, run once when it starts again, even if several runs
+                    were missed.
+                  </T>
+                </p>
+              </div>
+              <Switch
+                id="scheduled-task-run-missed"
+                aria-describedby="scheduled-task-run-missed-description"
+                checked={draft.runMissed}
+                onCheckedChange={(runMissed) => setDraft((current) => ({ ...current, runMissed }))}
+              />
+            </div>
+          ) : null}
 
           {offersGateScripts && draft.scheduleMode !== "webhook" ? (
             <div className="space-y-2">

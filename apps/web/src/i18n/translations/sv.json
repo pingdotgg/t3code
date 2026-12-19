@@ -23642,5 +23642,7 @@
   "0a95d6bdb72d3ba4": "Commit och tvingad push med lease",
   "59f69aa8e21840be": "Tvinga push med lease",
   "550ec76451c8c4da": "En tvingad push skriver om stackens fjärrhistorik till och med den här grenen. Publiceringen avbryts om en fjärrgren ändras igen.",
-  "32196d6d3f48b672": "Lease-skyddet stoppar pushen om grenen har ändrats sedan den senast hämtades i den här miljön."
+  "32196d6d3f48b672": "Lease-skyddet stoppar pushen om grenen har ändrats sedan den senast hämtades i den här miljön.",
+  "689c99cb9fbc09a1": "Kör missade scheman efter omstart",
+  "53a85879e12645fe": "Om servern var offline körs uppgiften en gång när den startar igen, även om flera körningar missades."
 }

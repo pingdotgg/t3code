@@ -550,6 +550,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersRunMissed = config?.environment.capabilities.scheduledTaskRunMissed === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
@@ -669,6 +670,7 @@ function ScheduledTaskEditor(props: {
       title: currentDraft.title.trim(),
       prompt: currentDraft.prompt.trim(),
       enabled: currentDraft.enabled,
+      ...(offersRunMissed ? { runMissed: currentDraft.runMissed } : {}),
       schedule: planned,
       projectId: ProjectId.make(currentDraft.projectId),
       modelSelection: withImplicitFastModeSelection(
@@ -1267,6 +1269,27 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {offersRunMissed && draft.schedule.mode === "fixed_time" ? (
+          <View key="run-missed">
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 18 }}>
+              <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                {m(msg("Run missed schedules after restart"))}
+              </Text>
+              <Switch
+                value={draft.runMissed}
+                disabled={disabled}
+                onChange={(runMissed) => updateDraft((current) => ({ ...current, runMissed }))}
+              />
+            </View>
+            <Caption>
+              {m(
+                msg(
+                  "If the server was offline, run once when it starts again, even if several runs were missed.",
+                ),
+              )}
+            </Caption>
+          </View>
+        ) : null}
         {offersGateScripts && draft.schedule.mode !== "webhook" ? (
           <View key="gate">
             <Hairline />

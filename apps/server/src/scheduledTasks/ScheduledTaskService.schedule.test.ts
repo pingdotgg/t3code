@@ -385,105 +385,138 @@ it.effect(
     }),
 );
 
-it.effect("a fixed-time slot missed while the server was off shows on the task", () =>
-  Effect.gen(function* () {
-    const at = (hour: number, minute = 0, day = 1) =>
-      DateTime.makeZonedUnsafe(
-        { year: 2026, month: 7, day, hour, minute, second: 0, millisecond: 0 },
-        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
-      );
-    yield* TestClock.setTime(DateTime.toEpochMillis(at(8)));
-    const launches = yield* Ref.make(0);
-    const sql = yield* SqlClient.SqlClient;
-    const withServer = <A, E>(
-      effect: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService>,
-    ) =>
-      effect.pipe(
-        Effect.provide(
-          Layer.fresh(
-            makeScheduledTaskServiceLayer({
-              sql,
-              decorateLaunch: (real) => ({
-                ...real,
-                isNonGitProject: () => Effect.succeed(false),
-                launch: (input) =>
-                  Ref.update(launches, (count) => count + 1).pipe(
-                    Effect.as(makeStubLaunchResult(ThreadId.make("thread-missed-slot"), input)),
-                  ),
+it.effect.each([false, true])(
+  "a fixed-time slot missed offline respects runMissed=%s",
+  (runMissed) =>
+    Effect.gen(function* () {
+      const at = (hour: number, minute = 0, day = 1) =>
+        DateTime.makeZonedUnsafe(
+          { year: 2026, month: 7, day, hour, minute, second: 0, millisecond: 0 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        );
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(8)));
+      const launches = yield* Ref.make(0);
+      const sql = yield* SqlClient.SqlClient;
+      const withServer = <A, E>(
+        effect: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService>,
+      ) =>
+        effect.pipe(
+          Effect.provide(
+            Layer.fresh(
+              makeScheduledTaskServiceLayer({
+                sql,
+                decorateLaunch: (real) => ({
+                  ...real,
+                  isNonGitProject: () => Effect.succeed(false),
+                  launch: (input) =>
+                    Ref.update(launches, (count) => count + 1).pipe(
+                      Effect.as(makeStubLaunchResult(ThreadId.make("thread-missed-slot"), input)),
+                    ),
+                }),
               }),
-            }),
+            ),
           ),
-        ),
+        );
+
+      const taskId = yield* withServer(
+        Effect.gen(function* () {
+          const service = yield* ScheduledTaskService.ScheduledTaskService;
+          const { task } = yield* service.upsert(
+            yield* decodeUpsertInput({
+              title: "Morning bookkeeping",
+              prompt: "Update yesterday's notes.",
+              enabled: true,
+              runMissed,
+              schedule: { type: "fixed_time", timeOfDay: "09:00" },
+              projectId: "project-missed-slot",
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+          );
+          yield* service.runNow({ id: task.id });
+          return task.id;
+        }),
       );
 
-    const taskId = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const { task } = yield* service.upsert(
-          yield* decodeUpsertInput({
-            title: "Morning bookkeeping",
-            prompt: "Update yesterday's notes.",
-            enabled: true,
-            schedule: { type: "fixed_time", timeOfDay: "09:00" },
-            projectId: "project-missed-slot",
-            workspaceStrategy: { type: "root" },
-            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
+      // The server is off across the 09:00 slot and comes back at 09:30.
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
+      const [listed] = yield* withServer(
+        Effect.gen(function* () {
+          const service = yield* ScheduledTaskService.ScheduledTaskService;
+          yield* TestClock.adjust("6 seconds");
+          return (yield* service.list()).tasks;
+        }),
+      );
+
+      expect(listed?.id).toBe(taskId);
+      expect(yield* Ref.get(launches)).toBe(runMissed ? 2 : 1);
+      expect(listed?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 2))));
+      // The skipped slot must not read as the earlier manual run's clean success.
+      if (!runMissed)
+        expect({ status: listed?.lastRunStatus, error: listed?.lastRunError }).not.toEqual({
+          status: "succeeded",
+          error: null,
+        });
+
+      // Off again across the next slot, it comes back five minutes into the one after: that one runs.
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 3)));
+      const [later] = yield* withServer(
+        Effect.gen(function* () {
+          const service = yield* ScheduledTaskService.ScheduledTaskService;
+          yield* TestClock.adjust("6 seconds");
+          return (yield* service.list()).tasks;
+        }),
+      );
+
+      expect(yield* Ref.get(launches)).toBe(runMissed ? 3 : 2);
+      expect(later?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 4))));
+
+      // It stops during that run and stays off across the next slot. Five minutes into the one
+      // after, that one runs too.
+      yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running'`;
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 5)));
+      const [recovered] = yield* withServer(
+        Effect.gen(function* () {
+          const service = yield* ScheduledTaskService.ScheduledTaskService;
+          yield* TestClock.adjust("6 seconds");
+          return (yield* service.list()).tasks;
+        }),
+      );
+
+      expect(yield* Ref.get(launches)).toBe(runMissed ? 4 : 3);
+      expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
+
+      // Several missed days collapse to one occurrence, with no replay on another restart.
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(12, 0, 10)));
+      for (const expected of [runMissed ? 5 : 3, runMissed ? 5 : 3]) {
+        yield* withServer(
+          Effect.gen(function* () {
+            const service = yield* ScheduledTaskService.ScheduledTaskService;
+            yield* TestClock.adjust("6 seconds");
+            const [task] = (yield* service.list()).tasks;
+            expect(task?.runMissed).toBe(runMissed);
+            expect(task?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 11))));
           }),
         );
-        yield* service.runNow({ id: task.id });
-        return task.id;
-      }),
-    );
-
-    // The server is off across the 09:00 slot and comes back at 09:30.
-    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
-    const [listed] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
-
-    expect(listed?.id).toBe(taskId);
-    expect(yield* Ref.get(launches)).toBe(1);
-    expect(listed?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 2))));
-    // The skipped slot must not read as the earlier manual run's clean success.
-    expect({ status: listed?.lastRunStatus, error: listed?.lastRunError }).not.toEqual({
-      status: "succeeded",
-      error: null,
-    });
-
-    // Off again across the next slot, it comes back five minutes into the one after: that one runs.
-    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 3)));
-    const [later] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
-
-    expect(yield* Ref.get(launches)).toBe(2);
-    expect(later?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 4))));
-
-    // It stops during that run and stays off across the next slot. Five minutes into the one
-    // after, that one runs too.
-    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running'`;
-    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 5, 5)));
-    const [recovered] = yield* withServer(
-      Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* TestClock.adjust("6 seconds");
-        return (yield* service.list()).tasks;
-      }),
-    );
-
-    expect(yield* Ref.get(launches)).toBe(3);
-    expect(recovered?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 6))));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        expect(yield* Ref.get(launches)).toBe(expected);
+      }
+      if (runMissed) {
+        // A crash before dispatching the catch-up must leave that occurrence retryable.
+        yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running',
+          next_run_at = ${DateTime.formatIso(DateTime.toUtc(at(9, 0, 6)))}`;
+        yield* withServer(
+          Effect.gen(function* () {
+            const service = yield* ScheduledTaskService.ScheduledTaskService;
+            yield* TestClock.adjust("6 seconds");
+            const [task] = (yield* service.list()).tasks;
+            expect(task?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(9, 0, 11))));
+          }),
+        );
+        expect(yield* Ref.get(launches)).toBe(6);
+      }
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect(

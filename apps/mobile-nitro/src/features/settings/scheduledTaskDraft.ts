@@ -39,6 +39,7 @@ export type ScheduledTaskDraft = {
   readonly modelSelectionIsExplicit: boolean;
   readonly schedule: ScheduleDraft;
   readonly threadMode: ScheduledTaskThreadMode;
+  readonly runMissed: boolean;
   readonly sendMode: ScheduledTaskSendMode;
   readonly workspace: ScheduledTaskWorkspace;
   readonly baseRef: string;
@@ -156,6 +157,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.coalesceWindowSeconds,
     draft.schedule.filters.map(({ path, op, value }) => [path, op, value]),
     draft.threadMode,
+    draft.runMissed,
     draft.sendMode,
     draft.workspace,
     draft.baseRef,
@@ -228,6 +230,7 @@ export function createDraft(
     modelSelectionIsExplicit: false,
     schedule: DEFAULT_SCHEDULE,
     threadMode: "new_thread",
+    runMissed: false,
     sendMode: "queue",
     workspace: "worktree",
     baseRef: "",
@@ -250,6 +253,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     modelSelectionIsExplicit: true,
     schedule: scheduleDraftForTask(task),
     threadMode: scheduledTaskThreadMode(task),
+    runMissed: task.runMissed ?? false,
     sendMode: task.sendMode,
     ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
@@ -265,6 +269,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["prompt"],
   ["enabled"],
   ["runtimeMode"],
+  ["runMissed"],
   ["sendMode"],
   ["gateScript"],
   ["modelSelection", "modelSelectionIsExplicit"],

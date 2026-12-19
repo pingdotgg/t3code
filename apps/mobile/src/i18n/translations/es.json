@@ -14519,5 +14519,9 @@
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
   "54316810152fb707": "¿Push forzado con lease?",
-  "59f69aa8e21840be": "Push forzado con lease"
+  "59f69aa8e21840be": "Push forzado con lease",
+  "72fff45acbd2cdd0": "Ejecutar programaciones perdidas tras reiniciar",
+  "ff9f34532b90c95c": "Si el servidor estaba desconectado, se ejecuta una vez al iniciarse de nuevo, aunque se hayan perdido varias ejecuciones.",
+  "689c99cb9fbc09a1": "Ejecutar programaciones perdidas tras reiniciar",
+  "53a85879e12645fe": "Si el servidor estaba desconectado, se ejecuta una vez al iniciarse de nuevo, aunque se hayan perdido varias ejecuciones."
 }
