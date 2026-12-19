@@ -264,9 +264,9 @@ describe("upgradeLegacyContextMessage", () => {
         fenceLanguage: "diff",
       },
       {
-        body: "\n```diff\n+ const x = 1;\n```\n",
-        text: "",
-        diff: "+ const x = 1;",
+        body: "\nnote\n```diff\n+x\n````\n",
+        text: "note",
+        diff: "+x",
         fenceLanguage: "diff",
       },
       {

@@ -242,18 +242,33 @@ function reviewRecord(
   if (!filePath || !sectionId || !/^\d+$/.test(startIndex ?? "") || !/^\d+$/.test(endIndex ?? "")) {
     return null;
   }
-  const openers = new Map<number, [number, number, string]>();
-  let fence: [number, string, string] | null = null;
-  for (const m of rawBody.matchAll(REVIEW_FENCE)) {
-    const [len, rest] = [m[1]!.length, m[2]!];
-    const isCloser = /^[ \t]*$/.test(rest);
-    const open = isCloser ? openers.get(len) : undefined;
+  // The excerpt fence is written last and longer than any backtick run inside it, so a closer
+  // pairs with the longest pending opener it can close. Inline runs like ```ts``` never open.
+  const openers = new Map<number, { start: number; bodyStart: number; language: string }>();
+  let fence: { start: number; diff: string; language: string } | null = null;
+  for (const match of rawBody.matchAll(REVIEW_FENCE)) {
+    const length = match[1]!.length;
+    const info = match[2]!;
+    const isCloser = /^[ \t]*$/.test(info);
+    const open = isCloser
+      ? openers.get(Math.max(0, ...Array.from(openers.keys()).filter((key) => key <= length)))
+      : undefined;
     if (open) {
-      const stop = m.index - (rawBody.charCodeAt(m.index - 2) === 13 ? 2 : 1);
-      if (stop >= open[1]) fence = [open[0], rawBody.slice(open[1], stop), open[2]];
-      openers.delete(len);
-    } else if (isCloser || (!/^\s/.test(rest) && !rest.includes("`"))) {
-      openers.set(len, [m.index, m.index + m[0].length, rest.split(/\s/, 1)[0]!]);
+      const stop = match.index - (rawBody[match.index - 2] === "\r" ? 2 : 1);
+      if (stop >= open.bodyStart) {
+        fence = {
+          start: open.start,
+          diff: rawBody.slice(open.bodyStart, stop),
+          language: open.language,
+        };
+      }
+      openers.clear();
+    } else if (isCloser || (!/^\s/.test(info) && !info.includes("`"))) {
+      openers.set(length, {
+        start: match.index,
+        bodyStart: match.index + match[0].length,
+        language: info.split(/\s/, 1)[0]!,
+      });
     }
   }
   const rangeLabel = attributes.rangeLabel?.trim() || "line";
@@ -269,9 +284,9 @@ function reviewRecord(
     startIndex: Math.min(Number(startIndex), Number(endIndex)),
     endIndex: Math.max(Number(startIndex), Number(endIndex)),
     rangeLabel,
-    text: rawBody.slice(0, fence?.[0] ?? rawBody.length).trim(),
-    diff: fence?.[1] ?? "",
-    fenceLanguage: fence?.[2] || "diff",
+    text: rawBody.slice(0, fence?.start ?? rawBody.length).trim(),
+    diff: fence?.diff ?? "",
+    fenceLanguage: fence?.language || "diff",
   };
 }
 
