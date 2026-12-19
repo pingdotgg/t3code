@@ -99,14 +99,24 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 describe("cooperative thread cache encoding", () => {
   it.effect("reads a stored record's sequence from its head in both formats", () =>
     Effect.gen(function* () {
+      // Thread ids have no length cap, so the sequence can sit far into the record.
+      const longId = ThreadId.make("a".repeat(1100));
+      const projection = projectionWith(3);
+      const long = {
+        ...stored({ ...projection, thread: { ...projection.thread, id: longId } }),
+        threadId: longId,
+      };
       for (const format of ["full", "compact"] as const) {
-        const raw = Option.getOrThrow(
-          yield* makeStoredThreadSnapshotEncoder({ format })(stored(projectionWith(3))),
-        );
-        expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
-        expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        for (const record of [stored(projection), long]) {
+          const raw = Option.getOrThrow(yield* encode(record));
+          expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+        }
       }
       expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+      // A record whose sequence cannot be read is left for a reader to discard.
+      expect(storedThreadIsOlderThan("{}", 8)).toBe(false);
     }),
   );
 

@@ -113,13 +113,16 @@ interface EncodedRow {
 }
 
 /**
- * Whether a stored thread record is absent, unreadable, or older than `sequence`. A record
- * leads with its ids and its snapshot's sequence, so this reads the head and decodes nothing.
+ * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
+ * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
+ * the first match is that field. A record with no readable sequence is not older: a reader
+ * discards it.
  */
 export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
-  if (typeof raw !== "string") return true;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)/.exec(raw.slice(0, 1024));
-  return stored === null || Number(stored[1]) < sequence;
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
+  return stored !== null && Number(stored[1]) < sequence;
 }
 
 /**
