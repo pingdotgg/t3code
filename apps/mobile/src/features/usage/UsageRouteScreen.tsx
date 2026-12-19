@@ -11,7 +11,6 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -22,6 +21,7 @@ import {
   formatCount,
   formatPercent,
   formatTokens,
+  formatUsageCost,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
@@ -194,12 +194,7 @@ function UsageScreen(props: {
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
   const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
+    ? merged.hourly.map((hour) => ({ ...hour, day: hour.hourStart }))
     : merged.daily;
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
@@ -622,7 +617,8 @@ function UsageSummary({
         numberOfLines={1}
       >
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? (formatUsageCost(merged, locale) ??
+            gt({ context: "model with no known price" })`Unpriced`)
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
@@ -659,13 +655,11 @@ function UsageRows({
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
+        const formattedCost = formatUsageCost(entry, locale);
+        const amount = formattedCost ?? gt({ context: "model with no known price" })`Unpriced`;
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && formattedCost === null
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         const name = model ? entry.model : PROVIDER_LABEL[provider];

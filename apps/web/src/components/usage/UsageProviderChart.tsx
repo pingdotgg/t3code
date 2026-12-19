@@ -3,11 +3,12 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
-import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
+import type { DailyTotals, HourlyTotals, PeriodProviderTotals } from "@t3tools/shared/usageMerge";
 import {
   formatDayShort,
   formatHourShort,
   formatTokens,
+  formatUsageMetric,
   formatUsd,
 } from "@t3tools/shared/usageFormat";
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
@@ -37,12 +38,9 @@ interface UsageProviderChartProps {
   readonly hour12: boolean;
 }
 
-export interface DayColumn {
-  readonly bands: readonly {
-    readonly provider: UsageProviderKind;
-    readonly value: number;
-  }[];
-  readonly total: number;
+interface DayColumn {
+  readonly bands: readonly number[];
+  readonly totals: DailyTotals | undefined;
 }
 
 interface Point {
@@ -66,12 +64,9 @@ function buildPeriodColumns(
   metric: UsageChartMetric,
 ): readonly DayColumn[] {
   return periods.map((period) => {
-    const entry = byPeriod.get(period);
-    const bands = PROVIDER_ORDER.map((provider) => ({
-      provider,
-      value: valueFor(entry, provider, metric),
-    }));
-    return { bands, total: bands.reduce((sum, band) => sum + band.value, 0) };
+    const totals = byPeriod.get(period);
+    const bands = PROVIDER_ORDER.map((provider) => valueFor(totals, provider, metric));
+    return { bands, totals };
   });
 }
 
@@ -186,7 +181,7 @@ function chartScale(
 ) {
   // Layered series each start at zero; summing peaks would waste plot height.
   const peak = columns.reduce(
-    (max, column) => column.bands.reduce((inner, band) => Math.max(inner, band.value), max),
+    (max, column) => column.bands.reduce((inner, band) => Math.max(inner, band), max),
     0,
   );
   return peak === 0 && loadingProviders.size > 0
@@ -215,14 +210,14 @@ function buildChart(
       smoothCurve(
         columns.map((column, periodIndex) => ({
           x: periodIndex * stepX,
-          y: valueToY(column.bands[slot]?.value ?? 0, scale.max),
+          y: valueToY(column.bands[slot] ?? 0, scale.max),
         })),
       ),
     );
     return {
       provider,
       loading: loadingProviders.has(provider),
-      total: columns.reduce((sum, column) => sum + (column.bands[slot]?.value ?? 0), 0),
+      total: columns.reduce((sum, column) => sum + (column.bands[slot] ?? 0), 0),
       line,
       area: areaPath(line),
     };
@@ -244,7 +239,7 @@ function UsageChartTooltip({
   readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: (totals: PeriodProviderTotals | undefined) => string;
 }) {
   const partial = providers.some((provider) => loadingProviders.has(provider));
   return (
@@ -275,7 +270,7 @@ function UsageChartTooltip({
                 loadingProviders.has(provider) ? "text-muted-foreground" : "text-foreground",
               )}
             >
-              {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
+              {format(column?.totals?.byProvider.get(provider))}
             </span>
           </div>
         );
@@ -285,7 +280,7 @@ function UsageChartTooltip({
           <T>Total</T>
         </span>
         <span className={cn("tabular-nums", partial ? "text-muted-foreground" : "text-foreground")}>
-          {format(column?.total ?? 0)}
+          {format(column?.totals)}
         </span>
       </div>
     </div>
@@ -307,7 +302,7 @@ function UsageChartPlot({
   readonly stepX: number;
   readonly providers: readonly UsageProviderKind[];
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
-  readonly format: (value: number) => string;
+  readonly format: (totals: PeriodProviderTotals | undefined) => string;
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
@@ -449,7 +444,9 @@ export function UsageProviderChart({
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
-  const format = (value: number) =>
+  const format = (totals: PeriodProviderTotals | undefined) =>
+    formatUsageMetric(totals, metric, locale) ?? gt`Unpriced`;
+  const formatTick = (value: number) =>
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
   const formatPeriod = (period: string) =>
     resolution === "hour"
@@ -471,7 +468,7 @@ export function UsageProviderChart({
                   className="absolute right-0 -translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
                   style={{ top: `${(toY(tick) / VIEW_HEIGHT) * 100}%` }}
                 >
-                  {tick === 0 ? "0" : format(tick)}
+                  {tick === 0 ? "0" : formatTick(tick)}
                 </span>
               ))
             : null}
@@ -578,11 +575,9 @@ export function UsageProviderChart({
                 <tr key={period}>
                   <th scope="row">{formatTooltipPeriod(period)}</th>
                   {providers.map((provider) => (
-                    <td key={provider}>
-                      {format(column?.bands.find((band) => band.provider === provider)?.value ?? 0)}
-                    </td>
+                    <td key={provider}>{format(column?.totals?.byProvider.get(provider))}</td>
                   ))}
-                  {providers.length > 1 ? <td>{format(column?.total ?? 0)}</td> : null}
+                  {providers.length > 1 ? <td>{format(column?.totals)}</td> : null}
                 </tr>
               );
             })}

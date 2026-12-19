@@ -6,7 +6,12 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
-import { sourceIdentity } from "./usageMerge.ts";
+import {
+  isUsageCostUnknown,
+  sourceIdentity,
+  type PeriodProviderTotals,
+  type UsageCostTotals,
+} from "./usageMerge.ts";
 
 let currencyFormatter: Intl.NumberFormat | undefined;
 let integerFormatter: Intl.NumberFormat | undefined;
@@ -92,6 +97,24 @@ export function usageSourceMessages(
 
 export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
+}
+
+export function formatUsageCost(totals: UsageCostTotals, locale?: string): string | null {
+  if (isUsageCostUnknown(totals)) return null;
+  if (totals.unpricedRecords === 0) return formatUsd(totals.costUsd, locale);
+  // Flooring dollars × 100 directly can lose a whole cent (0.29 × 100 is just under 29).
+  const cents = Math.round(totals.costUsd * 100);
+  const lowerBound = cents / 100 > totals.costUsd ? cents - 1 : cents;
+  return `≥${formatUsd(lowerBound / 100, locale)}`;
+}
+
+export function formatUsageMetric(
+  totals: PeriodProviderTotals | undefined,
+  metric: "cost" | "tokens",
+  locale?: string,
+): string | null {
+  if (metric === "tokens") return formatTokens(totals?.totalTokens ?? 0, locale);
+  return totals === undefined ? formatUsd(0, locale) : formatUsageCost(totals, locale);
 }
 
 export function formatCount(value: number, locale?: string): string {
