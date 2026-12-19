@@ -693,10 +693,8 @@ export interface AcpAdapterFlavor {
     }>
   >;
   /**
-   * Reads projected timeline entries for a subagent whose provider writes child work to a local
-   * transcript instead of streaming child ACP notifications. Called periodically while active and
-   * once more with `finalize: true` before transitioning the subagent to a terminal or idle state.
-   * `model` is the model the child reports it ran, when its transcript names one.
+   * Polls a local child transcript while active, once with `finalize: true` before idle or exit.
+   * Keep the reported `model` ID separate from the child thread's catalog `modelSelection`.
    */
   readonly readSubagentTranscript?: (input: {
     readonly sessionId: string;
@@ -712,6 +710,7 @@ export interface AcpAdapterFlavor {
   }) => Effect.Effect<{
     readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
     readonly model?: string | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
   }>;
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
@@ -5412,17 +5411,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const nativeTaskId =
                 subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
               const siblings = yield* subagentSiblings(subagent);
-              const { entries, model } = yield* readTranscript({
+              const { entries, model, modelSelection } = yield* readTranscript({
                 sessionId: subagent.rootSessionId,
                 nativeTaskId,
                 childSessionId: subagent.childSessionId,
                 launch: { title: subagent.task.title, prompt: subagent.task.prompt },
                 siblings,
                 finalize,
-              }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
+              }).pipe(
+                Effect.catchCause(() =>
+                  Effect.succeed({ entries: [], model: undefined, modelSelection: undefined }),
+                ),
+              );
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
-              if (model !== undefined && model !== subagent.task.model) {
-                subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
+              const previous = subagent.task.modelSelection;
+              const selectionChanged =
+                previous && modelSelection
+                  ? !modelSelectionsEqual(previous, modelSelection)
+                  : previous !== modelSelection;
+              if (model !== undefined && (model !== subagent.task.model || selectionChanged)) {
+                subagent.task = {
+                  ...subagent.task,
+                  model,
+                  modelSelection,
+                  updatedAt: yield* DateTime.now,
+                };
                 yield* emitProviderEvent({
                   type: "subagent.updated",
                   driver,
