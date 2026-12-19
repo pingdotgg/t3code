@@ -19,12 +19,14 @@ import {
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  linkAntigravitySharedStore,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
 } from "./antigravityAuthSupport.ts";
+import { ANTIGRAVITY_SHARED_STORE_DIRECTORIES } from "./acp/AntigravityProfilePaths.ts";
 
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code" +
@@ -759,5 +761,177 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "shares conversation directories across Antigravity accounts while keeping auth and summary stores private",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-shared-store-" });
+        const sharedStoreDirectory = path.join(root, "providers", "antigravity-shared");
+        const profileA = path.join(root, "providers", "antigravity", "account-a");
+        const profileB = path.join(root, "providers", "antigravity", "account-b");
+
+        // Pre-populate legacy data in both profiles plus an identical media_cas blob.
+        yield* fs.makeDirectory(path.join(profileA, "antigravity-acp", "conversations"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(path.join(profileA, "antigravity-acp", "brain", "session-a"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(path.join(profileA, "antigravity-acp", "media_cas", "ab"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(path.join(profileB, "antigravity-acp", "media_cas", "ab"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(profileA, "antigravity-acp", "conversations", "session-a.db"),
+          "session-a-bytes",
+        );
+        yield* fs.writeFileString(
+          path.join(profileA, "antigravity-acp", "brain", "session-a", "note.md"),
+          "artifact-a",
+        );
+        yield* fs.writeFileString(
+          path.join(profileA, "antigravity-acp", "media_cas", "ab", "blob"),
+          "same-media",
+        );
+        yield* fs.writeFileString(
+          path.join(profileB, "antigravity-acp", "media_cas", "ab", "blob"),
+          "same-media",
+        );
+        yield* fs.writeFileString(
+          path.join(profileA, "antigravity-acp", "antigravity-oauth-token"),
+          "token-a",
+        );
+        yield* fs.writeFileString(
+          path.join(profileB, "antigravity-acp", "antigravity-oauth-token"),
+          "token-b",
+        );
+        yield* fs.writeFileString(
+          path.join(profileA, "antigravity-acp", "conversation_summaries.db"),
+          "summary-a",
+        );
+        yield* fs.writeFileString(
+          path.join(profileB, "antigravity-acp", "conversation_summaries.db"),
+          "summary-b",
+        );
+
+        const resultA = yield* linkAntigravitySharedStore({
+          profileDirectory: profileA,
+          sharedStoreDirectory,
+        });
+        const resultB = yield* linkAntigravitySharedStore({
+          profileDirectory: profileB,
+          sharedStoreDirectory,
+        });
+        // Idempotent on repeat calls.
+        const resultA2 = yield* linkAntigravitySharedStore({
+          profileDirectory: profileA,
+          sharedStoreDirectory,
+        });
+
+        expect(resultA.linked).toBe(true);
+        expect(resultB.linked).toBe(true);
+        expect(resultA2.linked).toBe(true);
+        expect(resultA.canonicalSharedStore).toBe(resultB.canonicalSharedStore);
+
+        for (const subdir of ANTIGRAVITY_SHARED_STORE_DIRECTORIES) {
+          const realA = yield* fs.realPath(path.join(profileA, "antigravity-acp", subdir));
+          const realB = yield* fs.realPath(path.join(profileB, "antigravity-acp", subdir));
+          expect(realA).toBe(path.join(resultA.canonicalSharedStore, subdir));
+          expect(realB).toBe(realA);
+        }
+
+        // Account B can read Account A's migrated conversation and brain artifact natively.
+        expect(
+          yield* fs.readFileString(
+            path.join(profileB, "antigravity-acp", "conversations", "session-a.db"),
+          ),
+        ).toBe("session-a-bytes");
+        expect(
+          yield* fs.readFileString(
+            path.join(profileB, "antigravity-acp", "brain", "session-a", "note.md"),
+          ),
+        ).toBe("artifact-a");
+        expect(
+          yield* fs.readFileString(
+            path.join(profileB, "antigravity-acp", "media_cas", "ab", "blob"),
+          ),
+        ).toBe("same-media");
+
+        // Auth tokens and summary stores stay strictly per-profile.
+        expect(
+          yield* fs.readFileString(
+            path.join(profileA, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe("token-a");
+        expect(
+          yield* fs.readFileString(
+            path.join(profileB, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe("token-b");
+        expect(
+          yield* fs.readFileString(
+            path.join(profileA, "antigravity-acp", "conversation_summaries.db"),
+          ),
+        ).toBe("summary-a");
+        expect(
+          yield* fs.readFileString(
+            path.join(profileB, "antigravity-acp", "conversation_summaries.db"),
+          ),
+        ).toBe("summary-b");
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "aborts shared-store migration without overwriting differing files or foreign symlinks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-shared-conflict-" });
+        const sharedStoreDirectory = path.join(root, "providers", "antigravity-shared");
+        const profile = path.join(root, "providers", "antigravity", "account-conflict");
+        const foreignTarget = path.join(root, "foreign");
+
+        yield* fs.makeDirectory(path.join(sharedStoreDirectory, "conversations"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(path.join(profile, "antigravity-acp", "conversations"), {
+          recursive: true,
+        });
+        yield* fs.makeDirectory(foreignTarget, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(sharedStoreDirectory, "conversations", "dup.db"),
+          "shared-copy",
+        );
+        yield* fs.writeFileString(
+          path.join(profile, "antigravity-acp", "conversations", "dup.db"),
+          "profile-copy-different",
+        );
+        yield* fs.symlink(foreignTarget, path.join(profile, "antigravity-acp", "brain"));
+
+        const result = yield* linkAntigravitySharedStore({
+          profileDirectory: profile,
+          sharedStoreDirectory,
+        });
+
+        expect(result.linked).toBe(false);
+        expect(
+          yield* fs.readFileString(path.join(sharedStoreDirectory, "conversations", "dup.db")),
+        ).toBe("shared-copy");
+        expect(
+          yield* fs.readFileString(
+            path.join(profile, "antigravity-acp", "conversations", "dup.db"),
+          ),
+        ).toBe("profile-copy-different");
+        expect(yield* fs.readLink(path.join(profile, "antigravity-acp", "brain"))).toBe(
+          foreignTarget,
+        );
+      }),
   );
 });

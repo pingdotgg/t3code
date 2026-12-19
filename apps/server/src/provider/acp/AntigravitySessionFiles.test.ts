@@ -7,6 +7,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+
+import { linkAntigravitySharedStore } from "../antigravityAuthSupport.ts";
+import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 import {
   antigravitySessionBelongsToOtherWorkspace,
   removeAntigravitySessionFiles,
@@ -182,6 +186,91 @@ it.layer(NodeServices.layer)("antigravitySessionBelongsToOtherWorkspace", (it) =
       expect(yield* belongsElsewhere(checkout)).toBe(false);
       expect(yield* belongsElsewhere(worktree)).toBe(true);
     }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "reads managed session files across linked shared-store accounts while rejecting untrusted symlinks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-managed-shared-" });
+        const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-checkout-" });
+        const other = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-other-" });
+        const sharedStoreDirectory = path.join(root, "providers", "antigravity-shared");
+        const profileA = path.join(root, "providers", "antigravity", "account-a");
+        const profileB = path.join(root, "providers", "antigravity", "account-b");
+        yield* linkAntigravitySharedStore({ profileDirectory: profileA, sharedStoreDirectory });
+        yield* linkAntigravitySharedStore({ profileDirectory: profileB, sharedStoreDirectory });
+
+        const dbPath = path.join(sharedStoreDirectory, "conversations", `${SESSION_ID}.db`);
+        writeNativeSessionDb(
+          dbPath,
+          encodeTrajectoryMetadata({
+            sessionId: SESSION_ID,
+            workspaceUris: [NodeURL.pathToFileURL(checkout).href],
+          }),
+        );
+
+        // Account B resolves Account A's conversation through the managed shared-store link.
+        const profileBRoot = yield* Effect.promise(() => antigravityProfileRoot(profileB));
+        expect(profileBRoot).toBeDefined();
+        const resolved = yield* Effect.promise(() =>
+          antigravityManagedPath(
+            profileBRoot!,
+            ["antigravity-acp", "conversations", `${SESSION_ID}.db`],
+            "file",
+          ),
+        );
+        expect(resolved?.path).toBe(yield* fs.realPath(dbPath));
+        expect(
+          yield* antigravitySessionBelongsToOtherWorkspace({
+            profileDirectory: profileB,
+            sessionId: SESSION_ID,
+            cwd: checkout,
+          }),
+        ).toBe(false);
+        expect(
+          yield* antigravitySessionBelongsToOtherWorkspace({
+            profileDirectory: profileB,
+            sessionId: SESSION_ID,
+            cwd: other,
+          }),
+        ).toBe(true);
+
+        // A symlink inside the shared store is still rejected.
+        const outsideFile = path.join(root, "outside.db");
+        yield* fs.writeFileString(outsideFile, "untrusted");
+        const linkedDb = path.join(sharedStoreDirectory, "conversations", "linked.db");
+        yield* fs.symlink(outsideFile, linkedDb);
+        expect(
+          yield* Effect.promise(() =>
+            antigravityManagedPath(
+              profileBRoot!,
+              ["antigravity-acp", "conversations", "linked.db"],
+              "file",
+            ),
+          ),
+        ).toBeUndefined();
+
+        // A profile linking `conversations` to an arbitrary foreign directory is rejected.
+        const rogueProfile = path.join(root, "providers", "antigravity", "rogue");
+        const foreignDir = path.join(root, "foreign-conversations");
+        yield* fs.makeDirectory(path.join(rogueProfile, "antigravity-acp"), { recursive: true });
+        yield* fs.makeDirectory(foreignDir, { recursive: true });
+        yield* fs.writeFileString(path.join(foreignDir, "foreign.db"), "evil");
+        yield* fs.symlink(foreignDir, path.join(rogueProfile, "antigravity-acp", "conversations"));
+        const rogueRoot = yield* Effect.promise(() => antigravityProfileRoot(rogueProfile));
+        expect(
+          yield* Effect.promise(() =>
+            antigravityManagedPath(
+              rogueRoot!,
+              ["antigravity-acp", "conversations", "foreign.db"],
+              "file",
+            ),
+          ),
+        ).toBeUndefined();
+      }),
   );
 });
 
