@@ -371,19 +371,20 @@ function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
   return ["(", operand, ")"];
 }
 
-function groupOfficeMathOperand(operand: XmlNode, role?: "naryBase") {
+function groupOfficeMathOperand(operand: XmlNode, role?: "naryBase" | "scriptBase") {
   const [run, otherRun] = children(operand).filter((child) => child.hasText);
   if (!otherRun && run?.officeMath === "parenthesized") return [operand];
   const [token, otherToken] = children(run).filter((child) => child.hasText);
   const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
+  const value = simpleToken && token.children.length === 1 ? token.children[0] : undefined;
+  // Pandoc can attach a script to the closing fence alone, as in (a+b)^2 or |x|^2.
+  if (role === "scriptBase" && typeof value === "string" && /^[\p{Pe}|‖]$/u.test(value))
+    return [operand];
   if (role === "naryBase" && !otherRun) {
     // Wrappers such as m:box flatten to plain text. Only formatted expressions keep their scope.
     if (run?.mathExpression || run?.officeMath === "wrapped") return [operand];
     // Pandoc may put just the opening "(" in the base.
-    const [value] = token?.children ?? [];
-    const singleChar =
-      token?.children.length === 1 && typeof value === "string" && /^.$/u.test(value);
-    if (simpleToken && singleChar) return [operand];
+    if (typeof value === "string" && /^.$/u.test(value)) return [operand];
   }
   return groupMathOperand(operand, simpleToken ? token : undefined);
 }
@@ -675,7 +676,7 @@ function formatOfficeMathScript(node: XmlNode) {
   if (prime && !showSub) return;
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
-  node.children = leading ? ["{}"] : groupOfficeMathOperand(base);
+  node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
   if (showSub) node.children.push("_", ...groupOfficeMathOperand(sub));
   if (prime) node.children.push(sup);
   else if (showSup) node.children.push("^", ...groupOfficeMathOperand(sup));
