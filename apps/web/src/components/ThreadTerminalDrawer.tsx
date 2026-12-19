@@ -1508,9 +1508,22 @@ interface ThreadTerminalDrawerProps {
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
 }
 
-function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
+function TerminalToolbar({
+  children,
+  placement,
+}: {
+  children: ReactNode;
+  placement: "overlay" | "row";
+}) {
   return (
-    <div className="pointer-events-none absolute right-2 top-2 z-20">
+    <div
+      className={cn(
+        "pointer-events-none z-20",
+        placement === "overlay"
+          ? "absolute right-2 top-2"
+          : "relative flex shrink-0 justify-end bg-(--terminal-background) px-2 pt-2 pb-1",
+      )}
+    >
       <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
         {children}
       </div>
@@ -2117,7 +2130,7 @@ export default function ThreadTerminalDrawer({
       >
         {resizeHandle}
         {hideTerminalButton && (
-          <FloatingTerminalToolbar>{hideTerminalButton}</FloatingTerminalToolbar>
+          <TerminalToolbar placement="overlay">{hideTerminalButton}</TerminalToolbar>
         )}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>
@@ -2148,7 +2161,7 @@ export default function ThreadTerminalDrawer({
       {resizeHandle}
 
       {!hasTerminalSidebar && (
-        <FloatingTerminalToolbar>
+        <TerminalToolbar placement="row">
           <TerminalActionButton
             disabled={!canOperateTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
@@ -2194,7 +2207,7 @@ export default function ThreadTerminalDrawer({
           </TerminalActionButton>
           {hideTerminalButton && <div className="h-4 w-px bg-border/80" />}
           {hideTerminalButton}
-        </FloatingTerminalToolbar>
+        </TerminalToolbar>
       )}
 
       <div className="min-h-0 w-full flex-1">
