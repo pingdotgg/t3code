@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   NodeId,
   PlanId,
   ProjectId,
@@ -11,6 +12,7 @@ import {
   RunId,
   ThreadId,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -42,11 +44,34 @@ const plan: OrchestrationV2PlanArtifact = {
   steps: [{ id: "1", text: "Count to three", status: "running" }],
 };
 
+// Runs once, right after the next turn item read returns, so a test can commit a write in the
+// window between the ingestor's read and its own commit.
+let afterNextTurnItemRead: Effect.Effect<void> | undefined;
+const interleavingProjectionStore = Layer.effect(
+  ProjectionStore.ProjectionStoreV2,
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    return {
+      ...store,
+      getTurnItem: (input) =>
+        store.getTurnItem(input).pipe(
+          Effect.tap(() => {
+            const hook = afterNextTurnItemRead;
+            afterNextTurnItemRead = undefined;
+            return hook ?? Effect.void;
+          }),
+        ),
+    } satisfies ProjectionStore.ProjectionStoreV2Shape;
+  }),
+);
+
 const layer = (() => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.merge(
     EventStore.layer,
-    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+    interleavingProjectionStore.pipe(
+      Layer.provide(ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer))),
+    ),
   ).pipe(Layer.provide(database));
   const git = GitVcsDriver.layer.pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
@@ -127,6 +152,82 @@ describe("ProviderEventIngestor plan updates", () => {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor steer updates", () => {
+  it.effect("does not settle a steer that Stop cancelled after the ingestor read it", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const now = yield* DateTime.now;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const messageId = MessageId.make("message:ingest-steer");
+      const itemId = idAllocator.derive.userTurnItem({ messageId });
+      const steer: OrchestrationV2TurnItem = {
+        id: itemId,
+        threadId,
+        runId: originRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "pending",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId,
+        inputIntent: "steer",
+        text: "Also check the second case",
+        attachments: [],
+      };
+      const writeItem = (payload: OrchestrationV2TurnItem) =>
+        Effect.gen(function* () {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "turn-item.updated",
+                threadId,
+                runId: originRunId,
+                occurredAt: now,
+                payload,
+              },
+            ],
+          });
+        });
+      yield* writeItem(steer);
+
+      afterNextTurnItemRead = writeItem({ ...steer, status: "cancelled", completedAt: now }).pipe(
+        Effect.orDie,
+      );
+      const stored = yield* ingestor.ingestNormalized({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-steer"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId: originRunId,
+        event: {
+          type: "steer.updated",
+          driver: ProviderDriverKind.make("acp"),
+          threadId,
+          runId: originRunId,
+          messageId,
+          status: "completed",
+        },
+      });
+
+      assert.equal(afterNextTurnItemRead, undefined);
+      assert.deepEqual(stored, []);
+      assert.equal((yield* projections.getTurnItem({ threadId, itemId }))?.status, "cancelled");
     }).pipe(Effect.provide(layer)),
   );
 });
