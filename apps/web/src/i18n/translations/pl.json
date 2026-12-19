@@ -3299,6 +3299,30 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " recenzje pull requestów"],
+        "many": ["Edytowano ", ["count"], " recenzji pull requestów"],
+        "one": ["Edytowano ", ["count"], " recenzję pull requesta"],
+        "other": ["Edytowano ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " recenzje pull requestów"],
+        "many": ["Próbowano edytować ", ["count"], " recenzji pull requestów"],
+        "one": ["Próbowano edytować ", ["count"], " recenzję pull requesta"],
+        "other": ["Próbowano edytować ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Skopiowano wątek",
   "f8dd92a3549f906f": "Nie udało się skopiować wątku",
   "86dc00963b0c0848": "Skopiowano link do pull requesta",

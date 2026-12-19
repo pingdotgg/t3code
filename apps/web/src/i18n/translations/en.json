@@ -2615,6 +2615,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Edited ", ["count"], " pull request review"],
+        "other": ["Edited ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " pull request review"],
+        "other": ["Tried to edit ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Thread copied",
   "f8dd92a3549f906f": "Failed to copy thread",
   "86dc00963b0c0848": "PR link copied",

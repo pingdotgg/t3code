@@ -2645,6 +2645,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Editou ", ["count"], " revisão de pull request"],
+        "other": ["Editou ", ["count"], " revisões de pull request"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " revisão de pull request"],
+        "other": ["Tentou editar ", ["count"], " revisões de pull request"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Thread copiada",
   "f8dd92a3549f906f": "Falha ao copiar a thread",
   "86dc00963b0c0848": "Link do PR copiado",

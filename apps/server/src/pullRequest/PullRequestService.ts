@@ -26,6 +26,7 @@ import {
   type PullRequestActionInput,
   type PullRequestActivity,
   type PullRequestArtifactsInput,
+  type PullRequestComment,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
@@ -70,6 +71,7 @@ import {
   type PullRequestLabelChangeInput,
   type PullRequestSetFilesViewedInput,
   type PullRequestState,
+  type PullRequestReviewUpdateInput,
   type PullRequestSubmitReviewInput,
   PullRequestStack,
   PullRequestSummary,
@@ -328,6 +330,10 @@ export class PullRequestService extends Context.Service<
     readonly updateComment: (
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
+    /** Returns the review as the host left it, verdict unchanged. */
+    readonly updateReview: (
+      input: PullRequestReviewUpdateInput,
+    ) => Effect.Effect<PullRequestComment, PullRequestError>;
     readonly submitReview: (
       input: PullRequestSubmitReviewInput,
     ) => Effect.Effect<void, PullRequestError>;
@@ -554,7 +560,7 @@ function providerDetail(
  * Whether a write may have changed the change request: a host can apply part of a write it then
  * rejects, while a refusal before any host call carries no provider error.
  */
-function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+function mayHaveWritten(exit: Exit.Exit<unknown, PullRequestError>): boolean {
   if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
   return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
     isPullRequestProviderError(error.cause),
@@ -777,6 +783,9 @@ function withRateLimitBackoff(
     ...(api.updateComment === undefined
       ? {}
       : { updateComment: interactive("updateComment", api.updateComment) }),
+    ...(api.updateReview === undefined
+      ? {}
+      : { updateReview: interactive("updateReview", api.updateReview) }),
     submitReview: interactive("submitReview", api.submitReview),
     listReviewerCandidates: interactive("listReviewerCandidates", api.listReviewerCandidates),
     setReviewerRequest: interactive("setReviewerRequest", api.setReviewerRequest),
@@ -2978,6 +2987,26 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const updateReview: PullRequestService["Service"]["updateReview"] = (input) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project): Effect.Effect<PullRequestComment, PullRequestError> => {
+        const rewrite = project.api.updateReview;
+        const refuse = (detail: string) =>
+          Effect.fail(new PullRequestOperationError({ operation: "updateReview", detail }));
+        if (input.body.trim().length === 0) return refuse("A review summary cannot be empty.");
+        return rewrite === undefined
+          ? refuse("This host cannot edit a submitted review.")
+          : rewrite({
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+              reviewId: input.reviewId,
+              body: input.body,
+            }).pipe(Effect.mapError(toPullRequestError("updateReview")));
+      }),
+    );
+
   const submitReview: PullRequestService["Service"]["submitReview"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project): Effect.Effect<void, PullRequestError> => {
@@ -4841,13 +4870,13 @@ const make = Effect.gen(function* () {
   );
 
   const invalidatedByMutation =
-    <I extends PullRequestRef>(
-      method: (input: I) => Effect.Effect<void, PullRequestError>,
-    ): ((input: I) => Effect.Effect<void, PullRequestError>) =>
+    <I extends PullRequestRef, A>(
+      method: (input: I) => Effect.Effect<A, PullRequestError>,
+    ): ((input: I) => Effect.Effect<A, PullRequestError>) =>
     (input) =>
       Effect.gen(function* () {
         const { project, ref } = yield* resolveCanonicalRef(input);
-        yield* invalidateRefCache(ref).pipe(
+        return yield* invalidateRefCache(ref).pipe(
           Effect.andThen(method(input)),
           Effect.onExit((exit) =>
             mayHaveWritten(exit)
@@ -5233,6 +5262,7 @@ const make = Effect.gen(function* () {
     update: invalidatedByMutation(update),
     comment: invalidatedByMutation(comment),
     updateComment: invalidatedByMutation(updateComment),
+    updateReview: invalidatedByMutation(updateReview),
     submitReview: invalidatedByMutation(submitReview),
     replyToThread: invalidatedByMutation(replyToThread),
     setThreadResolution: invalidatedByMutation(setThreadResolution),

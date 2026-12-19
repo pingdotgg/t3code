@@ -89,6 +89,7 @@ export type T3McpToolSummaryAction =
   | "respond-pr"
   | "merge-pr"
   | "review-pr"
+  | "update-pr-review"
   | "ci-logs"
   | "ci-rerun"
   | "browser"
@@ -217,6 +218,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   pull_request_review: tool(
     ["Review", "Reviewing", "Reviewed", "a pull request"],
     "review-pr",
+    "pull-request",
+  ),
+  pull_request_review_update: tool(
+    ["Edit", "Editing", "Edited", "a pull request review"],
+    "update-pr-review",
     "pull-request",
   ),
   ci_logs: tool(["Read", "Reading", "Read", "CI logs"], "ci-logs", "pull-request"),

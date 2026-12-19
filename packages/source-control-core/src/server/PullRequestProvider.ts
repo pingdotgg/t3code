@@ -16,6 +16,7 @@ import type {
   PullRequestChecksState,
   PullRequestCheck,
   PullRequestChecks,
+  PullRequestComment,
   PullRequestFileViewed,
   PullRequestInvolvement,
   PullRequestLabel,
@@ -674,6 +675,18 @@ export interface PullRequestProviderApi {
       readonly body: string;
     },
   ) => Effect.Effect<void, PullRequestProviderError>;
+
+  /**
+   * Rewrites the summary of a submitted review, leaving its verdict and line comments alone.
+   * Refuses a `reviewId` that is not a review of this change request. Returns the review after.
+   */
+  readonly updateReview?: (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly reviewId: string;
+      readonly body: string;
+    },
+  ) => Effect.Effect<PullRequestComment, PullRequestProviderError>;
 
   readonly submitReview: (
     input: ProviderRepositoryRef & {

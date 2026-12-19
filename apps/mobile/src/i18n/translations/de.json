@@ -7135,6 +7135,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Pull-Request-Review bearbeitet"],
+        "other": [["count"], " Pull-Request-Reviews bearbeitet"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Pull-Request-Review zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Pull-Request-Reviews zu bearbeiten"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monogramm",
   "e6923dd37872e51a": "Grau",
   "f49d6ba6c406a5f7": "Rot",

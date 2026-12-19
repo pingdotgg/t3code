@@ -2660,6 +2660,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " revue de pull request modifiée"],
+        "other": [["count"], " revues de pull request modifiées"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de modification de ", ["count"], " revue de pull request"],
+        "other": ["Tentative de modification de ", ["count"], " revues de pull request"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Fil copié",
   "f8dd92a3549f906f": "Échec de la copie du fil",
   "86dc00963b0c0848": "Lien de la PR copié",

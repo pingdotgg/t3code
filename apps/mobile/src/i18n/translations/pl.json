@@ -7868,6 +7868,30 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " recenzje pull requestów"],
+        "many": ["Edytowano ", ["count"], " recenzji pull requestów"],
+        "one": ["Edytowano ", ["count"], " recenzję pull requesta"],
+        "other": ["Edytowano ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " recenzje pull requestów"],
+        "many": ["Próbowano edytować ", ["count"], " recenzji pull requestów"],
+        "one": ["Próbowano edytować ", ["count"], " recenzję pull requesta"],
+        "other": ["Próbowano edytować ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monogram",
   "e6923dd37872e51a": "Szary",
   "f49d6ba6c406a5f7": "Czerwony",

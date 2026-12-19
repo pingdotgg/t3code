@@ -58,7 +58,10 @@ import {
   PullRequestSearch,
   PullRequestSearchWithStacks,
 } from "./pullRequestListings.graphql.ts";
-import type { PullRequestActionSummary } from "./pullRequestMutations.graphql.ts";
+import type {
+  PullRequestActionSummary,
+  PullRequestReview as UpdatedReview,
+} from "./pullRequestMutations.graphql.ts";
 import type {
   CheckContext,
   LabelCandidates,
@@ -294,6 +297,24 @@ export function isSubjectOfPullRequest(result: PullRequestSubject.Result): boole
               ? node.threadPullRequest.id
               : node.id;
   return expected !== null && actual !== null && expected === actual;
+}
+
+/** A review named by its REST id is read to learn the node id the GraphQL mutation takes. */
+export const decodeReviewNodeIdJson = decodeJsonResult(Schema.Struct({ node_id: Schema.String }));
+
+/** The rewritten review, shaped as conversation reads list it. */
+export function toUpdatedReview(review: UpdatedReview): PullRequestComment {
+  return {
+    id: review.id,
+    kind: "review",
+    author: toActor(review.author),
+    body: review.body,
+    createdAt: review.submittedAt ?? review.createdAt,
+    editedAt: review.lastEditedAt,
+    url: trimmed(review.url),
+    path: null,
+    reviewState: review.state,
+  };
 }
 
 const ReviewSubmissionSchema = Schema.Struct({

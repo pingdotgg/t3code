@@ -7131,6 +7131,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Editou ", ["count"], " revisão de pull request"],
+        "other": ["Editou ", ["count"], " revisões de pull request"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou editar ", ["count"], " revisão de pull request"],
+        "other": ["Tentou editar ", ["count"], " revisões de pull request"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monograma",
   "e6923dd37872e51a": "Cinza",
   "f49d6ba6c406a5f7": "Vermelho",

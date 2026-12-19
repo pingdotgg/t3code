@@ -2666,6 +2666,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Pull-Request-Review bearbeitet"],
+        "other": [["count"], " Pull-Request-Reviews bearbeitet"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " Pull-Request-Review zu bearbeiten"],
+        "other": ["Versucht, ", ["count"], " Pull-Request-Reviews zu bearbeiten"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Thread kopiert",
   "f8dd92a3549f906f": "Thread konnte nicht kopiert werden",
   "86dc00963b0c0848": "PR-Link kopiert",

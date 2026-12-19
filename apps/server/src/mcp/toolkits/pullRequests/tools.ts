@@ -745,6 +745,18 @@ export const RespondToPullRequestResult = Schema.Struct({
 });
 export type RespondToPullRequestResult = typeof RespondToPullRequestResult.Type;
 
+export const UpdatePullRequestReviewResult = Schema.Struct({
+  ...PullRequestIdentity,
+  review: Schema.Struct({
+    id: Schema.String,
+    url: Schema.NullOr(Schema.String),
+    author: Schema.NullOr(Schema.String),
+    reviewState: Schema.NullOr(Schema.String),
+    body: Schema.String,
+  }),
+});
+export type UpdatePullRequestReviewResult = typeof UpdatePullRequestReviewResult.Type;
+
 export const MergePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   state: Schema.NullOr(PullRequestState).annotate({
@@ -919,6 +931,27 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+const UpdatePullRequestReviewTool = Tool.make("pull_request_review_update", {
+  description:
+    "Rewrite a submitted review's body in place, keeping its verdict and line comments. pull_request_review submits a new one.",
+  parameters: Schema.Struct({
+    ...ThreadPullRequestInput.fields,
+    reviewId: TrimmedNonEmptyString.annotate({
+      description: "From pull_request_read comments, or a numeric REST id.",
+    }),
+    body: Schema.String,
+  }),
+  success: UpdatePullRequestReviewResult,
+  failure: PullRequestToolError,
+  dependencies: forgeDependencies,
+})
+  .annotate(Tool.Title, "Edit pull request review")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+
 const MergePullRequestTool = Tool.make("pull_request_merge", {
   description:
     "Merge a PR. Refuses if the head moved from expectedHeadSha (headSha in pull_request_read).",
@@ -1029,6 +1062,7 @@ export const PullRequestsToolkit = Toolkit.make(
   UpdatePullRequestTool,
   RespondToPullRequestTool,
   ReviewPullRequestTool,
+  UpdatePullRequestReviewTool,
   MergePullRequestTool,
   CheckLogsTool,
   RerunChecksTool,

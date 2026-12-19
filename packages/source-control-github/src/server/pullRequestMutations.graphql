@@ -120,6 +120,25 @@ mutation UpdateReviewComment($commentId: ID!, $body: String!) {
   }
 }
 
+# Rewrites only the review's summary; GitHub keeps its state and line comments.
+mutation UpdatePullRequestReview($reviewId: ID!, $body: String!) {
+  updatePullRequestReview(input: { pullRequestReviewId: $reviewId, body: $body }) {
+    pullRequestReview {
+      id
+      author {
+        __typename
+        login
+      }
+      body
+      state
+      submittedAt
+      createdAt
+      lastEditedAt
+      url
+    }
+  }
+}
+
 # Clears one file, or puts it back. GitHub has no bulk form of either mutation, so
 # `GraphQLResolver.aliased` repeats this under an alias per file and a burst of ticks is one
 # request; `$viewed` picks which of the two each alias runs.

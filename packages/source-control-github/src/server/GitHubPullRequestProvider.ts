@@ -852,6 +852,18 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("updateComment"))),
 
+    updateReview: (input) =>
+      cli
+        .updatePullRequestReview({
+          cwd: input.cwd,
+          repository: input.repository,
+          host: input.host,
+          number: input.number,
+          reviewId: input.reviewId,
+          body: input.body,
+        })
+        .pipe(Effect.mapError(fail("updateReview"))),
+
     submitReview: (input) => cli.submitReview(input).pipe(Effect.mapError(fail("submitReview"))),
 
     replyToThread: (input) =>
@@ -949,6 +961,7 @@ export const make = Effect.gen(function* () {
     updateChangeRequest: inRepository(provider.updateChangeRequest),
     comment: inRepository(provider.comment),
     updateComment: inRepository(provider.updateComment),
+    updateReview: inRepository(provider.updateReview),
     submitReview: inRepository(provider.submitReview),
     replyToThread: inRepository(provider.replyToThread),
     setReaction: inRepository(provider.setReaction),

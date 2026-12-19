@@ -7037,6 +7037,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Edited ", ["count"], " pull request review"],
+        "other": ["Edited ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " pull request review"],
+        "other": ["Tried to edit ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monogram",
   "e6923dd37872e51a": "Gray",
   "f49d6ba6c406a5f7": "Red",
