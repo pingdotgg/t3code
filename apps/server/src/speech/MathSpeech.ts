@@ -56,24 +56,15 @@ const make = Effect.gen(function* () {
             await sre.engineReady();
             locale = wanted;
           }
-          const render = ({ tex, display }: Formula) =>
-            speakTex(katex.default, sre.toSpeech, tex, display) ?? null;
-          if (
-            formulas.length === 1 ||
-            new Set(formulas.map(({ tex }) => tex)).size === formulas.length
-          ) {
-            return formulas.map(render);
-          }
-          // A derivation often mentions the same variable or expression several times.
-          const inline = new Map<string, string | null>();
-          const block = new Map<string, string | null>();
-          return formulas.map((formula) => {
-            const { tex, display } = formula;
-            const cache = display ? block : inline;
-            const cached = cache.get(tex);
-            if (cached !== undefined) return cached;
-            const words = render(formula);
-            cache.set(tex, words);
+          // A derivation often repeats the same expression; KaTeX and the engine run once for each.
+          const spoken = new Map<string, string | null>();
+          return formulas.map(({ tex, display }) => {
+            const key = `${display ? "block" : "inline"}:${tex}`;
+            let words = spoken.get(key);
+            if (words === undefined) {
+              words = speakTex(katex.default, sre.toSpeech, tex, display) ?? null;
+              spoken.set(key, words);
+            }
             return words;
           });
         }),
