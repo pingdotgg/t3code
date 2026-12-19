@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import {
+  type ComposerContextReference,
+  collectInlineContextIds,
+  inlineContextReferenceReplacement,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,79 +18,113 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
-  isProviderSendTurnSupportedImageMimeType,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
-  type EnvironmentId,
   type ModelSelection,
   type ProviderInstanceId,
   type ScopedThreadRef,
-  type UploadChatAttachment,
+  type ServerProviderSkill,
 } from "@t3tools/contracts";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import {
   createModelSelection,
   formatModelSlugName,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { msg, useGT, useMessages } from "gt-react";
+import { ArrowUpIcon, ChevronDownIcon, PaperclipIcon, SquareIcon } from "lucide-react";
 import {
-  ArrowUpIcon,
-  ChevronDownIcon,
-  FileIcon,
-  ImageIcon,
-  PaperclipIcon,
-  RotateCwIcon,
-  SquareIcon,
-  XIcon,
-} from "lucide-react";
-import {
-  type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
+import { collapseExpandedComposerCursor } from "../../composer-logic";
 import {
-  useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  composerFileNeedsReattach,
+  composerTargetKey,
+  useComposerDraftStore,
+  useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import type { MessageResolver } from "../../i18n/messages";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { useTheme } from "../../hooks/useTheme";
 import {
-  awaitAttachmentUploads,
-  getUploadedAttachments,
   readAttachmentUpload,
-  refreshExpiredAttachmentUploads,
   releaseAttachmentUpload,
+  releaseDraftAttachment,
+  releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
-import { readFileAsDataUrl } from "../../lib/imageCompression";
+import { buildMessageContext } from "../../lib/composerContextRecords";
+import { observeResize } from "../../lib/observeResize";
 import { isElementOfAnyWindow } from "../../lib/ownerWindow";
+import { filterTerminalContextsWithText } from "../../lib/terminalContext";
 import { cn, newMessageId } from "../../lib/utils";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../../providerInstances";
+import type { PendingUserInput } from "../../session-logic";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { readPreparedConnection, useEnvironmentScope } from "../../state/session";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { isVideoAttachment, type ChatFileAttachment } from "../../types";
+import {
+  boundAttachmentIds,
+  optimisticMessageAttachments,
+  snapshotComposerSend,
+  withMessageContext,
+} from "../ChatView.logic";
+import {
+  ComposerContextActionsContext,
+  composerContextRecordsFromDraft,
+} from "../composerContextPresentation";
+import {
+  type ComposerPromptEditorHandle,
+  type ComposerPromptEditorProps,
+  ComposerPromptEditorTiptap,
+} from "../ComposerPromptEditorTiptap";
+import { prepareTurnAttachments, restoreComposerDraft } from "../chat/chatViewSend";
 import {
   clipboardHtmlImageContent,
+  clipboardImageNotReady,
+  composerOtherFilesForPresentation,
   environmentFileAttachmentBytes,
-  normalizeComposerImageFileMimeType,
+  fileAttachmentCapabilityBlockReason,
+  fileAttachmentStagingLimit,
+  imagesToAttachBesidePastedText,
+  isPreviewableComposerVideo,
   shouldHandleComposerAttachmentPaste,
 } from "../chat/composerAttachmentFiles";
+import {
+  ComposerAttachInput,
+  ComposerAttachmentFileList,
+  ComposerAttachmentMediaRow,
+  ComposerFilePreviewDialog,
+} from "../chat/ComposerAttachmentStrip";
+import {
+  reconcileAttachmentContextReferences,
+  useRetainedContextPayloads,
+} from "../chat/composerContextUndo";
+import { buildExpandedImagePreview, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import {
+  countPreparingComposerImages,
+  usePreparingComposerImages,
+} from "../chat/preparingComposerImages";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { useComposerAttachmentIntake } from "../chat/useComposerAttachmentIntake";
+import { useDraftAttachmentSync } from "../chat/useDraftAttachmentSync";
+import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -104,128 +143,82 @@ import {
   FLOATING_BOT_DOCK_SELECTOR,
   type FloatingBotDockDragHandlers,
 } from "./FloatingBotDock";
-import type {
-  FloatingBotAttachmentChip,
-  FloatingBotOptimisticMessage,
-} from "./floatingBotTimeline";
+import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
 
-type LocalAttachment = ComposerImageAttachment | ComposerFileAttachment;
-
-const MAX_TEXTAREA_HEIGHT_PX = 108;
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
+const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
+const NO_IDS: ReadonlyArray<string> = [];
+const NO_SNAP_SHOT_ANIMATIONS: ReadonlyArray<never> = [];
+const NOT_REVERTING_CHECKPOINT: RefObject<boolean> = { current: false };
 
-function createAttachmentId(): string {
-  return `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
+function ignoreContextAction(): void {}
 
 function modelSelectionKey(selection: ModelSelection): string {
   return `${selection.instanceId}::${selection.model}`;
 }
 
-type PreparedWireAttachmentsResult =
-  | {
-      readonly ok: true;
-      readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-    }
-  | { readonly ok: false; readonly error: string };
-
-async function prepareFloatingBotWireAttachments(input: {
-  readonly environmentId: EnvironmentId;
-  readonly attachments: ReadonlyArray<LocalAttachment>;
-  readonly supportsUploads: boolean;
-  readonly resolve: MessageResolver;
-}): Promise<PreparedWireAttachmentsResult> {
-  if (input.attachments.length === 0) return { ok: true, attachments: [] };
-  try {
-    if (input.supportsUploads) {
-      const ids = input.attachments.map((item) => item.id);
-      for (const item of input.attachments) {
-        const existing = readAttachmentUpload(item.id);
-        if (existing?.status === "failed") {
-          retryAttachmentUpload({ environmentId: input.environmentId, image: item });
-        } else {
-          startAttachmentUpload({ environmentId: input.environmentId, image: item });
-        }
-      }
-      await awaitAttachmentUploads(ids);
-      await refreshExpiredAttachmentUploads({
-        environmentId: input.environmentId,
-        images: input.attachments,
-      });
-      const uploaded = getUploadedAttachments({
-        environmentId: input.environmentId,
-        images: input.attachments,
-      });
-      if (uploaded === null) {
-        return {
-          ok: false,
-          error: input.resolve(msg("Could not upload attachment")),
-        };
-      }
-      return { ok: true, attachments: uploaded };
-    }
-
-    const inlineImages: UploadChatAttachment[] = [];
-    for (const item of input.attachments) {
-      if (item.type !== "image") continue;
-      const dataUrl = await readFileAsDataUrl(item.file);
-      inlineImages.push({
-        type: "image",
-        name: item.name,
-        mimeType: item.mimeType,
-        sizeBytes: item.sizeBytes,
-        dataUrl,
-      });
-    }
-    return { ok: true, attachments: inlineImages };
-  } catch (error) {
-    return {
-      ok: false,
-      error:
-        thrownErrorMessage(error, input.resolve) ??
-        input.resolve(msg("Could not upload attachment")),
-    };
-  }
-}
-
 export function FloatingBotComposer({
   threadRef,
   status,
-  textareaRef,
+  editorRef,
   draggable,
   dragHandlers,
   menu,
   closeButton,
   onOptimisticMessage,
   onRemoveOptimisticMessage,
+  onExpandImage,
+  onOpenFile,
   onError,
   onGeometryChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly status: ThreadListStatus | null;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
   readonly menu: ReactNode;
   readonly closeButton: ReactNode;
   readonly onOptimisticMessage: (threadKey: string, message: FloatingBotOptimisticMessage) => void;
   readonly onRemoveOptimisticMessage: (threadKey: string, messageId: string) => void;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onOpenFile: (file: ChatFileAttachment) => void;
   readonly onError: (message: string) => void;
   readonly onGeometryChange: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { resolvedTheme } = useTheme();
+  const environmentId = threadRef.environmentId;
   const threadKey = scopedThreadKey(threadRef);
+  // The host keys this composer by thread, so the first ref names its draft for good.
+  const [draftTarget] = useState(threadRef);
+  const draftTargetKey = composerTargetKey(draftTarget);
   const shell = useQuietThreadShell(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
-  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
-  const providers = useEnvironmentProviders().get(threadRef.environmentId) ?? EMPTY_PROVIDERS;
-  const settings = useEnvironmentSettings(threadRef.environmentId);
-  const uploadsById = useAttachmentUploadStore((store) => store.uploadsByImageId);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_PROVIDERS;
+  const settings = useEnvironmentSettings(environmentId);
+  const uploadsByImageId = useAttachmentUploadStore((store) => store.uploadsByImageId);
 
-  const prompt = useComposerDraftStore((store) => store.draftsByThreadKey[threadKey]?.prompt ?? "");
+  // The draft the main window's composer shows for this thread: one text, one set of attachments.
+  const draft = useComposerThreadDraft(draftTarget);
+  const prompt = draft.prompt;
+  const composerImages = draft.images;
+  const composerFiles = draft.files;
   const setDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const addDraftImages = useComposerDraftStore((store) => store.addImages);
+  const removeDraftImage = useComposerDraftStore((store) => store.removeImage);
+  const addDraftFiles = useComposerDraftStore((store) => store.addFiles);
+  const removeDraftFile = useComposerDraftStore((store) => store.removeFile);
+  const addDraftPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
+  const removeDraftPreviewAnnotation = useComposerDraftStore(
+    (store) => store.removePreviewAnnotation,
+  );
+  const clearDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
+  const setDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
 
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, { reportFailure: false });
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
@@ -235,52 +228,102 @@ export function FloatingBotComposer({
     reportFailure: false,
   });
 
+  const islandRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelTriggerRef = useRef<HTMLButtonElement>(null);
   const modelSwitchSeqRef = useRef(0);
-  const [attachments, setAttachments] = useState<ReadonlyArray<LocalAttachment>>([]);
+  const mountedRef = useRef(true);
+  const promptRef = useRef(prompt);
+  const composerImagesRef = useRef<ComposerImageAttachment[]>(composerImages);
+  const composerFilesRef = useRef<ComposerFileAttachment[]>(composerFiles);
+  const [cursor, setCursor] = useState(() => collapseExpandedComposerCursor(prompt, prompt.length));
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [pendingModel, setPendingModel] = useState<ModelSelection | null>(null);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
 
-  const attachmentsRef = useRef(attachments);
-  const mountedRef = useRef(true);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mounted local attachments for object URL and upload cleanup on unmount or thread switch
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the prompt ref in step with the committed draft for the attachment intake's async handlers
   useEffect(() => {
-    attachmentsRef.current = attachments;
-  }, [attachments]);
+    promptRef.current = prompt;
+  }, [prompt]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes staged preview object URLs and cancels held uploads on unmount without deleting attachments already sent to startThreadTurn
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the images ref in step with committed draft images for the attachment intake's async handlers
+  useEffect(() => {
+    composerImagesRef.current = composerImages;
+  }, [composerImages]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the files ref in step with committed draft files for the attachment intake's async handlers
+  useEffect(() => {
+    composerFilesRef.current = composerFiles;
+  }, [composerFiles]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a send that finishes after the panel closed skip its state updates
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      for (const item of attachmentsRef.current) {
-        if (item.type === "image") URL.revokeObjectURL(item.previewUrl);
-        releaseAttachmentUpload(item.id);
-      }
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-grows the detached textarea height to match multi-line drafts and syncs native glass bounds
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (el === null) return;
-    if (prompt.length === 0) {
-      el.style.height = "";
-      el.style.overflowY = "hidden";
-    } else {
-      el.style.height = "auto";
-      const contentHeight = el.scrollHeight;
-      el.style.height = `${Math.min(MAX_TEXTAREA_HEIGHT_PX, contentHeight)}px`;
-      // A scrollbar only once the draft outgrows the tallest composer, never on a short one.
-      el.style.overflowY = contentHeight > MAX_TEXTAREA_HEIGHT_PX ? "auto" : "hidden";
-    }
-    if (attachments.length >= 0) {
-      onGeometryChange();
-    }
-  }, [prompt, attachments.length, textareaRef, onGeometryChange]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures the native glass behind the dock whenever its text or attachment rows change its size
+  useEffect(() => {
+    const island = islandRef.current;
+    return island === null ? undefined : observeResize(island, onGeometryChange);
+  }, [onGeometryChange]);
+
+  const attachmentUploadsCapabilityKnown = serverConfig !== null;
+  const supportsAttachmentUploads = serverConfig !== null;
+  const maxFileAttachmentBytes = environmentFileAttachmentBytes(
+    serverConfig,
+    readPreparedConnection(environmentId),
+  );
+  const fileStagingLimit = fileAttachmentStagingLimit({
+    attachmentUploadsCapabilityKnown,
+    supportsAttachmentUploads,
+    maxFileAttachmentBytes,
+  });
+  useDraftAttachmentSync({
+    attachmentUploadsCapabilityKnown,
+    supportsAttachmentUploads,
+    maxFileAttachmentBytes,
+    canOperateThread: canOperate,
+    environmentId,
+    attachmentDraftTarget: draftTarget,
+    composerImages,
+    composerFiles,
+  });
+
+  const allPreparingImages = usePreparingComposerImages(draftTargetKey);
+  const preparingImages = allPreparingImages.filter((image) => !image.hidden);
+  const annotationImageIds = new Set(draft.previewAnnotations.map((annotation) => annotation.id));
+  const standaloneImages = composerImages.filter((image) => !annotationImageIds.has(image.id));
+  const inlineContextIds = new Set(collectInlineContextIds(prompt));
+  const inlineFileIds = new Set(
+    composerFiles
+      .filter((file) => inlineContextIds.has(toKindScopedComposerContextId("file", file.id)))
+      .map((file) => file.id),
+  );
+  const composerVideos = composerFiles.filter((file) =>
+    isPreviewableComposerVideo(file, environmentId),
+  );
+  const composerOtherFiles = composerOtherFilesForPresentation(
+    composerFiles,
+    environmentId,
+    inlineFileIds,
+  );
+  const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const contextRecords = composerContextRecordsFromDraft({
+    terminalContexts: draft.terminalContexts,
+    reviewComments: draft.reviewComments,
+    previewAnnotations: draft.previewAnnotations,
+    threadContexts: draft.threadContexts,
+    environmentContexts: draft.environmentContexts,
+    images: composerImages,
+    files: composerFiles,
+    environmentId,
+    uploadsByImageId,
+  });
+  const retainedContextPayloads = useRetainedContextPayloads(draftTargetKey);
 
   const activeModelSelection = pendingModel ?? shell?.modelSelection ?? null;
   const allInstanceEntries = providerInstanceEntriesFor(
@@ -321,12 +364,6 @@ export function FloatingBotComposer({
         ? formatModelSlugName(activeModelSelection.model)
         : gt`Model`;
 
-  const maxUploadBytes = environmentFileAttachmentBytes(
-    serverConfig,
-    readPreparedConnection(threadRef.environmentId),
-  );
-  const supportsUploads = maxUploadBytes !== null && maxUploadBytes > 0;
-
   const isWorking = status === "working" || status === "preparing";
   const activeRunId =
     projection?.runs.find(
@@ -340,89 +377,134 @@ export function FloatingBotComposer({
       compactionRunning: false,
       activeRunId,
     });
-  const hasPayload = prompt.trim().length > 0 || attachments.length > 0;
-  const showStopButton = hasInterruptibleRun && !hasPayload;
+  const hasPayload =
+    prompt.trim().length > 0 || composerImages.length > 0 || composerFiles.length > 0;
+  const showStopButton = hasInterruptibleRun && !hasPayload && allPreparingImages.length === 0;
+  const sendBlockReason =
+    fileAttachmentCapabilityBlockReason(
+      {
+        files: composerFiles,
+        environmentId,
+        attachmentUploadsCapabilityKnown,
+        supportsAttachmentUploads,
+        maxFileAttachmentBytes,
+      },
+      m,
+    ) ??
+    (composerFiles.some(composerFileNeedsReattach)
+      ? gt`Attach the interrupted file again or remove it`
+      : null);
 
-  const ingestFiles = (fileList: FileList | ReadonlyArray<File>) => {
-    const incoming = Array.from(fileList);
-    if (incoming.length === 0) return;
-    const remainingSlots = Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachments.length);
-    if (remainingSlots === 0) {
-      onError(
-        m(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-        ),
-      );
-      return;
-    }
-
-    const added: LocalAttachment[] = [];
-    for (const rawFile of incoming) {
-      if (added.length >= remainingSlots) {
-        onError(
-          m(
-            msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-          ),
-        );
-        break;
-      }
-      const normalized = normalizeComposerImageFileMimeType(rawFile);
-      const mimeType = normalized.type || "application/octet-stream";
-      const isImage = isProviderSendTurnSupportedImageMimeType(mimeType);
-      const id = createAttachmentId();
-      if (isImage) {
-        const imageLimit =
-          supportsUploads && maxUploadBytes !== null
-            ? Math.min(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, maxUploadBytes)
-            : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
-        if (normalized.size > imageLimit) {
-          onError(fileAttachmentTooLargeMessage(normalized.name || "image", imageLimit, m));
-          continue;
-        }
-        const attachment: ComposerImageAttachment = {
-          type: "image",
-          id,
-          name: normalized.name || "image.png",
-          mimeType,
-          sizeBytes: normalized.size,
-          previewUrl: URL.createObjectURL(normalized),
-          file: normalized,
-        };
-        added.push(attachment);
-        if (supportsUploads) {
-          startAttachmentUpload({ environmentId: threadRef.environmentId, image: attachment });
-        }
-      } else if (supportsUploads && maxUploadBytes !== null) {
-        if (normalized.size > maxUploadBytes) {
-          onError(fileAttachmentTooLargeMessage(normalized.name || "file", maxUploadBytes, m));
-          continue;
-        }
-        const attachment: ComposerFileAttachment = {
-          type: "file",
-          id,
-          name: normalized.name || "file",
-          mimeType,
-          sizeBytes: normalized.size,
-          file: normalized,
-        };
-        added.push(attachment);
-        startAttachmentUpload({ environmentId: threadRef.environmentId, image: attachment });
-      } else {
-        onError(m(msg("File attachments are not supported on this machine")));
-      }
-    }
-    if (added.length > 0) {
-      setAttachments((current) => [...current, ...added]);
-    }
+  const removeImageFromDraft = (imageId: string) => {
+    releaseAttachmentUpload(imageId);
+    removeDraftImage(draftTarget, imageId);
   };
 
-  const removeAttachment = (attachmentId: string) => {
-    setAttachments((current) => {
-      const target = current.find((item) => item.id === attachmentId);
-      if (target?.type === "image") URL.revokeObjectURL(target.previewUrl);
-      releaseAttachmentUpload(attachmentId);
-      return current.filter((item) => item.id !== attachmentId);
+  const removeFileFromDraft = (fileId: string) => {
+    // Hydrated uploads use persisted attachment ids, not queue keys.
+    const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
+    if (file) {
+      releaseDraftAttachment(file);
+    } else {
+      releaseAttachmentUpload(fileId);
+    }
+    removeDraftFile(draftTarget, fileId);
+  };
+
+  const insertAttachmentReferences = (
+    references: ReadonlyArray<ComposerContextReference>,
+    selection?: { start: number; end: number },
+    pendingInsertion?: ComposerAttachmentInsertion,
+    focus = true,
+  ): boolean => {
+    if (references.length === 0) return false;
+    if (pendingInsertion?.insert(references)) return true;
+    const current = promptRef.current;
+    const range = selection ??
+      editorRef.current?.readSelectionRange() ?? { start: current.length, end: current.length };
+    const edit = inlineContextReferenceReplacement(current, range, references);
+    const next = `${current.slice(0, edit.start)}${edit.text}${current.slice(edit.end)}`;
+    promptRef.current = next;
+    setDraftPrompt(draftTarget, next);
+    setCursor(collapseExpandedComposerCursor(next, edit.start + edit.text.length));
+    if (focus) editorRef.current?.focus();
+    return true;
+  };
+
+  const countReservedAttachments = () => {
+    const live = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    return (
+      (live?.images.length ?? 0) +
+      (live?.files.length ?? 0) +
+      countPreparingComposerImages(draftTargetKey)
+    );
+  };
+
+  const { addComposerAttachments, removeComposerImage, foldPastedText } =
+    useComposerAttachmentIntake({
+      activeThreadId: threadRef.threadId,
+      activePendingProgress: null,
+      activePendingIsResponding: false,
+      pendingUserInputs: NO_PENDING_USER_INPUTS,
+      supportsQuestionAttachments: false,
+      isLiteralPendingAnswer: false,
+      projectSelectionRequired: false,
+      questionAttachmentTarget: null,
+      attachmentTargetKey: draftTargetKey,
+      attachmentDraftTarget: draftTarget,
+      fileStagingLimit,
+      promptRef,
+      composerImagesRef,
+      composerFilesRef,
+      composerEditorRef: editorRef,
+      isRevertingCheckpointRef: NOT_REVERTING_CHECKPOINT,
+      setThreadError: (_threadId, error) => {
+        if (error !== null) onError(error);
+      },
+      countReservedAttachments,
+      addComposerImage: (image) => addDraftImages(draftTarget, [image]),
+      addComposerImagesToDraft: (images) => addDraftImages(draftTarget, images),
+      addComposerFilesToDraft: (files, options) =>
+        addDraftFiles(draftTarget, files, { ...options, appendReference: true }),
+      removeComposerImageFromDraft: removeImageFromDraft,
+      insertAttachmentReferences,
     });
+
+  const handlePromptChange: ComposerPromptEditorProps["onChange"] = (
+    nextPrompt,
+    nextCursor,
+    _expandedCursor,
+    _cursorAdjacentToMention,
+    contextIds,
+    _textChanged,
+    fromHistory = false,
+  ) => {
+    promptRef.current = nextPrompt;
+    setDraftPrompt(draftTarget, nextPrompt);
+    setCursor(nextCursor);
+    if (contextIds.length === 0 && contextRecords.size === 0) return;
+    // A file lives in its chip: deleting the chip removes the file, and undo brings both back.
+    const changes = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(contextIds),
+      files: composerFiles,
+      fromHistory,
+      images: composerImages,
+      previewAnnotations: draft.previewAnnotations,
+      retained: retainedContextPayloads,
+    });
+    for (const annotationId of changes.annotationIdsToRemove) {
+      removeDraftPreviewAnnotation(draftTarget, annotationId);
+    }
+    for (const restored of changes.annotationsToRestore) {
+      if (restored.image) addDraftImages(draftTarget, [restored.image]);
+      addDraftPreviewAnnotation(draftTarget, restored.annotation, { appendReference: false });
+    }
+    for (const fileId of changes.filesToRemove) {
+      removeDraftFile(draftTarget, fileId);
+    }
+    if (changes.filesToRestore.length > 0) {
+      addDraftFiles(draftTarget, changes.filesToRestore);
+    }
   };
 
   const handleSelectModel = async (instanceId: ProviderInstanceId, modelSlug: string) => {
@@ -441,7 +523,7 @@ export function FloatingBotComposer({
     setPendingModel(nextSelection);
     if (shell !== null && shell.modelSelection.instanceId === instanceId) {
       const result = await setModelSelection({
-        environmentId: threadRef.environmentId,
+        environmentId,
         input: { threadId: threadRef.threadId, modelSelection: nextSelection },
       });
       if (seq !== modelSwitchSeqRef.current) return;
@@ -458,7 +540,7 @@ export function FloatingBotComposer({
   const handleInterrupt = async () => {
     if (!canOperate) return;
     const result = await interruptTurn({
-      environmentId: threadRef.environmentId,
+      environmentId,
       input: { threadId: threadRef.threadId },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -468,133 +550,179 @@ export function FloatingBotComposer({
   };
 
   const handleSend = async () => {
-    if (sending || !canOperate || shell === null) return;
-    const sentPrompt = prompt;
-    const trimmed = sentPrompt.trim();
-    const pendingAttachments = attachments;
-    if (trimmed.length === 0 && pendingAttachments.length === 0) return;
-
-    setSending(true);
-    const prepared = await prepareFloatingBotWireAttachments({
-      environmentId: threadRef.environmentId,
-      attachments: pendingAttachments,
-      supportsUploads,
-      resolve: m,
-    });
-    if (!mountedRef.current) return;
-    if (!prepared.ok) {
-      setSending(false);
-      onError(prepared.error);
+    if (sending || !canOperate || shell === null || allPreparingImages.length > 0) return;
+    const live = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    if (live === null) return;
+    if (sendBlockReason !== null) {
+      onError(sendBlockReason);
       return;
     }
+    const snapshot = snapshotComposerSend({
+      prompt: live.prompt,
+      images: live.images,
+      files: live.files,
+      terminalContexts: live.terminalContexts,
+      sendableTerminalContexts: filterTerminalContextsWithText(live.terminalContexts),
+      previewAnnotations: live.previewAnnotations,
+      reviewComments: live.reviewComments,
+      threadContexts: live.threadContexts,
+      environmentContexts: live.environmentContexts,
+      replyTo: null,
+    });
+    if (snapshot.messageText.length === 0 && snapshot.attachments.length === 0) return;
+    // Records bind attachments by the id each side knows: the local id for the optimistic bubble,
+    // the upload id on the wire.
+    const buildContext = (attachmentIds: ReadonlyArray<string>) =>
+      buildMessageContext({
+        terminalContexts: snapshot.terminalContexts,
+        reviewComments: snapshot.reviewComments,
+        previewAnnotations: snapshot.previewAnnotations,
+        threadContexts: snapshot.threadContexts,
+        environmentContexts: snapshot.environmentContexts,
+        attachments: snapshot.attachments.map((attachment, index) => ({
+          attachment,
+          attachmentId: attachmentIds[index] ?? attachment.id,
+        })),
+      });
+
+    setSending(true);
+    if (supportsAttachmentUploads) {
+      for (const attachment of snapshot.attachments) {
+        const upload =
+          readAttachmentUpload(attachment.id)?.status === "failed"
+            ? retryAttachmentUpload
+            : startAttachmentUpload;
+        upload({ environmentId, image: attachment, draftTarget });
+      }
+    }
+    const turnAttachments = prepareTurnAttachments({
+      environmentId,
+      attachments: snapshot.attachments,
+      usesAttachmentUploads: supportsAttachmentUploads,
+      draftTarget,
+    }).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
 
     const messageId = newMessageId();
-    const chips: FloatingBotAttachmentChip[] = pendingAttachments.map((item) => ({
-      id: item.id,
-      name: item.name,
-      kind: item.type,
-    }));
+    const optimisticContext = buildContext(snapshot.attachments.map((attachment) => attachment.id));
     onOptimisticMessage(threadKey, {
       id: messageId,
-      text: trimmed,
-      attachments: chips,
+      text: snapshot.messageText,
+      attachments: optimisticMessageAttachments(snapshot.attachments),
+      ...(optimisticContext !== undefined ? { context: optimisticContext } : {}),
       createdAt: new Date().toISOString(),
     });
+    clearDraftContent(draftTarget, { keepSavedUntil: turnAttachments });
+    // A reply staged in the main window is not part of this message; it stays for the next one.
+    if (live.replyTo !== null) setDraftReplyTo(draftTarget, live.replyTo);
+    promptRef.current = "";
+    setCursor(0);
 
-    const sentAttachmentIds = new Set(pendingAttachments.map((item) => item.id));
-    if (
-      (useComposerDraftStore.getState().draftsByThreadKey[threadKey]?.prompt ?? "") === sentPrompt
-    ) {
-      setDraftPrompt(threadRef, "");
-    }
-    if (pendingAttachments.length > 0) {
-      setAttachments((current) => current.filter((item) => !sentAttachmentIds.has(item.id)));
-    }
-
-    const result = await startThreadTurn({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        message: {
-          messageId,
-          role: "user",
-          text: trimmed,
-          attachments: prepared.attachments,
-        },
-        ...(activeModelSelection !== null ? { modelSelection: activeModelSelection } : {}),
-        runtimeMode: shell.runtimeMode,
-        interactionMode: shell.interactionMode,
-        dispatchMode: isWorking && canSteer ? "steer" : "auto",
-      },
-    });
+    const prepared = await turnAttachments;
+    const result = prepared.ok
+      ? await startThreadTurn({
+          environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            message: {
+              messageId,
+              role: "user",
+              attachments: prepared.value,
+              ...withMessageContext({
+                text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+                context: buildContext(boundAttachmentIds(prepared.value, snapshot.attachments)),
+              }),
+            },
+            ...(activeModelSelection !== null ? { modelSelection: activeModelSelection } : {}),
+            runtimeMode: shell.runtimeMode,
+            interactionMode: shell.interactionMode,
+            dispatchMode: isWorking && canSteer ? "steer" : "auto",
+          },
+        })
+      : null;
 
     if (mountedRef.current) setSending(false);
 
-    if (result._tag === "Success") {
+    if (result?._tag === "Success") {
       if (mountedRef.current) setPendingModel(null);
-      for (const item of pendingAttachments) {
-        if (item.type === "image") URL.revokeObjectURL(item.previewUrl);
-        releaseAttachmentUpload(item.id);
-      }
+      if (supportsAttachmentUploads) releaseDraftAttachments(snapshot.attachments);
       return;
     }
 
+    // The draft takes fresh copies of the images, so the removed bubble can release its previews.
+    restoreComposerDraft(draftTarget, snapshot);
     onRemoveOptimisticMessage(threadKey, messageId);
-    if (!mountedRef.current) {
-      for (const item of pendingAttachments) {
-        if (item.type === "image") URL.revokeObjectURL(item.previewUrl);
-        releaseAttachmentUpload(item.id);
-      }
-      return;
-    }
-    const currentDraft =
-      useComposerDraftStore.getState().draftsByThreadKey[threadKey]?.prompt ?? "";
-    if (currentDraft.length === 0) {
-      setDraftPrompt(threadRef, sentPrompt);
-    }
-    if (pendingAttachments.length > 0) {
-      setAttachments((current) => [...pendingAttachments, ...current]);
-    }
-    if (!isAtomCommandInterrupted(result)) {
+    if (result === null) {
+      const detail = prepared.ok ? null : thrownErrorMessage(prepared.error, m);
+      onError(detail ?? m(msg("Could not upload attachment")));
+    } else if (!isAtomCommandInterrupted(result)) {
       const detail = thrownErrorMessage(squashAtomCommandFailure(result), m);
       onError(detail ?? m(msg("Could not send message")));
     }
   };
 
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey
-    ) {
-      event.preventDefault();
-      if (hasPayload) void handleSend();
-    }
+  const handleCommandKey = (key: string, event: KeyboardEvent) => {
+    if (key !== "Enter" || event.isComposing || event.keyCode === 229) return false;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    if (hasPayload) void handleSend();
+    return true;
   };
 
-  const handlePaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    if (sending) return;
+  const handlePaste: ComposerPromptEditorProps["onPaste"] = (event, readClipboard) => {
     const clipboardData = event.clipboardData;
-    const files = clipboardData ? Array.from(clipboardData.files) : [];
-    if (files.length === 0) return;
-    const plainText = clipboardData?.getData("text/plain") ?? "";
-    const html = clipboardData?.getData("text/html") ?? "";
-    const htmlIsOnlyImage = clipboardHtmlImageContent(html) === "only-image";
-    if (shouldHandleComposerAttachmentPaste({ files, plainText, htmlIsOnlyImage })) {
+    const claim = () => {
       event.preventDefault();
-      ingestFiles(files);
+      event.stopPropagation();
+    };
+    const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+    if (clipboardImageNotReady({ types: clipboardData.types, files, folders, unreadyImages })) {
+      onError(m(msg("The pasted image has not finished copying. Paste again in a moment.")));
+      claim();
+      return;
     }
+    const plainText = clipboardData.getData("text/plain");
+    const paste = readClipboard(false);
+    // A copied draft brings its pictures and files as records; the clipboard's copies would repeat them.
+    const pastedContextHasFiles = Boolean(
+      paste.context?.records.some((record) => record.kind === "image" || record.kind === "file"),
+    );
+    const htmlImageContent =
+      !pastedContextHasFiles && files.length > 0 && plainText.length > 0
+        ? clipboardHtmlImageContent(clipboardData.getData("text/html"))
+        : "none";
+    if (
+      !pastedContextHasFiles &&
+      files.length > 0 &&
+      !paste.context?.records.length &&
+      shouldHandleComposerAttachmentPaste({
+        files,
+        plainText,
+        htmlIsOnlyImage: htmlImageContent === "only-image",
+      })
+    ) {
+      claim();
+      void addComposerAttachments(files);
+      return;
+    }
+    if (!pastedContextHasFiles) {
+      const imagesBesideText = imagesToAttachBesidePastedText({
+        files,
+        plainText,
+        htmlHasImageAndText: htmlImageContent === "image-and-text",
+      });
+      if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
+    }
+    if (paste.context?.records.length) return;
+    if (foldPastedText(paste.text, false)) claim();
   };
 
   const handleDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
-    if (sending) return;
-    if (event.dataTransfer.types.includes("Files")) {
-      event.preventDefault();
-      if (!dragOver) setDragOver(true);
-    }
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!dragOver) setDragOver(true);
   };
 
   const handleDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -604,207 +732,229 @@ export function FloatingBotComposer({
   };
 
   const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
+    event.stopPropagation();
     setDragOver(false);
-    if (!sending && event.dataTransfer.files.length > 0) {
-      ingestFiles(event.dataTransfer.files);
-    }
+    const { files } = splitTransferredFiles(event.dataTransfer);
+    if (files.length > 0) void addComposerAttachments(files);
   };
 
-  const openFilePicker = () => {
-    fileInputRef.current?.click();
+  const expandDraftImage = useStableCallback((imageId: string) => {
+    const preview = buildExpandedImagePreview(composerImages, imageId);
+    if (preview) onExpandImage(preview);
+  });
+  const expandDraftVideo = useStableCallback((fileId: string) => {
+    const file = composerFiles.find((candidate) => candidate.id === fileId);
+    if (!file || !isVideoAttachment(file)) return;
+    const preview = buildExpandedImagePreview([file], file.id);
+    if (preview) onExpandImage(preview);
+  });
+  const retryFileUpload = useStableCallback((fileId: string) => {
+    const file = composerFiles.find((candidate) => candidate.id === fileId);
+    if (file) retryAttachmentUpload({ environmentId, image: file, draftTarget });
+  });
+  const contextActions = {
+    environmentId,
+    expandImage: expandDraftImage,
+    expandVideo: expandDraftVideo,
+    openFile: setPreviewFileId,
+    ...(canOperate ? { retryFileUpload } : {}),
+    openMention: ignoreContextAction,
+    openPullRequest: ignoreContextAction,
   };
 
   const selectedModelValue =
     activeModelSelection !== null ? modelSelectionKey(activeModelSelection) : "";
 
   return (
-    <div
-      data-slot="floating-bot-composer"
-      data-floating-glass-rect="composer"
-      data-floating-glass-radius="20"
-      {...dragHandlers}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-      className={cn(
-        "floating-bot-glass-island pointer-events-auto flex shrink-0 flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
-        draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
-        dragOver && "ring-1 ring-primary",
-      )}
-    >
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={(event) => {
-          if (event.target.files) ingestFiles(event.target.files);
-          event.target.value = "";
-        }}
-      />
+    <ComposerContextActionsContext value={contextActions}>
+      <div
+        ref={islandRef}
+        data-slot="floating-bot-composer"
+        data-floating-glass-rect="composer"
+        data-floating-glass-radius="20"
+        {...dragHandlers}
+        onDragOverCapture={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDropCapture={handleDrop}
+        className={cn(
+          // The dock may shrink: in a short panel its attachment strip scrolls, and the send row stays in view.
+          "floating-bot-glass-island pointer-events-auto flex min-h-0 shrink flex-col gap-1 rounded-3xl px-2.5 py-2 transition-colors",
+          draggable && FLOATING_BOT_DOCK_DRAG_CLASS,
+          dragOver && "ring-1 ring-primary",
+        )}
+      >
+        <ComposerAttachInput
+          ref={fileInputRef}
+          onPickFiles={(files) => void addComposerAttachments(files)}
+        />
 
-      {attachments.length > 0 ? (
-        <div className="flex flex-wrap gap-1 px-0.5">
-          {attachments.map((item) => {
-            const upload = uploadsById[item.id];
-            const isUploading = upload?.status === "uploading";
-            const isFailed = upload?.status === "failed";
-            return (
-              <span
-                key={item.id}
-                className={cn(
-                  "inline-flex max-w-44 items-center gap-1 rounded-full border py-0.5 pr-1 pl-1.5 text-3xs",
-                  isFailed
-                    ? "border-error/45 bg-error/12 text-error-foreground"
-                    : "border-foreground/12 bg-foreground/8 text-foreground",
-                )}
-              >
-                {isUploading ? (
-                  <Spinner size="xs" tone="muted" />
-                ) : item.type === "image" ? (
-                  <ImageIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FileIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate">{item.name}</span>
-                {isFailed ? (
-                  <button
-                    type="button"
-                    aria-label={gt`Retry upload`}
-                    onClick={() =>
-                      retryAttachmentUpload({ environmentId: threadRef.environmentId, image: item })
-                    }
-                    className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-error-foreground hover:bg-error/20"
-                  >
-                    <RotateCwIcon className="size-2.5" />
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  aria-label={gt`Remove attachment`}
-                  onClick={() => removeAttachment(item.id)}
-                  className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/15 hover:text-foreground"
-                >
-                  <XIcon className="size-2.5" />
-                </button>
-              </span>
-            );
-          })}
-        </div>
-      ) : null}
-
-      <textarea
-        ref={textareaRef}
-        rows={1}
-        value={prompt}
-        disabled={!canOperate || shell === null}
-        data-testid="floating-bot-composer-input"
-        aria-label={gt`Message Bot`}
-        placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
-        onChange={(event) => setDraftPrompt(threadRef, event.target.value)}
-        onKeyDown={handleKeyDown}
-        onPaste={handlePaste}
-        className="min-h-7 max-h-27 w-full resize-none bg-transparent px-1.5 py-1.5 text-xs leading-4 text-foreground placeholder:text-muted-foreground focus:outline-none"
-      />
-
-      <div className="flex h-7 items-center gap-1.5">
-        {closeButton}
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          type="button"
-          disabled={!canOperate || sending}
-          aria-label={gt`Attach files`}
-          onClick={openFilePicker}
-        >
-          <PaperclipIcon />
-        </Button>
-        {menu}
-        {visibleInstanceEntries.length > 0 ? (
-          <Menu>
-            <MenuTrigger
-              disabled={!canOperate || sending}
-              render={
-                <Button
-                  ref={modelTriggerRef}
-                  size="xs"
-                  variant="ghost"
-                  className="min-w-0 shrink"
-                />
-              }
-            >
-              <span className="truncate text-2xs text-muted-foreground">{activeModelLabel}</span>
-              <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
-            </MenuTrigger>
-            <MenuPopup
-              side="top"
-              align="start"
-              anchor={() => modelTriggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
-              className="max-h-72 max-w-[340px] overflow-y-auto"
-            >
-              <MenuRadioGroup
-                value={selectedModelValue}
-                onValueChange={(value: string) => {
-                  const sep = value.indexOf("::");
-                  if (sep <= 0) return;
-                  const instanceId = value.slice(0, sep) as ProviderInstanceId;
-                  const modelSlug = value.slice(sep + 2);
-                  void handleSelectModel(instanceId, modelSlug);
-                }}
-              >
-                {visibleInstanceEntries.map((entry, entryIndex) => (
-                  <div key={entry.instanceId}>
-                    {entryIndex > 0 ? <MenuSeparator /> : null}
-                    <MenuGroup>
-                      <MenuGroupLabel>{entry.displayName}</MenuGroupLabel>
-                      {entry.models.map((model) => {
-                        const value = `${entry.instanceId}::${model.slug}`;
-                        return (
-                          <MenuRadioItem key={value} value={value} closeOnClick>
-                            <span className="flex min-w-0 flex-1 items-center gap-2">
-                              <span className="flex-1 truncate text-xs">
-                                {getTriggerDisplayModelName(model, entry.driverKind)}
-                              </span>
-                              <MenuRadioItemIndicator />
-                            </span>
-                          </MenuRadioItem>
-                        );
-                      })}
-                    </MenuGroup>
-                  </div>
-                ))}
-              </MenuRadioGroup>
-            </MenuPopup>
-          </Menu>
+        {standaloneImages.length > 0 || preparingImages.length > 0 || composerVideos.length > 0 ? (
+          // Two rows of tiles, then the strip scrolls: the feed above keeps its room.
+          <div className="-mb-2 max-h-38 min-h-0 shrink overflow-y-auto px-0.5 pt-0.5">
+            <ComposerAttachmentMediaRow
+              images={composerImages}
+              expandedImages={standaloneImages}
+              preparingImages={preparingImages}
+              videos={composerVideos}
+              pendingSnapShotAnimations={NO_SNAP_SHOT_ANIMATIONS}
+              pendingSnapShotIds={NO_IDS}
+              uncommittedSnapShotIds={NO_IDS}
+              nonPersistedImageIds={draft.nonPersistedImageIds}
+              snapShotAnimations={false}
+              supportsAttachmentUploads={supportsAttachmentUploads}
+              maxFileAttachmentBytes={maxFileAttachmentBytes}
+              environmentId={environmentId}
+              attachmentDraftTarget={draftTarget}
+              canOperateThread={canOperate}
+              onExpandImage={onExpandImage}
+              onFileOpen={onOpenFile}
+              onRemoveImage={removeComposerImage}
+              onRemoveFile={removeFileFromDraft}
+            />
+          </div>
         ) : null}
-        <div className="min-w-4 flex-1" aria-hidden />
-        {showStopButton ? (
-          <button
+        {composerOtherFiles.length > 0 ? (
+          <div className="-mb-2 shrink-0 px-1">
+            <ComposerAttachmentFileList
+              files={composerOtherFiles}
+              resolvedTheme={resolvedTheme}
+              supportsAttachmentUploads={supportsAttachmentUploads}
+              maxFileAttachmentBytes={maxFileAttachmentBytes}
+              fileStagingLimit={fileStagingLimit}
+              environmentId={environmentId}
+              attachmentDraftTarget={draftTarget}
+              canOperateThread={canOperate}
+              onPreviewFile={setPreviewFileId}
+              onRemoveFile={removeFileFromDraft}
+            />
+          </div>
+        ) : null}
+
+        {/* No draftKey: the main window's composer keeps this draft's undo history under it. */}
+        <ComposerPromptEditorTiptap
+          editorRef={editorRef}
+          value={prompt}
+          cursor={cursor}
+          contextRecords={contextRecords}
+          skills={NO_SKILLS}
+          disabled={!canOperate || shell === null}
+          ariaLabel={gt`Message Bot`}
+          placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
+          containerClassName="shrink-0 px-1.5 py-1.5 text-xs"
+          className="max-h-27 min-h-6 leading-4"
+          placeholderClassName="leading-4"
+          onChange={handlePromptChange}
+          onCommandKeyDown={handleCommandKey}
+          onPaste={handlePaste}
+        />
+
+        <div className="flex h-7 shrink-0 items-center gap-1.5">
+          {closeButton}
+          <Button
+            size="icon-xs"
+            variant="ghost"
             type="button"
             disabled={!canOperate}
-            aria-label={gt`Stop response`}
-            onClick={() => void handleInterrupt()}
-            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
+            aria-label={gt`Attach files`}
+            onClick={() => fileInputRef.current?.click()}
           >
-            <SquareIcon aria-hidden className="size-2.5 fill-current" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!canOperate || sending || !hasPayload}
-            aria-label={gt`Send message`}
-            onClick={() => void handleSend()}
-            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
-          >
-            {sending ? (
-              <Spinner size="xs" />
-            ) : (
-              <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
-            )}
-          </button>
-        )}
+            <PaperclipIcon />
+          </Button>
+          {menu}
+          {visibleInstanceEntries.length > 0 ? (
+            <Menu>
+              <MenuTrigger
+                disabled={!canOperate || sending}
+                render={
+                  <Button
+                    ref={modelTriggerRef}
+                    size="xs"
+                    variant="ghost"
+                    className="min-w-0 shrink"
+                  />
+                }
+              >
+                <span className="truncate text-2xs text-muted-foreground">{activeModelLabel}</span>
+                <ChevronDownIcon aria-hidden className="size-2.5 shrink-0 text-muted-foreground" />
+              </MenuTrigger>
+              <MenuPopup
+                side="top"
+                align="start"
+                anchor={() => modelTriggerRef.current?.closest(FLOATING_BOT_DOCK_SELECTOR) ?? null}
+                className="max-h-72 max-w-[340px] overflow-y-auto"
+              >
+                <MenuRadioGroup
+                  value={selectedModelValue}
+                  onValueChange={(value: string) => {
+                    const sep = value.indexOf("::");
+                    if (sep <= 0) return;
+                    const instanceId = value.slice(0, sep) as ProviderInstanceId;
+                    const modelSlug = value.slice(sep + 2);
+                    void handleSelectModel(instanceId, modelSlug);
+                  }}
+                >
+                  {visibleInstanceEntries.map((entry, entryIndex) => (
+                    <div key={entry.instanceId}>
+                      {entryIndex > 0 ? <MenuSeparator /> : null}
+                      <MenuGroup>
+                        <MenuGroupLabel>{entry.displayName}</MenuGroupLabel>
+                        {entry.models.map((model) => {
+                          const value = `${entry.instanceId}::${model.slug}`;
+                          return (
+                            <MenuRadioItem key={value} value={value} closeOnClick>
+                              <span className="flex min-w-0 flex-1 items-center gap-2">
+                                <span className="flex-1 truncate text-xs">
+                                  {getTriggerDisplayModelName(model, entry.driverKind)}
+                                </span>
+                                <MenuRadioItemIndicator />
+                              </span>
+                            </MenuRadioItem>
+                          );
+                        })}
+                      </MenuGroup>
+                    </div>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          <div className="min-w-4 flex-1" aria-hidden />
+          {showStopButton ? (
+            <button
+              type="button"
+              disabled={!canOperate}
+              aria-label={gt`Stop response`}
+              onClick={() => void handleInterrupt()}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
+            >
+              <SquareIcon aria-hidden className="size-2.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!canOperate || sending || !hasPayload || allPreparingImages.length > 0}
+              aria-label={gt`Send message`}
+              onClick={() => void handleSend()}
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-30"
+            >
+              {sending ? (
+                <Spinner size="xs" />
+              ) : (
+                <ArrowUpIcon aria-hidden className="size-3.5 stroke-2" />
+              )}
+            </button>
+          )}
+        </div>
+        {previewFile ? (
+          <ComposerFilePreviewDialog
+            file={previewFile}
+            onRemove={removeFileFromDraft}
+            onPreviewFileIdChange={setPreviewFileId}
+          />
+        ) : null}
       </div>
-    </div>
+    </ComposerContextActionsContext>
   );
 }

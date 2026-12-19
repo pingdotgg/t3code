@@ -57,6 +57,7 @@ import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { openSettings } from "../settings/settings-navigation";
 import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
+import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
 import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
 
@@ -161,7 +162,9 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           <InspectorContentScope>
             <ComposerAutoFocusContext value>
               <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
-                <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                <ThreadFeedPositionMemoryContext value>
+                  <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                </ThreadFeedPositionMemoryContext>
               </BotThreadGate>
             </ComposerAutoFocusContext>
           </InspectorContentScope>

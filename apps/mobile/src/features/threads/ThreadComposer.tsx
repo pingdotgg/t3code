@@ -1294,6 +1294,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       size={30}
                       borderRadius={8}
                       compact
+                      arriving
                       onPressPreview={isEditorLocked ? undefined : onPressPreview}
                       onPressVideo={isEditorLocked ? undefined : onPressVideo}
                     />

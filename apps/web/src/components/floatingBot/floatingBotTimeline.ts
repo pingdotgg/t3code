@@ -4,10 +4,13 @@ import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type {
+  OrchestrationMessageContext,
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
+  ScheduledTaskId,
 } from "@t3tools/contracts";
 import {
   botMessageFromToolItem,
@@ -18,17 +21,23 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-
-export interface FloatingBotAttachmentChip {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: "image" | "file";
-}
+import type { ChatAttachment } from "../../types";
 
 export interface FloatingBotOptimisticMessage {
   readonly id: string;
   readonly text: string;
-  readonly attachments: ReadonlyArray<FloatingBotAttachmentChip>;
+  /** The draft's attachments; images carry the blob preview the bubble shows until the server's copy loads. */
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext;
+  readonly createdAt: string;
+}
+
+export interface FloatingBotAutomationRun {
+  readonly id: string;
+  /** Absent on a prompt from before messages named their task. */
+  readonly scheduledTaskId?: ScheduledTaskId;
+  /** The prompt's first line, shown when the task's title is not known. */
+  readonly summary: string;
   readonly createdAt: string;
 }
 
@@ -38,7 +47,9 @@ export type FloatingBotBubble =
       readonly id: string;
       readonly messageId: string;
       readonly text: string;
-      readonly attachments: ReadonlyArray<FloatingBotAttachmentChip>;
+      readonly attachments: ReadonlyArray<ChatAttachment>;
+      /** The records the text's references name, such as an attached image or file. */
+      readonly context?: OrchestrationMessageContext;
       readonly pending: boolean;
       readonly createdAt: string;
     }
@@ -56,8 +67,15 @@ export type FloatingBotBubble =
       /** The first of the merged errors, so a repeat updates the bubble in place. */
       readonly id: string;
       readonly message: string;
-      /** How many times in a row the error came, with no other bubble in between. */
+      /** How many times in a row the error came, with no message in between. */
       readonly count: number;
+    }
+  | {
+      readonly kind: "automation";
+      /** The first of the merged runs, so another run updates the row in place. */
+      readonly id: string;
+      /** The scheduled prompts that came in a row, with no message in between. */
+      readonly runs: ReadonlyArray<FloatingBotAutomationRun>;
     };
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
@@ -127,8 +145,22 @@ function unsentReplyItemIds(
 }
 
 /**
- * What the floating bot shows of a conversation: what the user wrote and what the bot sent them.
- * The bot's other text and its tool calls stay out; the feed shows a working indicator for them.
+ * The last bubble, looking past rows of the kind given. An error passes over automation rows and an
+ * automation run over errors, so a task that fails on every run stays two rows.
+ */
+function lastBubbleIndexPast(
+  bubbles: ReadonlyArray<FloatingBotBubble>,
+  passed: FloatingBotBubble["kind"],
+): number {
+  let index = bubbles.length - 1;
+  while (index >= 0 && bubbles[index]?.kind === passed) index -= 1;
+  return index;
+}
+
+/**
+ * What the floating bot shows of a conversation: what the user wrote, what the bot sent them, and
+ * a light row for each scheduled prompt. The bot's other text and its tool calls stay out; the
+ * feed shows a working indicator for them.
  */
 export function deriveFloatingBotBubbles(input: {
   readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
@@ -165,21 +197,39 @@ export function deriveFloatingBotBubbles(input: {
       if (item.inputIntent === "queued_turn" && item.status === "pending") continue;
       if (foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId) continue;
       committedMessageIds.add(item.messageId);
+      const presentation = resolveUserMessagePresentation({
+        ...item,
+        id: item.messageId,
+        role: "user",
+      });
+      if (presentation.attribution === "automation") {
+        const run: FloatingBotAutomationRun = {
+          id: item.id,
+          ...(presentation.scheduledTaskId !== undefined
+            ? { scheduledTaskId: presentation.scheduledTaskId }
+            : {}),
+          summary: presentation.text.trim().split(/\r?\n/, 1)[0] ?? "",
+          createdAt,
+        };
+        const index = lastBubbleIndexPast(bubbles, "error");
+        const previous = bubbles[index];
+        if (previous?.kind === "automation") {
+          bubbles[index] = { ...previous, runs: [...previous.runs, run] };
+        } else {
+          bubbles.push({ kind: "automation", id: item.id, runs: [run] });
+        }
+        continue;
+      }
       if (!isWrittenByUser(item)) continue;
-      const attachments: FloatingBotAttachmentChip[] = (item.attachments ?? []).map(
-        (attachment) => ({
-          id: attachment.id,
-          name: attachment.name,
-          kind: attachment.type === "image" ? "image" : "file",
-        }),
-      );
       bubbles.push({
         kind: "user",
         // The message's own id, as while it was pending: the bubble stays the same one once sent.
         id: item.messageId,
         messageId: item.messageId,
-        text: item.text,
-        attachments,
+        // A message of attachments alone is stored with a placeholder prompt for the model.
+        text: presentation.text,
+        attachments: item.attachments ?? [],
+        ...(item.context !== undefined ? { context: item.context } : {}),
         pending: false,
         createdAt,
       });
@@ -219,9 +269,10 @@ export function deriveFloatingBotBubbles(input: {
       });
     } else if (item.type === "error") {
       const message = item.failure.message || m(msg("Turn failed"));
-      const previous = bubbles.at(-1);
+      const index = lastBubbleIndexPast(bubbles, "automation");
+      const previous = bubbles[index];
       if (previous?.kind === "error" && previous.message === message) {
-        bubbles[bubbles.length - 1] = { ...previous, count: previous.count + 1 };
+        bubbles[index] = { ...previous, count: previous.count + 1 };
       } else {
         bubbles.push({ kind: "error", id: item.id, message, count: 1 });
       }
@@ -236,6 +287,7 @@ export function deriveFloatingBotBubbles(input: {
       messageId: optimistic.id,
       text: optimistic.text,
       attachments: optimistic.attachments,
+      ...(optimistic.context !== undefined ? { context: optimistic.context } : {}),
       pending: true,
       createdAt: optimistic.createdAt,
     });
