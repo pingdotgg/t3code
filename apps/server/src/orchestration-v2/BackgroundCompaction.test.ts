@@ -18,11 +18,17 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import { ServerSettingsService } from "../serverSettings.ts";
 
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
   shouldPrepareBackgroundCompaction,
@@ -30,6 +36,8 @@ import {
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 
 const now = DateTime.makeUnsafe(Date.parse("2026-12-10T12:00:00.000Z"));
 const threadId = ThreadId.make("thread-bg");
@@ -289,6 +297,10 @@ describe("backgroundCompactionApplyReason", () => {
         message: "compaction",
         usageByRun: [usage(60_000, 2)],
       });
+    expect(backgroundCompactionTokenCounts(compaction, usage(60_000, 2))).toEqual({
+      beforeTokenCount: 60_000,
+      afterTokenCount: 23_000,
+    });
     expect(reason(8_000)).toBe("compaction_command");
     expect(reason(55_000)).toBe("does_not_fit");
     expect(reason(8_000, 1_000)).toBe("does_not_fit");
@@ -452,5 +464,73 @@ describe("BackgroundCompactions", () => {
       expect(yield* compactions.reserve(start)).toBe(true);
       expect(yield* compactions.release(invalidated)).toBe(false);
     }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
+});
+
+describe("BackgroundCompactionService", () => {
+  it.effect("keeps other threads' session lookups when an unrelated session changes", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let gets = 0;
+      const service = yield* BackgroundCompactionService.make.pipe(
+        Effect.provideService(ProjectionStoreV2, {
+          getThreadRecords: (appThreadId: string) =>
+            Effect.sync(() => {
+              reads++;
+              const i = appThreadId.slice(1);
+              return {
+                providerThreads: [
+                  {
+                    appThreadId,
+                    id: `pt${i}`,
+                    providerSessionId: `s${i}`,
+                    nativeThreadRef: { nativeId: `n${i}` },
+                  },
+                ],
+              };
+            }),
+        } as never),
+        Effect.provideService(ProviderSessionManagerV2, {
+          // A session without prepareCompaction cannot prepare one.
+          get: () => Effect.sync(() => (gets++, Option.some({}))),
+        } as never),
+        Effect.provideService(ServerSettingsService, {
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
+        } as never),
+      );
+      const usage = (i: number, outputTokens: number) =>
+        ({
+          type: "provider-turn.updated",
+          threadId: `t${i}`,
+          runId: `r${i}`,
+          payload: {
+            id: `turn${i}`,
+            providerThreadId: `pt${i}`,
+            runAttemptId: `attempt${i}`,
+            status: "running",
+            tokenUsage: { usedTokens: 70_000 + outputTokens, inputTokens: 70_000, outputTokens },
+          },
+        }) as unknown as OrchestrationV2DomainEvent;
+      const events: Array<OrchestrationV2DomainEvent> = [usage(0, 0), usage(1, 0)];
+      for (let k = 1; k <= 3; k++) {
+        events.push({
+          type: "provider-session.updated",
+          threadId: "t-unrelated",
+          payload: { id: "s-unrelated", status: k % 2 ? "running" : "ready" },
+        } as unknown as OrchestrationV2DomainEvent);
+        events.push(usage(0, k), usage(1, k));
+      }
+      const finished = yield* Deferred.make<void>();
+      yield* service.start(
+        Stream.fromIterable(events).pipe(
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(finished, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      );
+      yield* Deferred.await(finished);
+      expect({ reads, gets }).toEqual({ reads: 2, gets: 2 });
+    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 });

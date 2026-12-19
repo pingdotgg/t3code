@@ -21,6 +21,17 @@ const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
   down: "arrowdown",
   plus: "+",
   minus: "-",
+  equal: "=",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  semicolon: ";",
+  apostrophe: "'",
+  grave: "`",
+  backslash: "\\",
+  bracketleft: "[",
+  bracketright: "]",
+  print: "printscreen",
 };
 
 export function parseDesktopSnapShotShortcut(label: string): KeybindingShortcut | null {

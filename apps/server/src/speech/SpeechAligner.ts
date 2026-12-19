@@ -69,17 +69,16 @@ export function alignerSpelling(word: string) {
 }
 
 /**
- * The words of `text` in `span`, timed from `aligned`: the aligner's times for the words it
- * spelled, given in order, and the rest spread between their timed neighbors.
+ * A stretch's `words`, timed from `aligned`: the aligner's times for the words it spelled, given
+ * in order, and the rest spread between their timed neighbors.
  */
 function timeSpanWords(
   text: string,
-  span: SpeechSpan,
+  words: ReturnType<typeof textWords>,
   spelled: ReadonlyArray<boolean>,
   aligned: ReadonlyArray<{ readonly startSeconds: number; readonly endSeconds: number }>,
   audio: { readonly startSeconds: number; readonly endSeconds: number },
 ): SpeechSynthesisWord[] {
-  const words = textWords(text).filter((word) => word.start >= span.start && word.end <= span.end);
   const out: SpeechSynthesisWord[] = [];
   let next = 0;
   let untimed: Array<{ readonly start: number; readonly end: number }> = [];
@@ -112,6 +111,7 @@ const make = Effect.gen(function* () {
     const code = language.toLowerCase().split("-")[0]!;
     // The romanized text carries no language of its own; the code is only recorded.
     const alignmentLanguage = code === "auto" ? "und" : code;
+    const allWords = textWords(text);
     let pending: AlignmentAudio[] = [];
 
     const alignSpan = Effect.fnUntraced(function* (parts: ReadonlyArray<AlignmentAudio>) {
@@ -129,9 +129,17 @@ const make = Effect.gen(function* () {
       }
       const startSeconds = first.startSeconds + MP3_ENCODER_DELAY_SAMPLES / rate;
       const bounds = { startSeconds, endSeconds: startSeconds + length / rate };
-      const words = textWords(text).filter(
-        (word) => word.start >= span.start && word.end <= span.end,
-      );
+      // Words are sorted and disjoint: the stretch's words are the run from its first word.
+      let low = 0;
+      let high = allWords.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (allWords[mid]!.start < span.start) low = mid + 1;
+        else high = mid;
+      }
+      let end = low;
+      while (end < allWords.length && allWords[end]!.end <= span.end) end++;
+      const words = allWords.slice(low, end);
       const spellings = words.map((word) => alignerSpelling(text.slice(word.start, word.end)));
       const spelled = spellings.map((spelling) => !!spelling);
       const transcript = spellings.filter((spelling) => !!spelling).join(" ");
@@ -153,7 +161,7 @@ const make = Effect.gen(function* () {
       const complete = aligned.length === spelled.filter(Boolean).length;
       return timeSpanWords(
         text,
-        span,
+        words,
         complete ? spelled : spelled.map(() => false),
         complete ? aligned : [],
         bounds,

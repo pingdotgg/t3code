@@ -34,7 +34,7 @@ import {
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -152,6 +152,7 @@ function IssueRow(props: Rows["issue"]) {
           scope: entry.scope,
           issueKey: entry.key,
           title: entry.displayKey,
+          url: entry.url,
         })
       }
     />
@@ -579,20 +580,21 @@ export function IssuesScreen() {
     </ChipRow>
   );
 
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        issue: (left, right) =>
-          left.data.selected === right.data.selected &&
-          left.data.entry.url === right.data.entry.url &&
-          left.data.entry.updatedAt === right.data.entry.updatedAt &&
-          left.data.entry.state.name === right.data.entry.state.name &&
-          left.data.entry.title === right.data.entry.title &&
-          left.data.entry.commentCount === right.data.entry.commentCount &&
-          left.data.entry.labels.length === right.data.entry.labels.length &&
-          Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          issue: (left, right) =>
+            left.data.selected === right.data.selected &&
+            left.data.entry.url === right.data.entry.url &&
+            left.data.entry.updatedAt === right.data.entry.updatedAt &&
+            left.data.entry.state.name === right.data.entry.state.name &&
+            left.data.entry.title === right.data.entry.title &&
+            left.data.entry.commentCount === right.data.entry.commentCount &&
+            left.data.entry.labels.length === right.data.entry.labels.length &&
+            Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+        },
+      }),
   );
 
   const splitRole = useSplitRole();
