@@ -83,7 +83,19 @@ describe("Azure DevOps remotes", () => {
     ]) {
       expect(recognizeRemoteWith(definition, remote)?.kind, remote).toBe("azure-devops");
     }
-    expect(recognizeRemoteWith(definition, "https://azure.example/o/p/_git/r")).toBeNull();
+    // Azure DevOps Server runs on any hostname; only its `_git` route names it.
+    for (const remote of [
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo",
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo?x=/foo",
+      "ssh://ssh-ado.example.com:22/tfs/Collection/Project/_git/Repo",
+      "git@ssh-ado.example.com:tfs/Collection/Project/_git/Repo",
+    ]) {
+      expect(recognizeRemoteWith(definition, remote)?.kind, remote).toBe("azure-devops");
+    }
+    expect(recognizeRemoteWith(definition, "https://ado.example.com/tfs/Project/Repo")).toBeNull();
+    expect(
+      recognizeRemoteWith(definition, "https://ado.example.com/tfs/C/P/R?x=/_git/foo"),
+    ).toBeNull();
   });
 });
 
@@ -98,6 +110,33 @@ describe("Azure DevOps repository keys", () => {
     ]) {
       expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
         "dev.azure.com/t3tools/platform/_git/t3code",
+      );
+    }
+  });
+
+  it("gives a server's repository the same key over its SSH host as over HTTPS", () => {
+    for (const remote of [
+      "ssh://ssh-ado.example.com:22/tfs/Collection/Project/_git/Repo",
+      "ssh://ssh.ado.example.com/tfs/Collection/Project/_git/Repo",
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo",
+    ]) {
+      expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
+        "ado.example.com/tfs/collection/project/_git/repo",
+      );
+    }
+    // Literal `ssh-`/`ssh.` HTTPS hostnames are not aliases and keep their own hostname.
+    expect(
+      registry.repositoryKeyFromRemote(
+        "https://ssh-ado.example.com/tfs/Collection/Project/_git/Repo",
+      ),
+    ).toBe("ssh-ado.example.com/tfs/collection/project/_git/repo");
+    // Self-hosted remotes ending in `.git` keep their historical normalized key.
+    for (const remote of [
+      "https://ado.example.com/tfs/Collection/Project/_git/Repo.git",
+      "ssh://ssh-ado.example.com:22/tfs/Collection/Project/_git/Repo.git",
+    ]) {
+      expect(registry.repositoryKeyFromRemote(remote), remote).toBe(
+        "ado.example.com/tfs/collection/project/_git/repo",
       );
     }
   });

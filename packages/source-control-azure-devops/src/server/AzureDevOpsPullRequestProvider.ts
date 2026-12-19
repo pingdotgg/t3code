@@ -406,6 +406,7 @@ export const make = Effect.gen(function* () {
             items: batch.items.map(toChangeRequest),
             truncated: batch.truncated,
             cursorAdvance: batch.cursorAdvance,
+            ...(batch.resumeAfter === undefined ? {} : { resumeAfter: batch.resumeAfter }),
             // Azure's ordering is stable across offset-based pages.
             continues: true,
           })),

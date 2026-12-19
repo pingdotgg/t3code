@@ -42,8 +42,8 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       Forgejo.definition.kind,
       GitHub.definition.kind,
       GitLab.definition.kind,
-      AzureDevOps.definition.kind,
       Bitbucket.definition.kind,
+      AzureDevOps.definition.kind,
     ],
   },
 );

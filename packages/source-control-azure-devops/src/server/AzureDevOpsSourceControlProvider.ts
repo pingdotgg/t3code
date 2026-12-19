@@ -6,14 +6,17 @@ import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contrac
 import * as AzureDevOpsChangeRequestTemplate from "./azureDevOpsChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import * as AzureDevOpsServer from "./AzureDevOpsServer.ts";
 import type { NormalizedAzureDevOpsPullRequestRecord } from "./azureDevOpsPullRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
+  probeSourceControlProvider,
   providerAuth,
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
+  type SourceControlManagedCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
 
 function parseAzureAuth(input: SourceControlAuthProbeInput) {
@@ -56,6 +59,36 @@ export const discovery = {
   installHint:
     "Install the Azure command-line tools (`az`), then enable Azure DevOps support with `az extension add --name azure-devops`.",
 } satisfies SourceControlCliDiscoverySpec;
+
+/** A configured server answers for its own account, which `az account show` cannot name. */
+export const makeDiscovery = Effect.gen(function* () {
+  const server = yield* AzureDevOpsServer.AzureDevOpsServer;
+  const { process } = yield* SourceControlHost.SourceControlHost;
+  return {
+    type: "managed-cli",
+    kind: discovery.kind,
+    label: discovery.label,
+    installHint: discovery.installHint,
+    probe: (cwd: string) =>
+      server.probeAuth.pipe(
+        Effect.flatMap((auth) =>
+          auth === null
+            ? probeSourceControlProvider({ cwd, process, spec: discovery })
+            : Effect.succeed({
+                kind: discovery.kind,
+                label: discovery.label,
+                status: "available" as const,
+                version: Option.none<string>(),
+                installHint: discovery.installHint,
+                detail: Option.none<string>(),
+                auth,
+              }),
+        ),
+      ),
+    // A remote is recognised from its URL alone, so there is nothing to refine.
+    refineUnknownRemote: () => Effect.succeed(null),
+  } satisfies SourceControlManagedCliDiscoverySpec;
+});
 
 /**
  * The repository name a remote ends in; `az` takes it decoded and finds org and project itself.

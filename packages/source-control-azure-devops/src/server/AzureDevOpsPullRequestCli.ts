@@ -111,11 +111,11 @@ export type AzureDevOpsPullRequestCliError =
   | AzureDevOpsViewerUnavailableError;
 
 const REST_API_VERSION = "7.1";
-const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+export const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** A 2,000-file page exceeds the default 1 MiB output budget. */
-const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+export const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** JSON escaping and base64 can exceed the decoded file's size. */
-const ITEM_CONTENT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const ITEM_CONTENT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** A larger batch is left to per-file reads rather than held in memory at once. */
 const BLOB_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
 /** Matches what a per-file read could carry. */
@@ -124,16 +124,16 @@ const BLOB_MAX_BYTES = ITEM_CONTENT_MAX_OUTPUT_BYTES;
 const BLOB_BATCH_MAX_BYTES = 16 * 1024 * 1024;
 const BLOB_ID = /^[0-9a-f]{40}$/i;
 /** Review history is unpaged and independent of diff size. */
-const REVIEW_HISTORY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+export const REVIEW_HISTORY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
-const POLICY_EVALUATIONS_PER_PAGE = 100;
-const MAX_POLICY_EVALUATIONS = 1000;
+export const POLICY_EVALUATIONS_PER_PAGE = 100;
+export const MAX_POLICY_EVALUATIONS = 1000;
 
 /** Azure's iteration-change page limit. */
-const CHANGE_ENTRIES_PER_PAGE = 2000;
+export const CHANGE_ENTRIES_PER_PAGE = 2000;
 
 /** Count raw entries, including folders and malformed rows. */
-const MAX_CHANGE_ENTRIES = 10_000;
+export const MAX_CHANGE_ENTRIES = 10_000;
 
 export interface AzureDevOpsIterationChanges {
   readonly changes: ReadonlyArray<AzureDevOpsChangeEntry>;
@@ -166,6 +166,7 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
         readonly items: ReadonlyArray<AzureDevOpsPullRequest>;
         readonly truncated: boolean;
         readonly cursorAdvance: number;
+        readonly resumeAfter?: string;
       },
       AzureDevOpsPullRequestCliError
     >;
@@ -315,7 +316,7 @@ function actionArgs(
   }
 }
 
-function isReviewerName(value: string): boolean {
+export function isReviewerName(value: string): boolean {
   const name = value.trim();
   return name.length > 0 && !name.startsWith("-");
 }

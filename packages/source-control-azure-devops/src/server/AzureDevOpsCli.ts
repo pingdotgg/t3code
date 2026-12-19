@@ -34,6 +34,10 @@ const azureDevOpsCommandErrorFields = {
   cwd: Schema.String,
   argumentCount: NonNegativeInt,
   cause: Schema.Defect(),
+  /** What a configured server answered over REST, 0 when it did not; absent for `az`. */
+  status: Schema.optional(Schema.Int),
+  /** Specific detail from server configuration or transport when present. */
+  reason: Schema.optional(Schema.String),
 };
 
 export class AzureDevOpsCliUnavailableError extends Schema.TaggedError<AzureDevOpsCliUnavailableError>()(
@@ -54,7 +58,10 @@ export class AzureDevOpsCliAuthenticationError extends Schema.TaggedError<AzureD
   azureDevOpsCommandErrorFields,
 ) {
   get detail(): string {
-    return "Azure DevOps CLI is not authenticated. Run `az devops login` and retry.";
+    if (this.reason !== undefined) return this.reason;
+    return this.status === undefined
+      ? "Azure DevOps CLI is not authenticated. Run `az devops login` and retry."
+      : "Azure DevOps Server rejected the access token. Check it in Settings → Source control & issues.";
   }
 
   override get message(): string {
@@ -94,7 +101,11 @@ export class AzureDevOpsCommandFailedError extends Schema.TaggedError<AzureDevOp
   azureDevOpsCommandErrorFields,
 ) {
   get detail(): string {
-    return "Azure DevOps CLI command failed.";
+    if (this.reason !== undefined) return this.reason;
+    if (this.status === undefined) return "Azure DevOps CLI command failed.";
+    return this.status === 0
+      ? "Azure DevOps Server could not be reached."
+      : `Azure DevOps Server returned HTTP ${this.status}.`;
   }
 
   override get message(): string {
@@ -295,14 +306,14 @@ export class AzureDevOpsCli extends Context.Service<
 >()("@t3tools/source-control-azure-devops/server/AzureDevOpsCli") {}
 
 /** The pull request number in `42`, `#42` or a pull request URL. */
-function normalizeChangeRequestId(reference: string): string | null {
+export function normalizeChangeRequestId(reference: string): string | null {
   const trimmed = reference.trim().replace(/^#/, "");
   const urlMatch = /(?:pullrequest|pull-request|pull|_pulls?)\/(\d+)(?:\D.*)?$/i.exec(trimmed);
   const id = urlMatch?.[1] ?? trimmed;
   return /^\d+$/.test(id) ? id : null;
 }
 
-function toAzureStatus(state: "open" | "closed" | "merged" | "all"): string {
+export function toAzureStatus(state: "open" | "closed" | "merged" | "all"): string {
   switch (state) {
     case "open":
       return "active";
