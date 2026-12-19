@@ -16,7 +16,7 @@ describe("createMarkdownRenderer", () => {
   const render = (text: string) => renderer.element(renderer.parse(text));
   const renderAndRemember = (text: string) => {
     const entry = renderer.parse(text);
-    renderer.remember(text, entry);
+    renderer.remember(entry);
     return renderer.element(entry);
   };
 
