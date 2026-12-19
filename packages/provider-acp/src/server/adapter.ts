@@ -11815,6 +11815,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
+            if (
+              status === "completed" &&
+              !context.interrupted &&
+              context.turnOutcomeCheck !== undefined
+            ) {
+              // A background wake can hit the quota after the prompt settled. Fail
+              // the turn then, or the completed wake hides the usage-limit failure
+              // from limit recovery and the auto-resume never fires.
+              const outcome = yield* context.turnOutcomeCheck({ stopReason: "end_turn" }).pipe(
+                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                Effect.catchCause(() => Effect.undefined),
+              );
+              if (!stillCurrent()) return;
+              if (
+                outcome !== undefined &&
+                outcome !== "completed" &&
+                outcome.failure.class === "usage_limit"
+              ) {
+                yield* finalizeTurn(context, "failed", outcome.failure, {
+                  childTurnsContinue: hasSurvivingBackgroundWork(context),
+                  threadDisposition: outcome.threadDisposition,
+                });
+                return;
+              }
+            }
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
@@ -13158,6 +13183,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 discard: true,
               });
             }
+            const previousTurnOutcomeCheck = (yield* Ref.get(lastPromptedTurn))?.turnOutcomeCheck;
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
@@ -13246,6 +13272,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
               yield* Ref.set(continuationRequested, false);
+              // A buffered wake has no prompt of its own to watch. Reuse the settled
+              // turn's check: its log window starts at that prompt, so a quota error
+              // the wake added is still visible when the deferred finalize re-checks.
+              if (previousTurnOutcomeCheck !== undefined) {
+                context.turnOutcomeCheck = previousTurnOutcomeCheck;
+                context.inactivityOutcomeCheck = previousTurnOutcomeCheck;
+              }
               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
                 offered: noWakeReports.offered,
