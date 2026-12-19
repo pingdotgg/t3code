@@ -91,7 +91,7 @@ import type {
   EventLogRemoteError
 } from "./EventLogRemote.ts"
 import { maxBatchEntries } from "./internal/batches.ts"
-import { setAnchor } from "./internal/conflicts.ts"
+import { ConflictIndex, setAnchor } from "./internal/conflicts.ts"
 import * as RemoteCompaction from "./internal/remoteCompaction.ts"
 
 /**
@@ -138,6 +138,22 @@ export class EventLog extends Context.Service<EventLog, {
     Event.ErrorWithTag<EventGroup.Events<Groups>, Item["event"]> | EventJournalError
   >
   readonly entries: Effect.Effect<ReadonlyArray<Entry>, EventJournalError>
+  /**
+   * Runs the registered handlers over the journal, or only over the events
+   * of `groups`, to rebuild a projection. Writes nothing to the journal or a
+   * remote.
+   *
+   * Entries are applied as a new replica applies one remote batch: compacted,
+   * in `Entry.Order`, with no conflicts, under the journal lock and in one
+   * `HandlerTransaction`. Compactors that also cover events outside `groups`
+   * are skipped. Handler and decode failures are defects.
+   *
+   * The projection must be empty first, or accumulating handlers apply every
+   * entry again.
+   */
+  readonly replay: (options?: {
+    readonly groups?: ReadonlyArray<EventGroup.AnyWithProps> | undefined
+  }) => Effect.Effect<void, EventJournalError>
   readonly destroy: Effect.Effect<void, EventJournalError>
   /**
    * Runs one remote compaction now, on every registered remote that offers
@@ -1237,6 +1253,13 @@ const compactionDelayMillis = { min: 60 * 1000, max: 5 * 60 * 1000 }
 // How many input batch headers share one journal lookup and one fetch.
 const compactionLookupBatches = 16
 
+const isSubset = (set: ReadonlySet<string>, of: ReadonlySet<string>): boolean => {
+  for (const value of set) {
+    if (!of.has(value)) return false
+  }
+  return true
+}
+
 const isNotFound = (error: EventLogRemoteError): boolean =>
   EventLogProtocolError.is(error.cause) && error.cause.code === "NotFound"
 
@@ -1248,17 +1271,17 @@ const make = Effect.gen(function*() {
 
   const reactivity = yield* Reactivity
   const handlerTransaction = yield* HandlerTransaction
-  const replayFromRemote = makeReplayBatchFromRemote({
-    handlers: registry.handlers,
-    storeId,
-    identity,
-    reactivity,
-    reactivityKeys: registry.reactivityKeys,
-    logAnnotations: {
-      service: "EventLog",
-      effect: "writeFromRemote"
-    }
-  })
+  const makeReplay = (effect: string) =>
+    makeReplayBatchFromRemote({
+      handlers: registry.handlers,
+      storeId,
+      identity,
+      reactivity,
+      reactivityKeys: registry.reactivityKeys,
+      logAnnotations: { service: "EventLog", effect }
+    })
+  const replayFromRemote = makeReplay("writeFromRemote")
+  const replayLocal = makeReplay("replay")
 
   const invalidateReactivityEntries = (entries: ReadonlyArray<Entry>) =>
     Effect.forEach(entries, (entry) => invalidateEntry(reactivity, registry.reactivityKeys, entry), { discard: true })
@@ -1269,6 +1292,56 @@ const make = Effect.gen(function*() {
     }
     return false
   }
+
+  // Callers sort the output by anchor. A compactor covering events outside
+  // `selected` would see a partial group, so its entries pass through.
+  const compact = Effect.fnUntraced(function*(input: ReadonlyArray<Entry>, selected?: ReadonlySet<string>) {
+    const output: Array<Entry> = []
+    const inputs = new Map<string, Entry>()
+    const outputCounts = new Map<Entry, number>()
+    const compactable = new Map<
+      (options: {
+        readonly entries: ReadonlyArray<Entry>
+        readonly write: (entry: Entry, source?: Entry) => Effect.Effect<void>
+      }) => Effect.Effect<void>,
+      Array<Entry>
+    >()
+
+    for (const entry of input) {
+      inputs.set(entry.idString, entry)
+      const compactor = registry.compactors.get(entry.event)
+      if (!compactor || (selected !== undefined && !isSubset(compactor.events, selected))) {
+        output.push(entry)
+        continue
+      }
+      let group = compactable.get(compactor.effect)
+      if (!group) {
+        group = []
+        compactable.set(compactor.effect, group)
+      }
+      group.push(entry)
+    }
+
+    for (const [effect, entries] of compactable) {
+      yield* effect({
+        entries,
+        write(entry, source) {
+          return Effect.sync(() => {
+            // Each output is ordered and conflict-checked by its source,
+            // then by write order, not by its own fresh id. An output
+            // without a known source stands for the group's first entry.
+            const anchor = inputs.get((source ?? entry).idString) ?? entries[0]
+            const index = outputCounts.get(anchor) ?? 0
+            outputCounts.set(anchor, index + 1)
+            setAnchor(entry, anchor, index)
+            output.push(entry)
+          })
+        }
+      })
+    }
+
+    return output
+  })
 
   // Resolves input headers to entries in input order, skipping ids seen at a
   // lower input sequence. Only batches with an id the journal lacks are
@@ -1426,59 +1499,15 @@ const make = Effect.gen(function*() {
             remoteId: remote.id,
             entries,
             compact: registry.compactors.size > 0
-              ? Effect.fnUntraced(function*(remoteEntries) {
-                // The journal sorts the batch by anchor, so output order is irrelevant.
-                const output: Array<Entry> = []
-                const inputs = new Map<string, Entry>()
-                const outputCounts = new Map<Entry, number>()
-                const compactable = new Map<
-                  (options: {
-                    readonly entries: ReadonlyArray<Entry>
-                    readonly write: (entry: Entry, source?: Entry) => Effect.Effect<void>
-                  }) => Effect.Effect<void>,
-                  Array<Entry>
-                >()
-
-                for (const { entry } of remoteEntries) {
-                  inputs.set(entry.idString, entry)
-                  const compactor = registry.compactors.get(entry.event)
-                  if (!compactor) {
-                    output.push(entry)
-                    continue
-                  }
-                  let group = compactable.get(compactor.effect)
-                  if (!group) {
-                    group = []
-                    compactable.set(compactor.effect, group)
-                  }
-                  group.push(entry)
-                }
-
-                for (const [compact, entries] of compactable) {
-                  yield* compact({
-                    entries,
-                    write(entry, source) {
-                      return Effect.sync(() => {
-                        // Each output is ordered and conflict-checked by its source,
-                        // then by write order, not by its own fresh id. An output
-                        // without a known source stands for the group's first entry.
-                        const anchor = inputs.get((source ?? entry).idString) ?? entries[0]
-                        const index = outputCounts.get(anchor) ?? 0
-                        outputCounts.set(anchor, index + 1)
-                        setAnchor(entry, anchor, index)
-                        output.push(entry)
-                      })
-                    }
-                  })
-                }
-
-                return output
-              })
+              ? (remoteEntries) => compact(remoteEntries.map((remoteEntry) => remoteEntry.entry))
               : undefined,
             // A failed batch is not committed, so the remote redelivers it on retry.
             effect: (batch) => handlerTransaction(replayFromRemote(batch)).pipe(Effect.orDie)
           }).pipe(
-            Effect.tap(({ duplicateEntries }) => invalidateReactivityEntries(duplicateEntries)),
+            // The tab that committed a duplicate already announced it.
+            Effect.tap(({ duplicateEntries }) =>
+              journal.externalChanges === undefined ? invalidateReactivityEntries(duplicateEntries) : Effect.void
+            ),
             journal.withLock(storeId),
             // Outside the lock, so queries re-run after the journal transaction commits.
             reactivity.withBatch
@@ -1575,6 +1604,15 @@ const make = Effect.gen(function*() {
       reactivity.withBatch
     ) as Effect.Effect<Arr.NonEmptyArray<unknown>, unknown>
 
+  if (journal.externalChanges !== undefined) {
+    // Handlers already ran in the committing tab.
+    yield* PubSub.takeAll(yield* journal.externalChanges).pipe(
+      Effect.flatMap((entries) => reactivity.withBatch(invalidateReactivityEntries(entries))),
+      Effect.forever,
+      Effect.forkScoped
+    )
+  }
+
   yield* registry.handleRemote(runRemote)
 
   return EventLog.of({
@@ -1583,6 +1621,24 @@ const make = Effect.gen(function*() {
     writeMany: ((options: { readonly events: Arr.NonEmptyReadonlyArray<any> }) =>
       writeEvents(options.events)) as EventLog["Service"]["writeMany"],
     entries: journal.entries,
+    replay: Effect.fnUntraced(
+      function*(options) {
+        const tags = options?.groups && new Set(options.groups.flatMap((group) =>
+          Object.keys(group.events)
+        ))
+        // The journal promises no read order, and compactors expect id order.
+        let entries = (yield* journal.entries).filter((entry) =>
+          tags === undefined || tags.has(entry.event)
+        )
+          .sort(Entry.Order)
+        if (registry.compactors.size > 0) entries = yield* compact(entries, tags)
+        if (!Arr.isReadonlyArrayNonEmpty(entries)) return
+        // With no stored entries, the index only sorts by anchor.
+        yield* handlerTransaction(replayLocal(new ConflictIndex(entries).toBatch())).pipe(Effect.orDie)
+      },
+      journal.withLock(storeId),
+      reactivity.withBatch
+    ),
     destroy: journal.destroy,
     compact: (options) =>
       Effect.suspend(() => {
@@ -1593,8 +1649,11 @@ const make = Effect.gen(function*() {
         const remotes = Array.from(registry.remotes.values()).filter((remote) =>
           remote.compaction !== undefined && (remoteId === undefined || Equal.equals(remote.id, remoteId))
         )
-        return Effect.forEach(remotes, (remote) =>
-          Effect.map(runCompaction(remote, remote.compaction!), (result) => ({ remoteId: remote.id, result })))
+        return Effect.forEach(
+          remotes,
+          (remote) =>
+            Effect.map(runCompaction(remote, remote.compaction!), (result) => ({ remoteId: remote.id, result }))
+        )
       })
   })
 })
@@ -1637,6 +1696,14 @@ export const layerEventLog: Layer.Layer<EventLog | Registry, never, EventJournal
  * comes from the supplied layer, and writing an event without a registered
  * handler dies with `Event handler not found for: "<tag>"`.
  *
+ * With `replay: true`, the layer runs `EventLog.replay` before it is ready,
+ * so remotes and writers provided on top of it start afterwards. Use it only
+ * for projections that start empty, such as in-memory ones: a persisted one
+ * would apply every entry again on each start. The supplied layer is built
+ * before the replay, so events it writes or remotes it registers are applied
+ * twice; provide them on top of the returned layer. Only compactors from the
+ * supplied layer take part, and a journal failure dies.
+ *
  * @see {@link schema} for creating the schema argument from event groups
  * @see {@link group} for building the handler layer consumed by this layer
  * @see {@link layerEventLog} for installing the runtime and registry without combining a handler layer
@@ -1647,15 +1714,18 @@ export const layerEventLog: Layer.Layer<EventLog | Registry, never, EventJournal
  */
 export const layer = <Groups extends EventGroup.Any, E, R>(
   _schema: EventLogSchema<Groups>,
-  layer: Layer.Layer<EventGroup.ToService<Groups>, E, R>
+  layer: Layer.Layer<EventGroup.ToService<Groups>, E, R>,
+  options?: {
+    readonly replay?: boolean | undefined
+  }
 ): Layer.Layer<
   EventLog | Registry,
   E,
   Exclude<R, EventLog | Registry> | EventJournal | Identity
-> =>
-  layer.pipe(
-    Layer.provideMerge(layerEventLog)
-  )
+> => {
+  const log = Layer.provideMerge(layer, layerEventLog)
+  return options?.replay ? Layer.tap(log, (context) => Effect.orDie(Context.get(context, EventLog).replay())) : log
+}
 
 /**
  * Creates a typed client function for writing events defined by an

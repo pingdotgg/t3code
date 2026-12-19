@@ -2,7 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -59,6 +59,7 @@ describe("splitMarkdownBlocks", () => {
     '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
     "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
     "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
+    "## Review\n\nIntro\n\n- one\n- two\n-  \n\n- three\n-\n---",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -96,11 +97,35 @@ describe("splitMarkdownBlocks", () => {
 
   it("keeps splitting when a later chunk resumes from the last finished block", () => {
     splitMarkdownBlocks("# One\n\n## Two\n\n");
+    const first = splitMarkdownStreamBlocks("# One\n\n## Two\n\nPara");
+    const second = splitMarkdownStreamBlocks("# One\n\n## Two\n\nParagraph continues");
+    expect(first).toEqual({
+      finished: ["# One\n\n", "## Two\n\n"],
+      finishedLength: "# One\n\n## Two\n\n".length,
+      tail: "Para",
+    });
+    expect(second?.finished).toBe(first?.finished);
+    expect(second?.finishedLength).toBe(first?.finishedLength);
+    expect(second?.tail).toBe("Paragraph continues");
     expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
       "# One\n\n",
       "## Two\n\n",
       "Para",
     ]);
+  });
+
+  it("keeps earlier blocks split while an empty dash item streams in", () => {
+    const intro = "## Review notes\n\n";
+    const paragraph = "Preserve this sentence.\n\n";
+    const list = "Steps.\n\n- Review settings.\n";
+    for (const marker of ["-", "- ", "-\t"]) {
+      expect(splitMarkdownBlocks(intro + paragraph + list + marker)).toEqual([
+        intro,
+        paragraph,
+        list + marker,
+      ]);
+    }
+    expect(splitMarkdownBlocks('## Name\n\n- <a id="name">Name</a>\n-')).toBeNull();
   });
 
   it.each(fencedHtmlAfterTwoBlocks)(

@@ -232,6 +232,32 @@ function forge(rows: Array<ReturnType<typeof forgejoComment>>) {
 }
 
 describe("ForgejoIssueTracker", () => {
+  // Forgejo answers `null` for a timeline event whose referenced issue or comment is gone.
+  it.effect("reads an issue whose timeline holds a null entry", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((input) =>
+        input.path.startsWith("repos/acme/web/issues/42/timeline?")
+          ? {
+              stdout: input.path.endsWith("page=1")
+                ? encode([
+                    null,
+                    {
+                      id: 2,
+                      type: "comment",
+                      body: "Repro attached.",
+                      user: { login: "julius" },
+                      created_at: "2026-07-02T00:00:00Z",
+                    },
+                  ])
+                : "[]",
+            }
+          : answer(input.path),
+      );
+      const issue = yield* api.getIssue(TARGET);
+      expect(issue.key).toBe("42");
+    }),
+  );
+
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
