@@ -1,6 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { unescapeShellPath } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -100,8 +101,9 @@ const PSQL_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
+// The path runs to the line, spaces included.
 const XMLLINT_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
 // libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
@@ -184,6 +186,11 @@ const BIBTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
   "u",
 );
+// Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
+const GIT_CONFIG_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^(?:fatal|error): bad config line \d+ in file )${BARE_CHAR}+(?=\s*$)`,
+  "u",
+);
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
 // The path runs to the comma, spaces included.
 const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
@@ -207,7 +214,7 @@ const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bash names the failing script before `: line N:` and does not quote paths with spaces.
 const BASH_SPACED_SCRIPT_PATTERN =
-  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -290,6 +297,14 @@ const DASH_SCRIPT_NAME_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${DASH_ERROR})`,
   "u",
 );
+// The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
+const GROOVY_ERROR = String.raw`: (\d+): .* @ line \1, column \d+\.\s*$`;
+const GROOVY_LINE_AFTER_PATH_PATTERN = new RegExp(`^${GROOVY_ERROR}`, "u");
+// groovyc names a script as given, e.g. `a.groovy: 3: unexpected token: = @ line 3, column 13.`.
+const GROOVY_FILE_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${GROOVY_ERROR})`,
+  "u",
+);
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -311,6 +326,8 @@ function isBabelPrefix(before: string): boolean {
 // The line that BibTeX (`---line 3 of file refs.bib`) and Octave (`error: parse error near line 3 of file /w/a.m`)
 // put before the file.
 const LINE_BEFORE_FILE_PATTERN = /(?:--|^error: parse error near )line (\d+) of file $/u;
+// The line that Git puts before a config file it cannot parse (`fatal: bad config line 3 in file .git/config`).
+const GIT_CONFIG_LINE_BEFORE_FILE_PATTERN = /^(?:fatal|error): bad config line (\d+) in file $/u;
 // The line that Graphviz puts after `Error: <path>`.
 const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
@@ -642,6 +659,7 @@ function collectMatches(
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              (continues ? null : GROOVY_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
               (!continues && isBabelPrefix(before)
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -649,6 +667,9 @@ function collectMatches(
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (before.endsWith(" of file ") ? LINE_BEFORE_FILE_PATTERN.exec(before) : null) ??
+              (before.endsWith(" in file ")
+                ? GIT_CONFIG_LINE_BEFORE_FILE_PATTERN.exec(before)
+                : null) ??
               (!continues && before === "Error: "
                 ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -683,9 +704,8 @@ function collectMatches(
     };
 
     if (rawMatch.groups?.escaped) {
-      candidate.text = candidate.text.replaceAll("\\ ", " ");
-      if (candidate.fallback)
-        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+      candidate.text = unescapeShellPath(candidate.text);
+      if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
     const from = firstOverlapping(candidate);
@@ -876,6 +896,8 @@ function extractUnframedLinks(
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
+  const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const gitConfigFile = continues ? null : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -905,6 +927,8 @@ function extractUnframedLinks(
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
+      ...(groovyFile ? [groovyFile] : []),
+      ...(gitConfigFile ? [gitConfigFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
