@@ -232,6 +232,16 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   writeMessage({ type: "startupPhase", sendId: req.id, phase });
                 }
               }),
+            ...(req.listenMcpSignIns === true
+              ? {
+                  onMcpSignInNeeded: (server: string) =>
+                    Effect.sync(() => {
+                      if (sessions.has(req.sessionId) && !pendingCancelledSendIds.has(req.id)) {
+                        writeMessage({ type: "mcpSignInNeeded", sendId: req.id, server });
+                      }
+                    }),
+                }
+              : {}),
             ...(req.listenBackgroundShells === true
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
