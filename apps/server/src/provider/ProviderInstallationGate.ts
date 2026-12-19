@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
@@ -147,15 +148,18 @@ export const make = (marker: InstallingMarker) => {
       : enter;
     if (onUpdateWait === undefined) {
       yield* ready;
-    } else if (
-      marked ||
-      Option.isNone(yield* gate.turnstile.withPermitsIfAvailable(1)(Effect.void))
-    ) {
-      yield* Effect.acquireUseRelease(
-        onUpdateWait(true),
-        () => ready,
-        () => onUpdateWait(false),
-      );
+    } else {
+      // Start the actual acquisition: probing free permits can overtake an update queued to wake.
+      const admission = yield* Effect.forkChild(ready, { startImmediately: true });
+      if (admission.pollUnsafe() === undefined) {
+        yield* Effect.acquireUseRelease(
+          onUpdateWait(true),
+          () => Fiber.join(admission),
+          () => onUpdateWait(false),
+        );
+      } else {
+        yield* Fiber.join(admission);
+      }
     }
     return yield* gate.room.withPermit(
       session === undefined

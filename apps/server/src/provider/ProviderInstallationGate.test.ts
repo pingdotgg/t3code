@@ -218,3 +218,28 @@ it.effect("releases the gate on drain timeout and never times out a started inst
     assert.strictEqual(yield* Fiber.join(install), "installed");
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
+
+it.effect("a launch cannot overtake a queued update as the previous update releases", () =>
+  Effect.gen(function* () {
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+    const scope = yield* Effect.scope;
+    const log: Array<string> = [];
+    const second = yield* gate.update(
+      [INSTANCE_ID],
+      gate
+        .update(
+          [INSTANCE_ID],
+          Effect.sync(() => log.push("update")),
+        )
+        .pipe(Effect.forkIn(scope, { startImmediately: true })),
+    );
+    yield* gate.execute(
+      INSTANCE_ID,
+      Effect.sync(() => log.push("launch")),
+      undefined,
+      (waiting) => Effect.sync(() => log.push(waiting ? "waiting" : "released")),
+    );
+    yield* Fiber.join(second);
+    assert.deepStrictEqual(log, ["waiting", "update", "released", "launch"]);
+  }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
