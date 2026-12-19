@@ -573,9 +573,12 @@ describe("ThreadContinuityService", () => {
           { path: "large.bin", insertions: 1, deletions: 0 },
           { path: "zero-link", insertions: 0, deletions: 0 },
         ];
-        const fifoCreated = yield* Effect.try(() => {
-          NodeChildProcess.execFileSync("mkfifo", [fifoPath]);
-          return true;
+        const fifoCreated = yield* Effect.try({
+          try: () => {
+            NodeChildProcess.execFileSync("mkfifo", [fifoPath]);
+            return true;
+          },
+          catch: () => false,
         }).pipe(Effect.orElseSucceed(() => false));
         if (fifoCreated) {
           files.push({ path: "pipe.fifo", insertions: 0, deletions: 0 });

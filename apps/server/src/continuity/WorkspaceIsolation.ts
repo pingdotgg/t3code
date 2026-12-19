@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- synchronous path joins, SHA-256 digests, and O_NOFOLLOW | O_NONBLOCK bounded reads for base drift detection
 import * as NodeCrypto from "node:crypto";
-import * as NodeFs from "node:fs";
-import * as NodeFsPromises from "node:fs/promises";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ContinuityWorkspaceInfo, RunId, ThreadId } from "@t3tools/contracts";
@@ -60,10 +60,10 @@ export const make = Effect.gen(function* () {
     Effect.tryPromise({
       try: async () => {
         const openFlags =
-          NodeFs.constants.O_RDONLY |
-          (NodeFs.constants.O_NOFOLLOW ?? 0) |
-          (NodeFs.constants.O_NONBLOCK ?? 0);
-        const handle = await NodeFsPromises.open(fullPath, openFlags);
+          NodeFS.constants.O_RDONLY |
+          (NodeFS.constants.O_NOFOLLOW ?? 0) |
+          (NodeFS.constants.O_NONBLOCK ?? 0);
+        const handle = await NodeFSP.open(fullPath, openFlags);
         try {
           const openStat = await handle.stat();
           if (!openStat.isFile()) {
