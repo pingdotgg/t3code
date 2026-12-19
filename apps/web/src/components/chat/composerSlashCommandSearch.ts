@@ -4,6 +4,8 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 
+import { isProviderSlashCommandInline } from "@t3tools/client-runtime/providerSkills";
+
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { scoreProviderSkill } from "../../providerSkillSearch";
 
@@ -12,7 +14,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" }
 >;
 
-/** Only skills and the model picker work inside a message. */
+/** Only skills, the model picker and a provider's inline commands work inside a message. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -21,7 +23,11 @@ export function slashCommandItemsForPromptPosition(
     return [...items];
   }
   return items.filter(
-    (item) => item.type === "skill" || (item.type === "slash-command" && item.command === "model"),
+    (item) =>
+      item.type === "skill" ||
+      (item.type === "slash-command" && item.command === "model") ||
+      (item.type === "provider-slash-command" &&
+        isProviderSlashCommandInline(item.provider, item.command)),
   );
 }
 
