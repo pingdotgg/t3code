@@ -145,6 +145,13 @@ const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
 const FAVORITES_SECTION_KEY = "section:favorites";
 // Servers that predate `migrateModelPreferences` drop it and keep reporting null favorites.
 const attemptedMigrationGenerations = new Map<EnvironmentId, number>();
+function modelIsHidden(
+  settings: ServerSettings | undefined,
+  instanceId: ProviderInstanceId,
+  slug: string,
+): boolean {
+  return settings?.providerModelPreferences?.[instanceId]?.hiddenModels.includes(slug) ?? false;
+}
 function ProviderHeader(props: {
   readonly label: string;
   /** Why the section has no usable models, such as a signed-out backend. */
@@ -505,12 +512,12 @@ function ThreadSettingsSessionProvider(
     if (!currentSettings) return;
     const instanceId = option.selection.instanceId;
     const slug = option.slug;
-    const serverHidden =
-      currentSettings.providerModelPreferences?.[instanceId]?.hiddenModels.includes(slug) ?? false;
+    const serverHidden = modelIsHidden(currentSettings, instanceId, slug);
     const key = JSON.stringify([environmentId, instanceId, slug]);
     const previous = pendingHidden.current.get(key);
     const previousHidden =
-      previous && (previous.pending || previous.settings === currentSettings)
+      previous &&
+      (previous.pending || modelIsHidden(previous.settings, instanceId, slug) === serverHidden)
         ? previous.hidden
         : serverHidden;
     const pending = { hidden: !previousHidden, settings: currentSettings, pending: true };
@@ -524,18 +531,18 @@ function ThreadSettingsSessionProvider(
         },
       },
     });
-    if (
-      AsyncResult.isSuccess(result) &&
-      registry.get(environmentServerConfigsAtom).get(environmentId)?.settings === currentSettings
-    ) {
+    if (AsyncResult.isSuccess(result)) {
       pending.pending = false;
     }
     if (pending.pending && pendingHidden.current.get(key) === pending) {
+      const settingsAfterSave = registry
+        .get(environmentServerConfigsAtom)
+        .get(environmentId)?.settings;
       if (
         previous &&
         !previous.pending &&
-        registry.get(environmentServerConfigsAtom).get(environmentId)?.settings ===
-          previous.settings
+        modelIsHidden(settingsAfterSave, instanceId, slug) ===
+          modelIsHidden(previous.settings, instanceId, slug)
       ) {
         pendingHidden.current.set(key, previous);
       } else {
