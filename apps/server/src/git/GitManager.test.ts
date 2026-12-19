@@ -67,9 +67,10 @@ import {
   withWorkspaceLease,
   withTurnStartLease,
 } from "../workspace/workspaceLease.ts";
-import type {
-  SourceControlProvider,
-  SourceControlRefSelector,
+import {
+  RetryFailure,
+  type SourceControlProvider,
+  type SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -127,6 +128,7 @@ type FakeProviderCall =
       readonly headSelector: string;
       readonly state: string;
       readonly limit: number | undefined;
+      readonly retryFailure?: true;
     }
   | {
       readonly operation: "createChangeRequest";
@@ -393,8 +395,10 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
   const calls: FakeProviderCall[] = [];
 
   const record = (cwd: string, call: FakeProviderCall) =>
-    Effect.suspend(() => {
-      calls.push(call);
+    Effect.flatMap(RetryFailure, (retryFailure) => {
+      calls.push(
+        retryFailure && call.operation === "listChangeRequests" ? { ...call, retryFailure } : call,
+      );
       return scenario.failWith && calls.length > (scenario.failAfterCalls ?? 0)
         ? Effect.fail(
             new SourceControlProviderFailure({
@@ -1540,7 +1544,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         )
         .pipe(Effect.flip);
       expect(retryError._tag).toBe("SourceControlProviderError");
-      expect(listed(providerCalls)).toHaveLength(2);
+      // The provider is told, so a failure it remembers itself does not answer the retry.
+      expect(listed(providerCalls).map((call) => call.retryFailure)).toEqual([undefined, true]);
     }),
   );
 

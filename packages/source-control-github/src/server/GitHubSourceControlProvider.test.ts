@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
-import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -498,7 +498,10 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
-      const read = (headSelector: string, options?: { repository?: string; user?: boolean }) =>
+      const read = (
+        headSelector: string,
+        options?: { repository?: string; user?: boolean; retry?: boolean },
+      ) =>
         Effect.gen(function* () {
           const before = graphqlCalls.length;
           const fiber = yield* gh
@@ -510,6 +513,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
             })
             .pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, options?.user === true),
+              Effect.provideService(SourceControlProvider.RetryFailure, options?.retry === true),
               Effect.exit,
               Effect.forkChild,
             );
@@ -542,7 +546,8 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       assert.deepStrictEqual(yield* read("three"), ["Failure", 1]);
       missing = false;
       assert.deepStrictEqual(yield* read("three"), ["Failure", 0]);
-      assert.deepStrictEqual(yield* read("three", { user: true }), ["Success", 1]);
+      // Access came back: a retry the user asked for is not answered from the cooldown.
+      assert.deepStrictEqual(yield* read("three", { retry: true }), ["Success", 1]);
       assert.deepStrictEqual(yield* read("four"), ["Success", 1]);
     }).pipe(Effect.provide(layer));
   });
@@ -749,7 +754,7 @@ describe("GitHubSourceControlProvider writes", () => {
         const error = yield* Effect.flip(gh.getRepositoryCloneUrls({ cwd: "/repo", repository }));
         assert.include(error.message, "Repositories are named owner/name.");
         assert.strictEqual(
-          userFacingSourceControlDetail(error.cause),
+          SourceControlProvider.userFacingSourceControlDetail(error.cause),
           "Repositories are named owner/name.",
         );
       }

@@ -128,6 +128,12 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   return path.length > 0 ? path : null;
 }
 
+/** Set while the user retries a failed read: a failure the provider remembers must not answer it. */
+export const RetryFailure = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/SourceControlProvider/RetryFailure",
+  { defaultValue: () => false },
+);
+
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {

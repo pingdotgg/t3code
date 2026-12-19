@@ -821,8 +821,13 @@ export const make = Effect.gen(function* () {
         ].join("\u0000");
         const now = yield* Clock.currentTimeMillis;
         const unreadable = unreadableRepositories.get(key);
-        // A user's own action still asks: it is how a repository made since is noticed early.
-        if (unreadable !== undefined && now < unreadable.until && !input.allowReserve) {
+        // A user's own action or retry still asks: it is how a repository made since is noticed.
+        if (
+          unreadable !== undefined &&
+          now < unreadable.until &&
+          !input.allowReserve &&
+          !(yield* SourceControlProvider.RetryFailure)
+        ) {
           return yield* unreadable.failure;
         }
         return yield* readByHead({ ...input, locator }).pipe(

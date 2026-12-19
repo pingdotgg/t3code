@@ -4165,7 +4165,9 @@ export const make = Effect.gen(function* () {
       retryFailure: options?.retryFailure,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
-    });
+    }).pipe(
+      Effect.provideService(SourceControlProvider.RetryFailure, options?.retryFailure === true),
+    );
     if (
       pullRequest === null ||
       pullRequest.state === "open" ||
