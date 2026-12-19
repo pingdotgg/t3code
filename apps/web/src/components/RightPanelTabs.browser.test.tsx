@@ -20,6 +20,7 @@ const officePreviewProbe = vi.hoisted(() => ({
   mounts: new Map<string, number>(),
   unmounts: new Map<string, number>(),
   shortcutEnabled: new Map<string, boolean>(),
+  active: new Map<string, boolean>(),
 }));
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 vi.mock(import("../localApi"), async (original) => ({
@@ -30,9 +31,11 @@ vi.mock("./files/FilePreviewPanel", () => ({
   default: function MockFilePreviewPanel(props: {
     relativePath: string | null;
     openInShortcutEnabled: boolean;
+    active?: boolean;
   }) {
     const key = props.relativePath ?? "<files>";
     officePreviewProbe.shortcutEnabled.set(key, props.openInShortcutEnabled);
+    officePreviewProbe.active.set(key, props.active ?? true);
     useEffect(() => {
       officePreviewProbe.mounts.set(key, (officePreviewProbe.mounts.get(key) ?? 0) + 1);
       return () => {
@@ -338,6 +341,7 @@ it("keeps open Office previews mounted and preserves scroll across tab switches,
   officePreviewProbe.mounts.clear();
   officePreviewProbe.unmounts.clear();
   officePreviewProbe.shortcutEnabled.clear();
+  officePreviewProbe.active.clear();
 
   const envId = EnvironmentId.make("environment-local");
   const thread1 = scopeThreadRef(envId, ThreadId.make("thread-1"));
@@ -429,6 +433,7 @@ it("keeps open Office previews mounted and preserves scroll across tab switches,
   await expect.element(scrollerA).toBeVisible();
   expect(officePreviewProbe.mounts.get("docs/a.docx")).toBe(1);
   expect(officePreviewProbe.shortcutEnabled.get("docs/a.docx")).toBe(true);
+  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(true);
 
   scrollerA.element().scrollTop = 240;
   expect(scrollerA.element().scrollTop).toBe(240);
@@ -440,6 +445,8 @@ it("keeps open Office previews mounted and preserves scroll across tab switches,
   expect(officePreviewProbe.unmounts.get("docs/a.docx") ?? 0).toBe(0);
   expect(officePreviewProbe.shortcutEnabled.get("docs/a.docx")).toBe(false);
   expect(officePreviewProbe.shortcutEnabled.get("docs/b.xlsx")).toBe(true);
+  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(false);
+  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(true);
   expect(scrollerA.element().closest("[inert]")).not.toBeNull();
 
   // Switch to a non-file tab (Diff): both Office tabs stay mounted and hidden.
@@ -447,11 +454,15 @@ it("keeps open Office previews mounted and preserves scroll across tab switches,
   await expect.element(screen.getByTestId("mock-diff-panel")).toBeVisible();
   expect(officePreviewProbe.unmounts.get("docs/a.docx") ?? 0).toBe(0);
   expect(officePreviewProbe.unmounts.get("docs/b.xlsx") ?? 0).toBe(0);
+  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(false);
+  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(false);
 
   // Switch back to docA: same instance, preserved scrollTop, no remount.
   await screen.rerender(renderSurface(docA, allSurfaces));
   await expect.element(scrollerA).toBeVisible();
   expect(officePreviewProbe.mounts.get("docs/a.docx")).toBe(1);
+  expect(officePreviewProbe.active.get("docs/a.docx")).toBe(true);
+  expect(officePreviewProbe.active.get("docs/b.xlsx")).toBe(false);
   expect(scrollerA.element().scrollTop).toBe(240);
   expect(scrollerA.element().closest("[inert]")).toBeNull();
 

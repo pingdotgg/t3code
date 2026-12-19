@@ -404,7 +404,7 @@ export function RightPanelSurfaceContent(props: {
   })();
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
       {activeContent}
       {cachedOfficeSurfaces.map((officeSurface) => {
         const isActive = surface?.id === officeSurface.id;
@@ -421,8 +421,8 @@ export function RightPanelSurfaceContent(props: {
             data-cached-office-active={isActive ? "true" : "false"}
             className={
               isActive
-                ? "absolute inset-0 flex flex-col overflow-hidden"
-                : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+                ? "absolute inset-0 z-0 flex flex-col overflow-hidden"
+                : "pointer-events-none invisible absolute inset-0 -z-10 flex flex-col overflow-hidden"
             }
           >
             <Suspense fallback={null}>
@@ -436,6 +436,7 @@ export function RightPanelSurfaceContent(props: {
                 keybindings={props.keybindings}
                 availableEditors={props.files.availableEditors}
                 openInShortcutEnabled={visible && isActive}
+                active={isActive}
                 relativePath={officeSurface.relativePath}
                 {...(officeSurface.attachment ? { attachment: officeSurface.attachment } : {})}
                 revealLine={officeSurface.revealLine ?? null}

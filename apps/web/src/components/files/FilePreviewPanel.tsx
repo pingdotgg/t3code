@@ -84,7 +84,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -189,6 +189,8 @@ interface FilePreviewPanelProps {
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
+  /** False when kept mounted in the background (e.g., inactive cached Office tab). */
+  active?: boolean;
   revealLine: number | null;
   revealRequestId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
@@ -1455,15 +1457,6 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
-function initialExplorerOpen(): boolean {
-  try {
-    return getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? true;
-  } catch (error) {
-    console.error(error);
-    return true;
-  }
-}
-
 export default function FilePreviewPanel(props: FilePreviewPanelProps) {
   const relativePath =
     props.attachment === undefined
@@ -1493,6 +1486,7 @@ function FilePreviewPanelContent({
   keybindings,
   availableEditors,
   openInShortcutEnabled,
+  active = true,
   revealLine,
   revealRequestId,
   onOpenFile,
@@ -1595,7 +1589,11 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+  const [explorerOpen, setExplorerOpen] = useLocalStorage(
+    FILE_EXPLORER_STORAGE_KEY,
+    true,
+    Schema.Boolean,
+  );
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1843,15 +1841,7 @@ function FilePreviewPanelContent({
   }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
   const toggleExplorer = () => {
-    setExplorerOpen((current) => {
-      const next = !current;
-      try {
-        setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
-      } catch (error) {
-        console.error(error);
-      }
-      return next;
-    });
+    setExplorerOpen((current) => !current);
   };
 
   const handleOpenInBrowser = () => {
@@ -2256,42 +2246,44 @@ function FilePreviewPanelContent({
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
-            <div
-              className="contents"
-              onClick={focusEditorOnTreeRowClickOrEnter}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
-              }}
-            >
-              <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
-                environmentId={environmentId}
-                cwd={hostFolderPath ?? cwd}
-                projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
-                selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
-                }
-                selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
-                onOpenFilePreview={(path) => {
-                  setRenderMarkdownPreferred(true);
-                  onOpenFile(path);
+            {active ? (
+              <div
+                className="contents"
+                onClick={focusEditorOnTreeRowClickOrEnter}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
                 }}
-                answersPanelFind={!previewPath}
-                workspaceMutationId={workspaceMutationId}
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
-              />
-            </div>
+              >
+                <FileBrowserPanel
+                  key={`${environmentId}:${hostFolderPath ?? cwd}`}
+                  environmentId={environmentId}
+                  cwd={hostFolderPath ?? cwd}
+                  projectName={hostFolderPath ?? projectName}
+                  hostFolder={hostFolderPath !== null}
+                  selectedPath={
+                    hostFolderPath === null
+                      ? relativePath
+                      : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                  }
+                  selectedPathRevealId={revealRequestId}
+                  onOpenFile={onOpenFile}
+                  onOpenFilePreview={(path) => {
+                    setRenderMarkdownPreferred(true);
+                    onOpenFile(path);
+                  }}
+                  answersPanelFind={!previewPath}
+                  workspaceMutationId={workspaceMutationId}
+                  {...(previewPath
+                    ? {
+                        onRefreshSelectedFile: () => {
+                          if (!isDocument && !isPdf && !isMedia) file.refresh();
+                          setFileRefreshRevision((value) => value + 1);
+                        },
+                      }
+                    : {})}
+                />
+              </div>
+            ) : null}
           </FileExplorerPane>
         ) : null}
       </div>
