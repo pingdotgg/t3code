@@ -6,7 +6,11 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { BUILD_MIGRATION_HEAD, checkMigrationHistory } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrationHistory,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+} from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
 import {
@@ -22,6 +26,7 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_PROTOCOL,
   serviceUnitProgramOf,
+  type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
@@ -45,11 +50,27 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
+/** What a trial under the running service's launcher risks; absent for a local `t3 update`. */
+export interface ServicePreflightTrial {
+  /** The runtime a protocol-3 launcher was installed from. */
+  readonly launcherVersion?: string | undefined;
+  /** The outcome of this launcher's last update, from its context. */
+  readonly lastUpdate?: ServiceUpdateRecord | undefined;
+  /** Pages in use times page size; undefined when the database cannot be measured. */
+  readonly liveBytes?: number | undefined;
+  /** What the migration prefetch can hold in memory. */
+  readonly prefetchBytes: number;
+}
+
+// The one measured trial outside memory ran over 36 s per GiB and was killed unfinished, so at
+// this size it nears the 30-minute deadline with steps left, and slower disks are common. A wrong
+// refusal costs one command on the host; a wrong acceptance, half an hour down and every session.
+const LARGE_DATABASE_BYTES = 32 * 1024 ** 3;
+
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
-  /** The runtime the installed service starts its launcher from, when a launcher runs this. */
-  readonly launcherVersion?: string | undefined;
+  readonly trial?: ServicePreflightTrial | undefined;
   readonly version?: string;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
@@ -78,16 +99,19 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason } = checkMigrationHistory(recorded);
+  const { reason, latest = 0 } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
 
-  const { launcherVersion } = input;
+  const { trial } = input;
+  if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
+    return { status: "ready", version, launcherProtocol };
+  }
+  const { launcherVersion, lastUpdate, liveBytes } = trial;
   if (
     launcherProtocol === 3 &&
     launcherVersion !== undefined &&
     isExactServiceVersion(launcherVersion) &&
-    compareExactServiceVersions(launcherVersion, FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE) < 0 &&
-    Math.max(0, ...recorded.map(({ id }) => id)) < BUILD_MIGRATION_HEAD
+    compareExactServiceVersions(launcherVersion, FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE) < 0
   ) {
     return {
       status: "blocked",
@@ -96,6 +120,37 @@ export function runServicePreflight(input: {
         `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
         `t3@${version} has database migrations to run, and they can take longer than that.`,
         "On the server machine, run `t3 update --yes` once: it restarts the service on a current launcher, and later updates from the app get 30 minutes.",
+      ].join(" "),
+    };
+  }
+
+  const runLocally = [
+    "Nothing was stopped or changed.",
+    "On the server machine, run `t3 update --yes`: it has no time limit, and the server is down until the upgrade ends.",
+    `It makes no backup, so first stop the service and copy ${input.databasePath} with its -wal and -shm files.`,
+  ];
+  if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `The last update from the app ran out of time upgrading the database and was rolled back, and t3@${version} would repeat that work.`,
+        ...runLocally,
+      ].join(" "),
+    };
+  }
+  if (
+    latest < LATEST_DEADLINE_BREAKING_MIGRATION_ID &&
+    liveBytes !== undefined &&
+    liveBytes > LARGE_DATABASE_BYTES &&
+    liveBytes > trial.prefetchBytes
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take longer than the 30 minutes an update from the app gets.`,
+        ...runLocally,
       ].join(" "),
     };
   }

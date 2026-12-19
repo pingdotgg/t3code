@@ -11,6 +11,12 @@ Remote updates replace only the server child, not the launcher, so every existin
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
+A fix to the launcher's deadline never reaches a service stuck behind it, so the staged target's
+preflight refuses a remote update that is likely to outlast it and points at `t3 update --yes`. A
+local `t3 update` passes the same arguments, but must never be refused this way: it has no deadline
+and is the way out. Only the server's own request runs the preflight with the launcher's context
+and no agent thread id; terminals and agent shells inherit the context but set the thread id.
+
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
