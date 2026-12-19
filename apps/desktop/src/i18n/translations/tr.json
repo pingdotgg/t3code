@@ -45,21 +45,30 @@
   "1d2cdba7f33a334f": "WSL arka ucu başlatılamadı",
   "c3833e8fb4e7d79b": "T3 Code uygulamasının açılabilmesi için Windows arka ucuna geçiliyor. WSL dağıtımı düzeltildikten sonra Ayarlar > Paylaşım ve erişim bölümünden WSL arka ucunu yeniden etkinleştirin.",
   "f2fcf18e12c0e62e": "Arka plan servisi gibi başka bir T3 Code sunucusu bu veri dizinini kullanıyor veya bu dizin için daha eski bir arka plan servisi ayarlanmış. O sunucuyu durdurun ya da `t3 update` komutunu deneyin. Eski başlatıcı güncelleyemezse `t3 service uninstall` komutunu çalıştırın ve isteğe bağlı olarak güncel bir CLI üzerinden `t3 service install` ile yeniden kurun. `t3` eksik veya güncelliğini yitirmişse `npx t3@latest` kullanın ve her komuta servisin T3 ana diziniyle birlikte `--base-dir` parametresini verin. Ardından T3 Code uygulamasını yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz.",
-  "f8a451b31416092a": [
-    "T3 Code arka plan servisi bu T3 ana dizinini kullanıyor (PID ",
+  "f0c0472d40ded9c8": [
+    "Arka plan hizmeti gibi başka bir T3 Code sunucusu bu veri dizinini kullanıyor veya bu dizin için daha eski bir arka plan hizmeti ayarlanmış. Bu sunucuyu durdurun veya `t3 update` komutunu deneyin. Eski başlatıcı güncelleyemiyorsa güncel bir CLI üzerinden `t3 service uninstall` komutunu çalıştırın ve isteğe bağlı olarak `t3 service install` ile yeniden yükleyin. `t3` eksik veya eskiyse `npx t3@latest` kullanın ve her komuta `",
+    ["flag"],
+    "` bayrağını ekleyin. Ardından T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
+  ],
+  "da633553704329ef": [
+    "T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", sürüm ",
     ["version"],
-    "). Bu T3 ana diziniyle `--base-dir` parametresini vererek `t3 service uninstall` komutuyla durdurun ve T3 Code uygulamasını yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."
+    "). Hizmeti `",
+    ["command"],
+    "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
   ],
-  "d330689bf4d09b3c": [
-    "T3 Code arka plan servisi bu T3 ana dizinini kullanıyor (PID ",
+  "8d2a42527fff502b": [
+    "T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Bu T3 ana diziniyle `--base-dir` parametresini vererek `t3 service uninstall` komutuyla durdurun ve T3 Code uygulamasını yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."
+    "). Hizmeti `",
+    ["command"],
+    "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
   ],
   "57a607f86f2e172e": [
     "Başka bir T3 Code sunucusu (örneğin `t3 serve` veya SSH üzerinden başlatılmış bir sunucu) bu T3 ana dizinini kullanıyor (PID ",
