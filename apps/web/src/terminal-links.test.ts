@@ -463,6 +463,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the spaced document path of an xmllint error at its line", () => {
+    expect(
+      extractTerminalLinks(
+        "my app/bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a",
+        "/work",
+      ),
+    ).toEqual([{ kind: "path", text: "my app/bad.xml:3", start: 0, end: 16 }]);
+  });
+
   it.each([
     ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
     ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
