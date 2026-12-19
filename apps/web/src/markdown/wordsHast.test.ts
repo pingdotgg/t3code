@@ -513,8 +513,6 @@ describe("wordsHast", () => {
   });
 
   it("still renders math after a paragraph of unclosed TeX delimiters", () => {
-    // Each unclosed \( used to rescan to the end of the inline run, so a chat message with many
-    // of them cost O(N^2) before the math in the paragraph after it.
     const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
     const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;
     const html = wordsHtml(source, { math: true });
