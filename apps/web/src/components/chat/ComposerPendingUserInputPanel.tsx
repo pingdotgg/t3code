@@ -3,8 +3,6 @@ import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
 import { ChevronLeftIcon } from "lucide-react";
 import {
-  type KeyboardEvent,
-  type MouseEvent,
   memo,
   use,
   useEffect,
@@ -113,6 +111,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
+  const headerTextId = useId();
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
     questionId: string;
@@ -259,17 +258,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         setCollapsedQuestionId(open ? null : activeQuestion.id);
       }}
     >
-      <CollapsibleTrigger
-        render={<ComposerBanner.Row render={<button type="button" />} />}
-        title={
-          isCollapsed
-            ? gt`Show the question and its options`
-            : gt`Hide the question and its options`
-        }
-        data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-        className="px-4 py-1.5"
-      >
-        <ComposerBanner.Content>
+      {/* The toggle covers the row instead of wrapping it, so the row's buttons aren't nested in a button. */}
+      <ComposerBanner.Row className="relative rounded-xl px-4 py-1.5 hover:bg-foreground/5">
+        <CollapsibleTrigger
+          aria-labelledby={headerTextId}
+          title={
+            isCollapsed
+              ? gt`Show the question and its options`
+              : gt`Hide the question and its options`
+          }
+          data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
+          className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        />
+        <ComposerBanner.Content id={headerTextId} aria-hidden>
           <span
             className={cn(
               "min-w-0 text-muted-foreground",
@@ -295,7 +296,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {prompt.questions.length > 1 ? (
             <>
               <Button
-                render={<span role="button" tabIndex={0} />}
                 size="icon-xs"
                 variant="ghost"
                 aria-label={gt`Previous question`}
@@ -304,11 +304,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 data-pending-user-input-previous
                 // Keeps focus in the answer box, so a tap doesn't close the phone keyboard.
                 onPointerDown={(event) => event.preventDefault()}
-                {...headerActionProps(() => {
+                onClick={() => {
                   if (questionIndex === 0 || isResponding) return;
                   setCollapsedQuestionId(null);
                   onPrevious();
-                })}
+                }}
               >
                 <ChevronLeftIcon className="size-3.5" />
               </Button>
@@ -320,16 +320,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
           {prompt.dismissible ? (
             <ComposerBanner.Dismiss
-              render={<span role="button" tabIndex={0} />}
               aria-label={gt`Dismiss question without answering`}
               title={gt`Dismiss question without answering`}
               disabled={isResponding}
               data-pending-user-input-dismiss
-              {...headerActionProps(() => onDismiss(prompt.requestId))}
+              onClick={() => onDismiss(prompt.requestId)}
             />
           ) : null}
         </ComposerBanner.Actions>
-      </CollapsibleTrigger>
+      </ComposerBanner.Row>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll key={activeQuestion.id}>
@@ -444,23 +443,6 @@ function OptionRadio({ checked }: { checked: boolean }) {
       ) : null}
     </span>
   );
-}
-
-// The header row is the collapse toggle, so its inline actions keep their events from reaching it.
-function headerActionProps(action: () => void) {
-  return {
-    onClick: (event: MouseEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      action();
-    },
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      event.stopPropagation();
-      action();
-    },
-  };
 }
 
 function isComposerEditorElement(target: EventTarget | null): boolean {
