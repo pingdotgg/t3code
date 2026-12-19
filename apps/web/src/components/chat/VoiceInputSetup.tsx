@@ -13,7 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import {
@@ -32,7 +32,7 @@ import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 
-export function VoiceInputSetup(props: {
+export const VoiceInputSetup = memo(function VoiceInputSetup(props: {
   environmentId: EnvironmentId | null;
   open: boolean;
   step: number;
@@ -292,4 +292,4 @@ export function VoiceInputSetup(props: {
       </WizardPopup>
     </Dialog>
   );
-}
+});
