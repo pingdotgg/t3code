@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderModelCapabilities } from "./providerModels";
+import { getProviderModelCapabilities, hasCustomModelOverride } from "./providerModels";
 
 const PROVIDER = ProviderDriverKind.make("claudeAgent");
 
@@ -90,5 +90,27 @@ describe("getProviderModelCapabilities", () => {
     });
 
     expect(descriptor?.currentValue).toBe("writer");
+  });
+});
+
+describe("hasCustomModelOverride", () => {
+  it("treats a provider-reported row with a saved custom entry as overridden", () => {
+    const customModels = [{ slug: "openai/gpt-6.3-astra" }];
+
+    expect(
+      hasCustomModelOverride(customModels, {
+        slug: "openai/gpt-6.3-astra",
+        isCustom: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("leaves provider rows without a saved entry and custom rows alone", () => {
+    const customModels = [{ slug: "openai/gpt-6.3-astra" }];
+
+    expect(hasCustomModelOverride(customModels, { slug: "gpt-6.2-sol", isCustom: false })).toBe(
+      false,
+    );
+    expect(hasCustomModelOverride([], { slug: "my-model", isCustom: true })).toBe(true);
   });
 });

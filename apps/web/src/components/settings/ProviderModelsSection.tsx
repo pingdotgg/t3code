@@ -14,6 +14,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { sortModelsForProviderInstance } from "../../modelOrdering";
 import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
+import { hasCustomModelOverride } from "../../providerModels";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -336,6 +337,7 @@ export function ProviderModelsSection({
         flagMissingReasoning={flagMissingReasoning}
         canWritePreferences={canWritePreferences}
         canManageCustomModels={canManageCustomModels}
+        hasCustomOverride={hasCustomModelOverride(customModels, model)}
         {...rowHandlers}
       />
     );
@@ -441,7 +443,9 @@ export function ProviderModelsSection({
           const previous = visibleModels[index - 1];
           const startsGroup = previous === undefined || groupOf(previous) !== group;
           const editingEntry =
-            canManageCustomModels && model.isCustom && editingSlug === model.slug
+            canManageCustomModels &&
+            hasCustomModelOverride(customModels, model) &&
+            editingSlug === model.slug
               ? customModels.find((entry) => entry.slug === model.slug)
               : undefined;
           return (
@@ -538,6 +542,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   flagMissingReasoning,
   canWritePreferences,
   canManageCustomModels,
+  hasCustomOverride,
   onToggleFavorite,
   onMove,
   onSetHidden,
@@ -553,6 +558,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   readonly flagMissingReasoning: boolean;
   readonly canWritePreferences: boolean;
   readonly canManageCustomModels: boolean;
+  readonly hasCustomOverride: boolean;
   readonly onToggleFavorite: (slug: string) => void;
   readonly onMove: (slug: string, direction: -1 | 1) => void;
   readonly onSetHidden: (slug: string, hidden: boolean) => void;
@@ -619,7 +625,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             </code>
           ) : null}
         </SharedTooltipTrigger>
-        {model.isCustom ? (
+        {hasCustomOverride ? (
           <span className="shrink-0 text-2xs text-muted-foreground/70">
             {gt({ context: "badge, user-added model" })`custom`}
           </span>
@@ -671,7 +677,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             </SharedTooltipTrigger>
           </>
         ) : null}
-        {model.isCustom ? (
+        {hasCustomOverride ? (
           <>
             <SharedTooltipTrigger
               render={

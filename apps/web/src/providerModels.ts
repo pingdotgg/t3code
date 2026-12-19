@@ -8,7 +8,11 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  type CustomModelDefinition,
+  createModelCapabilities,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -57,6 +61,16 @@ export function formatProviderDriverKindLabel(provider: ProviderDriverKind): str
     .replace(/[_-]+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+// A provider can start reporting a slug the user already saved as a custom entry. The catalog row
+// then wins with `isCustom: false`, so the saved entry, not `isCustom`, decides whether the row
+// keeps the custom badge and its edit/remove controls.
+export function hasCustomModelOverride(
+  customModels: ReadonlyArray<Pick<CustomModelDefinition, "slug">>,
+  model: Pick<ServerProviderModel, "slug" | "isCustom">,
+): boolean {
+  return model.isCustom || customModels.some((entry) => entry.slug === model.slug);
 }
 
 export function getProviderModels(
