@@ -69,13 +69,18 @@ describe("resolvePastedPath", () => {
     expect(resolvePastedPath(previous, next)).toBe(next);
   });
 
-  it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(
-    "leaves %s typed one character at a time",
-    (typed) => {
-      const box = [...typed].reduce((text, char) => resolvePastedPath(text, text + char), "");
-      expect(box).toBe(typed);
-    },
-  );
+  it.each([
+    ["", "/Users/me/a\\ b", "/Users/me/a\\ b"],
+    ["", "'/Users/me/My Code'", "'/Users/me/My Code'"],
+    ["~/", "/tmp/demo", "/tmp/demo"],
+    ["~/", "~/code", "~/code"],
+    ["~/", "code/demo", "~/code/demo"],
+    ["~/", "C:\\repo", "C:\\repo"],
+    ["~/", "\\\\srv\\share", "\\\\srv\\share"],
+  ])("starts with %j and types %j one character at a time", (initial, typed, expected) => {
+    const box = [...typed].reduce((text, char) => resolvePastedPath(text, text + char), initial);
+    expect(box).toBe(expected);
+  });
 });
 
 describe("workspaceRelativeFilePath", () => {

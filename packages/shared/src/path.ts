@@ -231,10 +231,17 @@ function isPastedFolderPath(value: string): boolean {
  * the text already there, because `~/'/a b'` would create that nested folder.
  */
 export function resolvePastedPath(previous: string, next: string): string {
-  const isTyping = next.startsWith(previous)
-    ? next.length === previous.length + 1
-    : previous.startsWith(next);
-  if (isTyping) return next;
+  if (previous.startsWith(next)) return next;
+  if (next.length === previous.length + 1 && next.startsWith(previous)) {
+    // A root typed after a lone ~/ replaces it once the root is complete.
+    if (next.startsWith("~/")) {
+      const typed = next.slice(2);
+      if (typed === "/" || typed === "~/" || typed === "\\\\" || /^[a-zA-Z]:[/\\]$/.test(typed)) {
+        return typed;
+      }
+    }
+    return next;
+  }
 
   const match = QUOTED_PATH_AT_END.exec(next);
   // Text before the quote that wasn't in the box is a search, not a folder to paste after.
