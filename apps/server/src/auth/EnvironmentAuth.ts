@@ -646,6 +646,13 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
       use: AuthWebSocketTicketUse,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    readonly authenticateWebSocketFirstFrame: (
+      request: HttpServerRequest.HttpServerRequest,
+      credentials: {
+        readonly authorization: string;
+        readonly dpop?: string;
+      },
+    ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
       input?: { readonly use?: AuthWebSocketTicketUse },
@@ -774,22 +781,24 @@ const mapSessionVerificationErrors = <A, R>(
 ): Effect.Effect<A, ServerAuthInvalidCredentialError | ServerAuthInternalError, R> =>
   effect.pipe(Effect.mapError(toSessionVerificationError));
 
-export function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string | null {
-  const header = request.headers["authorization"];
-  if (typeof header !== "string" || !/^Bearer /i.test(header)) {
+function parseAuthorizationToken(
+  header: string | undefined,
+  scheme: "Bearer" | "DPoP",
+): string | null {
+  const prefix = scheme === "Bearer" ? AUTHORIZATION_PREFIX : DPOP_AUTHORIZATION_PREFIX;
+  if (typeof header !== "string" || !header.toLowerCase().startsWith(prefix.toLowerCase())) {
     return null;
   }
-  const token = header.slice(AUTHORIZATION_PREFIX.length).trim();
+  const token = header.slice(prefix.length).trim();
   return token.length > 0 ? token : null;
 }
 
+export function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string | null {
+  return parseAuthorizationToken(request.headers["authorization"], "Bearer");
+}
+
 function parseDpopToken(request: HttpServerRequest.HttpServerRequest): string | null {
-  const header = request.headers["authorization"];
-  if (typeof header !== "string" || !/^DPoP /i.test(header)) {
-    return null;
-  }
-  const token = header.slice(DPOP_AUTHORIZATION_PREFIX.length).trim();
-  return token.length > 0 ? token : null;
+  return parseAuthorizationToken(request.headers["authorization"], "DPoP");
 }
 
 export function selectRequestCredential(
@@ -1677,6 +1686,51 @@ export const make = Effect.gen(function* () {
       return yield* authenticateRequest(request);
     });
 
+  // First-frame auth only accepts explicit Bearer/DPoP credentials, never browser cookies,
+  // so cross-origin pages cannot authenticate a WebSocket via ambient cookie sessions.
+  const authenticateWebSocketFirstFrame: EnvironmentAuth["Service"]["authenticateWebSocketFirstFrame"] =
+    Effect.fn("EnvironmentAuth.authenticateWebSocketFirstFrame")(function* (request, credentials) {
+      const bearerToken = parseAuthorizationToken(credentials.authorization, "Bearer");
+      const dpopToken =
+        bearerToken === null ? parseAuthorizationToken(credentials.authorization, "DPoP") : null;
+      const token = bearerToken ?? dpopToken;
+      if (token === null) {
+        return yield* new ServerAuthMissingCredentialError({});
+      }
+      const session = yield* authenticateToken(token);
+      if (session.proofKeyThumbprint) {
+        if (dpopToken === null) {
+          return yield* new ServerAuthInvalidCredentialError({
+            diagnostic: "DPoP-bound access token requires DPoP authorization.",
+            dpopFailureReason: "invalid_proof",
+          });
+        }
+        if (!credentials.dpop) {
+          return yield* new ServerAuthInvalidCredentialError({
+            diagnostic: "DPoP authorization requires a DPoP proof.",
+            dpopFailureReason: "invalid_proof",
+          });
+        }
+        yield* verifyRequestDpopProof({
+          request,
+          proof: credentials.dpop,
+          expectedThumbprint: session.proofKeyThumbprint,
+          expectedAccessToken: dpopToken,
+        }).pipe(
+          Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+          Effect.provideService(Digest.Digest, digest),
+        );
+        return session;
+      }
+      if (dpopToken !== null) {
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "DPoP authorization requires a proof-bound access token.",
+          dpopFailureReason: "invalid_proof",
+        });
+      }
+      return session;
+    });
+
   /** The expiry of a verified peer link session, moved out when this use finds it a step short. */
   const renewPeerLinkSession = Effect.fnUntraced(function* (
     sessionId: AuthSessionId,
@@ -1834,6 +1888,7 @@ export const make = Effect.gen(function* () {
     revokeOtherClientSessions,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
+    authenticateWebSocketFirstFrame,
     issueWebSocketTicket,
     issueStartupPairingUrl,
     authenticateMcpClient,

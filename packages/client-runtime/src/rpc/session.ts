@@ -4,11 +4,14 @@ import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
   applyUsageLimitSourceCheckStamps,
+  decodeWsFirstFrameAuthCloseReason,
+  EnvironmentAuthInvalidError,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
+  WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -44,12 +47,16 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import {
+  makeWsRpcProtocolClient,
+  PING_TIMEOUT,
+  withInitialSocketFrame,
+  type WsRpcProtocolClient,
+} from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
   ConnectionTarget,
-  ConnectionTransientError,
   PreparedConnection,
 } from "../connection/model.ts";
 import {
@@ -62,7 +69,11 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
-import { environmentMismatchError } from "../connection/errors.ts";
+import {
+  environmentMismatchError,
+  mapRemoteDpopEnvironmentError,
+  mapRemoteEnvironmentError,
+} from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
@@ -361,7 +372,7 @@ const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
   via: "relay" | "direct",
-  socketFailure: () => ConnectionTransientError,
+  socketFailure: () => ConnectionAttemptError,
 ): ConnectionAttemptError {
   switch (error._tag) {
     case "ConnectionBlockedError":
@@ -467,10 +478,31 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
 
     const connected = yield* Deferred.make<void>();
-    const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const disconnected = yield* Deferred.make<never, ConnectionAttemptError>();
     let pingTimedOut = false;
-    const socketFailure = () =>
-      new ConnectionTransientErrorClass({
+    let inboundFrames = 0;
+    let authCloseEvent: { readonly code: number; readonly reason: string } | undefined;
+    const socketFailure = (): ConnectionAttemptError => {
+      if (
+        connection.socketInitialFrame !== undefined &&
+        inboundFrames === 0 &&
+        authCloseEvent?.code === WS_AUTH_CLOSE_CODE_UNAUTHORIZED
+      ) {
+        const decoded = decodeWsFirstFrameAuthCloseReason(authCloseEvent.reason);
+        if (decoded !== undefined) {
+          const authError = new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: decoded.r,
+            ...(decoded.c === undefined ? {} : { credentialFailureReason: decoded.c }),
+            ...(decoded.d === undefined ? {} : { dpopFailureReason: decoded.d }),
+            traceId: decoded.t ?? "unavailable",
+          });
+          return connection.httpAuthorization?._tag === "Dpop"
+            ? mapRemoteDpopEnvironmentError(authError, via)
+            : mapRemoteEnvironmentError(authError, via);
+        }
+      }
+      return new ConnectionTransientErrorClass({
         reason: "transport",
         // The network hint only fits a socket that never opened. Once it
         // opened, the path worked, and a host that goes quiet is more
@@ -488,6 +520,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
       });
+    };
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
@@ -503,7 +536,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
-    let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
@@ -511,6 +543,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
       });
+      if (connection.socketInitialFrame !== undefined) {
+        socket.addEventListener(
+          "close",
+          (event) => {
+            if (typeof event.code === "number") {
+              authCloseEvent = {
+                code: event.code,
+                reason: typeof event.reason === "string" ? event.reason : "",
+              };
+            }
+          },
+          { once: true },
+        );
+      }
       return socket;
     };
     const socketUrl = new URL(connection.socketUrl);
@@ -520,7 +566,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Socket.Socket,
       Effect.gen(function* () {
         const clock = yield* Clock.Clock;
-        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        const raw = yield* Effect.service(Socket.Socket);
+        const withAuth =
+          connection.socketInitialFrame === undefined
+            ? raw
+            : withInitialSocketFrame(raw, connection.socketInitialFrame);
+        const socket = joinSocketFrameParts(withAuth);
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,

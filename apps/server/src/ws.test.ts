@@ -24,6 +24,13 @@ import {
   NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+  WS_AUTH_FIRST_FRAME,
+  WS_AUTH_QUERY_PARAM,
+  WS_COMPRESSION_NONE,
+  WS_COMPRESSION_QUERY_PARAM,
+  WS_FIRST_FRAME_AUTH_TAG,
+  decodeWsFirstFrameAuthCloseReason,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ThreadFamily,
   EnvironmentId,
@@ -89,7 +96,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -1730,6 +1737,189 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "authenticates pipelined first-frame auth sockets, enforces client_no_context_takeover, and refuses unauthorized frames before RPC dispatch",
+  () =>
+    Effect.gen(function* () {
+      const invalidation = yield* Deferred.make<void>();
+      let connectedCount = 0;
+      let rpcCalls = 0;
+      const pingRpc = Rpc.make("test.ping", {
+        payload: { ok: Schema.Boolean },
+        success: Schema.String,
+      });
+      const testGroup = RpcGroup.make(pingRpc);
+      const services = Layer.mergeAll(
+        overrideService(EnvironmentAuth.EnvironmentAuth, {
+          authenticateWebSocketFirstFrame: (_request, credentials) =>
+            credentials.authorization === "Bearer good-token"
+              ? Effect.succeed({
+                  sessionId: AuthSessionId.make("first-frame-session"),
+                  subject: "one-time-token",
+                  method: "bearer-access-token",
+                  scopes: [],
+                })
+              : Effect.fail(
+                  new EnvironmentAuth.ServerAuthInvalidCredentialError({
+                    credentialFailureReason: "session_revoked",
+                  }),
+                ),
+        }),
+        overrideService(SessionStore.SessionStore, {
+          markConnected: () =>
+            Effect.sync(() => {
+              connectedCount += 1;
+            }),
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Deferred.await(invalidation),
+        }),
+        AnalyticsService.layer.pipe(
+          Layer.provide(
+            ManagedPolicy.layerTest({
+              schemaVersion: 1,
+              organization: "Test",
+              limits: { telemetry: false },
+            }),
+          ),
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
+      const route = Ws.makeWsRoute(() =>
+        RpcServer.make(testGroup, WS_RPC_SERVER_OPTIONS).pipe(
+          Effect.provide(
+            testGroup.toLayer({
+              "test.ping": () =>
+                Effect.sync(() => {
+                  rpcCalls += 1;
+                  return "pong";
+                }),
+            }),
+          ),
+        ),
+      );
+      const context = yield* Layer.build(
+        HttpRouter.serve(route, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+              websocket: { perMessageDeflate: true },
+            }),
+          ),
+          Layer.provide(services),
+        ),
+      );
+      const server = Context.get(context, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const openWs = (extraQuery = "") =>
+        Effect.acquireRelease(
+          Effect.sync(
+            () =>
+              new WebSocket(
+                `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${WS_AUTH_QUERY_PARAM}=${WS_AUTH_FIRST_FRAME}${extraQuery}`,
+              ),
+          ),
+          (socket) => Effect.sync(() => socket.terminate()),
+        );
+      const awaitOpen = (socket: WebSocket) =>
+        Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              socket.once("open", resolve);
+              socket.once("error", reject);
+            }),
+        );
+      const awaitClose = (socket: WebSocket) =>
+        Effect.promise(
+          () =>
+            new Promise<{ readonly code: number; readonly reason: string }>((resolve) => {
+              socket.once("close", (code, reason) =>
+                resolve({ code, reason: reason.toString("utf8") }),
+              );
+            }),
+        );
+
+      // Unauthenticated RPC frame as Frame 1 is refused with 4401 and never reaches handlers.
+      const unauthSocket = yield* openWs();
+      let upgradeExtensions = "";
+      unauthSocket.once("upgrade", (response) => {
+        upgradeExtensions = String(response.headers["sec-websocket-extensions"] ?? "");
+      });
+      yield* awaitOpen(unauthSocket);
+      assert.include(upgradeExtensions, "client_no_context_takeover");
+      const unauthClose = awaitClose(unauthSocket);
+      unauthSocket.send(
+        JSON.stringify({
+          _tag: "Request",
+          id: "1",
+          tag: "test.ping",
+          payload: undefined,
+          headers: [],
+        }),
+      );
+      const closedUnauth = yield* unauthClose;
+      assert.equal(closedUnauth.code, WS_AUTH_CLOSE_CODE_UNAUTHORIZED);
+      assert.equal(decodeWsFirstFrameAuthCloseReason(closedUnauth.reason)?.r, "missing_credential");
+      assert.equal(rpcCalls, 0);
+      assert.equal(connectedCount, 0);
+
+      // Invalid auth frame followed by pipelined RPC is refused with structured reason; RPC never runs.
+      const badSocket = yield* openWs();
+      yield* awaitOpen(badSocket);
+      const badClose = awaitClose(badSocket);
+      badSocket.send(
+        JSON.stringify({ _tag: WS_FIRST_FRAME_AUTH_TAG, authorization: "Bearer revoked-token" }),
+      );
+      badSocket.send(
+        JSON.stringify({
+          _tag: "Request",
+          id: "2",
+          tag: "test.ping",
+          payload: undefined,
+          headers: [],
+        }),
+      );
+      const closedBad = yield* badClose;
+      assert.equal(closedBad.code, WS_AUTH_CLOSE_CODE_UNAUTHORIZED);
+      assert.equal(decodeWsFirstFrameAuthCloseReason(closedBad.reason)?.c, "session_revoked");
+      assert.equal(rpcCalls, 0);
+      assert.equal(connectedCount, 0);
+
+      // Valid auth frame + pipelined RPC succeeds in one flight; wsCompression=none disables deflate;
+      // session invalidation closes the live socket.
+      const goodSocket = yield* openWs(`&${WS_COMPRESSION_QUERY_PARAM}=${WS_COMPRESSION_NONE}`);
+      yield* awaitOpen(goodSocket);
+      assert.equal(goodSocket.extensions, "");
+      const firstReply = Effect.promise(
+        () =>
+          new Promise<string>((resolve) => {
+            goodSocket.once("message", (data) => resolve(data.toString("utf8")));
+          }),
+      );
+      const goodClose = awaitClose(goodSocket);
+      goodSocket.send(
+        JSON.stringify({ _tag: WS_FIRST_FRAME_AUTH_TAG, authorization: "Bearer good-token" }),
+      );
+      goodSocket.send(
+        JSON.stringify({
+          _tag: "Request",
+          id: "3",
+          tag: "test.ping",
+          payload: { ok: true },
+          headers: [],
+        }),
+      );
+      const reply = yield* firstReply;
+      assert.include(reply, '"pong"');
+      assert.equal(rpcCalls, 1);
+      assert.equal(connectedCount, 1);
+
+      yield* Deferred.succeed(invalidation, undefined);
+      const revokedClose = yield* goodClose;
+      assert.equal(revokedClose.code, 1000);
+    }).pipe(Effect.scoped),
 );
 
 it.effect.each([

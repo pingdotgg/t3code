@@ -25,6 +25,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -35,9 +36,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
@@ -87,6 +91,14 @@ import {
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
+  WS_AUTH_FIRST_FRAME,
+  WS_AUTH_QUERY_PARAM,
+  WS_AUTH_CLOSE_CODE_INTERNAL,
+  WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+  WS_COMPRESSION_NONE,
+  WS_COMPRESSION_QUERY_PARAM,
+  WsFirstFrameAuthMessage,
+  encodeWsFirstFrameAuthCloseReason,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
@@ -5036,6 +5048,39 @@ export const WS_RPC_SERVER_OPTIONS = {
   disableFatalDefects: true,
 } as const;
 
+const MAX_PENDING_WS_FIRST_FRAME_AUTH = 64;
+const WS_FIRST_FRAME_AUTH_TIMEOUT = Duration.seconds(10);
+const MAX_WS_AUTH_FRAME_BYTES = 16 * 1024;
+const decodeWsFirstFrameAuthJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(WsFirstFrameAuthMessage),
+);
+
+function decodeFirstFrameAuth(
+  frame: Uint8Array | string | undefined,
+): Option.Option<WsFirstFrameAuthMessage> {
+  if (typeof frame !== "string" || Buffer.byteLength(frame, "utf8") > MAX_WS_AUTH_FRAME_BYTES) {
+    return Option.none();
+  }
+  return decodeWsFirstFrameAuthJson(frame);
+}
+
+// Resets the client's deflate window after the auth frame so later frames cannot share its LZ77 state.
+function enforceClientNoContextTakeover(header: string): string {
+  return header
+    .split(",")
+    .map((offer) => {
+      const trimmed = offer.trim();
+      if (
+        !/^permessage-deflate(?:\s*;|$)/i.test(trimmed) ||
+        /\bclient_no_context_takeover\b/i.test(trimmed)
+      ) {
+        return offer;
+      }
+      return `${trimmed}; client_no_context_takeover`;
+    })
+    .join(", ");
+}
+
 export interface WsConnectionContext {
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
@@ -5052,8 +5097,10 @@ export const makeWsRoute = <E, R>(
     E,
     R | RpcServer.Protocol | RpcSerialization.RpcSerialization | Scope.Scope
   >,
-) =>
-  HttpRouter.add(
+) => {
+  let pendingFirstFrameAuth = 0;
+
+  return HttpRouter.add(
     "GET",
     "/ws",
     Effect.gen(function* () {
@@ -5072,6 +5119,251 @@ export const makeWsRoute = <E, R>(
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const ackWindow = parseSocketAckWindow(
+        url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
+      );
+      const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+
+      const serveAuthenticatedSocket = Effect.fn("ws.serveAuthenticatedSocket")(function* (
+        session: EnvironmentAuth.AuthenticatedSession,
+        upgradeSocket: typeof request.upgrade,
+      ) {
+        const clientAnalyticsProps = readClientAnalyticsProps(request);
+        yield* analytics.recordOwners(readClientOwners(request), "client");
+        const middleware = Layer.merge(
+          RpcAuthorization.layer(session.scopes, (method, payload) => {
+            // Anonymous product signal: the feature and its enum variant,
+            // credited to the connecting client's surface only.
+            const usage = featureUsage(method, payload);
+            return usage === undefined
+              ? Effect.void
+              : analytics
+                  .record("feature.used", {
+                    ...usage,
+                    ...(clientAnalyticsProps.surface === undefined
+                      ? {}
+                      : { surface: clientAnalyticsProps.surface }),
+                  })
+                  .pipe(Effect.ignore);
+          }),
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: request.headers["user-agent"],
+            surface: clientAnalyticsProps.surface,
+          }),
+        );
+        const connection: WsConnectionContext = {
+          session,
+          clientAnalyticsProps,
+          settingsClient: readSettingsClient(url.value),
+          directFileAttachments: isDirectRouteRequest(request)
+            ? {
+                maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
+              }
+            : undefined,
+          middleware,
+        };
+        const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
+          const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+          yield* startRpcServer(connection).pipe(
+            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
+            Effect.forkScoped,
+          );
+          return httpEffect;
+        }).pipe(Effect.provide(RpcSerialization.layerJson));
+        const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            // The RPC server upgrades the request itself, so its socket is
+            // wrapped through the request it reads.
+            Object.create(request, {
+              upgrade: {
+                value: Effect.map(upgradeSocket, (socket) =>
+                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                ),
+              },
+            }),
+          ),
+        );
+        return yield* Effect.acquireUseRelease(
+          sessions.markConnected(session.sessionId),
+          () =>
+            Effect.raceFirst(
+              framedRpcWebSocketHttpEffect,
+              sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
+                Effect.as(HttpServerResponse.empty()),
+                Effect.catchTags({
+                  SessionCredentialVerificationError: (error) =>
+                    failEnvironmentInternal("internal_error", error),
+                }),
+              ),
+            ),
+          () => sessions.markDisconnected(session.sessionId),
+        );
+      });
+
+      const wantsFirstFrameAuth =
+        url.value.searchParams.get(WS_AUTH_QUERY_PARAM) === WS_AUTH_FIRST_FRAME;
+      if (wantsFirstFrameAuth) {
+        if (pendingFirstFrameAuth >= MAX_PENDING_WS_FIRST_FRAME_AUTH) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              code: "too_many_pending_auth",
+              message: "Too many unauthenticated WebSocket connections.",
+            },
+            { status: 503 },
+          );
+        }
+        const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+        if (url.value.searchParams.get(WS_COMPRESSION_QUERY_PARAM) === WS_COMPRESSION_NONE) {
+          delete incoming.headers["sec-websocket-extensions"];
+        } else if (typeof incoming.headers["sec-websocket-extensions"] === "string") {
+          incoming.headers["sec-websocket-extensions"] = enforceClientNoContextTakeover(
+            incoming.headers["sec-websocket-extensions"],
+          );
+        }
+        return yield* Effect.scoped(
+          Effect.gen(function* () {
+            const rawSocket = yield* Effect.orDie(request.upgrade);
+            const authResult = yield* Effect.acquireUseRelease(
+              Effect.sync(() => {
+                pendingFirstFrameAuth += 1;
+              }),
+              () =>
+                Effect.gen(function* () {
+                  const reader = yield* rawSocket.reader.pipe(Effect.result);
+                  if (Result.isFailure(reader)) {
+                    return { _tag: "Closed" as const };
+                  }
+                  const writer = yield* rawSocket.writer.pipe(Effect.result);
+                  if (Result.isFailure(writer)) {
+                    return { _tag: "Closed" as const };
+                  }
+                  const firstBatch = yield* reader.success.pull.pipe(
+                    Effect.timeoutOption(WS_FIRST_FRAME_AUTH_TIMEOUT),
+                    Effect.result,
+                  );
+                  if (Result.isFailure(firstBatch)) {
+                    return { _tag: "Closed" as const };
+                  }
+                  const traceId = yield* Effect.currentParentSpan.pipe(
+                    Effect.map((span) => span.traceId),
+                    Effect.orElseSucceed(() => undefined),
+                  );
+                  if (Option.isNone(firstBatch.success)) {
+                    yield* writer.success
+                      .write(
+                        new Socket.CloseEvent(
+                          WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+                          encodeWsFirstFrameAuthCloseReason({
+                            reason: "missing_credential",
+                            ...(traceId === undefined ? {} : { traceId }),
+                          }),
+                        ),
+                      )
+                      .pipe(Effect.ignore);
+                    return { _tag: "Rejected" as const };
+                  }
+                  const [firstFrame, ...restFrames] = firstBatch.success.value;
+                  const decodedAuth = decodeFirstFrameAuth(firstFrame);
+                  if (Option.isNone(decodedAuth)) {
+                    yield* writer.success
+                      .write(
+                        new Socket.CloseEvent(
+                          WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+                          encodeWsFirstFrameAuthCloseReason({
+                            reason: "missing_credential",
+                            ...(traceId === undefined ? {} : { traceId }),
+                          }),
+                        ),
+                      )
+                      .pipe(Effect.ignore);
+                    return { _tag: "Rejected" as const };
+                  }
+                  const verified = yield* serverAuth
+                    .authenticateWebSocketFirstFrame(request, {
+                      authorization: Redacted.value(decodedAuth.value.authorization),
+                      ...(decodedAuth.value.dpop
+                        ? { dpop: Redacted.value(decodedAuth.value.dpop) }
+                        : {}),
+                    })
+                    .pipe(Effect.result);
+                  if (Result.isFailure(verified)) {
+                    const error = verified.failure;
+                    if (EnvironmentAuth.isServerAuthCredentialError(error)) {
+                      const credentialFailureReason =
+                        EnvironmentAuth.serverAuthCredentialFailureReason(error);
+                      const dpopFailureReason = EnvironmentAuth.serverAuthDpopFailureReason(error);
+                      yield* writer.success
+                        .write(
+                          new Socket.CloseEvent(
+                            WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+                            encodeWsFirstFrameAuthCloseReason({
+                              reason: EnvironmentAuth.serverAuthCredentialReason(error),
+                              ...(credentialFailureReason === undefined
+                                ? {}
+                                : { credentialFailureReason }),
+                              ...(dpopFailureReason === undefined ? {} : { dpopFailureReason }),
+                              ...(traceId === undefined ? {} : { traceId }),
+                            }),
+                          ),
+                        )
+                        .pipe(Effect.ignore);
+                    } else {
+                      yield* Effect.logError("environment websocket first-frame auth failed", {
+                        traceId,
+                        cause: error,
+                      });
+                      yield* writer.success
+                        .write(new Socket.CloseEvent(WS_AUTH_CLOSE_CODE_INTERNAL))
+                        .pipe(Effect.ignore);
+                    }
+                    return { _tag: "Rejected" as const };
+                  }
+                  return {
+                    _tag: "Authenticated" as const,
+                    session: verified.success,
+                    reader: reader.success,
+                    writer: writer.success,
+                    restFrames,
+                  };
+                }),
+              () =>
+                Effect.sync(() => {
+                  pendingFirstFrameAuth = Math.max(0, pendingFirstFrameAuth - 1);
+                }),
+            );
+            if (authResult._tag !== "Authenticated") {
+              return HttpServerResponse.empty();
+            }
+            let pendingRest: Arr.NonEmptyReadonlyArray<Uint8Array | string> | undefined =
+              authResult.restFrames.length > 0
+                ? (authResult.restFrames as unknown as Arr.NonEmptyReadonlyArray<
+                    Uint8Array | string
+                  >)
+                : undefined;
+            const authenticatedSocket = Socket.make({
+              reader: Effect.succeed({
+                upgrade: authResult.reader.upgrade,
+                pull: Effect.suspend(() => {
+                  if (pendingRest !== undefined) {
+                    const batch = pendingRest;
+                    pendingRest = undefined;
+                    return Effect.succeed(batch);
+                  }
+                  return authResult.reader.pull;
+                }),
+              }),
+              writer: Effect.succeed(authResult.writer),
+            });
+            return yield* serveAuthenticatedSocket(
+              authResult.session,
+              Effect.succeed(authenticatedSocket),
+            );
+          }),
+        );
+      }
+
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
@@ -5088,82 +5380,7 @@ export const makeWsRoute = <E, R>(
       if (session.subject === "desktop-bootstrap") {
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
       }
-      const clientAnalyticsProps = readClientAnalyticsProps(request);
-      yield* analytics.recordOwners(readClientOwners(request), "client");
-      const ackWindow = parseSocketAckWindow(
-        url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
-      );
-      const middleware = Layer.merge(
-        RpcAuthorization.layer(session.scopes, (method, payload) => {
-          // Anonymous product signal: the feature and its enum variant,
-          // credited to the connecting client's surface only.
-          const usage = featureUsage(method, payload);
-          return usage === undefined
-            ? Effect.void
-            : analytics
-                .record("feature.used", {
-                  ...usage,
-                  ...(clientAnalyticsProps.surface === undefined
-                    ? {}
-                    : { surface: clientAnalyticsProps.surface }),
-                })
-                .pipe(Effect.ignore);
-        }),
-        RpcInstrumentation.makeRpcInstrumentationLayer({
-          userAgent: request.headers["user-agent"],
-          surface: clientAnalyticsProps.surface,
-        }),
-      );
-      const connection: WsConnectionContext = {
-        session,
-        clientAnalyticsProps,
-        settingsClient: readSettingsClient(url.value),
-        directFileAttachments: isDirectRouteRequest(request)
-          ? {
-              maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-              ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
-            }
-          : undefined,
-        middleware,
-      };
-      const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
-        const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-        yield* startRpcServer(connection).pipe(
-          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
-          Effect.forkScoped,
-        );
-        return httpEffect;
-      }).pipe(Effect.provide(RpcSerialization.layerJson));
-      const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
-      const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
-        Effect.provideService(
-          HttpServerRequest.HttpServerRequest,
-          // The RPC server upgrades the request itself, so its socket is
-          // wrapped through the request it reads.
-          Object.create(request, {
-            upgrade: {
-              value: Effect.map(request.upgrade, (socket) =>
-                withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
-              ),
-            },
-          }),
-        ),
-      );
-      return yield* Effect.acquireUseRelease(
-        sessions.markConnected(session.sessionId),
-        () =>
-          Effect.raceFirst(
-            framedRpcWebSocketHttpEffect,
-            sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint).pipe(
-              Effect.as(HttpServerResponse.empty()),
-              Effect.catchTags({
-                SessionCredentialVerificationError: (error) =>
-                  failEnvironmentInternal("internal_error", error),
-              }),
-            ),
-          ),
-        () => sessions.markDisconnected(session.sessionId),
-      );
+      return yield* serveAuthenticatedSocket(session, request.upgrade);
     }).pipe(
       Effect.catchTags({
         EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
@@ -5171,6 +5388,7 @@ export const makeWsRoute = <E, R>(
       }),
     ),
   );
+};
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {

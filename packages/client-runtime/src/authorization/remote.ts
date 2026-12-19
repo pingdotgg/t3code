@@ -7,6 +7,11 @@ import {
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
+  WS_AUTH_FIRST_FRAME,
+  WS_AUTH_QUERY_PARAM,
+  WS_COMPRESSION_NONE,
+  WS_COMPRESSION_QUERY_PARAM,
+  WS_FIRST_FRAME_AUTH_TAG,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -281,6 +286,20 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
   return url;
 }
 
+function dpopWebSocketUpgradeUrl(url: URL): string {
+  return `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`;
+}
+
+function encodeFirstFrameAuth(authorization: string, dpop?: string): Redacted.Redacted<string> {
+  return Redacted.make(
+    JSON.stringify({
+      _tag: WS_FIRST_FRAME_AUTH_TAG,
+      authorization,
+      ...(dpop === undefined ? {} : { dpop }),
+    }),
+  );
+}
+
 export const resolveDirectBearerWebSocketConnection = Effect.fn(
   "clientRuntime.authorization.resolveDirectBearerWebSocketConnection",
 )(function* (input: {
@@ -299,6 +318,98 @@ export const resolveDirectBearerWebSocketConnection = Effect.fn(
   return {
     socketUrl: url.toString(),
     socketHeaders: { authorization: `Bearer ${input.bearerToken}` },
+  };
+});
+
+export const resolveDirectDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveDirectDpopWebSocketConnection",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: dpopWebSocketUpgradeUrl(url),
+    accessToken: input.accessToken,
+  });
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return {
+    socketUrl: url.toString(),
+    socketHeaders: {
+      authorization: `DPoP ${input.accessToken}`,
+      dpop: upgradeProof,
+    },
+  };
+});
+
+export const resolveFirstFrameBearerWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveFirstFrameBearerWebSocketConnection",
+)(function* (input: {
+  readonly wsBaseUrl: string;
+  readonly bearerToken: string;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+  readonly disableCompression?: boolean;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  url.searchParams.set(WS_AUTH_QUERY_PARAM, WS_AUTH_FIRST_FRAME);
+  if (input.disableCompression === true) {
+    url.searchParams.set(WS_COMPRESSION_QUERY_PARAM, WS_COMPRESSION_NONE);
+  }
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return {
+    socketUrl: url.toString(),
+    socketInitialFrame: encodeFirstFrameAuth(`Bearer ${input.bearerToken}`),
+  };
+});
+
+export const resolveFirstFrameDpopWebSocketConnection = Effect.fn(
+  "clientRuntime.authorization.resolveFirstFrameDpopWebSocketConnection",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly accessToken: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  const upgradeProof = yield* input.createProof({
+    method: "GET",
+    url: dpopWebSocketUpgradeUrl(url),
+    accessToken: input.accessToken,
+  });
+  url.searchParams.set(WS_AUTH_QUERY_PARAM, WS_AUTH_FIRST_FRAME);
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return {
+    socketUrl: url.toString(),
+    socketInitialFrame: encodeFirstFrameAuth(`DPoP ${input.accessToken}`, upgradeProof),
   };
 });
 

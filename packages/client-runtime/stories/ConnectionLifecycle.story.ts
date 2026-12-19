@@ -1,5 +1,12 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+  WS_FIRST_FRAME_AUTH_TAG,
+  encodeWsFirstFrameAuthCloseReason,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -930,4 +937,156 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.expectState(approvalBox, { minAttempt: 4 }),
     );
   });
+
+  it.effect(
+    "skips websocket-ticket for direct-header DPoP and browser first-frame auth, and falls back when a host rejects the new path",
+    () => {
+      const dpopHost = Story.Host.define("env-dpop-headers", {
+        label: "DPoP Header Box",
+        httpBaseUrl: "https://dpop-headers.example.test",
+        dpopEnabled: true,
+      });
+      const firstFrameHost = Story.Host.define("env-first-frame", {
+        label: "First Frame Box",
+        httpBaseUrl: "https://first-frame.example.test",
+        dpopEnabled: true,
+        capabilities: { repositoryIdentity: true, wsFirstFrameAuth: true },
+      });
+      const legacyHost = Story.Host.define("env-legacy-ticket", {
+        label: "Legacy Box",
+        httpBaseUrl: "https://legacy-ticket.example.test",
+        dpopEnabled: true,
+      });
+
+      const directHeaderStory = Story.make({
+        name: "direct-header-dpop-zero-tickets",
+        initialCloudAccount: { accountId: "account-1" },
+        connection: { directWebSocketHeaders: true },
+        hosts: [dpopHost],
+      })(
+        Story.Relay.linkHost(dpopHost),
+        Story.Client.registerRelay(dpopHost),
+        Story.Client.awaitConnected(dpopHost, { minGeneration: 1 }),
+        Connection.expectTransport(dpopHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+        Story.do("verify DPoP headers on upgrade", (state) => {
+          const socket = state.host(dpopHost).sockets[0]!;
+          expect(socket.headers?.authorization).toMatch(/^DPoP /);
+          expect(socket.headers?.dpop).toBeTruthy();
+          expect(socket.url).not.toContain("wsTicket=");
+        }),
+        // Direct-header upgrade rejection falls back to ticket without failing the attempt.
+        Story.do("reject next direct-header upgrade and allow ticket fallback", (state) => {
+          const host = state.host(dpopHost);
+          host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;
+          host.setHttpHandler("/api/auth/websocket-ticket/rpc", () => {
+            host.endpointBehavior(host.httpBaseUrl).failSocketOpen = false;
+            host.setHttpHandler("/api/auth/websocket-ticket/rpc", undefined);
+            return Effect.succeed(
+              Response.json({
+                ticket: "fallback-ws-ticket",
+                expiresAt: "2027-01-01T00:00:00.000Z",
+              }),
+            );
+          });
+        }),
+        Story.Host.dropSockets(dpopHost, { code: 1012 }),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(dpopHost, { minGeneration: 2 }),
+        Connection.expectTransport(dpopHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+        }),
+        Story.do("verify fallback socket used wsTicket", (state) => {
+          const latest = state.host(dpopHost).sockets.at(-1)!;
+          expect(latest.url).toContain("wsTicket=fallback-ws-ticket");
+          expect(latest.headers).toBeUndefined();
+        }),
+      );
+
+      const firstFrameBearerHost = Story.Host.define("env-first-frame-bearer", {
+        label: "First Frame Bearer Box",
+        httpBaseUrl: "https://first-frame-bearer.example.test",
+        capabilities: { repositoryIdentity: true, wsFirstFrameAuth: true },
+      });
+
+      const browserStory = Story.make({
+        name: "browser-first-frame-and-legacy-fallback",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [firstFrameHost, firstFrameBearerHost, legacyHost],
+      })(
+        Story.Relay.linkHost(firstFrameHost),
+        Story.Relay.linkHost(legacyHost),
+        Story.Client.registerRelay(firstFrameHost),
+        Story.Client.registerBearer(firstFrameBearerHost),
+        Story.Client.registerRelay(legacyHost),
+        Story.Client.awaitConnected(firstFrameHost, { minGeneration: 1 }),
+        Story.Client.awaitConnected(firstFrameBearerHost, { minGeneration: 1 }),
+        Story.Client.awaitConnected(legacyHost, { minGeneration: 1 }),
+        Connection.expectTransport(firstFrameHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+        Connection.expectTransport(firstFrameBearerHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+        Connection.expectTransport(legacyHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+        }),
+        Story.do("verify T3WsAuth is sent as frame 1 with no secret in URL", (state) => {
+          const socket = state.host(firstFrameHost).sockets[0]!;
+          expect(socket.url).toContain("wsAuth=frame");
+          expect(socket.url).not.toContain("wsTicket=");
+          expect(socket.url).not.toContain("dpop=");
+          const first = JSON.parse(socket.sent[0]!) as {
+            readonly _tag?: string;
+            readonly authorization?: string;
+            readonly dpop?: string;
+          };
+          expect(first._tag).toBe(WS_FIRST_FRAME_AUTH_TAG);
+          expect(first.authorization).toMatch(/^DPoP /);
+          expect(first.dpop).toBeTruthy();
+        }),
+
+        // Structured 4401 session_revoked on first-frame auth blocks immediately without a ticket POST.
+        Story.do("hold next first-frame socket silent before closing with 4401", (state) => {
+          const host = state.host(firstFrameBearerHost);
+          host.endpointBehavior(host.httpBaseUrl).socketSilent = true;
+        }),
+        Story.Host.dropSockets(firstFrameBearerHost, { code: 1012 }),
+        Story.advance("2 seconds"),
+        Story.do("reject next first-frame socket with 4401 session_revoked", (state) =>
+          Effect.gen(function* () {
+            const host = state.host(firstFrameBearerHost);
+            const socket = yield* host.awaitSocket(1);
+            if (socket.sent.length === 0) {
+              yield* Queue.take(socket.sentChanges);
+            }
+            socket.serverClose(
+              WS_AUTH_CLOSE_CODE_UNAUTHORIZED,
+              encodeWsFirstFrameAuthCloseReason({
+                reason: "invalid_credential",
+                credentialFailureReason: "session_revoked",
+                traceId: "trace-first-frame-revoked",
+              }),
+            );
+          }),
+        ),
+        Story.Client.awaitPhase(firstFrameBearerHost, "blocked"),
+        Connection.expectState(firstFrameBearerHost, {
+          phase: "blocked",
+          failure: {
+            tag: "ConnectionBlockedError",
+            reason: "authentication",
+            failureCause: "session_revoked",
+            traceId: "trace-first-frame-revoked",
+          },
+        }),
+        Connection.expectTransport(firstFrameBearerHost, {
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        }),
+      );
+
+      return Effect.andThen(directHeaderStory, browserStory);
+    },
+  );
 });

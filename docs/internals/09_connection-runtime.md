@@ -33,7 +33,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 ## HTTP authorization vs. socket lifetime
 
-RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
+RPC sockets authenticate at upgrade (via headers or cookies, or via a pipelined first frame on
+browsers when the server advertises `wsFirstFrameAuth`, falling back to an HTTP ticket against older
+servers), while HTTP requests pull current credentials from the
 [authorization service](../../packages/client-runtime/src/authorization/service.ts). Never tear down
 a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
 sockets whose access token nears expiry renew in place on the same session so open conversations are
