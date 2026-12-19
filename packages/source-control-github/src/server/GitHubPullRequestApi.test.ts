@@ -3440,6 +3440,29 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert.isTrue(slice.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
 
+      // A failed files page after a truncated diff is read once more.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output("diff --git a/a b/a\n@@ -1 +1 @@", true)),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiResponseError({
+            host: "github.com",
+            operation: "getPullRequestDiff",
+            status: 502,
+          }),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(1, 1))));
+      const retried = yield* cli.getPullRequestDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+      expect(retried.patch).toContain("src/file1.ts");
+      assert.strictEqual(mockedExecute.mock.calls.length, 5);
+
       // Only a refused whole diff falls back; a refused files page is not read twice.
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output("diff --git a/a b/a\n@@ -1 +1 @@", true)),
@@ -3455,7 +3478,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         }),
       );
       assert.strictEqual(error._tag, "GitHubApiNotFoundError");
-      assert.strictEqual(mockedExecute.mock.calls.length, 4);
+      assert.strictEqual(mockedExecute.mock.calls.length, 7);
     }),
   );
 

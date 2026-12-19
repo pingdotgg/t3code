@@ -2813,12 +2813,11 @@ export const make = Effect.gen(function* () {
       if (input.commit !== undefined) {
         return readableFirstPage();
       }
+      // Above 300 changed files (or about 20,000 lines), GitHub returns 406, and on a private
+      // repository it returns 404 to write (non-admin) access; use the paged files API. That
+      // refusal also covers a single file's read, so none is offered.
       return fullDiff(DIFF_MAX_OUTPUT_BYTES).pipe(
-        // Above 300 changed files (or about 20,000 lines), GitHub returns 406, and on a private
-        // repository it returns 404 to write (non-admin) access; use the paged files API. That
-        // refusal also covers a single file's read, so none is offered.
         Effect.catchTags({
-          GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
           GitHubApiNotFoundError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
         }),
         Effect.flatMap((read) =>
@@ -2828,6 +2827,9 @@ export const make = Effect.gen(function* () {
               ? readableFirstPage()
               : Effect.succeed({ patch: read.body, truncated: false, nextCursor: null }),
         ),
+        Effect.catchTags({
+          GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
+        }),
       );
     }),
 
