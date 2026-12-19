@@ -17,6 +17,9 @@ const SHELL_WORD =
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
 const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
+// `-m` is boolean `--merge` on `gh`/`gt` and value-taking `--message` on `glab`/`tea`/`fj`.
+const VALUE_OPTION =
+  /^(?:--(?:author-email|body|body-file|comment|description|match-head-commit|message|repo|sha|squash-message|style|subject|title)|-[AbcFRt])$/u;
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
@@ -41,8 +44,11 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.
+      const takesValueMessage = /^(?:glab|tea|fj)\b/u.test(args);
       let target: string | undefined;
       let end = -1;
+      let inOptions = true;
+      let skipNext = false;
       for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
         SHELL_WORD,
       )) {
@@ -52,7 +58,19 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
+        if (skipNext) {
+          skipNext = false;
+          continue;
+        }
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
+        if (inOptions && word === "--") {
+          inOptions = false;
+          continue;
+        }
+        if (inOptions && (VALUE_OPTION.test(word) || (takesValueMessage && word === "-m"))) {
+          skipNext = true;
+          continue;
+        }
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
         if (target !== undefined) break;
