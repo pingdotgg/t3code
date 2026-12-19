@@ -900,6 +900,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage limits bars direction used remaining quota percent")],
   },
   {
+    id: "response-stats-enabled",
+    title: msg("Response usage stats"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("tokens per response input output timing duration cache throughput elapsed last prompt"),
+    ],
+  },
+  {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
