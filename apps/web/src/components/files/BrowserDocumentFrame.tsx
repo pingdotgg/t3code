@@ -323,7 +323,7 @@ function FileDocument(props: {
             title={props.title}
             className="absolute inset-0 size-full border-0"
             style={{ backgroundColor: "Canvas" }}
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
