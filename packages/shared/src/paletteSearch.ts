@@ -1842,38 +1842,37 @@ export interface SearchTextPart {
 
 interface GraphemeOffsets {
   readonly characters: string[];
+  /** UTF-16 offset where each code point starts, plus the text length. */
   readonly offsets: Uint32Array;
 }
 
 function buildGraphemeOffsets(text: string): GraphemeOffsets {
   const characters = Array.from(text);
   const offsets = new Uint32Array(characters.length + 1);
-  let offset = 0;
   for (let i = 0; i < characters.length; i += 1) {
-    offsets[i] = offset;
-    offset += characters[i]!.length;
+    offsets[i + 1] = offsets[i]! + characters[i]!.length;
   }
-  offsets[characters.length] = offset;
   return { characters, offsets };
 }
 
 // A bold part is shaped alone, so a cut inside किताबें or 👍🏽 draws a dotted circle or a lone swatch.
-function graphemeBoundary(table: GraphemeOffsets, index: number, forward: boolean): number {
-  const { characters, offsets } = table;
-  const target = Math.trunc(index);
-  let low = 0;
+function graphemeBoundary(
+  text: string,
+  index: number,
+  forward: boolean,
+  getTable: () => GraphemeOffsets,
+): number {
+  if (index <= 0 || index >= text.length || text.charCodeAt(index) < 0x80) return index;
+  const { characters, offsets } = getTable();
+  let cut = 0;
   let high = characters.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (offsets[mid]! < target) low = mid + 1;
+  while (cut < high) {
+    const mid = (cut + high) >>> 1;
+    if (offsets[mid]! < index) cut = mid + 1;
     else high = mid;
   }
-  let cut = low;
-  if (!forward) {
-    cut = graphemeCutIndex(characters, cut);
-  } else {
-    while (cut < characters.length && graphemeCutIndex(characters, cut) < cut) cut += 1;
-  }
+  if (!forward) cut = graphemeCutIndex(characters, cut);
+  while (forward && cut < characters.length && graphemeCutIndex(characters, cut) < cut) cut += 1;
   return offsets[cut]!;
 }
 
@@ -1884,19 +1883,11 @@ export function splitSearchText(
 ): SearchTextPart[] {
   const parts: SearchTextPart[] = [];
   let table: GraphemeOffsets | undefined;
+  const getTable = () => (table ??= buildGraphemeOffsets(text));
   let cursor = 0;
   for (const range of ranges) {
-    const startIndex = range.start;
-    const rawStart =
-      startIndex <= 0 || startIndex >= text.length || text.charCodeAt(startIndex) < 0x80
-        ? startIndex
-        : graphemeBoundary((table ??= buildGraphemeOffsets(text)), startIndex, false);
-    const start = Math.max(cursor, rawStart);
-    const endIndex = range.end;
-    const end =
-      endIndex <= 0 || endIndex >= text.length || text.charCodeAt(endIndex) < 0x80
-        ? endIndex
-        : graphemeBoundary((table ??= buildGraphemeOffsets(text)), endIndex, true);
+    const start = Math.max(cursor, graphemeBoundary(text, range.start, false, getTable));
+    const end = graphemeBoundary(text, range.end, true, getTable);
     if (end <= start) continue;
     if (start > cursor) {
       parts.push({ text: text.slice(cursor, start), highlighted: false, start: cursor });
