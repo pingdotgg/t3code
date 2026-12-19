@@ -3,7 +3,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 
 import {
   handleHighlightedPinKeyDown,
@@ -40,7 +40,7 @@ import {
 } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import type { SettingsScopeSearch } from "./settingsScope";
 import {
   ALL_CHECKOUTS_VALUE,
   ALL_ENVIRONMENTS_VALUE,
@@ -97,7 +97,27 @@ export function SettingsScopeSentence() {
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
   const project = <ProjectScopeMenu {...props} />;
-  const environment = <EnvironmentScopeMenu {...props} />;
+  const memberEnvironmentIds = group
+    ? new Set(group.memberProjects.map((member) => member.environmentId))
+    : null;
+  const environment = (
+    <EnvironmentScopeMenu
+      environmentValue={environmentAxisValue(
+        scope.search,
+        scope.scope.kind === "checkout" ? scope.scope.environmentId : null,
+      )}
+      environments={environments}
+      options={
+        memberEnvironmentIds
+          ? environments.filter((environment) =>
+              memberEnvironmentIds.has(environment.environmentId),
+            )
+          : environments
+      }
+      singleEnvironment={scope.singleEnvironment}
+      onChange={(next) => scope.selectScope(selectEnvironmentAxis(scope.search, next))}
+    />
+  );
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
   return (
@@ -484,31 +504,24 @@ function ScopeMenu({
   );
 }
 
-function EnvironmentScopeMenu({
-  value,
-  groups,
+export function EnvironmentScopeMenu({
+  environmentValue,
   environments,
+  options,
+  singleEnvironment = false,
   onChange,
-  singleEnvironment,
-}: SettingsScopeMenuProps) {
-  const messages = useMessages();
+}: {
+  readonly environmentValue: string;
+  readonly environments: readonly EnvironmentPresentation[];
+  readonly options: readonly EnvironmentPresentation[];
+  readonly singleEnvironment?: boolean;
+  readonly onChange: (value: string) => void;
+}) {
   const gt = useGT();
   const setEnvironmentPinned = useSetEnvironmentPinned();
-  const resolved = resolveSettingsScope(value, groups, environments, messages);
-  const environmentValue = environmentAxisValue(
-    value,
-    resolved.kind === "checkout" ? resolved.environmentId : null,
-  );
   const selected = environments.find(
     (environment) => environment.environmentId === environmentValue,
   );
-  const project = groups.find((group) => group.projectKey === value.project);
-  const memberEnvironmentIds = project
-    ? new Set(project.memberProjects.map((member) => member.environmentId))
-    : null;
-  const options = memberEnvironmentIds
-    ? environments.filter((environment) => memberEnvironmentIds.has(environment.environmentId))
-    : environments;
   return (
     <ScopeMenu
       ariaLabel={gt`Environment scope`}
@@ -531,7 +544,7 @@ function EnvironmentScopeMenu({
               : gt`All environments`
       }
       value={environmentValue}
-      onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
+      onChange={onChange}
       searchLabel={gt`Search environments`}
       allOption={
         singleEnvironment
