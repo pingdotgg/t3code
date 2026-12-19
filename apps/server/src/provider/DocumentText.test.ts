@@ -146,12 +146,13 @@ describe("DocumentText", () => {
           '<style:style style:name="T4" style:family="text"><style:text-properties style:font-name="Symbol1"/></style:style>' +
           '<style:style style:name="T5" style:family="text"><style:text-properties style:font-name="Sym Q"/></style:style>' +
           '<style:style style:name="T6" style:family="text"><style:text-properties style:font-name="Symbol2"/></style:style>' +
-          '</office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Angle <text:span text:style-name="T1">\uf061</text:span> = 5<text:span text:style-name="T2">\uf0b1</text:span>2 <text:span text:style-name="T2"><text:span text:style-name="T3">\uf061</text:span>\uf0ae</text:span> \uf061<text:span text:style-name="T4">\uf0a3</text:span><text:span text:style-name="T5">\uf0b3</text:span><text:span text:style-name="T6">\uf0b1</text:span></text:p></office:text></office:body></office:document-content>',
+          '</office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Angle <text:span text:style-name="T1">\uf061</text:span> = 5<text:span text:style-name="T2">\uf0b1</text:span>2 <text:span text:style-name="T2"><text:span text:style-name="T3">\uf061</text:span>\uf0ae</text:span> \uf061<text:span text:style-name="T4">\uf0a3</text:span><text:span text:style-name="T5">\uf0b3</text:span><text:span text:style-name="T6">\uf0b1</text:span> <text:span text:style-name="T2"><text:ruby><text:ruby-base>\uf0ae</text:ruby-base><text:ruby-text text:style-name="T3">\uf061</text:ruby-text></text:ruby></text:span></text:p></office:text></office:body></office:document-content>',
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const stale = path + "-v11.txt";
       NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12");
-      const expected = "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1";
+      const expected =
+        "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
       expect(sidecar).toBe(path + "-v12.txt");
