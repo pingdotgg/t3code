@@ -43,7 +43,7 @@ const networkManagerMeteredQuery = ChildProcess.make(
   commandOptions,
 );
 
-export const readIsMetered = Effect.gen(function* () {
+const readIsMetered = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   if (platform === "win32") {
