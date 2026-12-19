@@ -219,24 +219,33 @@ export async function addProjectToMachine(
         failed.push(`${read.relativePath}: ${read.error}`);
         continue;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            // The project opens at its subdirectory, and writes must stay inside a project's folder.
-            cwd: input.subdirectory
-              ? `${started.value.cwd}/${input.subdirectory}`
-              : started.value.cwd,
-            relativePath: read.relativePath,
-            contents: read.contents,
-            // An existing checkout the server opened instead of cloning keeps its own copies.
-            overwrite: false,
+      const { contents } = read;
+      const write = (cwd: string, relativePath: string) =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: {
+              cwd,
+              relativePath,
+              contents,
+              // An existing checkout the server opened instead of cloning keeps its own copies.
+              overwrite: false,
+            },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+      // A nested project opens at its subdirectory, the only folder a write may use, unless the
+      // target lacks that directory and the project opened at the repository root instead.
+      let written = await write(
+        input.subdirectory ? `${started.value.cwd}/${input.subdirectory}` : started.value.cwd,
+        read.relativePath,
       );
+      if (written._tag === "Failure" && input.subdirectory) {
+        const atRoot = await write(started.value.cwd, `${input.subdirectory}/${read.relativePath}`);
+        if (atRoot._tag === "Success") written = atRoot;
+      }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }

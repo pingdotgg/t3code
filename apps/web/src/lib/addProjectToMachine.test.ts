@@ -1,5 +1,6 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import type { Atom } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -94,9 +95,29 @@ describe("addProjectToMachine", () => {
     await expect(added).resolves.toBe(reusedId);
   });
 
-  it("copies a nested project's files into the folder the project is registered at", async () => {
+  it.each([
+    ["at its subdirectory", false, [{ cwd: "/work/repo/apps/web", relativePath: ".env" }]],
+    [
+      "at the repository root when the target lacks the subdirectory",
+      true,
+      [
+        { cwd: "/work/repo/apps/web", relativePath: ".env" },
+        { cwd: "/work/repo", relativePath: "apps/web/.env" },
+      ],
+    ],
+  ])("copies a nested project's files into its folder %s", async (_name, missing, writes) => {
     startReply.projectId = "project-nested";
     appAtomRegistry.set(clonesAtom.current!, []);
+    vi.mocked(runAtomCommand).mockClear();
+    if (missing) {
+      vi.mocked(runAtomCommand)
+        .mockImplementationOnce(async () =>
+          AsyncResult.success({ projectId: startReply.projectId, cwd: "/work/repo" }),
+        )
+        .mockImplementationOnce(async () =>
+          AsyncResult.failure(Cause.fail(new Error("Unknown workspace"))),
+        );
+    }
     vi.mocked(executeAtomQuery).mockResolvedValueOnce(
       AsyncResult.success({ contents: "TOKEN=1\n", byteLength: 8, truncated: false }) as never,
     );
@@ -132,10 +153,10 @@ describe("addProjectToMachine", () => {
     ]);
     await added;
 
-    const calls = vi.mocked(runAtomCommand).mock.calls;
-    expect(calls.at(-2)?.[2]).toMatchObject({ input: { adoptExistingCheckout: true } });
-    expect(calls.at(-1)?.[2]).toMatchObject({
-      input: { cwd: "/work/repo/apps/web", relativePath: ".env", overwrite: false },
-    });
+    const [start, ...writeCalls] = vi.mocked(runAtomCommand).mock.calls;
+    expect(start?.[2]).toMatchObject({ input: { adoptExistingCheckout: true } });
+    expect(writeCalls.map((call) => call[2])).toMatchObject(
+      writes.map((write) => ({ input: { ...write, overwrite: false } })),
+    );
   });
 });
