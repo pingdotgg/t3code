@@ -8095,6 +8095,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             type: "provider_thread.updated",
             driver: CLAUDE_PROVIDER,
             providerThread,
+            backgroundRosterOnly: true,
             pendingBackgroundWork: owedWakeTasks.length > 0,
           });
         });

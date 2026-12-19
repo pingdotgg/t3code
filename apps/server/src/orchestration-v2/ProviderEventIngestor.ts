@@ -311,6 +311,7 @@ export const layer: Layer.Layer<
           readonly runId?: RunId | null;
           readonly nodeId?: NodeId | null;
           readonly occurredAt?: DateTime.Utc;
+          readonly backgroundRosterOnly?: true;
         },
       ) {
         const threadId = payloadInput.threadId ?? input.threadId;
@@ -331,6 +332,7 @@ export const layer: Layer.Layer<
             rawEventId: input.rawEventId,
             occurredAt,
             payload: payloadInput.payload,
+            backgroundRosterOnly: payloadInput.backgroundRosterOnly,
           }),
         );
       });
@@ -687,6 +689,9 @@ export const layer: Layer.Layer<
               const updated = yield* makeDomainEvent(input, {
                 type: "provider-thread.updated",
                 threadId,
+                ...(input.event.backgroundRosterOnly === true
+                  ? { backgroundRosterOnly: true }
+                  : {}),
                 payload: input.event.providerThread,
               });
               return input.event.retainedNativeTurnIds === undefined

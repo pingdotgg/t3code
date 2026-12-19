@@ -1552,6 +1552,7 @@ export function applyToProjection(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
+          event.backgroundRosterOnly !== true &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? {
                 ...base.thread,
@@ -3598,8 +3599,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `,
                 );
                 const threadRow = threadRows[0];
-                if (threadRow !== undefined) {
-                  const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                const thread =
+                  threadRow === undefined
+                    ? undefined
+                    : yield* decodeThreadPayload(threadRow.payload_json);
+                if (
+                  thread !== undefined &&
+                  (event.backgroundRosterOnly !== true ||
+                    thread.activeProviderThreadId === event.payload.id)
+                ) {
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
