@@ -994,6 +994,9 @@ describe("Spec: Server Resource Telemetry Histories", () => {
         const method = isTelemetry
           ? WS_METHODS.serverGetResourceTelemetryHistory
           : WS_METHODS.serverGetProcessResourceHistory;
+        const expectedRequest = isTelemetry
+          ? { ...HISTORY_QUERY_INPUT, compactBuckets: true }
+          : HISTORY_QUERY_INPUT;
 
         const stubRpc = isTelemetry
           ? Server.replyRpc(
@@ -1033,7 +1036,7 @@ describe("Spec: Server Resource Telemetry Histories", () => {
               ]);
             },
           }),
-          Server.expectRpc(host, { method, requests: [HISTORY_QUERY_INPUT] }),
+          Server.expectRpc(host, { method, requests: [expectedRequest] }),
           Server.advancePollingTimers(5_000),
           Server.expectAtom(host, kind, {
             predicate: (v) => v.buckets[0]?.avgCpuPercent === 12,
@@ -1050,8 +1053,8 @@ describe("Spec: Server Resource Telemetry Histories", () => {
           Server.expectRpc(host, {
             method,
             requests: [
-              HISTORY_QUERY_INPUT,
-              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+              expectedRequest,
+              { ...expectedRequest, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
             ],
           }),
           Server.advancePollingTimers(5_000),
@@ -1069,10 +1072,10 @@ describe("Spec: Server Resource Telemetry Histories", () => {
           Server.expectRpc(host, {
             method,
             requests: [
-              HISTORY_QUERY_INPUT,
-              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
-              { ...HISTORY_QUERY_INPUT, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
-              HISTORY_QUERY_INPUT,
+              expectedRequest,
+              { ...expectedRequest, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+              { ...expectedRequest, sinceTimestamp: HISTORY_BASE_MS + 60_000 },
+              expectedRequest,
             ],
           }),
         );
