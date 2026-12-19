@@ -116,11 +116,12 @@ function list(node: AdfNode, marker: (index: number) => string): string {
   return children(node)
     .map((item, index) => {
       const lead = marker(index);
+      const texts = siblings(children(item));
       // Paragraphs keep a blank line between them, or they read back as one; so does a nested
       // ordered list not starting at 1, which markdown would read as the paragraph's next line.
       const body = children(item)
         .map((child, at, all) => {
-          const text = block(child);
+          const text = texts[at]!;
           const next = all[at + 1];
           if (next === undefined) return text;
           const loose =
@@ -152,7 +153,7 @@ function table(node: AdfNode): string {
   return [line(head), line(Array<string>(width).fill("---")), ...rest.map(line)].join("\n");
 }
 
-function block(node: AdfNode): string {
+function block(node: AdfNode, alternate = false): string {
   switch (node.type) {
     case "paragraph":
       return escapeLineStarts(inlines(node));
@@ -162,14 +163,17 @@ function block(node: AdfNode): string {
       return `${"#".repeat(level)} ${inlines(node).replace(/#+$/, "\\$&")}`;
     }
     case "bulletList":
-      return list(node, () => "- ");
+      return list(node, () => (alternate ? "* " : "- "));
     case "orderedList": {
       const start = Number(node.attrs?.["order"]) || 1;
-      return list(node, (index) => `${start + index}. `);
+      return list(node, (index) => `${start + index}${alternate ? ")" : "."} `);
     }
     case "taskList":
       return children(node)
-        .map((item) => `- [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`)
+        .map(
+          (item) =>
+            `${alternate ? "*" : "-"} [${item.attrs?.["state"] === "DONE" ? "x" : " "}] ${inlines(item)}`,
+        )
         .join("\n");
     case "codeBlock": {
       const code = children(node)
@@ -201,9 +205,25 @@ function block(node: AdfNode): string {
   }
 }
 
+/** Markdown joins neighbouring lists that share a marker, so every second one uses the other marker. */
+function siblings(nodes: ReadonlyArray<AdfNode>): string[] {
+  let previous: string | null = null;
+  let alternated = false;
+  return nodes.map((node) => {
+    const kind = node.type === "taskList" ? "bulletList" : node.type;
+    const alternate = kind === previous && !alternated;
+    const text = block(node, alternate);
+    // An empty block is dropped, which leaves the lists around it neighbours.
+    if (text.length > 0) {
+      previous = kind;
+      alternated = alternate;
+    }
+    return text;
+  });
+}
+
 const blocks = (nodes: ReadonlyArray<AdfNode>, separator = "\n\n") =>
-  nodes
-    .map(block)
+  siblings(nodes)
     .filter((text) => text.length > 0)
     .join(separator);
 
