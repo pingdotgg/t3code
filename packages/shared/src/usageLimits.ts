@@ -51,6 +51,9 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+// Free Go models draw no Go quota. Most carry a `-free` suffix; these do not.
+const FREE_OPENCODE_GO_MODELS = new Set(["opencode-go/beam-contributor"]);
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -130,10 +133,13 @@ export function exhaustedUsageWindow(
         );
       });
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
+    case "opencode": {
+      const usesGoQuota =
+        model.startsWith("opencode-go/") &&
+        !model.endsWith("-free") &&
+        !FREE_OPENCODE_GO_MODELS.has(model);
+      return exhausted.find((window) => !window.id.startsWith("go_") || usesGoQuota);
+    }
     default:
       return exhausted[0];
   }
