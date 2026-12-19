@@ -25,12 +25,15 @@ export function getComposerPromptLengthValidationMessage(
   const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   if (excessCharacters <= 0) return null;
 
+  const length = inputLength.toLocaleString(locale);
+  const limit = PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale);
+  const excess = excessCharacters.toLocaleString(locale);
   return resolve(
     msg`${plural(
       { count: excessCharacters },
       {
-        one: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} character over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
-        other: part`Prompt is ${{ excess: excessCharacters.toLocaleString(locale) }} characters over the ${{ limit: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString(locale) }}-character limit. Shorten or split it before sending.`,
+        one: part`Prompt is ${{ length }} characters, over the ${{ limit }}-character limit. Remove ${{ excess }} character or split it before sending.`,
+        other: part`Prompt is ${{ length }} characters, over the ${{ limit }}-character limit. Remove ${{ excess }} characters or split it before sending.`,
       },
     )}`,
   );
