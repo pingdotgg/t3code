@@ -12,17 +12,23 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { PROVIDER_GOVERNANCE_CAPABILITIES } from "../agentProfiles/AgentProfileService.ts";
-
 export const CONTINUITY_POLICY_VERSION = "v1";
 
-/** Drivers and runtime modes verified to confine writes, or local replay testing. */
-function isProviderPilotSupported(driver: string | null, runtimeMode: RuntimeMode): boolean {
+/** Only Codex threads guarantee native sandbox confinement without an agentProfileId. */
+function isProviderPilotSupported(
+  driver: string | null,
+  runtimeMode: RuntimeMode,
+  allowedAction: ContinuityContract["allowedAction"] | null,
+): boolean {
   if (driver === null) return false;
   if (driver === "devReplay") return true;
-  if (PROVIDER_GOVERNANCE_CAPABILITIES[driver]?.nativeSandbox !== "supported") return false;
-  // full-access maps to danger-full-access / bypassPermissions, which disable sandbox confinement.
-  return runtimeMode !== "full-access";
+  // Claude only enables native sandbox when an agentProfileId is attached; exclude it from Pilot.
+  if (driver !== "codex") return false;
+  if (runtimeMode === "full-access") return false;
+  if (allowedAction === "verify_only") {
+    return runtimeMode === "approval-required";
+  }
+  return true;
 }
 
 export function normalizeScopePath(raw: string): string | null {
@@ -61,6 +67,33 @@ export function isPathWithinAllowedPaths(
   return false;
 }
 
+/** Matches verbatim paths emitted by Git without trimming or rewriting backslashes. */
+export function isGitPathWithinAllowedPaths(
+  gitPath: string,
+  allowedPaths: ReadonlyArray<string>,
+): boolean {
+  if (
+    gitPath.length === 0 ||
+    gitPath.includes("\0") ||
+    gitPath.startsWith("/") ||
+    /^[A-Za-z]:/.test(gitPath)
+  ) {
+    return false;
+  }
+  const segments = gitPath.split("/");
+  if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+    return false;
+  }
+  for (const rawAllowed of allowedPaths) {
+    const normAllowed = normalizeScopePath(rawAllowed);
+    if (normAllowed === null) continue;
+    if (gitPath === normAllowed || gitPath.startsWith(`${normAllowed}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const HIGH_RISK_EXTERNAL_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(deploy|publicar|subir|release|roll\s*out)\b.{0,40}\b(prod|produ[cç][aã]o|production|live|app\s*store|play\s*store)\b/i,
   /\b(prod|produ[cç][aã]o|production|live)\b.{0,40}\b(deploy|publicar|subir|release|migra[cç][aã]o|migration)\b/i,
@@ -77,19 +110,20 @@ const FREE_TEXT_QUESTION_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 const FREE_TEXT_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
-  /\bneed(s)?\s+(a|your)\s+(decision|choice|answer|input|approval|confirmation|sign[- ]?off|feedback|guidance|clarification)\b/i,
-  /\b(choose|decide|pick)\s+(between|one|whether|which|an?\s+option)\b/i,
+  /\bneed(s)?\s+((a|your|human|user|explicit)\s+)?(decision|choice|answer|input|approval|permission|confirmation|sign[- ]?off|feedback|guidance|clarification)\b/i,
+  /\bneed(s)?\s+you\s+to\s+(pick|choose|decide|confirm|approve|review|authorize|clarify|tell|specify|select)\b/i,
+  /\b(choose|decide|pick|select)\s+(between|one|whether|which|an?\s+option|[a-z0-9]+\s+or\s+[a-z0-9]+)\b/i,
   /\boption\s+(a|1)\s+or\s+(option\s+)?(b|2)\b/i,
   /\blet\s+me\s+know\s+(which|how|if|whether|before|what)\b/i,
-  /\b(waiting|awaiting)\s+(for|on)\s+(you|your)\b/i,
+  /\b(wait(?:ing)?|await(?:ing)?)\s+((for|on)\s+)?(you|your)\b/i,
   /\bbefore\s+i\s+(proceed|continue|run|apply|deploy|push|merge|delete|remove|publish)\b/i,
   /\b(tell|advise)\s+me\s+(which|how|if|whether)\b/i,
   /\bconfirm\s+(whether|if|before|that\s+you\s+want)\b/i,
-  /\bprecis[oa]\s+de\s+(uma\s+|sua\s+)?(decis[aã]o|escolha|resposta|aprova[cç][aã]o|confirma[cç][aã]o|orienta[cç][aã]o|defini[cç][aã]o)\b/i,
+  /\bprecis[oa]\s+(que\s+voc[eê]|de\s+(uma\s+|sua\s+)?(decis[aã]o|escolha|resposta|aprova[cç][aã]o|permiss[aã]o|confirma[cç][aã]o|orienta[cç][aã]o|defini[cç][aã]o))\b/i,
   /\b(escolh[ae]|decid[ae])\s+(entre|qual|uma|se)\b/i,
   /\bop[cç][aã]o\s+(a|1)\s+ou\s+(op[cç][aã]o\s+)?(b|2)\b/i,
   /\bme\s+(avise|diga|informe|confirme)\s+(qual|como|se|antes)\b/i,
-  /\baguardando\s+(voc[eê]|sua|seu)\b/i,
+  /\b(aguard(?:o|ando)|esper(?:o|ando))\s+(voc[eê]|sua|seu|por\s+voc[eê]|confirma[cç][aã]o|aprova[cç][aã]o|decis[aã]o|resposta)\b/i,
   /\bantes\s+de\s+(eu\s+)?(prosseguir|continuar|rodar|aplicar|publicar|subir|apagar|remover)\b/i,
 ];
 
@@ -99,29 +133,32 @@ const FREE_TEXT_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
  */
 export function detectFreeTextHumanGate(assistantText: string | null | undefined): boolean {
   if (!assistantText) return false;
-  const tail = assistantText.trim().slice(-1_200);
+  const tail = assistantText.trim().slice(-16_000);
   if (tail.length === 0) return false;
 
-  if (FREE_TEXT_DECISION_PATTERNS.some((pattern) => pattern.test(tail))) {
+  const prose = tail.replace(/```[\s\S]*?```/g, "\n").replace(/`[^`\n]*`/g, " ");
+  if (FREE_TEXT_DECISION_PATTERNS.some((pattern) => pattern.test(prose))) {
     return true;
   }
 
-  const hasQuestionMark = tail.includes("?");
-  if (HIGH_RISK_EXTERNAL_PATTERNS.some((pattern) => pattern.test(tail))) {
+  const proseNoUrls = prose.replace(/https?:\/\/\S+/gi, " ");
+  const hasQuestionMark = /(?:^|[\s(])[^?\s][^\n?]*\?(?=\s|$|[)"'\]])/m.test(proseNoUrls);
+  if (HIGH_RISK_EXTERNAL_PATTERNS.some((pattern) => pattern.test(prose))) {
     // Require a request/permission cue when matching risk words outside a question.
-    if (hasQuestionMark || FREE_TEXT_QUESTION_PATTERNS.some((pattern) => pattern.test(tail))) {
+    if (hasQuestionMark || FREE_TEXT_QUESTION_PATTERNS.some((pattern) => pattern.test(prose))) {
       return true;
     }
     if (
       /\b(need(s)?\s+(your\s+)?(approval|permission|confirmation)|precis[oa]\s+de\s+(sua\s+)?(aprova[cç][aã]o|permiss[aã]o|confirma[cç][aã]o))\b/i.test(
-        tail,
+        prose,
       )
     ) {
       return true;
     }
   }
 
-  const lastLines = tail
+  if (hasQuestionMark) return true;
+  const lastLines = proseNoUrls
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
@@ -178,6 +215,8 @@ export interface ContinuityEvaluationInput {
   readonly nowMs: number;
   readonly estimatedContractCostUsd?: number | null;
   readonly hasOutOfScopeDirtyPaths?: boolean;
+  readonly workspaceCapped?: boolean;
+  readonly hasEscapingSymlink?: boolean;
 }
 
 export interface ContinuityEvaluationOutput {
@@ -221,7 +260,11 @@ export function evaluateThreadContinuity(
   input: ContinuityEvaluationInput,
 ): ContinuityEvaluationOutput {
   const { shell, contract, workspace, config, nowMs } = input;
-  const providerPilotSupported = isProviderPilotSupported(input.providerDriver, shell.runtimeMode);
+  const providerPilotSupported = isProviderPilotSupported(
+    input.providerDriver,
+    shell.runtimeMode,
+    contract?.allowedAction ?? null,
+  );
   const secondaryReasons: Array<ContinuityReasonCode> = [];
 
   const snoozed =
@@ -266,18 +309,12 @@ export function evaluateThreadContinuity(
   const baseChanged =
     contract !== null &&
     workspace !== null &&
-    (contract.allowedAction === "edit_and_verify"
-      ? contract.baseHeadSha === null ||
-        workspace.headSha === null ||
-        contract.baseStatusDigest === null ||
-        workspace.statusDigest === null ||
-        contract.baseHeadSha !== workspace.headSha ||
-        contract.baseStatusDigest !== workspace.statusDigest
-      : (contract.baseHeadSha !== null &&
-          (workspace.headSha === null || contract.baseHeadSha !== workspace.headSha)) ||
-        (contract.baseStatusDigest !== null &&
-          (workspace.statusDigest === null ||
-            contract.baseStatusDigest !== workspace.statusDigest)));
+    (contract.baseHeadSha === null ||
+      workspace.headSha === null ||
+      contract.baseStatusDigest === null ||
+      workspace.statusDigest === null ||
+      contract.baseHeadSha !== workspace.headSha ||
+      contract.baseStatusDigest !== workspace.statusDigest);
   const costCapConfigured =
     contract !== null &&
     (contract.maxCostUsd !== null || config.maxCostUsdPerObjective !== null);
@@ -712,6 +749,26 @@ export function evaluateThreadContinuity(
       primaryReason: "shared_or_unisolated_checkout",
       ownerKind: "human",
       explanation: "This contract requires an isolated Git worktree.",
+      nextStepLabel,
+    });
+  }
+  if (input.workspaceCapped === true) {
+    return finish({
+      destination: "needs_you",
+      primaryCause: "indeterminate",
+      primaryReason: "incomplete_state",
+      ownerKind: "human",
+      explanation: "Working tree exceeds the 256-file continuity scope verification limit.",
+      nextStepLabel,
+    });
+  }
+  if (input.hasEscapingSymlink === true) {
+    return finish({
+      destination: "needs_you",
+      primaryCause: "human_decision",
+      primaryReason: "write_not_authorized",
+      ownerKind: "human",
+      explanation: "Working tree contains a symlink targeting a path outside the worktree.",
       nextStepLabel,
     });
   }

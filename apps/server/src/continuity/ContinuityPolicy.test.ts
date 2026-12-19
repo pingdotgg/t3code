@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectFreeTextHumanGate,
   evaluateThreadContinuity,
+  isGitPathWithinAllowedPaths,
   type ContinuityEvaluationInput,
 } from "./ContinuityPolicy.ts";
 
@@ -73,7 +74,7 @@ function makeInput(overrides: Partial<ContinuityEvaluationInput> = {}): Continui
       settledOverride: null,
       snoozedUntil: null,
       hasActionableProposedPlan: false,
-      runtimeMode: "auto-accept-edits",
+      runtimeMode: "approval-required",
       interactionMode: "default",
       pendingRuntimeRequest: null,
       pendingGuestMessageCount: 0,
@@ -172,6 +173,7 @@ describe("ContinuityPolicy", () => {
       makeInput({
         config: { ...pilotConfig, allowIsolatedWorktreeEdits: true },
         contract,
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
         workspace: makeWorkspace({ isIsolatedWorktree: false }),
       }),
     );
@@ -182,6 +184,7 @@ describe("ContinuityPolicy", () => {
       makeInput({
         config: { ...pilotConfig, allowIsolatedWorktreeEdits: true },
         contract,
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
       }),
     );
     expect(allowed.destination).toBe("can_resume");
@@ -384,9 +387,19 @@ describe("ContinuityPolicy", () => {
     ).toBe(true);
     expect(detectFreeTextHumanGate("Let me know which approach you prefer.")).toBe(true);
     expect(detectFreeTextHumanGate("Waiting on your sign-off to apply this change.")).toBe(true);
+    expect(detectFreeTextHumanGate("I need approval to continue.")).toBe(true);
+    expect(detectFreeTextHumanGate("I need you to pick A or B")).toBe(true);
+    expect(detectFreeTextHumanGate("Aguardo sua decisão.")).toBe(true);
+    expect(
+      detectFreeTextHumanGate(`Should we keep legacy behavior? ${"Summary detail. ".repeat(140)}`),
+    ).toBe(true);
+    expect(
+      detectFreeTextHumanGate("Checked the code:\n```ts\nconst x = a ? 1 : 2;\n```\nReady."),
+    ).toBe(false);
+    expect(detectFreeTextHumanGate("See https://example.com/path?a=1 for details.")).toBe(false);
   });
 
-  it("enforces P1 unverified spend, P5 runtimeMode sandbox gating, and P5 allowedPaths scope", () => {
+  it("enforces P1 unverified spend, R2 Codex-only sandbox gating, R3/R4 baseline/cap/symlink rules, and R11 raw Git path matching", () => {
     const pilotConfig: ThreadContinuityConfig = {
       ...DEFAULT_THREAD_CONTINUITY_CONFIG,
       mode: "pilot",
@@ -412,15 +425,15 @@ describe("ContinuityPolicy", () => {
     expect(codexFullAccess.canAutoAdmitInPilot).toBe(false);
     expect(codexFullAccess.pilotBlockReason).toBe("provider_unsupported_for_pilot");
 
-    const claudeFullAccess = evaluateThreadContinuity(
+    const verifyOnlyWriteMode = evaluateThreadContinuity(
       makeInput({
         config: pilotConfig,
-        providerDriver: "claudeAgent",
-        shell: { ...makeInput().shell, runtimeMode: "full-access" },
+        providerDriver: "codex",
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
       }),
     );
-    expect(claudeFullAccess.providerPilotSupported).toBe(false);
-    expect(claudeFullAccess.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+    expect(verifyOnlyWriteMode.providerPilotSupported).toBe(false);
+    expect(verifyOnlyWriteMode.pilotBlockReason).toBe("provider_unsupported_for_pilot");
 
     const claudeAuto = evaluateThreadContinuity(
       makeInput({
@@ -429,8 +442,27 @@ describe("ContinuityPolicy", () => {
         shell: { ...makeInput().shell, runtimeMode: "auto" },
       }),
     );
-    expect(claudeAuto.providerPilotSupported).toBe(true);
-    expect(claudeAuto.canAutoAdmitInPilot).toBe(true);
+    expect(claudeAuto.providerPilotSupported).toBe(false);
+    expect(claudeAuto.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const verifyMissingBaseline = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        contract: makeContract({ allowedAction: "verify_only", baseHeadSha: null }),
+      }),
+    );
+    expect(verifyMissingBaseline.destination).toBe("needs_you");
+    expect(verifyMissingBaseline.primaryReason).toBe("base_changed");
+
+    const capped = evaluateThreadContinuity(makeInput({ config: pilotConfig, workspaceCapped: true }));
+    expect(capped.destination).toBe("needs_you");
+    expect(capped.primaryReason).toBe("incomplete_state");
+
+    const escapingSymlink = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, hasEscapingSymlink: true }),
+    );
+    expect(escapingSymlink.destination).toBe("needs_you");
+    expect(escapingSymlink.primaryReason).toBe("write_not_authorized");
 
     const outOfScope = evaluateThreadContinuity(
       makeInput({
@@ -440,12 +472,18 @@ describe("ContinuityPolicy", () => {
           requireIsolatedWorktree: true,
           allowedPaths: ["src/search.ts"],
         }),
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
         hasOutOfScopeDirtyPaths: true,
       }),
     );
     expect(outOfScope.destination).toBe("needs_you");
     expect(outOfScope.primaryReason).toBe("write_not_authorized");
     expect(outOfScope.canAutoAdmitInPilot).toBe(false);
+
+    expect(isGitPathWithinAllowedPaths("src/z.ts", ["src"])).toBe(true);
+    expect(isGitPathWithinAllowedPaths(" src/z.ts", ["src"])).toBe(false);
+    expect(isGitPathWithinAllowedPaths("src\\evil.ts", ["src"])).toBe(false);
+    expect(isGitPathWithinAllowedPaths("src/../etc/passwd", ["src"])).toBe(false);
   });
 
   it("merges partial threadContinuity pause patches without overwriting other environment fields", () => {

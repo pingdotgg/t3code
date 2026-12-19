@@ -1,4 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- synchronous path joins, SHA-256 digests, and O_NOFOLLOW | O_NONBLOCK bounded reads for base drift detection
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous path joins, SHA-256 digests, O_NOFOLLOW | O_NONBLOCK bounded reads, and read-only git scope inspection
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -40,6 +41,137 @@ function hashText(text: string): string {
 
 function formatStatFallback(info: FileSystem.File.Info): string {
   return `stat:${String(info.size)}:${String(info.mtime)}`;
+}
+
+function runGitReadOnly(cwd: string, args: ReadonlyArray<string>): Effect.Effect<string, Error> {
+  return Effect.tryPromise({
+    try: () =>
+      new Promise<string>((resolve, reject) => {
+        NodeChildProcess.execFile(
+          "git",
+          [...args],
+          {
+            cwd,
+            encoding: "utf8",
+            maxBuffer: 8 * 1_024 * 1_024,
+            timeout: 10_000,
+          },
+          (error, stdout) => {
+            if (error !== null) {
+              reject(error);
+              return;
+            }
+            resolve(stdout);
+          },
+        );
+      }),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+  });
+}
+
+async function resolveDeepestRealPath(targetPath: string): Promise<string> {
+  let current = targetPath;
+  const suffix: Array<string> = [];
+  while (true) {
+    try {
+      const real = await NodeFSP.realpath(current);
+      return suffix.length === 0 ? real : NodePath.join(real, ...suffix.toReversed());
+    } catch {
+      const parent = NodePath.dirname(current);
+      if (parent === current) return targetPath;
+      suffix.push(NodePath.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function checkEscapingSymlink(canonicalRoot: string, fullPath: string): Promise<boolean> {
+  let stat: NodeFS.Stats;
+  try {
+    stat = await NodeFSP.lstat(fullPath);
+  } catch {
+    return false;
+  }
+  if (!stat.isSymbolicLink()) return false;
+  let linkTarget: string;
+  try {
+    linkTarget = await NodeFSP.readlink(fullPath);
+  } catch {
+    return true;
+  }
+  const realRoot = await resolveDeepestRealPath(canonicalRoot);
+  const resolvedTarget = NodePath.resolve(NodePath.dirname(fullPath), linkTarget);
+  const realTarget = await resolveDeepestRealPath(resolvedTarget);
+  return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
+}
+
+function parsePorcelainStatusZ(output: string): {
+  readonly dirtyPaths: Array<string>;
+  readonly ignoredEntries: Array<string>;
+} {
+  const tokens = output.split("\0");
+  const dirtyPaths: Array<string> = [];
+  const ignoredEntries: Array<string> = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token.length < 4) continue;
+    const xy = token.slice(0, 2);
+    const entryPath = token.slice(3);
+    if (xy === "!!") {
+      ignoredEntries.push(entryPath);
+      continue;
+    }
+    dirtyPaths.push(entryPath);
+    if (xy[0] === "R" || xy[0] === "C" || xy[1] === "R" || xy[1] === "C") {
+      const origPath = tokens[index + 1];
+      if (origPath !== undefined && origPath.length > 0) {
+        dirtyPaths.push(origPath);
+      }
+      index += 1;
+    }
+  }
+  return { dirtyPaths, ignoredEntries };
+}
+
+async function tagIgnoredEntry(fullPath: string, isDir: boolean): Promise<string> {
+  try {
+    const stat = await NodeFSP.lstat(fullPath);
+    if (stat.isSymbolicLink()) {
+      const target = await NodeFSP.readlink(fullPath).catch(() => "unreadable");
+      return `symlink:${hashText(target)}`;
+    }
+    if (isDir || stat.isDirectory()) {
+      const base = NodePath.basename(fullPath);
+      if (base === "node_modules" || base === ".git") {
+        return `dir:${String(Math.trunc(stat.mtimeMs))}`;
+      }
+      const entries = await NodeFSP.readdir(fullPath, { withFileTypes: true }).catch(() => []);
+      const sorted = entries.toSorted((a, b) => a.name.localeCompare(b.name));
+      const parts: Array<string> = [`dir:${String(Math.trunc(stat.mtimeMs))}:${sorted.length}`];
+      const limit = Math.min(sorted.length, MAX_DIGEST_FILES);
+      for (let i = 0; i < limit; i += 1) {
+        const entry = sorted[i]!;
+        const childStat = await NodeFSP.lstat(NodePath.join(fullPath, entry.name)).catch(() => null);
+        parts.push(
+          `${entry.name}:${childStat === null ? "missing" : `${childStat.size}:${Math.trunc(childStat.mtimeMs)}`}`,
+        );
+      }
+      return `dir:${hashText(parts.join("|"))}`;
+    }
+    if (!stat.isFile()) return "type:non-regular";
+    return `file:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return "unreadable";
+  }
+}
+
+export interface WorkingTreeInspection {
+  readonly headSha: string | null;
+  readonly statusDigest: string | null;
+  readonly dirtyPaths: ReadonlyArray<string>;
+  readonly ignoredSnapshot: ReadonlyMap<string, string>;
+  readonly capped: boolean;
+  readonly hasEscapingSymlink: boolean;
 }
 
 export const make = Effect.gen(function* () {
@@ -91,6 +223,28 @@ export const make = Effect.gen(function* () {
       catch: () => "unreadable",
     });
 
+  const hashPathContentTag = (canonicalRoot: string, filePath: string) => {
+    const fullPath = NodePath.join(canonicalRoot, filePath);
+    return fileSystem.lstat(fullPath).pipe(
+      Effect.flatMap((info) => {
+        if (info.type === "SymbolicLink") {
+          return fileSystem.readLink(fullPath).pipe(
+            Effect.map((target) => `symlink:${hashText(target)}`),
+            Effect.orElseSucceed(() => "symlink:unreadable"),
+          );
+        }
+        if (info.type !== "File") {
+          return Effect.succeed(`type:${info.type}`);
+        }
+        if (info.size > MAX_DIGEST_FILE_BYTES) {
+          return Effect.succeed(formatStatFallback(info));
+        }
+        return hashRegularFileBounded(fullPath).pipe(Effect.orElseSucceed(() => "unreadable"));
+      }),
+      Effect.orElseSucceed(() => "missing"),
+    );
+  };
+
   const computeWorkingTreeDigest = Effect.fn("WorkspaceIsolation.computeWorkingTreeDigest")(
     function* (
       canonicalRoot: string | null,
@@ -100,8 +254,14 @@ export const make = Effect.gen(function* () {
         readonly deletions: number;
       }>,
       filesDigest?: string,
+      extraTags?: ReadonlyArray<string>,
     ) {
-      if ((files.length === 0 || canonicalRoot === null) && filesDigest && filesDigest.length > 0) {
+      if (
+        (files.length === 0 || canonicalRoot === null) &&
+        (extraTags === undefined || extraTags.length === 0) &&
+        filesDigest &&
+        filesDigest.length > 0
+      ) {
         return filesDigest;
       }
       const sorted = [...files].toSorted((left, right) => left.path.localeCompare(right.path));
@@ -112,45 +272,198 @@ export const make = Effect.gen(function* () {
           parts.push(`${file.path}:${file.insertions}:${file.deletions}:capped`);
           continue;
         }
-        let contentTag = "no-root";
-        if (canonicalRoot !== null) {
-          const fullPath = NodePath.join(canonicalRoot, file.path);
-          contentTag = yield* fileSystem.lstat(fullPath).pipe(
-            Effect.flatMap((info) => {
-              if (info.type === "SymbolicLink") {
-                return fileSystem.readLink(fullPath).pipe(
-                  Effect.map((target) => `symlink:${hashText(target)}`),
-                  Effect.orElseSucceed(() => "symlink:unreadable"),
-                );
-              }
-              if (info.type !== "File") {
-                return Effect.succeed(`type:${info.type}`);
-              }
-              if (info.size > MAX_DIGEST_FILE_BYTES) {
-                return Effect.succeed(formatStatFallback(info));
-              }
-              return hashRegularFileBounded(fullPath).pipe(Effect.orElseSucceed(() => "unreadable"));
-            }),
-            Effect.orElseSucceed(() => "missing"),
-          );
-        }
+        const contentTag =
+          canonicalRoot === null
+            ? "no-root"
+            : yield* hashPathContentTag(canonicalRoot, file.path);
         parts.push(`${file.path}:${file.insertions}:${file.deletions}:${contentTag}`);
       }
       if (sorted.length > MAX_DIGEST_FILES) {
         parts.push(`truncated:${sorted.length}`);
       }
+      if (extraTags !== undefined) {
+        for (const tag of extraTags) {
+          parts.push(tag);
+        }
+      }
       return NodeCrypto.createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 24);
     },
   );
 
+  const inspectRealGitSnapshot = Effect.fn("WorkspaceIsolation.inspectRealGitSnapshot")(
+    function* (canonicalRoot: string, options?: { readonly baseHeadSha?: string | null }) {
+      const headRes = yield* runGitReadOnly(canonicalRoot, ["rev-parse", "HEAD"]).pipe(
+        Effect.result,
+      );
+      if (headRes._tag === "Failure") return null;
+      const headSha = headRes.success.trim();
+      if (headSha.length === 0) return null;
+
+      const statusRes = yield* runGitReadOnly(canonicalRoot, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "-uall",
+        "--ignored=matching",
+      ]).pipe(Effect.result);
+      if (statusRes._tag === "Failure") return null;
+      const parsed = parsePorcelainStatusZ(statusRes.success);
+
+      const lsFilesRes = yield* runGitReadOnly(canonicalRoot, ["ls-files", "-v", "-z"]).pipe(
+        Effect.result,
+      );
+      if (lsFilesRes._tag === "Failure") return null;
+
+      const dirtySet = new Set<string>(parsed.dirtyPaths);
+      const extraTags: Array<string> = [];
+      for (const token of lsFilesRes.success.split("\0")) {
+        if (token.length < 3 || token[1] !== " ") continue;
+        const flag = token[0]!;
+        if (!/^[a-z]$/.test(flag)) continue;
+        const trackedPath = token.slice(2);
+        const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
+        extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
+        const [diskHashRes, headHashRes] = yield* Effect.all([
+          runGitReadOnly(canonicalRoot, ["hash-object", "--", trackedPath]).pipe(Effect.result),
+          runGitReadOnly(canonicalRoot, ["rev-parse", `HEAD:${trackedPath}`]).pipe(Effect.result),
+        ]);
+        if (
+          diskHashRes._tag === "Failure" ||
+          headHashRes._tag === "Failure" ||
+          diskHashRes.success.trim() !== headHashRes.success.trim()
+        ) {
+          dirtySet.add(trackedPath);
+        }
+      }
+
+      if (
+        options?.baseHeadSha !== undefined &&
+        options.baseHeadSha !== null &&
+        options.baseHeadSha !== headSha
+      ) {
+        const diffRes = yield* runGitReadOnly(canonicalRoot, [
+          "diff",
+          "--name-only",
+          "-z",
+          `${options.baseHeadSha}..HEAD`,
+        ]).pipe(Effect.result);
+        if (diffRes._tag === "Failure") return null;
+        for (const committedPath of diffRes.success.split("\0")) {
+          if (committedPath.length > 0) dirtySet.add(committedPath);
+        }
+      }
+
+      const ignoredSnapshot = new Map<string, string>();
+      const sortedIgnored = [...parsed.ignoredEntries].toSorted();
+      for (const ignoredEntry of sortedIgnored) {
+        const isDir = ignoredEntry.endsWith("/");
+        const fullPath = NodePath.join(canonicalRoot, ignoredEntry);
+        const tag = yield* Effect.tryPromise({
+          try: () => tagIgnoredEntry(fullPath, isDir),
+          catch: () => "unreadable",
+        }).pipe(Effect.orElseSucceed(() => "unreadable"));
+        ignoredSnapshot.set(ignoredEntry, tag);
+        extraTags.push(`ignored:${ignoredEntry}:${tag}`);
+      }
+
+      const allDirtyPaths = [...dirtySet].toSorted();
+      if (allDirtyPaths.length > MAX_DIGEST_FILES) {
+        return {
+          headSha,
+          statusDigest: null,
+          dirtyPaths: allDirtyPaths,
+          ignoredSnapshot,
+          capped: true,
+          hasEscapingSymlink: false,
+        } satisfies WorkingTreeInspection;
+      }
+
+      let hasEscapingSymlink = false;
+      for (const relPath of allDirtyPaths) {
+        const escapes = yield* Effect.tryPromise({
+          try: () => checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, relPath)),
+          catch: () => true,
+        }).pipe(Effect.orElseSucceed(() => true));
+        if (escapes) {
+          hasEscapingSymlink = true;
+          break;
+        }
+      }
+      if (!hasEscapingSymlink) {
+        for (const ignoredEntry of sortedIgnored) {
+          if (ignoredEntry.endsWith("/")) continue;
+          const escapes = yield* Effect.tryPromise({
+            try: () =>
+              checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, ignoredEntry)),
+            catch: () => true,
+          }).pipe(Effect.orElseSucceed(() => true));
+          if (escapes) {
+            hasEscapingSymlink = true;
+            break;
+          }
+        }
+      }
+
+      const statusDigest = yield* computeWorkingTreeDigest(
+        canonicalRoot,
+        allDirtyPaths.map((path) => ({ path, insertions: 0, deletions: 0 })),
+        undefined,
+        extraTags,
+      );
+      return {
+        headSha,
+        statusDigest,
+        dirtyPaths: allDirtyPaths,
+        ignoredSnapshot,
+        capped: false,
+        hasEscapingSymlink,
+      } satisfies WorkingTreeInspection;
+    },
+  );
+
   const inspectWorkingTreePaths = Effect.fn("WorkspaceIsolation.inspectWorkingTreePaths")(
-    function* (effectiveCwd: string | null) {
+    function* (effectiveCwd: string | null, options?: { readonly baseHeadSha?: string | null }) {
       if (effectiveCwd === null || effectiveCwd.trim().length === 0) return null;
       const canonicalRoot = yield* resolveCanonicalRoot(effectiveCwd);
+      if (canonicalRoot !== null) {
+        const hasGitMarker = yield* fileSystem
+          .exists(NodePath.join(canonicalRoot, ".git"))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (hasGitMarker) {
+          return yield* inspectRealGitSnapshot(canonicalRoot, options);
+        }
+      }
+      if (typeof gitWorkflow.invalidateLocalStatus === "function") {
+        yield* gitWorkflow.invalidateLocalStatus(effectiveCwd).pipe(Effect.ignore);
+      }
       const localStatus = yield* gitWorkflow
         .localStatus({ cwd: effectiveCwd })
         .pipe(Effect.orElseSucceed(() => null));
       if (localStatus === null) return null;
+      const dirtyPaths = localStatus.workingTree.files.map((file) => file.path);
+      if (dirtyPaths.length > MAX_DIGEST_FILES) {
+        return {
+          headSha: localStatus.headSha ?? null,
+          statusDigest: null,
+          dirtyPaths,
+          ignoredSnapshot: new Map<string, string>(),
+          capped: true,
+          hasEscapingSymlink: false,
+        } satisfies WorkingTreeInspection;
+      }
+      let hasEscapingSymlink = false;
+      if (canonicalRoot !== null) {
+        for (const relPath of dirtyPaths) {
+          const escapes = yield* Effect.tryPromise({
+            try: () => checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, relPath)),
+            catch: () => true,
+          }).pipe(Effect.orElseSucceed(() => true));
+          if (escapes) {
+            hasEscapingSymlink = true;
+            break;
+          }
+        }
+      }
       const statusDigest = yield* computeWorkingTreeDigest(
         canonicalRoot,
         localStatus.workingTree.files,
@@ -159,8 +472,11 @@ export const make = Effect.gen(function* () {
       return {
         headSha: localStatus.headSha ?? null,
         statusDigest,
-        dirtyPaths: localStatus.workingTree.files.map((file) => file.path),
-      };
+        dirtyPaths,
+        ignoredSnapshot: new Map<string, string>(),
+        capped: false,
+        hasEscapingSymlink,
+      } satisfies WorkingTreeInspection;
     },
   );
 
@@ -170,8 +486,9 @@ export const make = Effect.gen(function* () {
       readonly effectiveCwd: string | null;
       readonly peerRoots: ReadonlyMap<ThreadId, string>;
       readonly activeLeases: ReadonlyMap<string, LeaseRow>;
+      readonly baseHeadSha?: string | null;
     }) {
-      const { threadId, effectiveCwd, peerRoots, activeLeases } = input;
+      const { threadId, effectiveCwd, peerRoots, activeLeases, baseHeadSha } = input;
       if (effectiveCwd === null || effectiveCwd.trim().length === 0) {
         return {
           info: {
@@ -185,14 +502,18 @@ export const make = Effect.gen(function* () {
             leaseHeldByThreadId: null,
           } satisfies ContinuityWorkspaceInfo,
           dirtyPaths: [] as ReadonlyArray<string>,
+          ignoredSnapshot: new Map<string, string>() as ReadonlyMap<string, string>,
+          capped: false,
+          hasEscapingSymlink: false,
         };
       }
 
       const canonicalRoot = yield* resolveCanonicalRoot(effectiveCwd);
       const headPath = yield* gitWorkflow.headPath(effectiveCwd);
-      const localStatus = yield* gitWorkflow
-        .localStatus({ cwd: effectiveCwd })
-        .pipe(Effect.orElseSucceed(() => null));
+      const wt = yield* inspectWorkingTreePaths(
+        effectiveCwd,
+        baseHeadSha === undefined ? undefined : { baseHeadSha },
+      );
 
       const sharedWithThreadIds: Array<ThreadId> = [];
       if (canonicalRoot !== null) {
@@ -204,29 +525,22 @@ export const make = Effect.gen(function* () {
       }
       const activeLease = canonicalRoot === null ? undefined : activeLeases.get(canonicalRoot);
 
-      const statusDigest =
-        localStatus === null
-          ? null
-          : yield* computeWorkingTreeDigest(
-              canonicalRoot,
-              localStatus.workingTree.files,
-              localStatus.workingTree.filesDigest,
-            );
-
       return {
         info: {
           effectiveCwd,
           canonicalRoot,
           isIsolatedWorktree: isLinkedWorktreeHeadPath(headPath),
-          headSha: localStatus?.headSha ?? null,
-          statusDigest,
-          dirtyFileCount:
-            localStatus?.workingTree.fileCount ?? localStatus?.workingTree.files.length ?? 0,
+          headSha: wt?.headSha ?? null,
+          statusDigest: wt?.statusDigest ?? null,
+          dirtyFileCount: wt?.dirtyPaths.length ?? 0,
           sharedWithThreadIds,
           leaseHeldByThreadId:
             activeLease === undefined ? null : (activeLease.thread_id as ThreadId),
         } satisfies ContinuityWorkspaceInfo,
-        dirtyPaths: localStatus?.workingTree.files.map((file) => file.path) ?? [],
+        dirtyPaths: wt?.dirtyPaths ?? [],
+        ignoredSnapshot: wt?.ignoredSnapshot ?? new Map<string, string>(),
+        capped: wt?.capped ?? false,
+        hasEscapingSymlink: wt?.hasEscapingSymlink ?? false,
       };
     },
   );
