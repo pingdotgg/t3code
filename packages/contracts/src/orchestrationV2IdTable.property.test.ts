@@ -759,4 +759,51 @@ describe("withRecordIdTable compactRecords nativeItemRef elision", () => {
       expect(dec(wire)).toEqual(sample);
     }
   });
+
+  it("keeps lone surrogate nativeId intact without throwing during compact encoding (L2)", () => {
+    const lone = "bad\uD800id";
+    const sample = {
+      projection: {
+        turnItems: [
+          {
+            id: `turn-item:provider:claudeAgent:native-item:${lone}`,
+            threadId: "t-1",
+            type: "reasoning" as const,
+            nativeItemRef: {
+              driver: "claudeAgent",
+              nativeId: lone,
+              strength: "strong" as const,
+            },
+          },
+        ],
+      },
+    };
+    const wire = JSON.parse(
+      JSON.stringify(enc({ ...sample, compactItemFields: true, compactRecords: true })),
+    ) as { projection: { turnItems: Array<Record<string, unknown>> } };
+    expect(wire.projection.turnItems[0]!.n).toBe(1);
+    expect(dec(wire)).toEqual(sample);
+
+    const mismatched = {
+      projection: {
+        turnItems: [
+          {
+            id: "turn-item:provider:claudeAgent:native-item:other",
+            threadId: "t-1",
+            type: "reasoning" as const,
+            nativeItemRef: {
+              driver: "claudeAgent",
+              nativeId: lone,
+              strength: "strong" as const,
+            },
+          },
+        ],
+      },
+    };
+    const wire2 = JSON.parse(
+      JSON.stringify(enc({ ...mismatched, compactItemFields: true, compactRecords: true })),
+    ) as { projection: { turnItems: Array<Record<string, unknown>> } };
+    expect(wire2.projection.turnItems[0]!.n).toBeUndefined();
+    expect(dec(wire2)).toEqual(mismatched);
+  });
 });

@@ -607,7 +607,15 @@ export function createOpenConnectFetchHandler(options?: {
           lanHints: [],
         }),
       });
-      if (!linkRes.ok) return withHeaders(linkRes, cors);
+      if (!linkRes.ok) {
+        if (linkRes.status >= 500 && linkRes.status !== 502) {
+          return withHeaders(
+            Response.json({ error: "environment_link_failed" }, { status: 500 }),
+            cors,
+          );
+        }
+        return withHeaders(linkRes, cors);
+      }
 
       return withHeaders(
         Response.json(
@@ -648,6 +656,12 @@ export function createOpenConnectFetchHandler(options?: {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ userId: principal.userId, environmentId }),
       });
+      if (!revRes.ok && revRes.status >= 500 && revRes.status !== 502) {
+        return withHeaders(
+          Response.json({ error: "environment_unlink_failed" }, { status: 500 }),
+          cors,
+        );
+      }
       return withHeaders(revRes, cors);
     }
 

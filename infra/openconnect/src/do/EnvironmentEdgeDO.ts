@@ -306,6 +306,8 @@ export class EnvironmentEdgeCore {
     | { readonly ok: true }
     | { readonly ok: false; readonly error: "environment_key_mismatch" | "stale_link" }
   > {
+    // Hash before reading SQLite so checks and writes execute in one synchronous turn with no await gap.
+    const credentialHash = await sha256Hex(input.rawCredential);
     const revision = input.revision ?? 0;
     const previous = this.sql
       .exec(`SELECT revision, revoked FROM link_revisions WHERE user_id = ?`, input.userId)
@@ -337,7 +339,6 @@ export class EnvironmentEdgeCore {
       return { ok: false, error: "environment_key_mismatch" };
     }
 
-    const credentialHash = await sha256Hex(input.rawCredential);
     this.sql.exec(
       `INSERT OR REPLACE INTO link_revisions (user_id, revision, revoked) VALUES (?, ?, 0)`,
       input.userId,
