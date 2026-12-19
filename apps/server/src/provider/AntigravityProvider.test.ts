@@ -158,6 +158,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedMetadata?: ServerProvider;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -179,6 +180,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
+      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
@@ -461,6 +463,90 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "Connect with Gemini API key to use Antigravity and load models.",
       );
       expect(refreshed.supportsTextGeneration).toBe(false);
+    }),
+  );
+
+  it.effect("keeps saved thinking levels when a session briefly lists other models", () =>
+    Effect.gen(function* () {
+      const thinking = {
+        id: "thought_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "low",
+        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const catalog = {
+        ...modelConfig,
+        currentValue: "neon",
+        options: [
+          { value: "neon", name: "Neon" },
+          { value: "carbon", name: "Carbon" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const resume = (sessionId: string, configOptions: EffectAcpSchema.SessionConfigOption[]) => ({
+        ...started,
+        sessionSetupResult: { sessionId, configOptions },
+      });
+
+      const first = yield* makeHarness();
+      yield* first.initialize;
+      yield* first.provider.onSessionStarted(resume("session-fresh", [catalog, thinking]));
+      const saved = yield* first.provider.snapshot.getSnapshot;
+
+      // The instance is rebuilt from the saved snapshot, then agy falls back to its built-in
+      // catalog on one resume because gateway discovery timed out, and lists Neon again on the next.
+      const rebuilt = yield* makeHarness({ rememberedMetadata: saved });
+      yield* rebuilt.initialize;
+      yield* rebuilt.provider.onSessionStarted(
+        resume("session-fallback", [
+          {
+            ...modelConfig,
+            currentValue: "gemini-3.1-pro",
+            options: [{ value: "gemini-3.1-pro", name: "Gemini 3.1 Pro" }],
+          },
+        ]),
+        undefined,
+        { resumed: true },
+      );
+      const fallback = mergeProviderSnapshot(saved, yield* rebuilt.provider.snapshot.getSnapshot);
+      expect(fallback.models.map((model) => model.slug)).toEqual(["gemini-3.1-pro"]);
+      yield* rebuilt.provider.onSessionStarted(
+        resume("session-resumed", [{ ...catalog, currentValue: "carbon" }]),
+        undefined,
+        { resumed: true },
+      );
+      const restored = mergeProviderSnapshot(
+        fallback,
+        yield* rebuilt.provider.snapshot.getSnapshot,
+      );
+
+      expect(
+        restored.models.find((model) => model.slug === "neon")?.capabilities?.optionDescriptors,
+      ).toEqual(
+        saved.models.find((model) => model.slug === "neon")?.capabilities?.optionDescriptors,
+      );
+      expect(
+        restored.models.find((model) => model.slug === "neon")?.capabilities?.optionDescriptors,
+      ).toHaveLength(1);
+      expect(restored.models.find((model) => model.slug === "neon")?.supportsAudioInput).toBe(true);
+
+      // A later config event may carry only model choices. Both saved effort and the
+      // most recently observed live audio flag must survive that update.
+      yield* rebuilt.provider.onConfigOptionsUpdated([{ ...catalog, currentValue: "carbon" }]);
+      const updated = yield* rebuilt.provider.snapshot.getSnapshot;
+      expect(updated.models.find((model) => model.slug === "neon")).toMatchObject({
+        supportsAudioInput: true,
+        capabilities: saved.models.find((model) => model.slug === "neon")?.capabilities,
+      });
+
+      // An authoritative observation of no effort selector must beat the saved one.
+      yield* rebuilt.provider.onConfigOptionsUpdated([catalog], { fromCatalogProbe: true });
+      const authoritative = yield* rebuilt.provider.snapshot.getSnapshot;
+      expect(
+        authoritative.models.find((model) => model.slug === "neon")?.capabilities
+          ?.optionDescriptors,
+      ).toEqual([]);
     }),
   );
 
