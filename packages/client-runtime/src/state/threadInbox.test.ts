@@ -202,6 +202,39 @@ describe("sortInboxThreadsByReturn", () => {
     const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
     expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
   });
+
+  it("keeps a one-thread group below where it was moved when it runs and a child joins", () => {
+    const g = { id: "g", name: "G" };
+    const h = { id: "h", name: "H" };
+    const lone = {
+      ...thread("lone", false),
+      createdAt: at(9),
+      latestRun: ran(11),
+      activeOrderKey: "m",
+      activeOrderAt: at(10),
+      group: g,
+    };
+    const below = { ...thread("below", false), createdAt: at(10), group: h };
+    const child = { ...thread("lone-child", false), createdAt: at(12), group: g };
+    const order = (threads: (typeof lone | typeof child)[]) =>
+      sortInboxThreadsByReturn(threads).map((entry) => entry.id);
+    expect(order([lone, below])).toEqual(["below", "lone"]);
+    expect(order([lone, below, child])).toEqual(["below", "lone", "lone-child"]);
+  });
+
+  it("lists a reopened first thread first again in its arranged group", () => {
+    const arranged = { id: "arranged", name: "Arranged" };
+    // Settling cleared A's key; B kept the key from dragging the group.
+    const a = { ...thread("a", false), createdAt: at(1), unsettledAt: at(5), group: arranged };
+    const b = {
+      ...thread("b", false),
+      createdAt: at(2),
+      activeOrderKey: "t",
+      activeOrderAt: at(4),
+      group: arranged,
+    };
+    expect(sortInboxThreadsByReturn([b, a]).map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
 });
 
 describe("resolveThreadListStatus", () => {
