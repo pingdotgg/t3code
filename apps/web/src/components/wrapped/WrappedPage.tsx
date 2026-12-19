@@ -78,15 +78,25 @@ const APPLE_FADE_CSS = `
   0%{opacity:0;transform:scale(.99)}
   100%{opacity:1;transform:scale(1)}
 }
+@keyframes wrappedT3Rise{
+  0%{transform:translate3d(0,108%,0)}
+  100%{transform:translate3d(0,0,0)}
+}
+@keyframes wrappedT3Mirror{
+  0%{transform:translate3d(0,-108%,0)}
+  100%{transform:translate3d(0,0,0)}
+}
 [data-wrapped-canvas="in"]{contain:layout style paint;animation:wrappedCanvasIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
 [data-wrapped-canvas="out"]{contain:layout style paint;animation:wrappedCanvasOut 340ms cubic-bezier(.32,.72,0,1) 90ms both;will-change:opacity;pointer-events:none}
 [data-wrapped-stage="in"]{animation:wrappedStageIn 780ms cubic-bezier(.16,1,.3,1) 90ms both;will-change:transform,opacity}
 [data-wrapped-stage="out"]{animation:wrappedStageOut 260ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
 [data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 720ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform,opacity}
 [data-wrapped-reflection]{animation:wrappedReflectionIn 820ms cubic-bezier(.16,1,.3,1) 180ms both;will-change:transform,opacity}
+[data-wrapped-t3-up]{animation:wrappedT3Rise 820ms cubic-bezier(.16,1,.3,1) 150ms both;will-change:transform}
+[data-wrapped-t3-down]{animation:wrappedT3Mirror 820ms cubic-bezier(.16,1,.3,1) 150ms both;will-change:transform}
 [data-wrapped-story-bloom]{position:absolute;inset:0;contain:layout style paint;animation:wrappedStoryFadeIn 520ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
 @media (prefers-reduced-motion:reduce){
-  [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-story-bloom]{animation:none !important}
+  [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-t3-up],[data-wrapped-t3-down],[data-wrapped-story-bloom]{animation:none !important}
 }
 `;
 
@@ -286,14 +296,17 @@ function WrappedLaunchScreen({
               <Var>{WRAPPED_YEAR}</Var>
             </span>
           </div>
-          <svg
-            viewBox={T3_SVG_VIEWBOX}
-            aria-label="T3"
-            role="img"
-            className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full text-[#F4EFE6]"
-          >
-            <path d={T3_WORDMARK_PATH} fill="currentColor" />
-          </svg>
+          <div className="overflow-hidden">
+            <svg
+              data-wrapped-t3-up=""
+              viewBox={T3_SVG_VIEWBOX}
+              aria-label="T3"
+              role="img"
+              className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full text-[#F4EFE6]"
+            >
+              <path d={T3_WORDMARK_PATH} fill="currentColor" />
+            </svg>
+          </div>
         </div>
 
         {/* Desktop device list anchored cleanly above the horizon on the right */}
@@ -335,12 +348,14 @@ function WrappedLaunchScreen({
               "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 100%)",
           }}
         >
-          <svg
-            viewBox={T3_SVG_VIEWBOX}
-            className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full -scale-y-100 text-[#E8E4F8]"
-          >
-            <path d={T3_WORDMARK_PATH} fill="currentColor" />
-          </svg>
+          <div data-wrapped-t3-down="">
+            <svg
+              viewBox={T3_SVG_VIEWBOX}
+              className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full -scale-y-100 text-[#E8E4F8]"
+            >
+              <path d={T3_WORDMARK_PATH} fill="currentColor" />
+            </svg>
+          </div>
         </div>
 
         {/* Mobile device list */}

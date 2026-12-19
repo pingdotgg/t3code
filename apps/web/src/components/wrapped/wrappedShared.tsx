@@ -65,6 +65,7 @@ export const HZ_CSS = `
 
 .hz-mask{display:block;overflow:hidden;padding:.06em .1em .16em 0;margin:-.06em -.1em -.16em 0}
 .hz-up{display:block;transform:translate3d(0,112%,0);animation:hzUp 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
+.hz-down{display:block;transform:translate3d(0,-112%,0);animation:hzUp 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
 .hz-fade{opacity:0;animation:hzFade 700ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
 .hz-in{opacity:0;animation:hzIn 600ms ease var(--d,0ms) forwards;will-change:opacity}
 .hz-growx{transform:scale3d(0,1,1);transform-origin:left center;animation:hzGrowX 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}

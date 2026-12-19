@@ -417,7 +417,7 @@ function CoverBeat({ model, vp }: BeatProps) {
       />
 
       <div
-        className="hz-abs hz-in"
+        className="hz-abs"
         style={{
           left: m,
           top: hy,
@@ -428,11 +428,11 @@ function CoverBeat({ model, vp }: BeatProps) {
             "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
           maskImage:
             "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
-          ...d(300),
         }}
       >
         <svg
-          style={{ position: "absolute", left: 0, top: 0 }}
+          className="hz-down"
+          style={{ position: "absolute", left: 0, top: 0, ...d(200) }}
           width={markW}
           height={markH}
           aria-hidden="true"
