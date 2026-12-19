@@ -35,6 +35,8 @@ export function isShellLessPage(pathname: string) {
   return SHELL_LESS_PATHS.has(pathname);
 }
 
+const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
+
 let mainAppHref: string | null = null;
 interface AppModalReturnLocation {
   readonly href: string;
@@ -42,6 +44,8 @@ interface AppModalReturnLocation {
   /** Whether the history entry is exactly `href`, so it can be stepped back to. */
   readonly isHistoryEntry: boolean;
   readonly threadTarget: ThreadRouteTarget | null;
+  /** The project importer opened from Settings, directly over its entries. */
+  readonly isImporterOverAppModal: boolean;
 }
 // Pages a modal can return to, in history order; the last one is under the current entry. A
 // stack, because a page opened from a modal (the project importer) can be left back to that modal.
@@ -80,21 +84,44 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     const historyIndex = router.state.location.state.__TSR_index;
     // A page at or after this entry was replaced or left by going back, so it is no longer
     // under the current entry.
+    let replacedImporterOverAppModal = false;
     while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
-      appModalReturnLocations.pop();
+      const left = appModalReturnLocations.pop();
+      if (left?.historyIndex === historyIndex && left.isImporterOverAppModal) {
+        replacedImporterOverAppModal = true;
+      }
     }
     if (isAppModalPage(pathname)) {
       const key = router.state.location.state.__TSR_key;
       if (key) appModalEntryKeys.push(key);
       return;
     }
+    const isOverAppModal = appModalEntryKeys.length > 0;
     appModalEntryKeys = [];
+    const returnLocation = appModalReturnLocations.at(-1);
+    // Leaving the importer forward closes Settings too: step back to the page Settings opened
+    // over and push again, so the modal's entries are dropped as when Settings closes.
+    if (
+      replacedImporterOverAppModal &&
+      !isImporterPage(pathname) &&
+      returnLocation?.isHistoryEntry &&
+      returnLocation.historyIndex >= initialHistoryIndex
+    ) {
+      const { href } = router.state.location;
+      const unsubscribe = router.history.subscribe(() => {
+        unsubscribe();
+        void router.navigate({ href });
+      });
+      router.history.go(returnLocation.historyIndex - historyIndex);
+      return;
+    }
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnLocations.push({
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+      isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
