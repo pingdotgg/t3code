@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -204,16 +205,21 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       httpBaseUrl: "http://192.168.1.61:3773",
     });
 
+    const firstFrame = Deferred.makeUnsafe<void>();
+
     return Story.make({ name: "slow-link-resume-keeps-socket", hosts: [box] })(
+      // The connect itself measures the link: its first frame takes a round trip to arrive.
+      Story.Host.configure(box, "hold the first frame", (host) => {
+        host.setDeferInitialConfig(firstFrame);
+      }),
       Story.Client.registerBearer(box, { bearerToken: "slow-tok" }),
+      Story.Client.awaitPhase(box, "connecting", (state) => state.stage === "synchronizing"),
+      Story.advance("300 millis"),
+      Story.do("send the first frame", () => Deferred.succeed(firstFrame, undefined)),
       Story.Client.awaitConnected(box, { minGeneration: 1 }),
-
-      // A foreground probe measures the link without racing a replacement.
       Story.Host.setProbeBehavior(box, { mode: "ok", delay: "300 millis" }),
-      Story.Network.wakeup("application-active"),
-      Story.settle(),
-      Story.advance("1 second"),
 
+      // Mobile sends no other wakeup first, so this is the first probe of the session.
       Auth.rememberCounts(box),
       Story.Network.wakeup("application-active-probe"),
       Story.settle(),
