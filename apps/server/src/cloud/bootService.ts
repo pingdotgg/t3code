@@ -91,37 +91,6 @@ function quoteSystemdValue(value: string): string {
 /** Windows paths cannot contain `"`; only backslashes before the closing quote need doubling. */
 const quoteWindowsArgument = (value: string) => `"${value.replace(/(\\+)$/, "$1$1")}"`;
 
-/**
- * Prints this user's headless console hosts as `<pid> <start time in UTC ticks> <command line>`.
- * An elevated caller also sees other users' processes, which are not its to end.
- */
-const LIST_CONSOLE_HOSTS =
-  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter \"Name = 'conhost.exe'\" | Where-Object { $_.CommandLine -like '*--headless *' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $me } | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.CreationDate.ToUniversalTime().Ticks, ($_.CommandLine -replace '[\\r\\n]', ' ') }";
-
-type ListedProcess = readonly [pid: string, startTicks: string];
-
-/** A `LIST_CONSOLE_HOSTS` line for a console host a task started to run a launcher, as rendered. */
-function parseLauncherConsoleHost(line: string) {
-  const [, pid, startTicks, program, baseDir] =
-    /^(\d+) (\d+) .*--headless "([^"]+)" "__service-launcher" "--base-dir" "([^"]+)"(?: |$)/.exec(
-      line,
-    ) ?? [];
-  return pid === undefined ||
-    startTicks === undefined ||
-    program === undefined ||
-    baseDir === undefined
-    ? undefined
-    : {
-        process: [pid, startTicks] as const satisfies ListedProcess,
-        program,
-        baseDir: baseDir.replace(/(\\+)$/, (slashes) => slashes.slice(slashes.length / 2)),
-      };
-}
-
-/** Ends each process unless its PID now names a newer one, holding a handle from check to kill. */
-const endListedProcesses = (processes: ReadonlyArray<ListedProcess>) =>
-  `$targets = @(${processes.flat().join(", ")}); for ($i = 0; $i -lt $targets.Count; $i += 2) { $p = Get-Process -Id $targets[$i] -ErrorAction SilentlyContinue; if ($null -ne $p -and $null -ne $p.Handle -and [Math]::Abs($p.StartTime.ToUniversalTime().Ticks - $targets[$i + 1]) -lt 10000) { $p.Kill(); $targets[$i] } }`;
-
 export interface BootServicePlan {
   readonly program: ReadonlyArray<string>;
   readonly baseDir: string;
@@ -517,8 +486,6 @@ export interface WindowsSession {
 interface WindowsTaskSteps {
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
-  /** Enables the task, registering it again if it was deleted. */
-  readonly enable: Effect.Effect<void, BootServiceCommandError>;
   /** Ends the task and waits for its launcher to exit; Task Scheduler does not wait. */
   readonly stopLauncher: Effect.Effect<void, BootServiceCommandError>;
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
@@ -562,7 +529,11 @@ function schtasksManager(input: {
     // Registration also enables the task.
     activate: [register, run],
     restart: [
-      { step: "enabling the scheduled task", run: input.steps.enable },
+      {
+        step: "enabling the scheduled task",
+        command: schtasks,
+        args: ["/Change", ...task, "/ENABLE"],
+      },
       { ...run, step: "restarting the service after a failed update" },
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
@@ -619,6 +590,45 @@ function selectBootServiceManager(input: {
     });
   }
   return undefined;
+}
+
+// Single quotes only: Windows argument quoting would escape double quotes for PowerShell's parser.
+const LIST_SERVICE_LAUNCHERS_SCRIPT =
+  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " +
+  "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process " +
+  "-Filter 'CommandLine LIKE ''%service-launcher%''' " +
+  "| Select-Object ProcessId, ParentProcessId, Name, CommandLine)";
+
+const WindowsProcess = Schema.Struct({
+  ProcessId: Schema.Number,
+  ParentProcessId: Schema.Number,
+  Name: Schema.String,
+  CommandLine: Schema.NullOr(Schema.String),
+});
+
+const decodeWindowsProcesses = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(WindowsProcess)),
+);
+
+/**
+ * The console hosts still running a launcher for `baseDir`. A host keeps the task's own quoting
+ * of the launcher's arguments; the launcher's command line is quoted again by conhost.
+ */
+function launcherConsoleHostsOf(
+  processes: ReadonlyArray<typeof WindowsProcess.Type>,
+  baseDir: string,
+): ReadonlyArray<number> {
+  const launcherArguments = ["__service-launcher", "--base-dir", baseDir]
+    .map(quoteWindowsArgument)
+    .join(" ")
+    .toLowerCase();
+  return processes.flatMap((host) =>
+    host.Name.toLowerCase() === "conhost.exe" &&
+    ` ${host.CommandLine?.toLowerCase() ?? ""} `.includes(` ${launcherArguments} `) &&
+    processes.some((launcher) => launcher.ParentProcessId === host.ProcessId)
+      ? [host.ProcessId]
+      : [],
+  );
 }
 
 const decodeSystemdUnitPaths = Schema.decodeUnknownEffect(
@@ -987,21 +997,19 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
-  const launcherBaseDir = (unit: Option.Option<string>) =>
+  const installedBaseDirOf = (unit: Option.Option<string>) =>
     Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir;
   const launcherLockPath = (unit: Option.Option<string>) =>
-    serviceLauncherLockPath(launcherBaseDir(unit));
+    serviceLauncherLockPath(installedBaseDirOf(unit));
   const windowsTask = ["/TN", windowsSession.taskName];
   const schtasks = schtasksPath(windowsSession.systemRoot);
-  /**
-   * Runs a command that changes the task. A task that is not registered has nothing to change,
-   * unless `registerIfMissing`: then the installed unit registers it again.
-   */
+  const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
+  const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  /** Runs a command that changes the task; a task that is not registered has nothing to change. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
     verb: string,
     flag: string,
-    registerIfMissing = false,
   ) {
     const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
     const changed = yield* runner
@@ -1015,18 +1023,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.mapError(toError));
-    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) {
-      if (registerIfMissing) {
-        yield* runStep("registering the scheduled task", schtasks, [
-          "/Create",
-          "/XML",
-          unitPath,
-          ...windowsTask,
-          "/F",
-        ]);
-      }
-      return;
-    }
+    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) return;
     return yield* new BootServiceCommandError({
       step,
       exitCode: Number(changed.code),
@@ -1082,65 +1079,32 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
     );
   });
-  const runPowerShell = (script: string) =>
-    runner.run({
-      command: `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-      args: ["-NoProfile", "-NonInteractive", "-Command", script],
-      timeout: Duration.seconds(10),
-    });
-  /** Whether `program` is a pinned runtime of `baseDir`, as the task runs its launcher. */
-  const runsPinnedRuntime = (program: string, baseDir: string) => {
-    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir).toLowerCase();
-    const lowerProgram = program.toLowerCase();
-    return (
-      lowerProgram.startsWith(versionsDir) &&
-      /^[\\/][^\\/]+[\\/]t3\.exe$/.test(lowerProgram.slice(versionsDir.length))
-    );
-  };
-  /**
-   * The console hosts in a `LIST_CONSOLE_HOSTS` listing that run `baseDir`'s launcher. Windows paths
-   * ignore case, and the launcher may have started through another spelling of the home, such as a
-   * junction, than the unit now names.
-   */
-  const launcherConsoleHosts = Effect.fn("cloud.boot_service.launcher_console_hosts")(function* (
-    listing: string,
-    baseDir: string,
-  ) {
-    const home = (yield* canonicalPath(baseDir)).toLowerCase();
-    const hosts: Array<ListedProcess> = [];
-    for (const line of listing.split(/\r?\n/)) {
-      const host = parseLauncherConsoleHost(line);
-      if (host === undefined || !runsPinnedRuntime(host.program, host.baseDir)) continue;
-      if (
-        host.baseDir.toLowerCase() === baseDir.toLowerCase() ||
-        (yield* canonicalPath(host.baseDir)).toLowerCase() === home
-      ) {
-        hosts.push(host.process);
-      }
-    }
-    return hosts;
-  });
-  /**
-   * A task deleted while its launcher ran no longer reaches that launcher, so `/End` leaves it
-   * holding the lock. Ending its console host is what `/End` would have done.
-   */
-  const endOrphanedLauncherConsoles = Effect.fn("cloud.boot_service.end_orphaned_launcher")(
-    function* (baseDir: string) {
-      const listed = yield* runPowerShell(LIST_CONSOLE_HOSTS);
-      if (listed.code !== 0) return;
-      const hosts = yield* launcherConsoleHosts(listed.stdout, baseDir);
-      if (hosts.length > 0) yield* runPowerShell(endListedProcesses(hosts));
-    },
-    Effect.ignore(),
-  );
   // Ending the task closes the launcher's console, which the launcher takes as its SIGTERM.
   // Task Scheduler then reports the task stopped at once, so the lock says when it really is.
   const stopWindowsLauncher = Effect.gen(function* () {
     const unit = yield* readUnit().pipe(Effect.option);
     const lockPath = launcherLockPath(unit);
-    yield* runner.run({ command: schtasks, args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
-    if (yield* Effect.promise(() => serviceLauncherIsRunning(lockPath).catch(() => false))) {
-      yield* endOrphanedLauncherConsoles(launcherBaseDir(unit));
+    const ended = yield* runner
+      .run({ command: schtasks, args: ["/End", ...windowsTask] })
+      .pipe(Effect.option);
+    // A launcher whose task was deleted while it ran is out of /End's reach; closing its console
+    // host stops it the same way.
+    if (Option.isNone(ended) || ended.value.code !== 0) {
+      const processes = yield* runner
+        .run({
+          command: powershell,
+          args: ["-NoProfile", "-NonInteractive", "-Command", LIST_SERVICE_LAUNCHERS_SCRIPT],
+          timeout: Duration.seconds(30),
+        })
+        .pipe(
+          Effect.flatMap((listed) => decodeWindowsProcesses(listed.stdout.trim() || "[]")),
+          Effect.orElseSucceed(() => []),
+        );
+      for (const consoleHost of launcherConsoleHostsOf(processes, installedBaseDirOf(unit))) {
+        yield* runner
+          .run({ command: taskkill, args: ["/PID", String(consoleHost), "/F"] })
+          .pipe(Effect.ignore);
+      }
     }
     yield* Effect.tryPromise({
       try: (signal) => waitForServiceLauncherExit(lockPath, signal),
@@ -1166,13 +1130,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               session: windowsSession,
               steps: {
                 disable: disableWindowsTask,
-                // A repair can stop a launcher whose task was deleted; starting it again needs one.
-                enable: changeWindowsTask(
-                  "enabling the scheduled task",
-                  "/Change",
-                  "/ENABLE",
-                  true,
-                ),
                 stopLauncher: stopWindowsLauncher,
                 remove: changeWindowsTask("removing the scheduled task", "/Delete", "/F"),
               },

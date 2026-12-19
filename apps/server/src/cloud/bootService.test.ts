@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -33,13 +34,8 @@ import {
 } from "./serviceProtocol.ts";
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
 const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-/** The processes a PowerShell script ends, as `[pid, start ticks]` pairs. */
-const endedProcesses = (script: string) =>
-  Array.from(
-    /^\$targets = @\(([\d, ]*)\);/.exec(script)?.[1]?.matchAll(/(\d+), (\d+)/g) ?? [],
-    (pair) => [Number(pair[1]), pair[2]],
-  );
 
 const windowsTaskOptions = {
   userId: "PC\\theo",
@@ -112,17 +108,13 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     lingerStartsManager: boolean;
     enabled: boolean;
     active: boolean;
-    /** A Windows launcher: it holds its lock until its task, or its console host, ends. */
+    /** A Windows launcher: it holds its lock until its task ends. */
     launcher?: { readonly close: () => void };
-    /** This user's headless console hosts; ending the one marked `hostsLauncher` ends `launcher`. */
-    consoleHosts?: ReadonlyArray<{
-      readonly pid: number;
-      readonly startTicks: string;
-      readonly commandLine: string;
-      readonly hostsLauncher?: boolean;
-    }>;
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    onCommand?: (command: string) => void;
+    /** What Win32_Process lists for the launcher query. */
+    processes?: ReadonlyArray<object>;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -137,6 +129,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
       commands.push(command);
+      control.onCommand?.(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
         command === "systemctl --user stop t3code.service" ||
@@ -179,20 +172,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           control.task.enabled = input.args.includes("/ENABLE");
         }
         if (input.args[0] === "/Delete") delete control.task;
+        // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
-      if (
-        !failed &&
-        input.command === POWERSHELL &&
-        endedProcesses(input.args[3] ?? "").some(([pid, startTicks]) =>
-          control.consoleHosts?.some(
-            (host) =>
-              host.hostsLauncher === true && host.pid === pid && host.startTicks === startTicks,
-          ),
-        )
-      ) {
-        control.launcher?.close();
-      }
+      if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
       if (
         !failed &&
         (command.startsWith("systemctl --user restart ") ||
@@ -220,42 +203,39 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       }
       return {
         stdout:
-          input.command === "busctl"
-            ? JSON.stringify({
-                type: "as",
-                data: [
-                  "/usr/lib/systemd/user",
-                  `${managerUnitDir}.control`,
-                  "/run/user/501/systemd/transient",
-                  managerUnitDir,
-                  "/etc/systemd/user",
-                ],
-              })
-            : input.args[0] === "__service-preflight"
-              ? JSON.stringify(
-                  runServicePreflight({
-                    version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
-                    databasePath: input.args[2]!,
-                    launcherProtocol: Number(input.args[4]),
-                  }),
-                )
-              : input.command === SCHTASKS && input.args.includes("/XML")
-                ? control.task?.enabled === false
-                  ? disabledServiceTask(control.task.xml)
-                  : (control.task?.xml ?? "")
-                : input.command === "loginctl" && input.args[0] === "show-user"
-                  ? `${control.linger ?? ""}\n`
-                  : input.command === "launchctl" && input.args[0] === "print-disabled"
-                    ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
-                    : input.args[1] === "is-enabled"
-                      ? control.enabled
-                        ? "enabled\n"
-                        : "disabled\n"
-                      : input.command === POWERSHELL &&
-                          input.args[3]?.includes("Get-CimInstance Win32_Process") === true
-                        ? (control.consoleHosts ?? [])
-                            .map((host) => `${host.pid} ${host.startTicks} ${host.commandLine}`)
-                            .join("\r\n")
+          input.command === POWERSHELL
+            ? JSON.stringify(control.processes ?? [])
+            : input.command === "busctl"
+              ? JSON.stringify({
+                  type: "as",
+                  data: [
+                    "/usr/lib/systemd/user",
+                    `${managerUnitDir}.control`,
+                    "/run/user/501/systemd/transient",
+                    managerUnitDir,
+                    "/etc/systemd/user",
+                  ],
+                })
+              : input.args[0] === "__service-preflight"
+                ? JSON.stringify(
+                    runServicePreflight({
+                      version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
+                      databasePath: input.args[2]!,
+                      launcherProtocol: Number(input.args[4]),
+                    }),
+                  )
+                : input.command === SCHTASKS && input.args.includes("/XML")
+                  ? control.task?.enabled === false
+                    ? disabledServiceTask(control.task.xml)
+                    : (control.task?.xml ?? "")
+                  : input.command === "loginctl" && input.args[0] === "show-user"
+                    ? `${control.linger ?? ""}\n`
+                    : input.command === "launchctl" && input.args[0] === "print-disabled"
+                      ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
+                      : input.args[1] === "is-enabled"
+                        ? control.enabled
+                          ? "enabled\n"
+                          : "disabled\n"
                         : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
@@ -1196,89 +1176,61 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  // regression: #60378
-  it.effect("stops a Windows launcher that outlived its task by ending its console host", () =>
+  it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
     Effect.gen(function* () {
-      const { service, invocations, control, fs } = yield* makeHarness("win32");
+      const { service, control, commands } = yield* makeHarness("win32");
       const plan = yield* service.install();
-      const action = /<Command>([^<]*)<\/Command>\s*<Arguments>([^<]*)<\/Arguments>/.exec(
-        control.task?.xml ?? "",
-      );
-      const unescape = (text: string) =>
-        text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-      const consoleHost = `"${unescape(action?.[1] ?? "")}" ${unescape(action?.[2] ?? "")}`;
-      const home = `"${plan.baseDir}"`;
-      const linkedBaseDir = `${plan.baseDir}-link`;
-      yield* fs.symlink(plan.baseDir, linkedBaseDir);
-      expect(consoleHost).toContain(`"__service-launcher" "--base-dir" ${home}`);
-      const orphan = () => {
-        const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
-        launcher.exec("BEGIN EXCLUSIVE");
-        control.launcher = launcher;
-        // Deleted while its launcher runs, as when re-registering a task created elevated.
-        delete control.task;
-        invocations.length = 0;
-      };
-      const ended = () =>
-        invocations
-          .filter((input) => input.command === POWERSHELL)
-          .flatMap((input) => endedProcesses(input.args[3] ?? ""));
-      control.consoleHosts = [
-        // Windows paths ignore case; the task may have spelled the home differently.
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      // As Win32_Process reports them: conhost quotes only the launcher arguments that need it.
+      const host = (baseDir: string) =>
+        `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${baseDir}" "--log-file" "C:\\t3\\x.log"`;
+      const launcherOf = (baseDir: string) =>
+        `C:\\t3\\t3.exe __service-launcher --base-dir ${baseDir} --log-file C:\\t3\\x.log`;
+      control.processes = [
         {
-          pid: 4100,
-          startTicks: "639333013382429680",
-          commandLine: consoleHost.replaceAll(plan.baseDir, plan.baseDir.toUpperCase()),
-          hostsLauncher: true,
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(plan.baseDir),
         },
         {
-          pid: 4200,
-          startTicks: "639333013382429690",
-          commandLine: consoleHost.replaceAll(plan.baseDir, `${plan.baseDir}2`),
+          ProcessId: 4243,
+          ParentProcessId: 4242,
+          Name: "t3.exe",
+          CommandLine: launcherOf(plan.baseDir),
+        },
+        // Another home's launcher keeps running.
+        {
+          ProcessId: 5252,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(`${plan.baseDir}2`),
         },
         {
-          pid: 4300,
-          startTicks: "639333013382429700",
-          commandLine: consoleHost.replace("__service-launcher", "serve"),
-        },
-        {
-          pid: 4400,
-          startTicks: "639333013382429710",
-          commandLine: consoleHost.replace(/--headless "[^"]*"/, '--headless "C:\\tools\\log.exe"'),
-        },
-        // Started through a link to the home the unit names, such as a junction.
-        {
-          pid: 4500,
-          startTicks: "639333013382429720",
-          commandLine: consoleHost.replaceAll(plan.baseDir, linkedBaseDir),
+          ProcessId: 5253,
+          ParentProcessId: 5252,
+          Name: "t3.exe",
+          CommandLine: launcherOf(`${plan.baseDir}2`),
         },
       ];
+      delete control.task;
+      const ended = Promise.withResolvers<void>();
+      control.onCommand = (command) => {
+        if (command === `${SCHTASKS} /End /TN t3code-PC-theo`) ended.resolve();
+      };
 
-      orphan();
-      yield* service.install();
-      expect(ended()).toEqual([
-        [4100, "639333013382429680"],
-        [4500, "639333013382429720"],
+      const install = yield* service.install().pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => ended.promise);
+      yield* TestClock.adjust(Duration.seconds(121));
+      const exit = yield* Fiber.join(install);
+      if (launcher.isOpen) launcher.close();
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
+        `${TASKKILL} /PID 4242 /F`,
       ]);
-      expect(control.task).toMatchObject({ enabled: true });
-
-      // A repair stops the orphan, then registers the deleted task again to start it.
-      orphan();
-      expect(yield* service.withStopped(Effect.succeed("repaired"))).toBe("repaired");
-      expect(ended()).toEqual([
-        [4100, "639333013382429680"],
-        [4500, "639333013382429720"],
-      ]);
-      expect(control.task).toMatchObject({ enabled: true });
-      expect(invocations.at(-1)?.args).toEqual(["/Run", "/TN", "t3code-PC-theo"]);
-
-      // A launcher its task stops needs no search.
-      const running = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
-      running.exec("BEGIN EXCLUSIVE");
-      control.launcher = running;
-      invocations.length = 0;
-      yield* service.install();
-      expect(invocations.some((input) => input.command === POWERSHELL)).toBe(false);
     }),
   );
 
