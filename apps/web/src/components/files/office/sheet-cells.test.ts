@@ -162,3 +162,19 @@ describe("settleMerges", () => {
     );
   });
 });
+
+describe("skipHidden at the used-range edge", () => {
+  it.each(["ArrowRight", "ArrowDown"] as const)("keeps Ctrl+%s within the used range", (key) => {
+    const start = { row: 0, col: 0 };
+    const right = key === "ArrowRight";
+    const span = [{ start: 2, end: 2 }];
+    const hidden = { rows: right ? [] : span, columns: right ? span : [] };
+    const limits = { rows: 3, cols: 3, rowsPerPage: 10 };
+    const selection = selectionAt(start);
+    const action = selectionKeyReducer(selection, { key, ctrlKey: true }, limits);
+    if (action.type !== "move") throw new Error("Expected a move");
+    expect(skipHidden(start, action.selection, hidden, [], { row: 2, col: 2 })).toEqual(
+      selectionAt(right ? { row: 0, col: 1 } : { row: 1, col: 0 }),
+    );
+  });
+});
