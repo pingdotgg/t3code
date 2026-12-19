@@ -19,6 +19,9 @@ const TEMPLATE_DIRECTORIES = [
   ".github/pull_request_template",
   "pull_request_template",
   "docs/pull_request_template",
+  ".github/Pull_Request_Template",
+  ".GITHUB/PULL_REQUEST_TEMPLATE",
+  "Docs/Pull_Request_Template",
 ] as const;
 
 const layerPrTemplateDetectionTest = Layer.merge(
@@ -264,6 +267,33 @@ it.effect("does not guess between Markdown and text directory templates", () =>
       yield* writeTemplate(cwd, ".github/PULL_REQUEST_TEMPLATE/a.md", "markdown");
       yield* writeTemplate(cwd, ".github/PULL_REQUEST_TEMPLATE/b.TXT", "text");
       yield* commitTemplates(cwd);
+      assert.isTrue(Option.isNone(yield* detectTemplate(cwd)));
+    }),
+  ),
+);
+
+it.effect("ignores nested and empty files across differently-cased template directories", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".GITHUB/PULL_REQUEST_TEMPLATE/only.txt", "only template");
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/nested/ignored.md", "nested");
+      yield* writeTemplate(cwd, ".github/pull_request_template/empty.md", "");
+      yield* writeTemplate(cwd, "docs/pull_request_template/fallback.md", "fallback");
+      yield* commitTemplates(cwd);
+
+      assert.strictEqual(Option.getOrUndefined(yield* detectTemplate(cwd)), "only template");
+    }),
+  ),
+);
+
+it.effect("treats templates split across differently-cased directory variants as ambiguous", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/a.md", "first");
+      yield* writeTemplate(cwd, ".github/pull_request_template/b.txt", "second");
+      yield* writeTemplate(cwd, "docs/pull_request_template/fallback.md", "fallback");
+      yield* commitTemplates(cwd);
+
       assert.isTrue(Option.isNone(yield* detectTemplate(cwd)));
     }),
   ),
