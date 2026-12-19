@@ -25,6 +25,7 @@ import {
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+import { rehypeWrapLongTableTokens } from "../components/chat/markdownTableTokens";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
@@ -1289,6 +1290,7 @@ const addTextDirection = rehypeTextDirection();
 const preserveImageSourceMeta = rehypePreserveImageSourceMeta();
 const normalizeLocalFileLinks = rehypeNormalizeLocalFileLinks();
 const groupChipPunctuation = rehypeChipPunctuation();
+const wrapLongTableTokens = rehypeWrapLongTableTokens();
 
 const INSIGHT_OPENING = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSING = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
@@ -1670,6 +1672,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   addHeadingIds(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
+  wrapLongTableTokens(hast as never);
   return hast;
 }
 
