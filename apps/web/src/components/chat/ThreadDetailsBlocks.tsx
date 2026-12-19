@@ -143,7 +143,7 @@ export function ThreadDetailsBlocks(props: {
         // shifting blocks across sections cannot show. A line marks where the block lands.
         strategy={() => null}
       >
-        <div ref={listRef} className="contents">
+        <div ref={listRef} className="contents [--details-gutter:--spacing(4)]">
           {runs.map((run, index) => {
             const group = run[0]!.group;
             const rows = run.map((block) => (
@@ -152,14 +152,19 @@ export function ThreadDetailsBlocks(props: {
               <div
                 key={block.id}
                 data-thread-details-block-id={block.id}
-                className="group/block relative has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40"
+                className="group/block relative grid-cols-1 has-[>div:last-child:empty]:hidden has-[>button[data-dragging]]:opacity-40 has-data-thread-details-plain-row:grid"
               >
                 <BlockGrip
                   block={block}
                   inset={group === null ? "section" : "row"}
                   disabled={hiddenWhileDragging.has(block.id)}
                 />
-                <div data-thread-details-block>{props.blocks[block.id]}</div>
+                <div
+                  data-thread-details-block
+                  className="has-data-thread-details-plain-row:contents"
+                >
+                  {props.blocks[block.id]}
+                </div>
               </div>
             ));
             return (
@@ -264,11 +269,13 @@ const BlockGrip = memo(function BlockGrip(props: {
         {...listeners}
         aria-label={gt`Move ${{ name: m(props.block.label) }}`}
         className={cn(
-          "z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
+          "z-10 flex h-8 w-(--details-gutter) cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden",
           // A section's grip centers on its first row, which is 24px tall in compact sections.
+          // Plain rows include the px-2.5 before the icon or text in the grip's width. The first
+          // grid row follows wrapped text without counting any actions below it.
           props.inset === "section"
             ? "start-0 top-2 group-has-[[data-thread-details-compact-rows]]/block:h-6"
-            : "-start-2 top-0",
+            : "-start-(--details-gutter) top-0 row-[1/2] group-has-data-thread-details-plain-row/block:h-full group-has-data-thread-details-plain-row/block:w-[calc(var(--details-gutter)+--spacing(2.5))]",
           isDragging && "opacity-100",
         )}
       >

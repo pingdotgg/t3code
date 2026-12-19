@@ -375,6 +375,7 @@ const RunContextSelector = memo(function RunContextSelector({
         onContextMenu={handleContextMenu}
         aria-label={panelLabel}
         data-composer-context-control
+        data-thread-details-plain-row={isPanel || undefined}
       >
         {triggerContent}
       </span>
