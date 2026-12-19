@@ -1,16 +1,17 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  type ComposerContextRecord,
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
+  type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -32,10 +33,10 @@ import {
   selectMessageImageResources,
 } from "../../session-logic";
 import {
+  type ChatAttachment,
   type ChatFileAttachment,
-  isFileAttachment,
+  type ChatImageAttachment,
   isImageAttachment,
-  isVideoAttachment,
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import {
@@ -61,6 +62,7 @@ import {
   buildAttachmentVideoAsset,
   buildAttachmentVideoPreview,
   buildExpandedImagePreview,
+  type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
 import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
@@ -71,13 +73,8 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
+import { asKnownContextRecord, selectedMessageContextFragment } from "~/lib/composerContextRecords";
 import {
-  asKnownContextRecord,
-  resolveUserMessageContext,
-  selectedMessageContextFragment,
-} from "~/lib/composerContextRecords";
-import {
-  collectComposerContextReferences,
   formatComposerContextHref,
   formatComposerContextReference,
   markdownLinkExclusionRanges,
@@ -109,7 +106,8 @@ import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
   LONE_IMAGE_MIN_SIDE_PX,
   loneImageFrameSize,
-  resolvePreviewAnnotationImage,
+  partitionUserMessageFiles,
+  resolveUserMessageAttachments,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -318,25 +316,27 @@ function UserFileCards({
 
 function UserVideoAttachment({
   file,
+  environmentId,
+  onImageExpand,
   standalone = false,
   cornerClassName,
 }: {
   readonly file: ChatFileAttachment;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly standalone?: boolean;
   readonly cornerClassName?: string | undefined;
 }) {
-  const ctx = use(TimelineRowCtx);
   // Row updates rebuild attachment objects, so the asset follows only the
   // fields it reads.
   const { downloadable, id, mimeType, name } = file;
-  const environmentId = ctx.activeThreadEnvironmentId;
   const asset =
     downloadable === false
       ? null
       : buildAttachmentVideoAsset(environmentId, { id, mimeType, name });
   const resource = asset?.resource ?? null;
-  const assetUrl = useAssetUrlState(ctx.activeThreadEnvironmentId, resource);
-  const refreshAssetUrl = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, resource);
+  const assetUrl = useAssetUrlState(environmentId, resource);
+  const refreshAssetUrl = useAssetUrlRefresh(environmentId, resource);
   const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
 
   if (asset === null && src === null) {
@@ -363,8 +363,8 @@ function UserVideoAttachment({
       label={file.name}
       preload="visible"
       onOpen={() => {
-        const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
-        if (preview) ctx.onImageExpand(preview);
+        const preview = buildAttachmentVideoPreview(environmentId, file);
+        if (preview) onImageExpand(preview);
       }}
       className="block aspect-[4/3] w-full"
       videoClassName={cn(
@@ -385,6 +385,221 @@ function UserVideoAttachment({
     </div>
   ) : (
     player
+  );
+}
+
+/** A user message's images and videos: thumbnails that open the expanded preview. */
+export function UserMessageMediaGrid({
+  images,
+  videos,
+  standalone,
+  cornerClassName,
+  environmentId,
+  onImageExpand,
+  onCopySnapshot,
+}: {
+  readonly images: ReadonlyArray<ChatImageAttachment>;
+  readonly videos: ReadonlyArray<ChatFileAttachment>;
+  /** Media drawn as its own shape, outside a bubble. */
+  readonly standalone: boolean;
+  readonly cornerClassName?: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  readonly onCopySnapshot?: ((id: string) => Promise<void>) | undefined;
+}) {
+  const gt = useGT();
+  if (images.length === 0 && videos.length === 0) return null;
+  // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
+  const loneImage = standalone && videos.length === 0 && images.length === 1;
+  // Several images share one rounded shape, split by hairlines.
+  const collage =
+    standalone &&
+    videos.length === 0 &&
+    images.length > 1 &&
+    images.every((image) => image.source?.kind !== "snap-shot");
+  return (
+    <div
+      className={cn(
+        "grid",
+        !standalone
+          ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
+          : loneImage
+            ? "max-w-full"
+            : collage
+              ? cn(
+                  MEDIA_EDGE_CLASS_NAME,
+                  "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
+                  cornerClassName,
+                  images.length === 2
+                    ? "auto-rows-[12rem] grid-cols-2"
+                    : images.length === 3
+                      ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                      : "auto-rows-[6rem] grid-cols-2",
+                )
+              : images.length + videos.length === 1
+                ? "w-80 max-w-full"
+                : "w-80 max-w-full grid-cols-2 gap-2",
+      )}
+    >
+      {images.map((image, index) => (
+        <div
+          key={image.id}
+          className={cn(
+            "bg-background/70",
+            image.source?.kind === "snap-shot" && image.previewUrl
+              ? cn(
+                  "col-span-2",
+                  standalone
+                    ? cn(
+                        MEDIA_EDGE_CLASS_NAME,
+                        "min-h-16 justify-self-end overflow-hidden rounded-2xl",
+                        loneImage && cornerClassName,
+                      )
+                    : SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
+                )
+              : loneImage
+                ? cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)
+                : collage
+                  ? cn(
+                      "overflow-hidden bg-background",
+                      images.length === 3 && index === 0 && "row-span-2",
+                      images.length > 3 &&
+                        images.length % 2 === 1 &&
+                        index === images.length - 1 &&
+                        "col-span-2",
+                    )
+                  : standalone
+                    ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
+                    : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+          )}
+        >
+          {image.previewUrl ? (
+            <button
+              type="button"
+              className="block h-full w-full cursor-zoom-in"
+              aria-label={gt`Preview ${{ label: image.name }}`}
+              onClick={() => {
+                const preview = buildExpandedImagePreview(images, image.id, onCopySnapshot);
+                if (!preview) return;
+                onImageExpand(preview);
+              }}
+            >
+              {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
+              {loneImage && image.source?.kind !== "snap-shot" ? (
+                <LoneMessageImage
+                  name={image.name}
+                  mimeType={image.mimeType}
+                  src={image.previewUrl}
+                />
+              ) : (
+                <AttachmentImage
+                  name={image.name}
+                  mimeType={image.mimeType}
+                  src={image.previewUrl}
+                  alt={image.name}
+                  decoding="async"
+                  loading="lazy"
+                  className={cn(
+                    "block transform-gpu",
+                    standalone && image.source?.kind === "snap-shot"
+                      ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                      : "size-full object-cover",
+                  )}
+                />
+              )}
+            </button>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
+                loneImage && "h-48 w-64 max-w-full",
+                collage && "h-full",
+              )}
+            >
+              {image.name}
+            </div>
+          )}
+          {image.previewUrl && image.source?.kind === "snap-shot" ? (
+            <SnapShotAttachmentDetails
+              source={image.source}
+              onCopySnapshot={onCopySnapshot ? () => onCopySnapshot(image.id) : undefined}
+            />
+          ) : null}
+        </div>
+      ))}
+      {videos.map((file) => (
+        <UserVideoAttachment
+          key={file.id}
+          file={file}
+          environmentId={environmentId}
+          onImageExpand={onImageExpand}
+          standalone={standalone}
+          cornerClassName={images.length + videos.length === 1 ? cornerClassName : undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A context reference inside a user message's text, drawn as the chip of what it names. */
+export function UserMessageContextReference({
+  reference,
+  recordsById,
+  attachments,
+  userImages,
+  audioFiles,
+  annotationImages,
+  environmentId,
+  onImageExpand,
+  onFileOpen,
+  onCopySnapshot,
+}: {
+  readonly reference: ChatMarkdownContextReference;
+  readonly recordsById: ReadonlyMap<string, ComposerContextRecord>;
+  readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
+  /** The message's images with their preview URLs. */
+  readonly userImages: ReadonlyArray<ChatImageAttachment>;
+  /** Files shown as players; their references draw nothing. */
+  readonly audioFiles: ReadonlyArray<ChatFileAttachment>;
+  readonly annotationImages: ReadonlyMap<string, ChatImageAttachment>;
+  readonly environmentId: EnvironmentId;
+  readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+  readonly onFileOpen: (attachment: ChatFileAttachment) => void;
+  readonly onCopySnapshot?: ((id: string) => Promise<void>) | undefined;
+}) {
+  const record = asKnownContextRecord(recordsById.get(reference.contextId));
+  if (record?.kind === "file" && audioFiles.some((file) => file.id === record.attachmentId))
+    return null;
+  const annotationImage =
+    record?.kind === "preview-annotation" ? (annotationImages.get(record.contextId) ?? null) : null;
+  const attachment =
+    record?.kind === "image"
+      ? (userImages.find((image) => image.id === record.attachmentId) ?? null)
+      : record?.kind === "file"
+        ? // A file record can bind a generic-MIME photo that userFiles leaves to the image grid.
+          ((attachments ?? []).find(
+            (candidate): candidate is ChatFileAttachment =>
+              candidate.type === "file" && candidate.id === record.attachmentId,
+          ) ?? null)
+        : null;
+  return (
+    <span data-thread-find-ignore>
+      <UserMessageContextReferenceChip
+        reference={reference}
+        record={record}
+        annotationImage={annotationImage}
+        attachment={attachment}
+        onExpandImage={(image) => {
+          const preview = buildExpandedImagePreview(userImages, image.id, onCopySnapshot);
+          if (preview) onImageExpand(preview);
+        }}
+        onOpenFile={onFileOpen}
+        onExpandVideo={(file) => {
+          const preview = buildAttachmentVideoPreview(environmentId, file);
+          if (preview) onImageExpand(preview);
+        }}
+      />
+    </span>
   );
 }
 
@@ -525,7 +740,12 @@ function AutomationMessageRow({
               className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
               data-thread-find-text="true"
             >
-              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+              <UserMessageBody
+                text={text}
+                skills={ctx.skills}
+                markdownCwd={ctx.markdownCwd}
+                threadRef={ctx.threadRef ?? undefined}
+              />
             </div>
           </div>
         ) : null}
@@ -668,18 +888,8 @@ function UserTimelineRow({
     previewUrlsById.get(attachment.id),
   );
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
-  const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
-  const userVideos = userFiles.filter(isVideoAttachment);
-  const userAudio = userFiles.filter(
-    (file) =>
-      voiceMessageDuration(file) !== null ||
-      (file.downloadable !== false && filePreviewKind(file) === "audio"),
-  );
-  const otherUserFiles = userFiles.filter(
-    (file) => !isVideoAttachment(file) && !userAudio.includes(file),
-  );
-  const unknownAttachments = (row.message.attachments ?? []).filter(
-    (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
+  const { userVideos, userAudio, otherUserFiles, unknownAttachments } = partitionUserMessageFiles(
+    row.message.attachments,
   );
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
@@ -698,46 +908,15 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const { resolvedContext, annotationImages, attachmentReferences, regularImages, unchippedFiles } =
+    resolveUserMessageAttachments({
+      text: userMessage.text,
+      context: row.message.context,
+      userImages,
+      otherUserFiles,
+    });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
-  const annotationImages = new Map(
-    resolvedContext.records.flatMap((candidate) => {
-      const record = asKnownContextRecord(candidate);
-      if (record?.kind !== "preview-annotation") return [];
-      const image = resolvePreviewAnnotationImage({
-        record,
-        recordsById: resolvedContext.recordsById,
-        userImages,
-        legacy: row.message.context === undefined,
-      });
-      return image ? [[record.contextId, image] as const] : [];
-    }),
-  );
-  const annotationScreenshotIds = new Set(
-    Array.from(annotationImages.values(), (image) => image.id),
-  );
-  const isAnnotationScreenshot = (image: { readonly id: string }) =>
-    annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
-  const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
-    (occurrence) => {
-      const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
-      return record?.kind === "file" || record?.kind === "image"
-        ? [
-            {
-              attachmentId: record.attachmentId,
-              contextId: occurrence.contextId,
-              source: occurrence.source,
-            },
-          ]
-        : [];
-    },
-  );
-  const chippedAttachmentIds = new Set(
-    attachmentReferences.map((reference) => reference.attachmentId),
-  );
-  const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
-  const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
@@ -754,14 +933,6 @@ function UserTimelineRow({
     !mediaOnly &&
     regularImages.length + userVideos.length > 0;
   const standaloneMedia = mediaOnly || mediaAboveText;
-  // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
-  const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
-  // Several images share one rounded shape, split by hairlines.
-  const collage =
-    standaloneMedia &&
-    userVideos.length === 0 &&
-    regularImages.length > 1 &&
-    regularImages.every((image) => image.source?.kind !== "snap-shot");
   // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
   const mediaCornerClassName = cn(
     row.groupedWithPrevious && "rounded-tr-md",
@@ -899,168 +1070,32 @@ function UserTimelineRow({
     }
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
-  const renderContextReference = (reference: ChatMarkdownContextReference) => {
-    const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
-    if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
-      return null;
-    const annotationImage =
-      record?.kind === "preview-annotation"
-        ? (annotationImages.get(record.contextId) ?? null)
-        : null;
-    const attachment =
-      record?.kind === "image"
-        ? (userImages.find((image) => image.id === record.attachmentId) ?? null)
-        : record?.kind === "file"
-          ? // A file record can bind a generic-MIME photo that userFiles leaves to the image grid.
-            ((row.message.attachments ?? []).find(
-              (candidate): candidate is ChatFileAttachment =>
-                candidate.type === "file" && candidate.id === record.attachmentId,
-            ) ?? null)
-          : null;
-    return (
-      <span data-thread-find-ignore>
-        <UserMessageContextReferenceChip
-          reference={reference}
-          record={record}
-          annotationImage={annotationImage}
-          attachment={attachment}
-          onExpandImage={(image) => {
-            const preview = buildExpandedImagePreview(userImages, image.id, copySnapshot);
-            if (preview) onImageExpand(preview);
-          }}
-          onOpenFile={onFileOpen}
-          onExpandVideo={(file) => {
-            const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
-            if (preview) onImageExpand(preview);
-          }}
-        />
-      </span>
-    );
-  };
+  const renderContextReference = (reference: ChatMarkdownContextReference) => (
+    <UserMessageContextReference
+      reference={reference}
+      recordsById={resolvedContext.recordsById}
+      attachments={row.message.attachments}
+      userImages={userImages}
+      audioFiles={userAudio}
+      annotationImages={annotationImages}
+      environmentId={ctx.activeThreadEnvironmentId}
+      onImageExpand={onImageExpand}
+      onFileOpen={onFileOpen}
+      onCopySnapshot={copySnapshot}
+    />
+  );
 
-  const mediaBlock =
-    regularImages.length > 0 || userVideos.length > 0 ? (
-      <div
-        className={cn(
-          "grid",
-          !standaloneMedia
-            ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
-            : loneImage
-              ? "max-w-full"
-              : collage
-                ? cn(
-                    MEDIA_EDGE_CLASS_NAME,
-                    "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
-                    mediaCornerClassName,
-                    regularImages.length === 2
-                      ? "auto-rows-[12rem] grid-cols-2"
-                      : regularImages.length === 3
-                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                        : "auto-rows-[6rem] grid-cols-2",
-                  )
-                : regularImages.length + userVideos.length === 1
-                  ? "w-80 max-w-full"
-                  : "w-80 max-w-full grid-cols-2 gap-2",
-        )}
-      >
-        {regularImages.map((image, index) => (
-          <div
-            key={image.id}
-            className={cn(
-              "bg-background/70",
-              image.source?.kind === "snap-shot" && image.previewUrl
-                ? cn(
-                    "col-span-2",
-                    standaloneMedia
-                      ? cn(
-                          MEDIA_EDGE_CLASS_NAME,
-                          "min-h-16 justify-self-end overflow-hidden rounded-2xl",
-                          loneImage && mediaCornerClassName,
-                        )
-                      : SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
-                  )
-                : loneImage
-                  ? cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", mediaCornerClassName)
-                  : collage
-                    ? cn(
-                        "overflow-hidden bg-background",
-                        regularImages.length === 3 && index === 0 && "row-span-2",
-                        regularImages.length > 3 &&
-                          regularImages.length % 2 === 1 &&
-                          index === regularImages.length - 1 &&
-                          "col-span-2",
-                      )
-                    : standaloneMedia
-                      ? cn(MEDIA_EDGE_CLASS_NAME, "aspect-[4/3] overflow-hidden rounded-2xl")
-                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
-            )}
-          >
-            {image.previewUrl ? (
-              <button
-                type="button"
-                className="block h-full w-full cursor-zoom-in"
-                aria-label={gt`Preview ${{ label: image.name }}`}
-                onClick={() => {
-                  const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
-                  if (!preview) return;
-                  ctx.onImageExpand(preview);
-                }}
-              >
-                {/* Isolate the thumbnail raster from nearby activity repaints in Chromium. */}
-                {loneImage && image.source?.kind !== "snap-shot" ? (
-                  <LoneMessageImage
-                    name={image.name}
-                    mimeType={image.mimeType}
-                    src={image.previewUrl}
-                  />
-                ) : (
-                  <AttachmentImage
-                    name={image.name}
-                    mimeType={image.mimeType}
-                    src={image.previewUrl}
-                    alt={image.name}
-                    decoding="async"
-                    loading="lazy"
-                    className={cn(
-                      "block transform-gpu",
-                      standaloneMedia && image.source?.kind === "snap-shot"
-                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                        : "size-full object-cover",
-                    )}
-                  />
-                )}
-              </button>
-            ) : (
-              <div
-                className={cn(
-                  "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
-                  loneImage && "h-48 w-64 max-w-full",
-                  collage && "h-full",
-                )}
-              >
-                {image.name}
-              </div>
-            )}
-            {image.previewUrl && image.source?.kind === "snap-shot" ? (
-              <SnapShotAttachmentDetails
-                source={image.source}
-                onCopySnapshot={() => copySnapshot(image.id)}
-              />
-            ) : null}
-          </div>
-        ))}
-        {userVideos.map((file) => (
-          <UserVideoAttachment
-            key={file.id}
-            file={file}
-            standalone={standaloneMedia}
-            cornerClassName={
-              regularImages.length + userVideos.length === 1 ? mediaCornerClassName : undefined
-            }
-          />
-        ))}
-      </div>
-    ) : null;
+  const mediaBlock = (
+    <UserMessageMediaGrid
+      images={regularImages}
+      videos={userVideos}
+      standalone={standaloneMedia}
+      cornerClassName={mediaCornerClassName}
+      environmentId={ctx.activeThreadEnvironmentId}
+      onImageExpand={onImageExpand}
+      onCopySnapshot={copySnapshot}
+    />
+  );
 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
@@ -1355,6 +1390,7 @@ function UserTimelineRow({
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
                     markdownCwd={ctx.markdownCwd}
+                    threadRef={ctx.threadRef ?? undefined}
                     collapsible={!folded}
                   />
                 </div>
@@ -1465,6 +1501,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  threadRef: ScopedThreadRef | undefined;
   collapsible?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -1507,6 +1544,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
+              threadRef={props.threadRef}
             />
             {props.quotes.map(({ record, start }) => (
               <div key={start} className="min-w-0">
@@ -1539,13 +1577,14 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
-const UserMessageBody = memo(function UserMessageBody(props: {
+export const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  threadRef: ScopedThreadRef | undefined;
+  className?: string | undefined;
 }) {
-  const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
     return null;
   }
@@ -1577,9 +1616,9 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     <ChatMarkdown
       text={text}
       cwd={props.markdownCwd}
-      threadRef={ctx.threadRef ?? undefined}
+      threadRef={props.threadRef}
       skills={props.skills}
-      className="text-message-foreground user-message-markdown"
+      className={cn("text-message-foreground user-message-markdown", props.className)}
       lineBreaks
       parseRawHtml={false}
       extensions={USER_MESSAGE_MARKDOWN}

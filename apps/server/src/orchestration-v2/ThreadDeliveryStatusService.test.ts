@@ -12,7 +12,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -121,6 +123,7 @@ function recordExchange(input: {
   readonly ordinal: number;
   readonly user: string;
   readonly assistant: string;
+  readonly runStatus?: "completed" | "running";
 }) {
   return Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -144,14 +147,14 @@ function recordExchange(input: {
             modelSelection,
             providerThreadId,
             userMessageId,
-            status: "completed",
+            status: input.runStatus ?? "completed",
             activeAttemptId: null,
             rootNodeId: null,
             checkpointId: null,
             contextHandoffId: null,
             requestedAt: now,
             startedAt: now,
-            completedAt: now,
+            completedAt: input.runStatus === "running" ? null : now,
           },
         },
         {
@@ -359,6 +362,98 @@ describe("ThreadDeliveryStatusService", () => {
 
       assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 0);
       assert.isNull((yield* threads.getThreadProjection(threadId)).thread.deliveryStatus ?? null);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "refresh classifies an already classified reply again and carries its persistent ids",
+    () => {
+      let matchedRuleIds: ReadonlyArray<string> = ["merged"];
+      const harness = makeHarness({ classify: () => Effect.succeed({ matchedRuleIds }) });
+      return Effect.gen(function* () {
+        const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = yield* createThread("thread:delivery-status-refresh");
+        const messageId = yield* recordExchange({
+          threadId,
+          runId: RunId.make("run:refresh-1"),
+          ordinal: 1,
+          user: "Merge it",
+          assistant: "Merged PR #7.",
+        });
+        yield* deliveryStatus.execute({ threadId, messageId });
+
+        matchedRuleIds = ["merged", "deployed"];
+        yield* deliveryStatus.refresh(threadId);
+        // The same answer again changes nothing, and must not fail as a repeated command.
+        yield* deliveryStatus.refresh(threadId);
+
+        const stored = (yield* threads.getThreadProjection(threadId)).thread.deliveryStatus;
+        assert.deepStrictEqual(
+          stored?.matches.map((match) => match.id),
+          ["merged", "deployed"],
+        );
+        assert.strictEqual(stored?.messageId, messageId);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 3);
+        assert.deepStrictEqual(
+          harness.classifyThreadDeliveryStatus.mock.calls[1]?.[0].previousMatchedRuleIds,
+          ["merged"],
+        );
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("refreshes of one thread share a classification, and a running thread has none", () => {
+    const started = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      classify: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as({ matchedRuleIds: ["merged"] }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = yield* createThread("thread:delivery-status-shared");
+      yield* recordExchange({
+        threadId,
+        runId: RunId.make("run:shared-1"),
+        ordinal: 1,
+        user: "Merge it",
+        assistant: "Merged PR #8.",
+      });
+      const runningThreadId = yield* createThread("thread:delivery-status-running");
+      yield* recordExchange({
+        threadId: runningThreadId,
+        runId: RunId.make("run:running-1"),
+        ordinal: 1,
+        user: "Merge it",
+        assistant: "Merging PR #9 now.",
+        runStatus: "running",
+      });
+
+      assert.isNotNull((yield* threads.getThreadShell(runningThreadId))?.activeRunId ?? null);
+      yield* deliveryStatus.refresh(runningThreadId);
+      assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 0);
+
+      const first = yield* deliveryStatus.refresh(threadId).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const second = yield* deliveryStatus
+        .refresh(threadId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+
+      assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 1);
+      assert.deepStrictEqual(
+        (yield* threads.getThreadProjection(threadId)).thread.deliveryStatus?.matches.map(
+          (match) => match.id,
+        ),
+        ["merged"],
+      );
     }).pipe(Effect.provide(harness.layer));
   });
 

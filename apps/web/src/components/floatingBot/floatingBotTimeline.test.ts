@@ -1,14 +1,24 @@
 import {
+  ChatAttachmentId,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
   type ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+
+import { attachmentContextRecord } from "../../lib/composerContextRecords";
+import { isImageAttachment } from "../../types";
+import {
+  partitionUserMessageFiles,
+  resolveUserMessageAttachments,
+} from "../chat/TimelineUserMessageRow.logic";
 
 import {
   computePreservedUpwardScrollTop,
@@ -65,7 +75,7 @@ function userMessage(
   sender: Partial<
     Pick<
       Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
-      "createdBy" | "creationSource" | "inputIntent"
+      "createdBy" | "creationSource" | "inputIntent" | "scheduledTaskId"
     >
   > = {},
 ): OrchestrationV2TurnItem {
@@ -120,7 +130,13 @@ function bubblesOf(
     visibleTurnItems: items.map((item, index) => makeProjectedRow(item, index + 1)),
     optimisticMessages: [],
     unfinishedRunIds: new Set(unfinishedRunIds),
-  }).map((bubble) => (bubble.kind === "error" ? bubble.message : bubble.text));
+  }).map((bubble) =>
+    bubble.kind === "error"
+      ? bubble.message
+      : bubble.kind === "automation"
+        ? bubble.runs.map((run) => run.summary).join(", ")
+        : bubble.text,
+  );
 }
 
 describe("floatingBotTimeline", () => {
@@ -228,8 +244,9 @@ describe("floatingBotTimeline", () => {
       agentPrompt("p2", 5),
       providerError(baseFields("e3", 6), rateLimit),
       providerError(baseFields("e4", 7), "Network unreachable."),
-      userMessage(baseFields("u2", 8), "다시 해줘"),
-      providerError(baseFields("e5", 9), rateLimit),
+      providerError(baseFields("e5", 8), rateLimit),
+      userMessage(baseFields("u2", 9), "다시 해줘"),
+      providerError(baseFields("e6", 10), rateLimit),
     ];
 
     expect(
@@ -242,9 +259,111 @@ describe("floatingBotTimeline", () => {
       { kind: "user", text: "상태 알려줘" },
       { kind: "error", id: "e1", message: rateLimit, count: 3 },
       { kind: "error", id: "e4", message: "Network unreachable.", count: 1 },
-      { kind: "user", text: "다시 해줘" },
       { kind: "error", id: "e5", message: rateLimit, count: 1 },
+      { kind: "user", text: "다시 해줘" },
+      { kind: "error", id: "e6", message: rateLimit, count: 1 },
     ]);
+  });
+
+  it("shows a scheduled task's prompts as one automation row that lists its runs, and keeps a repeated error merged across them", () => {
+    const rateLimit = "Claude API rate limit reached. Try again later.";
+    const briefing = ScheduledTaskId.make("task-briefing");
+    const weekly = ScheduledTaskId.make("task-weekly");
+    const rows = [
+      userMessage(baseFields("u1", 1), "상태 알려줘"),
+      userMessage(baseFields("s1", 2), "아침 브리핑\n메일과 일정을 요약해 줘.", {
+        scheduledTaskId: briefing,
+      }),
+      providerError(baseFields("e1", 3), rateLimit),
+      userMessage(baseFields("p1", 4), "하위 스레드 보고", {
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+      userMessage(baseFields("s2", 5), "아침 브리핑\n메일과 일정을 요약해 줘.", {
+        scheduledTaskId: briefing,
+      }),
+      providerError(baseFields("e2", 6), rateLimit),
+      // Queued behind the run in progress: it gets a row once its own run starts.
+      {
+        ...userMessage(baseFields("s3", 7), "주간 보고", {
+          scheduledTaskId: weekly,
+          inputIntent: "queued_turn",
+        }),
+        status: "pending" as const,
+      },
+      sendMessage(baseFields("dt1", 8), "브리핑을 보냈습니다.", false),
+      userMessage(baseFields("s4", 9), "주간 보고", { scheduledTaskId: weekly }),
+    ];
+
+    expect(
+      deriveFloatingBotBubbles({
+        visibleTurnItems: rows.map((item, index) => makeProjectedRow(item, index + 1)),
+        optimisticMessages: [],
+        unfinishedRunIds: new Set(),
+      }),
+    ).toMatchObject([
+      { kind: "user", text: "상태 알려줘" },
+      {
+        kind: "automation",
+        id: "s1",
+        runs: [
+          { id: "s1", scheduledTaskId: briefing, summary: "아침 브리핑" },
+          { id: "s2", scheduledTaskId: briefing, summary: "아침 브리핑" },
+        ],
+      },
+      { kind: "error", id: "e1", message: rateLimit, count: 2 },
+      { kind: "assistant", text: "브리핑을 보냈습니다." },
+      { kind: "automation", id: "s4", runs: [{ id: "s4", summary: "주간 보고" }] },
+    ]);
+  });
+
+  it("keeps a message's attachments and records, so image references in its text draw as chips and its images as tiles", () => {
+    const images = ["before.png", "after.png", "diff.png"].map((name, index) => ({
+      type: "image" as const,
+      id: ChatAttachmentId.make(`att-${index}`),
+      name,
+      mimeType: "image/png",
+      sizeBytes: 1024,
+    }));
+    const records = images.map((attachment) =>
+      attachmentContextRecord({ attachment, attachmentId: attachment.id }),
+    );
+    const [before, after, diff] = records.map(formatComposerContextReference);
+    const text = `Compare ${before} with ${after}, then check ${diff} too.`;
+    const [bubble] = deriveFloatingBotBubbles({
+      visibleTurnItems: [
+        makeProjectedRow(
+          {
+            ...userMessage(baseFields("u1", 1), text),
+            attachments: images,
+            context: { version: 1, records },
+          } as OrchestrationV2TurnItem,
+          1,
+        ),
+      ],
+      optimisticMessages: [],
+      unfinishedRunIds: new Set(),
+    });
+    if (bubble?.kind !== "user") throw new Error("expected a user bubble");
+
+    // What the main timeline's row and the floating bubble both draw from.
+    const { resolvedContext, attachmentReferences, regularImages, unchippedFiles } =
+      resolveUserMessageAttachments({
+        text: bubble.text,
+        context: bubble.context,
+        userImages: bubble.attachments.filter(isImageAttachment),
+        otherUserFiles: partitionUserMessageFiles(bubble.attachments).otherUserFiles,
+      });
+    expect(attachmentReferences.map((reference) => reference.attachmentId)).toEqual(
+      images.map((image) => image.id),
+    );
+    expect(
+      attachmentReferences.every((reference) =>
+        resolvedContext.recordsById.has(reference.contextId),
+      ),
+    ).toBe(true);
+    expect(regularImages.map((image) => image.name)).toEqual(images.map((image) => image.name));
+    expect(unchippedFiles).toEqual([]);
   });
 
   it("triggers upward infinite scroll near top and preserves scroll position when older turns prepend", () => {

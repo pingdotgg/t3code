@@ -1,15 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
-import {
-  AlertCircleIcon,
-  ArrowDownIcon,
-  CheckIcon,
-  CopyIcon,
-  FileIcon,
-  ImageIcon,
-  RotateCwIcon,
-} from "lucide-react";
+import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
   type RefObject,
   type WheelEvent as ReactWheelEvent,
@@ -19,16 +13,21 @@ import {
   useState,
 } from "react";
 
+import { useAssetUrls } from "../../assets/assetUrls";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   computeFloatingBotFeedFade,
   floatingBotFeedMaskProperties,
+  stepSpring,
   type FloatingBotFeedFade,
+  type SpringState,
 } from "../../lib/floatingBotSpring";
+import { attachmentContextRecord } from "../../lib/composerContextRecords";
 import { observeResize } from "../../lib/observeResize";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { selectMessageImageResources } from "../../session-logic";
 import { botWorkspaceRootAtom } from "../../state/bot";
 import {
   useQuietThreadProjection,
@@ -37,9 +36,27 @@ import {
 } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import ChatMarkdown from "../ChatMarkdown";
+import { type ChatFileAttachment, isImageAttachment } from "../../types";
+import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
+import {
+  buildAttachmentVideoPreview,
+  buildExpandedImagePreview,
+  type ExpandedImagePreview,
+} from "../chat/ExpandedImagePreview";
+import {
+  partitionUserMessageFiles,
+  resolveUserMessageAttachments,
+} from "../chat/TimelineUserMessageRow.logic";
+import {
+  UserMessageBody,
+  UserMessageContextReference,
+  UserMessageMediaGrid,
+} from "../chat/TimelineUserMessageRow";
+import { UserMessageContextReferenceChip } from "../chat/UserMessageContextChips";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { Spinner } from "../ui/spinner";
+import { FloatingBotAutomationRow } from "./FloatingBotAutomationRow";
 import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
@@ -49,11 +66,16 @@ import {
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
 
+const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
+
 // Below this the jump pill would stick out above the feed.
 const JUMP_LATEST_MIN_FEED_HEIGHT_PX = 48;
 // A run's steps are hidden, so the newest history can hold nothing to show. A feed its messages
 // do not fill keeps loading older turns, one turn a load, up to this many loads per opening.
 const MAX_FILL_LOADS = 8;
+// An arrival glides in on the spring the window opens with, critically damped.
+const GLIDE_RESPONSE_SECONDS = 0.22;
+const GLIDE_RATE = (2 * Math.PI) / GLIDE_RESPONSE_SECONDS;
 
 interface ScrollAnchorSnapshot {
   readonly bubbleId: string;
@@ -90,26 +112,50 @@ function findBubbleElement(scroller: HTMLDivElement, bubbleId: string): HTMLElem
   return null;
 }
 
+/** The last bubble, and how far the feed reaches below its top. An arrival makes that longer. */
+interface FeedTail {
+  readonly bubbleId: string;
+  readonly reach: number;
+}
+
+function captureFeedTail(content: HTMLDivElement): FeedTail | null {
+  const nodes = content.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
+  const last = nodes[nodes.length - 1];
+  const bubbleId = last?.getAttribute("data-floating-bubble-id");
+  if (last === undefined || !bubbleId) return null;
+  return { bubbleId, reach: content.offsetHeight - last.offsetTop };
+}
+
 export function FloatingBotFeed({
   threadRef,
   open,
   desktopPanel,
+  pane = false,
   optimisticMessages,
   working,
   onPruneOptimisticMessages,
+  onExpandImage,
+  onOpenFile,
   fadeRef,
   onGeometryChange,
+  onGeometryFrame,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
   readonly desktopPanel: boolean;
+  /** The feed fills a pane of the main window: the chat's type size, on the pane's surface. */
+  readonly pane?: boolean;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
   /** The bot is on a run. The feed shows that as an animation, never as the run's steps. */
   readonly working: boolean;
   readonly onPruneOptimisticMessages: (messageIds: ReadonlyArray<string>) => void;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onOpenFile: (file: ChatFileAttachment) => void;
   /** The fade the feed currently shows, for the host to mirror onto the native glass. */
   readonly fadeRef: RefObject<FloatingBotFeedFade>;
   readonly onGeometryChange: () => void;
+  /** The feed moved its bubbles in a frame it drives itself; the host mirrors them in that frame. */
+  readonly onGeometryFrame: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -137,11 +183,15 @@ export function FloatingBotFeed({
   const fillLoadsRef = useRef(0);
   const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
+  const tailRef = useRef<FeedTail | null>(null);
+  // How far below their place the bubbles are drawn while an arrival glides in.
+  const glideRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
+  const glideRafIdRef = useRef<number | null>(null);
 
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
 
-  const bubbles = deriveFloatingBotBubbles({
+  const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
     optimisticMessages,
     unfinishedRunIds: new Set(
@@ -149,6 +199,9 @@ export function FloatingBotFeed({
     ),
     resolve: m,
   });
+  const bubbles = pane
+    ? derivedBubbles.filter((bubble) => bubble.kind !== "automation")
+    : derivedBubbles;
   const firstBubbleId = bubbles[0]?.id ?? null;
   const firstItemId = visibleTurnItems[0]?.item.id ?? null;
   const lastBubble = bubbles.at(-1);
@@ -158,9 +211,18 @@ export function FloatingBotFeed({
     lastBubble?.kind === "user"
       ? working || lastBubble.pending
       : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
-  // A repeated error changes no id and no length, yet its bubble can grow wider.
-  const lastErrorCount = lastBubble?.kind === "error" ? lastBubble.count : 0;
-  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${lastErrorCount}|${threadHistory.loading ? "1" : "0"}`;
+  // A merged error or automation run changes no id and no length, yet its row can grow.
+  const mergedCount = bubbles.reduce(
+    (sum, bubble) =>
+      sum +
+      (bubble.kind === "error"
+        ? bubble.count
+        : bubble.kind === "automation"
+          ? bubble.runs.length
+          : 0),
+    0,
+  );
+  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${mergedCount}|${threadHistory.loading ? "1" : "0"}|${showWorking ? "1" : "0"}`;
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
   const hasAnyEarlier = hasMoreHistory || historyGaps.length > 0;
@@ -225,7 +287,12 @@ export function FloatingBotFeed({
     const nextScrolled = scroller.scrollTop > 4;
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
 
-    const fade = computeFloatingBotFeedFade({ scrollTop: scroller.scrollTop, distanceFromBottom });
+    // Gliding bubbles are drawn that far from their place, so the edges fade as if scrolled there.
+    const glide = glideRef.current.x;
+    const fade = computeFloatingBotFeedFade({
+      scrollTop: scroller.scrollTop - glide,
+      distanceFromBottom: distanceFromBottom + glide,
+    });
     const fadeKey = `${fade.top}:${fade.bottom}:${viewportHeight}`;
     if (appliedFadeKeyRef.current !== fadeKey) {
       appliedFadeKeyRef.current = fadeKey;
@@ -234,6 +301,75 @@ export function FloatingBotFeed({
         scroller.style.setProperty(name, value);
       }
     }
+  });
+
+  const drawGlide = useStableCallback(() => {
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (scroller === null || content === null) return;
+    const offset = glideRef.current.x;
+    content.style.translate = offset === 0 ? "" : `0 ${offset.toFixed(2)}px`;
+    updateScrollFlags(scroller);
+    onGeometryFrame();
+  });
+
+  const endGlide = useStableCallback(() => {
+    if (glideRafIdRef.current !== null) {
+      ownerWindow.cancelAnimationFrame(glideRafIdRef.current);
+      glideRafIdRef.current = null;
+    }
+    if (glideRef.current.x === 0) return;
+    glideRef.current.x = 0;
+    glideRef.current.v = 0;
+    drawGlide();
+  });
+
+  /**
+   * Records the feed's tail. On an arrival, the bubbles first stay where they were and then glide
+   * up to their new place on the spring the window opens with, so a second arrival joins the first.
+   */
+  const followTail = useStableCallback((arrival: boolean) => {
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (scroller === null || content === null) return;
+    const previous = tailRef.current;
+    tailRef.current = captureFeedTail(content);
+    if (!arrival || previous === null) return;
+    const anchor = findBubbleElement(scroller, previous.bubbleId);
+    if (anchor === null) return;
+    const rise = content.offsetHeight - anchor.offsetTop - previous.reach;
+    // Offsets are whole pixels of a layout that is not, so one pixel is rounding.
+    if (Math.abs(rise) < 2) return;
+    if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return;
+
+    const glide = glideRef.current;
+    // Farther than the feed is tall, the bubbles would only cross it faster.
+    const limit = scroller.clientHeight;
+    glide.x = Math.max(-limit, Math.min(limit, glide.x + rise));
+    // Carried over faster than this, the bubbles would pass their place and come back.
+    const speed = GLIDE_RATE * Math.abs(glide.x);
+    glide.v = Math.max(-speed, Math.min(speed, glide.v));
+    content.style.translate = `0 ${glide.x.toFixed(2)}px`;
+    if (glideRafIdRef.current !== null) return;
+
+    let previousTime: number | null = null;
+    const step = (timestamp: number) => {
+      const dt = previousTime === null ? 1 / 120 : (timestamp - previousTime) / 1000;
+      previousTime = timestamp;
+      // The spring settles to a thousandth of its unit, which here is a pixel nobody sees.
+      if (
+        stepSpring(glide, dt, 1.0, GLIDE_RESPONSE_SECONDS) ||
+        (Math.abs(glide.x) < 0.25 && Math.abs(glide.v) < 10)
+      ) {
+        glide.x = 0;
+        glide.v = 0;
+        glideRafIdRef.current = null;
+      } else {
+        glideRafIdRef.current = ownerWindow.requestAnimationFrame(step);
+      }
+      drawGlide();
+    };
+    glideRafIdRef.current = ownerWindow.requestAnimationFrame(step);
   });
 
   const triggerLoadEarlier = useStableCallback(
@@ -273,6 +409,8 @@ export function FloatingBotFeed({
           jumpingToLatestRef.current = false;
         }
         prependActiveRef.current = true;
+        // The anchor is measured on screen, where a glide would still be moving it.
+        endGlide();
         prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
       }
       lastLoadItemCountRef.current = visibleTurnItems.length;
@@ -302,6 +440,7 @@ export function FloatingBotFeed({
   const reconcileFeedScroll = useStableCallback((isLoadingHistory: boolean) => {
     const scroller = scrollRef.current;
     if (scroller === null) return;
+    followTail(open && stickToBottomRef.current && !prependActiveRef.current);
 
     if (prependActiveRef.current) {
       const anchor = prependAnchorRef.current;
@@ -399,11 +538,16 @@ export function FloatingBotFeed({
     const scroller = scrollRef.current;
     if (content === null || scroller === null) return;
     const stopContent = observeResize(content, () => {
+      // A bubble that grows, as streamed text does, is followed at once: a glide would keep its
+      // newest line under the fold.
+      followTail(false);
       if (stickToBottomRef.current && !prependActiveRef.current) {
         scroller.scrollTop = scroller.scrollHeight;
       }
       updateScrollFlags(scroller);
-      onGeometryChange();
+      // Measured in this frame, after the scroll above: a row that unfolds resizes in every frame,
+      // and a frame later the glass would sit one step off its row.
+      onGeometryFrame();
     });
     const stopScroller = observeResize(scroller, () => {
       if (stickToBottomRef.current && !prependActiveRef.current) {
@@ -415,8 +559,9 @@ export function FloatingBotFeed({
     return () => {
       stopContent();
       stopScroller();
+      endGlide();
     };
-  }, [scrollRef, updateScrollFlags, onGeometryChange]);
+  }, [scrollRef, updateScrollFlags, onGeometryChange, onGeometryFrame, followTail, endGlide]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers upward infinite scroll automatically whenever the top sentinel enters the pre-fetch band
   useEffect(() => {
@@ -493,69 +638,78 @@ export function FloatingBotFeed({
       <div
         ref={scrollRef}
         data-slot="floating-bot-feed"
+        data-pane={pane ? "" : undefined}
         onScroll={handleScroll}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         className={cn(
           "floating-bot-feed flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain select-text",
-          desktopPanel || scrolledFromTop || showJumpLatest
+          desktopPanel || pane || scrolledFromTop || showJumpLatest
             ? "pointer-events-auto"
             : "pointer-events-none",
         )}
       >
-        <div
-          ref={contentRef}
-          className="pointer-events-auto mt-auto flex shrink-0 flex-col gap-1.5 pt-2"
-        >
-          <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
+        <div className="floating-bot-feed-glide-clip flex shrink-0 grow flex-col">
+          <div
+            ref={contentRef}
+            className={cn(
+              "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
+              pane ? "chat-composer-lane gap-3" : "gap-1.5",
+            )}
+          >
+            <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 
-          {threadHistory.loading ? (
-            <div className="flex justify-center py-1">
-              <span
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="999"
-                className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
-              >
-                <Spinner size="xs" tone="muted" />
-                {gt`Loading earlier…`}
-              </span>
-            </div>
-          ) : threadHistory.error !== null && hasAnyEarlier ? (
-            <div className="flex justify-center py-1">
-              <button
-                type="button"
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="999"
-                onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
-                className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
-              >
-                <RotateCwIcon aria-hidden className="size-3" />
-                {gt`Retry loading earlier`}
-              </button>
-            </div>
-          ) : null}
-
-          {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
-            <div className="flex justify-center py-3">
-              <div
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="16"
-                className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
-              >
-                {gt`Ask Bot anything…`}
+            {threadHistory.loading ? (
+              <div className="flex justify-center py-1">
+                <span
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="999"
+                  className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
+                >
+                  <Spinner size="xs" tone="muted" />
+                  {gt`Loading earlier…`}
+                </span>
               </div>
-            </div>
-          ) : (
-            bubbles.map((bubble) => (
-              <FloatingBotBubbleRow
-                key={bubble.id}
-                bubble={bubble}
-                threadRef={threadRef}
-                workspaceRoot={workspaceRoot}
-              />
-            ))
-          )}
-          {showWorking ? <FloatingBotWorkingBubble /> : null}
+            ) : threadHistory.error !== null && hasAnyEarlier ? (
+              <div className="flex justify-center py-1">
+                <button
+                  type="button"
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="999"
+                  onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
+                  className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
+                >
+                  <RotateCwIcon aria-hidden className="size-3" />
+                  {gt`Retry loading earlier`}
+                </button>
+              </div>
+            ) : null}
+
+            {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
+              <div className="flex justify-center py-3">
+                <div
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="16"
+                  className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
+                >
+                  {gt`Ask Bot anything…`}
+                </div>
+              </div>
+            ) : (
+              bubbles.map((bubble) => (
+                <FloatingBotBubbleRow
+                  key={bubble.id}
+                  bubble={bubble}
+                  threadRef={threadRef}
+                  workspaceRoot={workspaceRoot}
+                  pane={pane}
+                  onExpandImage={onExpandImage}
+                  onOpenFile={onOpenFile}
+                />
+              ))
+            )}
+            {showWorking ? <FloatingBotWorkingBubble /> : null}
+          </div>
         </div>
       </div>
 
@@ -579,20 +733,36 @@ function FloatingBotBubbleRow({
   bubble,
   threadRef,
   workspaceRoot,
+  pane,
+  onExpandImage,
+  onOpenFile,
 }: {
   readonly bubble: FloatingBotBubble;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly pane: boolean;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
   switch (bubble.kind) {
     case "user":
-      return <FloatingBotUserBubble bubble={bubble} />;
+      return (
+        <FloatingBotUserBubble
+          bubble={bubble}
+          threadRef={threadRef}
+          workspaceRoot={workspaceRoot}
+          pane={pane}
+          onExpandImage={onExpandImage}
+          onOpenFile={onOpenFile}
+        />
+      );
     case "assistant":
       return (
         <FloatingBotAssistantBubble
           bubble={bubble}
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          pane={pane}
         />
       );
     case "error":
@@ -601,10 +771,16 @@ function FloatingBotBubbleRow({
           data-floating-bubble-id={bubble.id}
           data-floating-glass-rect="bubble"
           data-floating-glass-radius="12"
-          className="floating-bot-glass-island floating-bot-bubble-error self-start max-w-[92%] rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+          className={cn(
+            "floating-bot-glass-island floating-bot-bubble-error self-start max-w-[92%] rounded-xl text-error-foreground",
+            pane ? "px-3.5 py-2 text-sm" : "px-2.5 py-1.5 text-2xs",
+          )}
         >
           <span className="inline-flex items-start gap-1.5">
-            <AlertCircleIcon aria-hidden className="mt-0.5 size-3 shrink-0" />
+            <AlertCircleIcon
+              aria-hidden
+              className={cn("mt-0.5 shrink-0", pane ? "size-4" : "size-3")}
+            />
             <span className="wrap-anywhere">{bubble.message}</span>
             {bubble.count > 1 ? (
               <span className="shrink-0 font-medium tabular-nums opacity-70">×{bubble.count}</span>
@@ -612,14 +788,86 @@ function FloatingBotBubbleRow({
           </span>
         </div>
       );
+    case "automation":
+      return (
+        <FloatingBotAutomationRow
+          bubble={bubble}
+          environmentId={threadRef.environmentId}
+          pane={pane}
+        />
+      );
   }
 }
 
+/**
+ * The main timeline's user message, arranged inside one glass bubble: the same image tiles,
+ * reference chips and Markdown body. Media stays inside the bubble, because the panel takes
+ * clicks only on its glass islands.
+ */
 function FloatingBotUserBubble({
   bubble,
+  threadRef,
+  workspaceRoot,
+  pane,
+  onExpandImage,
+  onOpenFile,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "user" }>;
+  readonly threadRef: ScopedThreadRef;
+  readonly workspaceRoot: string | null;
+  readonly pane: boolean;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
+  const environmentId = threadRef.environmentId;
+  const resources = selectMessageImageResources(bubble.attachments);
+  const previewUrls = useAssetUrls(environmentId, resources);
+  const images = bubble.attachments.filter(isImageAttachment);
+  // The bubble stays the same one once its message is sent, so it keeps the local previews it
+  // showed while pending: the tiles do not blink to the file name while the server's copy loads.
+  const pendingPreviews = bubble.pending ? images.map((image) => image.previewUrl ?? null) : null;
+  const [localPreviews, setLocalPreviews] = useState(pendingPreviews);
+  if (
+    pendingPreviews !== null &&
+    (localPreviews === null ||
+      pendingPreviews.length !== localPreviews.length ||
+      pendingPreviews.some((url, index) => url !== localPreviews[index]))
+  ) {
+    setLocalPreviews(pendingPreviews);
+  }
+  const userImages = images.map((image, imageIndex) => {
+    const index = resources.findIndex((resource) => resource.attachmentId === image.id);
+    const previewUrl = localPreviews?.[imageIndex] ?? (index < 0 ? undefined : previewUrls[index]);
+    return previewUrl ? { ...image, previewUrl } : image;
+  });
+  const { userVideos, userAudio, otherUserFiles, unknownAttachments } = partitionUserMessageFiles(
+    bubble.attachments,
+  );
+  const { resolvedContext, annotationImages, regularImages, unchippedFiles } =
+    resolveUserMessageAttachments({
+      text: bubble.text,
+      context: bubble.context,
+      userImages,
+      otherUserFiles,
+    });
+  const expandVideo = (file: ChatFileAttachment) => {
+    const preview = buildAttachmentVideoPreview(environmentId, file);
+    if (preview) onExpandImage(preview);
+  };
+  const renderContextReference = (reference: ChatMarkdownContextReference) => (
+    <UserMessageContextReference
+      reference={reference}
+      recordsById={resolvedContext.recordsById}
+      attachments={bubble.attachments}
+      userImages={userImages}
+      audioFiles={userAudio}
+      annotationImages={annotationImages}
+      environmentId={environmentId}
+      onImageExpand={onExpandImage}
+      onFileOpen={onOpenFile}
+    />
+  );
+
   return (
     <div
       data-slot="floating-bot-user-bubble"
@@ -627,28 +875,79 @@ function FloatingBotUserBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug text-foreground",
+        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl text-foreground *:last:mb-0",
+        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
         bubble.pending && "opacity-75",
       )}
     >
-      {bubble.attachments.length > 0 ? (
-        <div className="mb-1 flex flex-wrap gap-1">
-          {bubble.attachments.map((attachment) => (
-            <span
-              key={attachment.id}
-              className="inline-flex max-w-full items-center gap-1 rounded-md border border-foreground/12 bg-foreground/8 px-1.5 py-0.5 text-3xs text-foreground/85"
-            >
-              {attachment.kind === "image" ? (
-                <ImageIcon aria-hidden className="size-2.5 shrink-0" />
-              ) : (
-                <FileIcon aria-hidden className="size-2.5 shrink-0" />
-              )}
-              <span className="truncate">{attachment.name}</span>
+      <UserMessageMediaGrid
+        images={regularImages}
+        videos={userVideos}
+        standalone={false}
+        environmentId={environmentId}
+        onImageExpand={onExpandImage}
+      />
+      {userAudio.length > 0 ? (
+        <div className="mb-2 flex max-w-full flex-col gap-1">
+          {userAudio.map((file) => (
+            <InlineAudioPreview
+              key={file.id}
+              name={file.name}
+              voiceDuration={voiceMessageDuration(file)}
+              variant="chip"
+              environmentId={environmentId}
+              resource={
+                file.downloadable === false
+                  ? undefined
+                  : {
+                      _tag: "attachment",
+                      attachmentId: file.id,
+                      fileName: file.name,
+                      mimeType: file.mimeType,
+                      disposition: "inline",
+                    }
+              }
+              onOpen={file.downloadable === false ? undefined : () => onOpenFile(file)}
+            />
+          ))}
+        </div>
+      ) : null}
+      {unchippedFiles.length > 0 || unknownAttachments.length > 0 ? (
+        // A file the text does not name shows as the chip its reference would have drawn.
+        <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1">
+          {unchippedFiles.map((file) => {
+            const record = attachmentContextRecord({ attachment: file, attachmentId: file.id });
+            return (
+              <UserMessageContextReferenceChip
+                key={file.id}
+                reference={record}
+                record={record}
+                annotationImage={null}
+                attachment={file}
+                onExpandImage={(image) => {
+                  const preview = buildExpandedImagePreview(userImages, image.id);
+                  if (preview) onExpandImage(preview);
+                }}
+                onExpandVideo={expandVideo}
+                onOpenFile={onOpenFile}
+              />
+            );
+          })}
+          {unknownAttachments.map((attachment) => (
+            <span key={attachment.id} className="min-w-0 truncate text-muted-foreground">
+              {attachment.name}
             </span>
           ))}
         </div>
       ) : null}
-      {bubble.text ? <p className="whitespace-pre-wrap wrap-anywhere">{bubble.text}</p> : null}
+      <UserMessageBody
+        text={resolvedContext.text}
+        renderContextReference={renderContextReference}
+        skills={NO_SKILLS}
+        markdownCwd={workspaceRoot ?? undefined}
+        threadRef={threadRef}
+        className={cn("text-foreground", !pane && "floating-bot-md text-xs! leading-snug!")}
+      />
     </div>
   );
 }
@@ -657,10 +956,12 @@ function FloatingBotAssistantBubble({
   bubble,
   threadRef,
   workspaceRoot,
+  pane,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "assistant" }>;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly pane: boolean;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
@@ -697,7 +998,10 @@ function FloatingBotAssistantBubble({
       data-floating-bubble-id={bubble.id}
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
-      className="floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl px-2.5 py-1.5 text-xs leading-snug text-foreground"
+      className={cn(
+        "floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl text-foreground",
+        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
+      )}
     >
       <div className="flex items-start gap-1">
         {bubble.botMessage !== undefined ? (
@@ -705,7 +1009,7 @@ function FloatingBotAssistantBubble({
             meta={bubble.botMessage}
             expanded={inspectorOpen}
             onToggle={() => setInspectorOpen((open) => !open)}
-            className="-ml-0.5"
+            className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
           />
         ) : null}
         <div className="min-w-0 flex-1">
@@ -717,7 +1021,7 @@ function FloatingBotAssistantBubble({
               threadRef={threadRef}
               isStreaming={bubble.streaming}
               mediaSizes={bubble.mediaSizes}
-              className="floating-bot-md text-xs! leading-snug!"
+              {...(pane ? {} : { className: "floating-bot-md text-xs! leading-snug!" })}
             />
           ) : (
             <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">

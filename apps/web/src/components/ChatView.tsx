@@ -375,6 +375,7 @@ import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
 } from "./chat/MessagesTimeline";
+import { BotCleanFeed } from "./chat/BotCleanFeed";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -464,6 +465,10 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
+import {
+  ThreadDeliveryStatusRefreshOnOpen,
+  ThreadDeliveryStatusRefreshSpinner,
+} from "./chat/ThreadDeliveryStatusRefresh";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -522,6 +527,8 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      /** The bot pane's messages-only view, in the timeline's place. */
+      botCleanView?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -532,6 +539,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      botCleanView?: never;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -616,8 +624,10 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    botCleanView = false,
   } = props;
   const embedded = parentPanel !== undefined;
+  const Timeline = botCleanView ? BotCleanFeed : ThreadTimeline;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -3337,7 +3347,8 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  // Find searches the timeline's rows, which the messages-only view does not draw.
+  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true && !botCleanView;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -3387,8 +3398,7 @@ export default function ChatView(props: ChatViewProps) {
         event.keyCode !== 229 &&
         turnNavigationRef.current?.step("next") === true,
       "chat.find": () => {
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey, view);
       },
       "composer.cycleHost": ({ event }) => {
@@ -3933,7 +3943,10 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   const threadDeliveryStatusLine =
     isServerThread && hasThreadDeliveryStatus(activeThreadShell?.deliveryStatus) ? (
-      <ThreadDeliveryStatusLabels status={activeThreadShell.deliveryStatus} />
+      <ThreadDeliveryStatusLabels
+        status={activeThreadShell.deliveryStatus}
+        trailing={<ThreadDeliveryStatusRefreshSpinner threadRef={routeThreadRef} />}
+      />
     ) : null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
@@ -4264,7 +4277,7 @@ export default function ChatView(props: ChatViewProps) {
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
-                <ThreadTimeline
+                <Timeline
                   turnNavigationRef={turnNavigationRef}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
@@ -4963,6 +4976,7 @@ export default function ChatView(props: ChatViewProps) {
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
+      <ThreadDeliveryStatusRefreshOnOpen threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
