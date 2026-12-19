@@ -150,9 +150,7 @@ export const readAntigravityBoundedFile = Effect.fn("readAntigravityBoundedFile"
   const fileSystem = yield* FileSystem.FileSystem;
   const info = yield* readIfPresent(fileSystem.stat(filePath), filePath);
   if (info?.type !== "File") return undefined;
-  const byteLimit =
-    budget === undefined ? MAX_SKILL_BYTES : Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-  if (info.size > BigInt(byteLimit)) {
+  if (info.size > BigInt(Math.min(MAX_SKILL_BYTES, budget?.remainingBytes ?? MAX_SKILL_BYTES))) {
     return yield* new AntigravitySkillsProbeError({
       reason: "scan-budget-exhausted",
       path: filePath,
