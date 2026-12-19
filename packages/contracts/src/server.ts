@@ -1347,6 +1347,8 @@ function normalizeProviderForSnapshotDigest(provider: ServerProvider) {
   };
 }
 
+const encodeServerSettingsJson = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
+
 /**
  * Deterministic digest of a `ServerConfig` snapshot, excluding per-connect transient fields,
  * stream-only fields, provider `checkedAt` stamps, and client-loaded machine catalogs when
@@ -1360,10 +1362,12 @@ export function serverConfigSnapshotDigest(config: ServerConfig): string {
     usageLimitSources: _usageLimitSources,
     hostPressure: _hostPressure,
     providers,
+    settings,
     ...rest
   } = config;
   return canonicalJsonDigest({
     ...rest,
+    settings: encodeServerSettingsJson(settings),
     providers: providers.map(normalizeProviderForSnapshotDigest),
   });
 }

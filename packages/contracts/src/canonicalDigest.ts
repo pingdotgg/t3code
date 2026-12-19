@@ -1,5 +1,3 @@
-import * as Duration from "effect/Duration";
-
 const FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325n;
 const FNV1A_64_PRIME = 0x100000001b3n;
 const FNV1A_64_MASK = 0xffffffffffffffffn;
@@ -7,9 +5,6 @@ const FNV1A_64_MASK = 0xffffffffffffffffn;
 function canonicalizeJson(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value) ?? "null";
-  }
-  if (Duration.isDuration(value)) {
-    return JSON.stringify(Duration.toMillis(value)) ?? "null";
   }
   if (Array.isArray(value)) {
     return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
