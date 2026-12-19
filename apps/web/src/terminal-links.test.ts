@@ -874,6 +874,53 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "[a](https://example.com/a)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a", start: 4, end: 25 },
+        { kind: "url", text: "https://example.com/b", start: 30, end: 51 },
+      ],
+    ],
+    [
+      "[a](https://en.wikipedia.org/wiki/Foo_(bar))[b](src/b.ts)",
+      [
+        { kind: "url", text: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 4, end: 43 },
+        { kind: "path", text: "src/b.ts", start: 48, end: 56 },
+      ],
+    ],
+    [
+      "[a](https://example.com/?q[0]=1)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/?q[0]=1", start: 4, end: 31 },
+        { kind: "url", text: "https://example.com/b", start: 36, end: 57 },
+      ],
+    ],
+    [
+      "![a](https://example.com/a.png)![b](https://example.com/b.png)",
+      [
+        { kind: "url", text: "https://example.com/a.png", start: 5, end: 30 },
+        { kind: "url", text: "https://example.com/b.png", start: 36, end: 61 },
+      ],
+    ],
+    [
+      "[a](<https://example.com/a)b>)[b](https://example.com/b)",
+      [
+        { kind: "url", text: "https://example.com/a)b", start: 5, end: 28 },
+        { kind: "url", text: "https://example.com/b", start: 34, end: 55 },
+      ],
+    ],
+    [
+      "[p](C:\\proj\\app\\(marketing)\\page.tsx)[q](C:\\proj\\app\\(shop)\\layout.tsx)",
+      [
+        { kind: "path", text: "C:\\proj\\app\\(marketing)\\page.tsx", start: 4, end: 36 },
+        { kind: "path", text: "C:\\proj\\app\\(shop)\\layout.tsx", start: 41, end: 70 },
+      ],
+    ],
+  ])("finds adjacent Markdown links separately in %s", (line, expected) => {
+    expect(extractTerminalLinks(line)).toEqual(expected);
+  });
+
+  it.each([
     ["    at main (", "/tmp/Hello World/main.cjs:2:9", ")", "/tmp/Hello World/main.cjs:2:9"],
     ["    at ", "file:///tmp/what's-new/main.mjs:2:9", "", "file:///tmp/what's-new/main.mjs#L2C9"],
     ["    at main (", "file:///tmp/esm/boom.mjs:2:9", ")", "file:///tmp/esm/boom.mjs#L2C9"],
