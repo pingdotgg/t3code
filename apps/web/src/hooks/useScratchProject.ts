@@ -52,14 +52,15 @@ export function createScratchProjectActions(input: {
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
+  // Then the first environment that offers one, so an offline `fallback` never hides the option.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
     const primary = input.primaryEnvironmentId();
     if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
     if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
-    const offering = [...input.environments()].filter(
-      (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
-    );
-    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
+    for (const entry of input.environments()) {
+      if (scratchWorkspaceRootFor(entry.environmentId) !== null) return entry.environmentId;
+    }
+    return null;
   };
 
   const openScratchProject = async (
