@@ -1,3 +1,4 @@
+import { withModelCatalog } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
@@ -1047,7 +1048,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    const snapshot = yield* makeManagedServerProvider<
+    const baseManagedSnapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
@@ -1232,6 +1233,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             cause,
           }),
       ),
+    );
+
+    const snapshot = yield* withModelCatalog(
+      baseManagedSnapshot,
+      effectiveConfig,
+      processEnvironment,
     );
 
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(

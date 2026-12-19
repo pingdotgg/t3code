@@ -1,0 +1,190 @@
+import type { ModelCatalogSettings, ServerProvider, ServerProviderModel } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as ProviderHost from "./ProviderHost.ts";
+import type { ManagedServerProvider } from "./snapshot.ts";
+
+class ModelCatalogError extends Schema.TaggedError<ModelCatalogError>()("ModelCatalogError", {
+  reason: Schema.String,
+}) {}
+
+const REFRESH_MS = 30_000;
+const MAX_BYTES = 262_144;
+interface CatalogModel {
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: ReadonlyArray<string>;
+}
+const text = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 256 && !/\p{Cc}/u.test(value);
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+async function readCatalog(response: Response): Promise<ReadonlyArray<CatalogModel>> {
+  if (
+    !response.ok ||
+    response.body === null ||
+    Number(response.headers.get("content-length")) > MAX_BYTES
+  ) {
+    await response.body?.cancel();
+    throw new ModelCatalogError({ reason: "Model catalog unavailable." });
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.length;
+      if (size > MAX_BYTES) throw new ModelCatalogError({ reason: "Model catalog too large." });
+      chunks.push(part.value);
+    }
+  } finally {
+    await reader.cancel();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const rows = object(JSON.parse(new TextDecoder().decode(bytes)))?.data;
+  if (!Array.isArray(rows) || rows.length > 1024)
+    throw new ModelCatalogError({ reason: "Invalid model catalog." });
+  return rows.flatMap((row: unknown) => {
+    const model = object(row);
+    if (!model || !text(model.id)) return [];
+    const aliases = model.aliases ?? object(object(model.meta)?.llamaswap)?.aliases;
+    return [
+      {
+        id: model.id,
+        name: text(model.name) ? model.name : model.id,
+        aliases: Array.isArray(aliases) ? aliases.slice(0, 64).filter(text) : [],
+      },
+    ];
+  });
+}
+
+/** Resolves labels only. Catalog entries never become selectable models or routing IDs. */
+export function makeModelCatalogResolver(
+  settings: ModelCatalogSettings,
+  environment: NodeJS.ProcessEnv,
+  request: typeof globalThis.fetch = globalThis.fetch,
+) {
+  const configuredUrl = settings.modelCatalogUrl;
+  let cached: { until: number; models: ReadonlyArray<CatalogModel> | null } | undefined;
+  return Effect.fn("ConfiguredModelCatalog.resolve")(function* (
+    models: ReadonlyArray<ServerProviderModel>,
+    fresh = false,
+  ) {
+    if (!configuredUrl || models.length === 0) return models;
+    const now = yield* Clock.currentTimeMillis;
+    if (fresh || !cached || cached.until <= now) {
+      const catalog = yield* Effect.tryPromise({
+        try: async (signal) => {
+          const url = new URL(configuredUrl);
+          if (
+            !["http:", "https:"].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.search ||
+            url.hash
+          )
+            throw new ModelCatalogError({ reason: "Invalid catalog URL." });
+          const token = settings.modelCatalogApiKeyEnv
+            ? environment[settings.modelCatalogApiKeyEnv]
+            : undefined;
+          if (settings.modelCatalogApiKeyEnv && (!token || /[\r\n]/.test(token)))
+            throw new ModelCatalogError({ reason: "Catalog authentication unavailable." });
+          return readCatalog(
+            await request(url.href, {
+              method: "GET",
+              redirect: "error",
+              credentials: "omit",
+              cache: "no-store",
+              signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+              headers: {
+                Accept: "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+            }),
+          );
+        },
+        catch: () => new ModelCatalogError({ reason: "Model catalog unavailable." }),
+      }).pipe(Effect.orElseSucceed(() => null));
+      cached = { until: now + REFRESH_MS, models: catalog };
+    }
+    const catalog = cached.models;
+    if (!catalog) return models;
+    return models.map((model) => {
+      const lookup = Object.hasOwn(settings.modelCatalogAliases ?? {}, model.slug)
+        ? settings.modelCatalogAliases![model.slug]!
+        : model.slug;
+      const matches = catalog.filter((row) => row.id === lookup || row.aliases.includes(lookup));
+      if (matches.length !== 1 || matches[0]!.name === model.name) return model;
+      const { shortName: _shortName, ...rest } = model;
+      return { ...rest, name: matches[0]!.name };
+    });
+  });
+}
+
+/** Shares the same label refresh with every client surface through provider snapshots. */
+export const withModelCatalog = Effect.fn("withModelCatalog")(function* (
+  source: ManagedServerProvider,
+  settings: ModelCatalogSettings,
+  environment: NodeJS.ProcessEnv,
+  request: typeof globalThis.fetch = globalThis.fetch,
+) {
+  if (!settings.modelCatalogUrl) return source;
+  const host = yield* ProviderHost.ProviderHost;
+  const resolve = makeModelCatalogResolver(settings, environment, request);
+  const changes = yield* Effect.acquireRelease(PubSub.sliding<ServerProvider>(16), PubSub.shutdown);
+  const previous = yield* Ref.make<ServerProvider | null>(null);
+  const semaphore = yield* Semaphore.make(1);
+  const update = (base: ServerProvider, fresh = false) =>
+    semaphore.withPermit(
+      Effect.gen(function* () {
+        const models =
+          base.enabled && base.installed ? yield* resolve(base.models, fresh) : base.models;
+        const next = models === base.models ? base : { ...base, models };
+        const current = yield* Ref.get(previous);
+        if (!Equal.equals(current, next)) {
+          yield* Ref.set(previous, next);
+          yield* PubSub.publish(changes, next);
+        }
+        return next;
+      }),
+    );
+  yield* source.streamChanges.pipe(
+    Stream.runForEach((base) => update(base)),
+    Effect.forkScoped,
+  );
+  yield* Effect.forever(
+    Effect.gen(function* () {
+      yield* Effect.sleep(REFRESH_MS);
+      if (
+        yield* host.shouldRunBackgroundWork({
+          type: "provider-status",
+          instanceId: (yield* source.getSnapshot).instanceId,
+        })
+      ) {
+        yield* source.getSnapshot.pipe(Effect.flatMap((base) => update(base)));
+      }
+    }),
+  ).pipe(Effect.forkScoped);
+  return {
+    ...source,
+    getSnapshot: source.getSnapshot.pipe(Effect.flatMap((base) => update(base))),
+    refresh: source.refresh.pipe(Effect.flatMap((base) => update(base, true))),
+    streamChanges: Stream.fromPubSub(changes),
+  } satisfies ManagedServerProvider;
+});

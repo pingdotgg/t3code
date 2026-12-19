@@ -1,3 +1,4 @@
+import { ModelCatalogSettingsFields } from "@t3tools/contracts";
 import { CustomModelSetting, TrimmedString, makeProviderSettingsSchema } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ const ReviewId = TrimmedString.check(Schema.isPattern(/^(?:[a-zA-Z0-9][a-zA-Z0-9
 
 export const AcpRegistrySettings = makeProviderSettingsSchema(
   {
+    ...ModelCatalogSettingsFields,
     source: Schema.Literals(["registry", "local"]).pipe(
       Schema.withDecodingDefault(Effect.succeed("registry")),
       Schema.annotateKey({

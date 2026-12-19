@@ -18,6 +18,14 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("shows catalog endpoint and authentication settings for local ACP providers", () => {
+    const acp = providerClients.get(ProviderDriverKind.make("acpRegistry"))!;
+    const keys = deriveProviderSettingsFields(acp, { source: "local" }).map((field) => field.key);
+    expect(keys).toContain("modelCatalogUrl");
+    expect(keys).toContain("modelCatalogApiKeyEnv");
+    expect(keys).not.toContain("modelCatalogAliases");
+  });
+
   it("shows sandbox review settings only for local ACP commands", () => {
     const acp = providerClients.get(ProviderDriverKind.make("acpRegistry"))!;
     const keys = (source: string) =>

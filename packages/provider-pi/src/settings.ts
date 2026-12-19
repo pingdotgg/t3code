@@ -1,3 +1,4 @@
+import { ModelCatalogSettingsFields } from "@t3tools/contracts";
 // Shared with the client settings form; keep schema code browser-safe.
 import {
   CustomModelSetting,
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 export const PiSettings = makeProviderSettingsSchema(
   {
+    ...ModelCatalogSettingsFields,
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
