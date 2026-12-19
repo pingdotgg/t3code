@@ -40,6 +40,9 @@ function text(value: unknown): string {
 
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
+// OpenCode provider IDs whose vendor-namespaced model IDs (z-ai/glm-5.3-flash) LiteLLM lists
+// unpriced, so they are priced by the bare model name instead.
+const BARE_NAME_PRICED_PROVIDERS = new Set(["nvidia"]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
 
 function parseOpenCodeMessage(
@@ -77,12 +80,18 @@ function parseOpenCodeMessage(
   const id = fallback.id || text(message.id);
   const cost = message.cost;
   const prefix = LITELLM_PREFIXES.get(providerId);
+  const rateModel =
+    prefix !== undefined && !model.includes("/")
+      ? `${prefix}/${model}`
+      : BARE_NAME_PRICED_PROVIDERS.has(providerId) && model.includes("/")
+        ? model.slice(model.lastIndexOf("/") + 1)
+        : undefined;
   const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
   return {
     provider: "opencode",
     timestampMs,
     model,
-    ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
+    ...(rateModel ? { rateModel } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
     // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
@@ -126,7 +135,7 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_CACHE_VERSION = 2 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
