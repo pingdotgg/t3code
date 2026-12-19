@@ -13,6 +13,7 @@ import {
   SpeechBenchmarkTier,
   ResponseContextRecord,
   TerminalContextRecord,
+  RunId,
   ThreadId,
   TurnItemId,
   VoiceMicrophoneEntry,
@@ -105,6 +106,17 @@ export const ComposerAsk = UiSchema.TaggedEnum({
    * already ends with it, and focus in the prompt.
    */
   UseArtifactTemplate: { template: ArtifactTemplate },
+  /**
+   * `/fork` found its reply: take the command out of the draft, unless the draft changed since
+   * `RequestedFork`, and answer `ConfirmedFork` so the thread forks.
+   */
+  ConsumeFork: {
+    expected: Schema.String,
+    rangeStart: Schema.Number,
+    rangeEnd: Schema.Number,
+    sourceThreadId: ThreadId,
+    runId: RunId,
+  },
   /** Files dropped on the chat around the composer, attached as a drop on it would be. */
   Attach: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's pasteTextAtEnd: a paste made with focus outside the prompt, added at its end. */
@@ -222,6 +234,11 @@ export const ComposerProps = Schema.Struct({
   request: Schema.optional(Schema.NullOr(ComposerRequest)),
   /** Why `/side` cannot start a side chat here, such as inside one; shown in its menu row. */
   sideChatDisabledReason: Schema.optional(Schema.String),
+  /**
+   * `/fork` runs here rather than sending as text: true while the thread has a reply to fork,
+   * false where it says it cannot. Omitted while a question, approval or queued edit owns the draft.
+   */
+  fork: Schema.optional(Schema.Boolean),
   /** Narrows `#` pull request mentions to this project. */
   projectId: Schema.optional(ProjectId),
   /** The thread's linked pull requests, which the `#` menu lists first. */
@@ -851,6 +868,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
   SavedImageDrawing: { key: Schema.String, file: Schema.instanceOf(File) },
   ReceivedFocusRequest: { seq: Schema.Number },
+  ReceivedConsumeForkRequest: {
+    seq: Schema.Number,
+    expected: Schema.String,
+    rangeStart: Schema.Number,
+    rangeEnd: Schema.Number,
+    sourceThreadId: ThreadId,
+    runId: RunId,
+  },
   ReceivedStopRequest: { seq: Schema.Number },
   ReceivedArtifactTemplateRequest: { seq: Schema.Number, template: ArtifactTemplate },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
@@ -1415,6 +1440,13 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   FailedSendCommand: { message: Schema.String },
   /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */
   StartedSideChat: { threadId: ThreadId },
+  /**
+   * `/fork` was chosen or sent; the thread finds its reply, then asks `ConsumeFork`. The draft
+   * keeps the command until then.
+   */
+  RequestedFork: { expected: Schema.String, rangeStart: Schema.Number, rangeEnd: Schema.Number },
+  /** `ConsumeFork` took the command out of the draft: fork at this reply's run. */
+  ConfirmedFork: { sourceThreadId: ThreadId, runId: RunId },
   /** `/clear` armed, or the composer let go of, a fresh session for the next message. */
   ChangedFreshSession: { armed: Schema.Boolean },
   /** apps/web's composerHasAttachments: the draft came to hold attachments, or no longer does. */

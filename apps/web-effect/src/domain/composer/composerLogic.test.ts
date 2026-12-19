@@ -81,6 +81,7 @@ it("matches slash command descriptions whose accents are decomposed, as apps/web
     },
     settings: DEFAULT_COMPOSER_SETTINGS,
     freshContextAvailable: false,
+    forkAvailable: false,
     compactAvailable: false,
     slashCommandAtPromptStart: true,
   });
@@ -131,6 +132,7 @@ it("matches skill names across decomposed and composed spellings, as apps/web (#
       },
       settings: DEFAULT_COMPOSER_SETTINGS,
       freshContextAvailable: false,
+      forkAvailable: false,
       compactAvailable: false,
       slashCommandAtPromptStart: true,
     }).map((item) => item.id);
@@ -166,6 +168,7 @@ it("hides Claude's skill commands when skills are hidden from /, as apps/web", (
     },
     settings: { ...DEFAULT_COMPOSER_SETTINGS, showSkillsInSlashMenu: false },
     freshContextAvailable: false,
+    forkAvailable: false,
     compactAvailable: false,
     slashCommandAtPromptStart: true,
   });
@@ -202,6 +205,7 @@ it("keeps Antigravity's native command over a skill of the same name, as apps/we
     },
     settings: DEFAULT_COMPOSER_SETTINGS,
     freshContextAvailable: false,
+    forkAvailable: false,
     compactAvailable: false,
     slashCommandAtPromptStart: true,
   });
@@ -240,6 +244,7 @@ it("offers /side and provider commands after a leading space, as apps/web (#5432
     },
     settings: DEFAULT_COMPOSER_SETTINGS,
     freshContextAvailable: false,
+    forkAvailable: false,
     compactAvailable: false,
     slashCommandAtPromptStart: trigger !== null && isTriggerAtPromptStart(text, trigger),
   });
@@ -278,4 +283,41 @@ it("a reference after a closing code fence starts a new line, as apps/web", () =
   assert.strictEqual(leadingBoundary("see", 3), " ");
   assert.strictEqual(leadingBoundary("see ", 4), "");
   assert.strictEqual(leadingBoundary("", 0), "");
+});
+
+it("offers T3's /fork at the message start in place of the provider's, as apps/web (#56335)", () => {
+  const menuFor = (text: string, forkAvailable: boolean) =>
+    buildMenuItems(activeTrigger(text, text.length, null), {
+      fileResults: [],
+      threadResults: [],
+      projectResults: [],
+      environmentResults: [],
+      pullRequestResults: [],
+      modelOptions: [],
+      currentThreadId: undefined,
+      sideChatAvailable: false,
+      sideChatDisabledReason: null,
+      provider: {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        supportedRuntimeModes: [],
+        showInteractionModeToggle: false,
+        models: [],
+        skills: [],
+        slashCommands: [{ name: "fork", description: "Fork the session" }],
+        enabled: true,
+        pickerReady: true,
+        offersSetup: false,
+        statusMessage: "",
+      },
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      freshContextAvailable: false,
+      forkAvailable,
+      compactAvailable: false,
+      slashCommandAtPromptStart: !text.startsWith("Hi"),
+    }).map((item) => item.id);
+  assert.deepStrictEqual(menuFor("/fork", true), ["slash:fork"]);
+  assert.deepStrictEqual(menuFor("/fork", false), []);
+  assert.deepStrictEqual(menuFor("Hi /fork", true), []);
 });

@@ -13,6 +13,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -3495,5 +3496,57 @@ describe("Composer raw audio", () => {
     assert.include(pendingNames(s), "t3/ComposerDeclineRawAudio");
     assert.isFalse(s.current.model.voiceRaw);
     assert.strictEqual(s.current.model.voiceRawChoice, false);
+  });
+});
+
+describe("Composer /fork", () => {
+  const started = (overrides: Partial<ComposerProps>) => {
+    const s = Story.start(ComposerNoDeps, { ...props, ...overrides })
+      .shared(DraftReviewComments, [])
+      .shared(DraftPendingKeys, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    return s;
+  };
+  const fork = { sourceThreadId: ThreadId.make("thread-1"), runId: RunId.make("run-1") };
+  const consume = (seq: number) =>
+    ComposerMessage.ReceivedConsumeForkRequest({
+      seq,
+      expected: "/fork",
+      rangeStart: 0,
+      rangeEnd: 5,
+      ...fork,
+    });
+
+  it("keeps the draft until the thread finds its reply, then forks there, as apps/web (#56335)", () => {
+    const s = started({ fork: true });
+    s.send(ComposerMessage.UpdatedDraft({ value: "/fork" })).keepPending("serverConfig");
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(
+      ComposerEvents.RequestedFork({ expected: "/fork", rangeStart: 0, rangeEnd: 5 }),
+    );
+    assert.strictEqual(s.current.model.draft, "/fork");
+    // A draft edited while history loaded is the user's now: it stays, and nothing forks.
+    s.send(ComposerMessage.UpdatedDraft({ value: "/fork it" }));
+    s.send(consume(1)).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    assert.strictEqual(s.current.model.draft, "/fork it");
+    s.send(ComposerMessage.UpdatedDraft({ value: "/fork" }));
+    s.send(consume(2)).emitted(
+      ComposerEvents.ConfirmedFork(fork),
+      ComposerEvents.HandledRequest({ seq: 2 }),
+    );
+    assert.strictEqual(s.current.model.draft, "");
+  });
+
+  it("with no reply to fork stays in the draft instead of sending, as apps/web (#56335)", () => {
+    const s = started({ fork: false });
+    s.send(ComposerMessage.UpdatedDraft({ value: "/fork" })).keepPending("serverConfig");
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.strictEqual(s.current.model.draft, "/fork");
+    assert.isFalse(
+      s.current.pending.some((pending) => pending.command.name === "t3/ComposerSendPrompt"),
+    );
   });
 });

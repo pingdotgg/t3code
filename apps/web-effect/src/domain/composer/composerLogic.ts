@@ -120,7 +120,7 @@ export type ComposerMenuItem =
       readonly id: string;
       readonly label: string;
       readonly description: string;
-      readonly command: "model" | "clear" | "side" | "btw";
+      readonly command: "model" | "clear" | "side" | "btw" | "fork";
     }
   | {
       readonly kind: "thread";
@@ -315,6 +315,8 @@ interface MenuContext {
   readonly provider: ComposerCatalogProvider | undefined;
   readonly settings: ComposerSettings;
   readonly freshContextAvailable: boolean;
+  /** `/fork` can fork the thread's last completed reply. */
+  readonly forkAvailable: boolean;
   /** The provider's `/compact` can run: an idle thread and a prompt with only the command. */
   readonly compactAvailable: boolean;
   /** shared isTriggerAtPromptStart: sending trims, so a `/` after only whitespace starts it. */
@@ -435,6 +437,17 @@ export function buildMenuItems(
           },
         ]
       : []),
+    ...(context.forkAvailable && atStart
+      ? [
+          {
+            kind: "builtin" as const,
+            id: "slash:fork",
+            label: "/fork",
+            description: resolve(msg("Fork from the last response")),
+            command: "fork" as const,
+          },
+        ]
+      : []),
     ...(context.freshContextAvailable && atStart
       ? [
           {
@@ -462,6 +475,7 @@ export function buildMenuItems(
         // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
         .filter(
           (command) =>
+            command.name !== "fork" &&
             (command.name !== "clear" || !context.freshContextAvailable) &&
             (command.name !== "compact" || context.compactAvailable),
         )

@@ -74,11 +74,13 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
+  isForkComposerCommand,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -1876,6 +1878,7 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+    ConsumeFork: (fork) => ComposerMessage.ReceivedConsumeForkRequest({ seq, ...fork }),
     Stop: () => ComposerMessage.ReceivedStopRequest({ seq }),
     UseArtifactTemplate: ({ template }) =>
       ComposerMessage.ReceivedArtifactTemplateRequest({ seq, template }),
@@ -2223,6 +2226,7 @@ function menuStateOf(
             ),
             settings: model.settings,
             freshContextAvailable: model.catalog?.freshContextSupported === true,
+            forkAvailable: props.fork === true && holdsOnlyText(model),
             compactAvailable:
               source?.question === null &&
               trigger.kind === "slash-command" &&
@@ -5393,6 +5397,23 @@ const usageLimitsBanner = (
       };
 };
 
+/** apps/web's composerDraftHasNonPromptContent, negated: the draft is its prompt and nothing else. */
+const holdsOnlyText = (model: ComposerModel) =>
+  model.replacing === null &&
+  model.attachments.length === 0 &&
+  model.pending.length === 0 &&
+  model.annotations.length === 0 &&
+  model.replyTo === null;
+
+const forkUnavailable = (m: Messages) =>
+  Toast.add({ id: "composer-fork", variant: "info", title: m(FORK_UNAVAILABLE) });
+
+/** `/fork` asks the thread for its reply; the command stays in the draft until it is found. */
+const requestFork = ($: ComposerStep, expected: string, rangeStart: number, rangeEnd: number) =>
+  $.props.fork === true
+    ? $.emit(ComposerEvents.RequestedFork({ expected, rangeStart, rangeEnd }))
+    : $.send(Toast.Owner, forkUnavailable(messagesFor($.reads.i18n.locale)));
+
 const usageLimitsUnavailable = (m: Messages) =>
   Toast.add({
     id: "composer-usage-limits",
@@ -6846,6 +6867,11 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
       if (item.command === "side" || item.command === "btw") {
         return $.props.sideChatDisabledReason ? $.model : replace(`/${item.command} `);
       }
+      if (item.command === "fork") {
+        return source.question === null
+          ? requestFork($, source.text, trigger.rangeStart, trigger.rangeEnd)
+          : $.model;
+      }
       const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
       const step = write(cleared.text, cleared.cursor);
       switch (item.command) {
@@ -7692,6 +7718,14 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   });
   if (text.length === 0 && attachments.length === 0 && $.model.pending.length === 0) {
     return $.model;
+  }
+  if (
+    $.props.fork !== undefined &&
+    canSendDirectly($.props) &&
+    holdsOnlyText($.model) &&
+    isForkComposerCommand(text)
+  ) {
+    return requestFork($, $.model.draft, 0, $.model.draft.length);
   }
   if ($.props.isSending) return $.send(Toast.Owner, stillSending(messagesFor($.reads.i18n.locale)));
   // apps/web holds every send while a `/feedback` upload is on its way.
@@ -8810,6 +8844,17 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
+    ReceivedConsumeForkRequest: (
+      $,
+      { seq, expected, rangeStart, rangeEnd, sourceThreadId, runId },
+    ) => {
+      const handled = ComposerEvents.HandledRequest({ seq });
+      if ($.model.draft !== expected || !holdsOnlyText($.model)) return $.emit(handled);
+      const next = replaceRange(expected, rangeStart, rangeEnd, "");
+      return writeDraft($, next.text, next.cursor)
+        .emit(ComposerEvents.ConfirmedFork({ sourceThreadId, runId }))
+        .emit(handled);
+    },
     ReceivedArtifactTemplateRequest: ($, { seq, template }) => {
       const next = appendCodexArtifactTemplateUsePrompt($.model.draft, template);
       const step = next === $.model.draft ? $ : writeDraft($, next, next.length);

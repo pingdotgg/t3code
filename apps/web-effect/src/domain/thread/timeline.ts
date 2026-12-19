@@ -46,6 +46,7 @@ import {
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
+  canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -971,6 +972,22 @@ export const ThreadMeta = Schema.Struct({
   ),
   /** Completed turns the server folded behind their Worked-for row, whose replies load on opening. */
   deferredTurnFolds: Schema.Number,
+  /**
+   * What `/fork` forks (client-runtime latestForkTargetAtom): the last completed reply's run, or
+   * the history to load first when that reply may sit in turns not loaded yet. `cursor` changes
+   * as a load makes progress.
+   */
+  forkTarget: Schema.optional(
+    Schema.NullOr(
+      Schema.Union([
+        Schema.TaggedStruct("run", { sourceThreadId: ThreadId, runId: RunId }),
+        Schema.TaggedStruct("load", {
+          cursor: Schema.String,
+          gapSeamItemId: Schema.optional(Schema.String),
+        }),
+      ]),
+    ),
+  ),
   /** The agent's open questions, oldest first; the composer asks the first. */
   pendingQuestions: Schema.Array(PendingQuestion),
   /** The provider session's extension status lines (apps/web deriveProviderExtensionStatuses). */
@@ -3945,6 +3962,7 @@ export function projectThreadSnapshot(
       deferredTurnFolds: projection.visibleTurnItems.filter(
         ({ item }) => item.deferredWork?.deferredTurn === true,
       ).length,
+      forkTarget: latestForkTarget(projection, gaps, history.hasEarlier),
       pendingQuestions: pendingQuestionsOf(projection),
       extensionStatuses: deriveProviderExtensionStatuses(projection),
       worktreePending: orchestrationV2WorktreePending(
@@ -4138,6 +4156,38 @@ const isRunFailure = (item: OrchestrationV2TurnItem) =>
 
 const isAsyncReply = (item: OrchestrationV2TurnItem) =>
   item.type === "assistant_message" && item.delivery === "async";
+
+/** client-runtime latestForkTargetAtom, over this thread's projection and loaded history. */
+export function latestForkTarget(
+  projection: OrchestrationV2ThreadProjection,
+  gaps: ReadonlyArray<ThreadHistoryGapSeam>,
+  hasEarlier: boolean,
+): ThreadMeta["forkTarget"] {
+  const projectedItem = projection.visibleTurnItems.findLast(
+    ({ item }) => item.type === "assistant_message" && item.status === "completed",
+  );
+  // A jump can leave an older reply on screen with newer history still missing above the seam.
+  const gap = gaps.at(-1);
+  if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
+    if (gap)
+      return { _tag: "load", cursor: `gap:${gap.seamItemId}`, gapSeamItemId: gap.seamItemId };
+    const oldest = projection.visibleTurnItems[0]?.item.id ?? "";
+    return hasEarlier ? { _tag: "load", cursor: `start:${oldest}` } : null;
+  }
+  const { sourceThreadId, item } = projectedItem;
+  if (item.runId === null) return null;
+  // An inherited reply's provider session lives on the original thread, which this one lacks.
+  const own = sourceThreadId === projection.thread.id;
+  const provider = own
+    ? projection.providerThreads.find((thread) => thread.id === item.providerThreadId)
+    : undefined;
+  const capabilities = projection.providerSessions.find(
+    (session) => session.id === provider?.providerSessionId,
+  )?.capabilities;
+  return canForkProjectedAssistantItem({ projectedItem, capabilities })
+    ? { _tag: "run", sourceThreadId, runId: item.runId }
+    : null;
+}
 
 /** apps/web MessagesTimeline's gap rows: each before the first row at or past its seam. */
 function gapAnchors(
