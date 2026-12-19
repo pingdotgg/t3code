@@ -458,6 +458,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const sendPresentation = resolveComposerSendPresentation(
     {
+      threadId: props.selectedThread.id,
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
