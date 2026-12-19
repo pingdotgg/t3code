@@ -12,6 +12,7 @@ import {
   browserSurfaceElementId,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { focusBrowserSurfacePage } from "./browserSurfaceFocus";
 import { observeResize } from "../lib/observeResize";
 
 interface BrowserSurfaceSlotProps {
@@ -157,6 +158,8 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
         ref={attachSurface}
         className={className}
         data-browser-surface-slot={tabId}
+        tabIndex={visible ? 0 : undefined}
+        onFocus={() => focusBrowserSurfacePage(tabId)}
         // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
         // accessibility tree; the webview cannot move into the sheet without losing its guest.
         aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}

@@ -228,6 +228,7 @@ import {
   withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { takeBrowserSurfaceExitTarget } from "../browser/browserSurfaceFocus";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
@@ -2707,14 +2708,16 @@ export default function ChatView(props: ChatViewProps) {
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           frame = null;
+          const exitTarget = takeBrowserSurfaceExitTarget();
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           // Tab in from the browser toolbar focuses a new control; switching windows back
           // restores the old one, which still yields to the composer.
           const active = doc.activeElement;
           if (active !== focusedOnBlur && active?.matches(":focus-visible")) return;
           if (
-            !isInSideChatPane(doc.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
+            exitTarget !== active &&
+            !isInSideChatPane(active) &&
+            shouldRefocusComposerOnWindowFocus(active, doc.getSelection())
           ) {
             focusComposerStable();
           }
