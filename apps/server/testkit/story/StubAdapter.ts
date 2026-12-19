@@ -119,6 +119,7 @@ export const make = (input: {
         threadId: providerThread.appThreadId ?? session.threadId,
         providerThreadId: providerThread.id,
       });
+      let freshThreads = 0;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
@@ -213,7 +214,7 @@ export const make = (input: {
                 ...thread,
                 nativeThreadRef: {
                   ...thread.nativeThreadRef,
-                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh`,
+                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${++freshThreads}`,
                 },
               }
             : thread;
