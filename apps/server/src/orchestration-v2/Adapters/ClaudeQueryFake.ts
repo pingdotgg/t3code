@@ -511,6 +511,7 @@ export interface FakeClaudeQueryOptions {
     Pick<
       ClaudeAdapter.ClaudeAgentSdkQuerySession,
       | "mcpServerStatus"
+      | "mcpAuthenticate"
       | "readMcpResource"
       | "callMcpTool"
       | "listPermissionRules"
@@ -933,7 +934,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         readMcpResource:
           options.mcp?.readMcpResource ??
           (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
-        mcpAuthenticate: () => Effect.succeed(null),
+        mcpAuthenticate: options.mcp?.mcpAuthenticate ?? (() => Effect.succeed(null)),
         mcpSubmitOAuthCallbackUrl: () => Effect.void,
         reconnectMcpServer: () => Effect.void,
         callMcpTool:

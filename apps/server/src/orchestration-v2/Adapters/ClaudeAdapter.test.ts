@@ -39,6 +39,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   ProviderDriverKind,
+  ProviderMcpSignInError,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -5032,6 +5033,60 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),
+  );
+
+  it.effect("starts MCP sign-in only for a server the live query lists", () =>
+    Effect.gen(function* () {
+      const authorizationUrl = "https://linear.example/authorize";
+      const authenticated: Array<string> = [];
+      let statusReply: ClaudeAdapter.ClaudeAgentSdkQuerySession["mcpServerStatus"] = Effect.succeed(
+        [{ name: "linear", status: "needs-auth" }],
+      );
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.suspend(() => statusReply),
+            mcpAuthenticate: (server) =>
+              Effect.sync(() => {
+                authenticated.push(server);
+                return authorizationUrl;
+              }),
+          },
+        },
+      });
+      yield* h.startTurn("Plan the sprint");
+      yield* h.finishTurn("Planned");
+      const mcpSignIn = h.runtime.mcpSignIn!;
+      const providerThread = h.lastProviderThread();
+
+      // A server saved after the process started; Claude would answer "Server not found".
+      assert.deepEqual(
+        yield* Effect.flip(mcpSignIn.start({ providerThread, server: "marked" })),
+        new ProviderMcpSignInError({
+          server: "marked",
+          detail:
+            "Claude hasn't loaded marked in this thread. Start a new thread to sign in to it.",
+        }),
+      );
+      assert.deepEqual(yield* mcpSignIn.start({ providerThread, server: "linear" }), {
+        authorizationUrl,
+      });
+
+      // Claude never answers mcp_status.
+      statusReply = Effect.never;
+      const stalled = yield* mcpSignIn
+        .start({ providerThread, server: "linear" })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(
+        yield* Fiber.join(stalled),
+        new ProviderMcpSignInError({
+          server: "linear",
+          detail: "Claude couldn't start the sign-in to linear.",
+        }),
+      );
+      assert.deepEqual(authenticated, ["linear"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #38284 #38541 MCP app model context rides on turns/steers once and resends after compaction
