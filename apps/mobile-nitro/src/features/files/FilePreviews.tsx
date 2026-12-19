@@ -11,7 +11,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { authorizeAssetDownload, useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -20,15 +20,19 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   alert,
+  cachedFileSize,
   confirmAlert,
+  downloadToCache,
   impactHaptic,
   mediaLibraryKind,
   saveToMediaLibrary,
+  shareCachedFile,
   shareFile,
   shareUrl,
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { createHostMediaCopies, type HostMediaSource } from "./hostMediaCopy.ts";
 
 export type ImageGalleryItem = {
   readonly title: string;
@@ -96,6 +100,8 @@ export function ExternalFilePreview(props: {
 export interface UrlMediaInfo {
   readonly name: string;
   readonly mimeType?: string | undefined;
+  /** The host file behind the URL, so Save and Share reuse one download while it is unchanged. */
+  readonly host?: HostMediaSource | undefined;
 }
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
@@ -149,6 +155,13 @@ function shareFileNameForPlatform(fileName: string): string {
     : `${fileName}${suffix}`;
 }
 
+const hostMediaCopy = createHostMediaCopies({
+  authorize: (source) => authorizeAssetDownload(source.environmentId, source.resource),
+  download: downloadToCache,
+  fileSize: cachedFileSize,
+  now: Date.now,
+});
+
 export async function saveMediaUrlToLibrary(
   url: string,
   media: UrlMediaInfo,
@@ -160,10 +173,14 @@ export async function saveMediaUrlToLibrary(
   const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
+    const fileName = fileNameWithExtension(media.name, mimeType);
+    const copy = media.host ? await hostMediaCopy(media.host, fileName, 0) : null;
+    if (copy === "unauthorized")
+      throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
     await saveToMediaLibrary(
-      url,
+      copy === null || copy === "too-large" ? url : copy.uri,
       mimeType,
-      fileNameWithExtension(media.name, mimeType),
+      fileName,
       toastMessage,
     );
     impactHaptic();
@@ -264,6 +281,21 @@ export async function shareMediaUrl(
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
+    const copy = media.host
+      ? await hostMediaCopy(media.host, fileName, SHARE_FILE_MAX_BYTES)
+      : null;
+    if (copy === "unauthorized")
+      throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
+    if (copy === "too-large") {
+      await confirmShareLinkForLargeVideo(url, resolve);
+      return;
+    }
+    if (copy !== null) {
+      if (!(await shareCachedFile(copy.uri, fileName)) && Platform.OS === "android") {
+        throw new Error(resolve(msg("Try again.")));
+      }
+      return;
+    }
     const response = await platformFetch(url, { signal: controller.signal });
     if (!response.ok)
       throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));

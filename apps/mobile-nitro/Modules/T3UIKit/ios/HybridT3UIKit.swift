@@ -237,6 +237,128 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  private static var mediaCacheDirectory: URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("t3code-media", isDirectory: true)
+  }
+
+  private static func mediaCacheFile(_ fileUrl: String) -> URL? {
+    guard let file = URL(string: fileUrl), file.isFileURL else { return nil }
+    let root = mediaCacheDirectory.standardizedFileURL.path
+    guard file.standardizedFileURL.path.hasPrefix(root + "/") else { return nil }
+    return file
+  }
+
+  func downloadToCache(url: String, fileName: String, maxBytes: Double) throws -> any Promise<String> {
+    return .async {
+      guard let target = URL(string: url) else {
+        throw RuntimeError("Invalid file URL.")
+      }
+      let files = FileManager.default
+      let root = Self.mediaCacheDirectory
+      try files.createDirectory(at: root, withIntermediateDirectories: true)
+      let expired = Date().addingTimeInterval(-24 * 60 * 60)
+      let kept =
+        (try? files.contentsOfDirectory(
+          at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+      for entry in kept {
+        let modified = try? entry.resourceValues(forKeys: [.contentModificationDateKey])
+          .contentModificationDate
+        if let modified, modified < expired {
+          try? files.removeItem(at: entry)
+        }
+      }
+      let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let name = (fileName as NSString).lastPathComponent
+      let file = directory.appendingPathComponent(name.isEmpty ? "media" : name)
+      try files.createDirectory(at: directory, withIntermediateDirectories: true)
+      do {
+        let limit = Int64(maxBytes)
+        if limit <= 0 {
+          let (downloaded, response) = try await URLSession.shared.download(from: target)
+          if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            try? files.removeItem(at: downloaded)
+            throw RuntimeError("Could not download the file (\(http.statusCode)).")
+          }
+          try files.moveItem(at: downloaded, to: file)
+          return file.absoluteString
+        }
+        // Streamed, so a body over the limit stops at its headers or as soon as it passes the limit.
+        let (stream, response) = try await URLSession.shared.bytes(from: target)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+          stream.task.cancel()
+          throw RuntimeError("Could not download the file (\(http.statusCode)).")
+        }
+        if response.expectedContentLength > limit {
+          stream.task.cancel()
+          try? files.removeItem(at: directory)
+          return ""
+        }
+        guard files.createFile(atPath: file.path, contents: nil) else {
+          throw RuntimeError("Could not write the file.")
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        var buffer = Data()
+        buffer.reserveCapacity(64 * 1024)
+        var total: Int64 = 0
+        for try await byte in stream {
+          buffer.append(byte)
+          if buffer.count >= 64 * 1024 {
+            total += Int64(buffer.count)
+            if total > limit {
+              stream.task.cancel()
+              try? files.removeItem(at: directory)
+              return ""
+            }
+            try handle.write(contentsOf: buffer)
+            buffer.removeAll(keepingCapacity: true)
+          }
+        }
+        total += Int64(buffer.count)
+        if total > limit {
+          try? files.removeItem(at: directory)
+          return ""
+        }
+        try handle.write(contentsOf: buffer)
+        return file.absoluteString
+      } catch {
+        // A partial file must never be handed out as a complete copy.
+        try? files.removeItem(at: directory)
+        throw error
+      }
+    }
+  }
+
+  func cachedFileSize(fileUrl: String) throws -> Double {
+    guard let file = Self.mediaCacheFile(fileUrl),
+      let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    else { return -1 }
+    return Double(size)
+  }
+
+  func shareCachedFile(fileUrl: String, fileName: String) throws -> any Promise<Bool> {
+    let _ = fileName
+    return .async { @MainActor in
+      guard let file = Self.mediaCacheFile(fileUrl),
+        FileManager.default.fileExists(atPath: file.path),
+        let presenter = topViewController()
+      else {
+        return false
+      }
+      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = presenter.view
+        share.popoverPresentationController?.sourceRect = CGRect(
+          x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+        share.popoverPresentationController?.permittedArrowDirections = []
+        share.completionWithItemsHandler = { _, completed, _, _ in
+          continuation.resume(returning: completed)
+        }
+        presenter.present(share, animated: true)
+      }
+    }
+  }
+
   func saveToMediaLibrary(url: String, mimeType: String, name: String, toastMessage: String) throws
     -> any Promise<Void>
   {

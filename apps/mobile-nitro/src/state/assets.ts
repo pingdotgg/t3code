@@ -29,6 +29,9 @@ const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: strin
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
 export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
 
+// Apart from the URLs on screen: re-signing one of those would reload the media it shows.
+const downloadAssetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
+
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
@@ -143,4 +146,27 @@ export async function refreshAssetUrl(
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
+}
+
+/**
+ * Asks the host to authorize a download of `resource` now. Resolves its signed URL with the
+ * server's file revision, or null when it cannot. The URL on screen is left as it is.
+ */
+export async function authorizeAssetDownload(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+) {
+  const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+  if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+  const atom = downloadAssetEnvironment.createUrl({ environmentId, input: { resource } });
+  const result = await executeAtomQuery(appAtomRegistry, atom, {
+    label: atom.label?.[0] ?? "asset url",
+    refresh: true,
+    reportFailure: false,
+  });
+  if (result._tag === "Failure") return null;
+  const connection = appAtomRegistry.get(connectionAtom);
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  return state._tag === "Success" ? state : null;
 }

@@ -178,6 +178,18 @@ export declare class T3UIKit extends HybridObject {
   shareFile(base64: string, fileName: string): Promise<boolean>;
 
   /**
+   * Downloads `url` to a file named `fileName` in the app's cache and resolves its file URL, or ""
+   * when the body is larger than `maxBytes` (0 for no limit). Copies older than a day are removed.
+   */
+  downloadToCache(url: string, fileName: string, maxBytes: number): Promise<string>;
+
+  /** The size in bytes of the file at a `downloadToCache` URL, or -1 when it is no longer there. */
+  cachedFileSize(fileUrl: string): number;
+
+  /** `shareFile` for a `downloadToCache` URL, which stays in the cache afterwards. */
+  shareCachedFile(fileUrl: string, fileName: string): Promise<boolean>;
+
+  /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
    * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
    */

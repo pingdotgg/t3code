@@ -79,6 +79,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -560,29 +561,102 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
       val file = File(dir, safeName)
       withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
+      shareCacheFile(file, safeName)
+    }
+
+  private suspend fun shareCacheFile(file: File, safeName: String): Boolean =
+    suspendCancellableCoroutine { cont ->
+      mainHandler.post {
+        val activity = runCatching { AndroidHost.activity }.getOrNull()
+        if (activity == null) {
+          if (cont.isActive) cont.resume(false)
+          return@post
+        }
+        val ok = runCatching {
+          val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+          val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+          val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
           }
-          val ok = runCatching {
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            val intent = Intent(Intent.ACTION_SEND).apply {
-              type = mime
-              putExtra(Intent.EXTRA_STREAM, uri)
-              putExtra(Intent.EXTRA_SUBJECT, safeName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          activity.startActivity(Intent.createChooser(intent, safeName))
+          true
+        }.getOrDefault(false)
+        if (cont.isActive) cont.resume(ok)
+      }
+    }
+
+  private fun mediaCacheFile(fileUrl: String): File? {
+    val root = File(AndroidHost.context.cacheDir, "t3code/media").canonicalFile
+    val file = Uri.parse(fileUrl).path?.let { File(it).canonicalFile } ?: return null
+    return if (file.startsWith(root) && file.isFile) file else null
+  }
+
+  override fun downloadToCache(url: String, fileName: String, maxBytes: Double): Promise<String> =
+    Promise.async {
+      withContext(Dispatchers.IO) {
+        val root = File(AndroidHost.context.cacheDir, "t3code/media").apply { mkdirs() }
+        val expired = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        root.listFiles()?.forEach { if (it.lastModified() < expired) it.deleteRecursively() }
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "media" }
+        val dir = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
+        val file = File(dir, safeName)
+        val limit = maxBytes.toLong()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 15_000
+          readTimeout = 60_000
+          instanceFollowRedirects = true
+        }
+        try {
+          val status = connection.responseCode
+          if (status !in 200..299) {
+            error("Could not download the file ($status).")
+          }
+          var tooLarge = limit > 0 && connection.contentLengthLong > limit
+          if (!tooLarge) {
+            connection.inputStream.use { from ->
+              file.outputStream().use { to ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                  val read = from.read(buffer)
+                  if (read < 0) break
+                  total += read
+                  if (limit > 0 && total > limit) {
+                    tooLarge = true
+                    break
+                  }
+                  to.write(buffer, 0, read)
+                }
+              }
             }
-            activity.startActivity(Intent.createChooser(intent, safeName))
-            true
-          }.getOrDefault(false)
-          if (cont.isActive) cont.resume(ok)
+          }
+          if (tooLarge) {
+            dir.deleteRecursively()
+            ""
+          } else {
+            Uri.fromFile(file).toString()
+          }
+        } catch (error: Throwable) {
+          // A partial file must never be handed out as a complete copy.
+          dir.deleteRecursively()
+          throw error
+        } finally {
+          connection.disconnect()
         }
       }
+    }
+
+  override fun cachedFileSize(fileUrl: String): Double =
+    mediaCacheFile(fileUrl)?.length()?.toDouble() ?: -1.0
+
+  override fun shareCachedFile(fileUrl: String, fileName: String): Promise<Boolean> =
+    Promise.async {
+      val file = withContext(Dispatchers.IO) { mediaCacheFile(fileUrl) }
+      if (file == null) false else shareCacheFile(file, fileName)
     }
 
   override fun saveToMediaLibrary(

@@ -360,6 +360,24 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
   return native.shareFile(Base64.encode(bytes), fileName);
 }
 
+/** See T3UIKit.downloadToCache. */
+export function downloadToCache(url: string, fileName: string, maxBytes: number): Promise<string> {
+  native ??= new T3UIKit();
+  return native.downloadToCache(url, fileName, maxBytes);
+}
+
+/** See T3UIKit.cachedFileSize. */
+export function cachedFileSize(fileUrl: string): number {
+  native ??= new T3UIKit();
+  return native.cachedFileSize(fileUrl);
+}
+
+/** See T3UIKit.shareCachedFile. */
+export function shareCachedFile(fileUrl: string, fileName: string): Promise<boolean> {
+  native ??= new T3UIKit();
+  return native.shareCachedFile(fileUrl, fileName);
+}
+
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;
 // Photos only takes the containers AVFoundation reads; Android's MediaStore takes any of these.
 const LIBRARY_VIDEO_MIME_TYPE =
