@@ -282,16 +282,17 @@ function writeLine(
   insert: boolean,
 ): Line {
   const length = lineWidth(line);
-  if (col === length) {
+  if (col >= length) {
     const runs = line.slice();
+    const pad = col - length;
+    if (pad > 0) pushRun(runs, { pen: "", text: " ".repeat(pad) });
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + width);
-    lineLengths.set(runs, lineLength(line) + text.length);
+    lineWidths.set(runs, col + width);
+    lineLengths.set(runs, lineLength(line) + pad + text.length);
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
-  if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
+  for (const run of sliceLine(line, 0, col, true)) pushRun(runs, run);
   pushRun(runs, { pen, text });
   for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
   lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
@@ -576,11 +577,13 @@ class Terminal {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
-    if (this.col === length && this.owned.has(line)) {
+    if (!insert && this.col >= length && this.owned.has(line)) {
       const units = lineLength(line);
+      const pad = this.col - length;
+      if (pad > 0) pushRun(line as Array<Run>, { pen: "", text: " ".repeat(pad) });
       pushRun(line as Array<Run>, { pen: this.pen, text });
-      lineWidths.set(line, length + width);
-      lineLengths.set(line, units + text.length);
+      lineWidths.set(line, this.col + width);
+      lineLengths.set(line, units + pad + text.length);
     } else if (
       insert ||
       this.col > length ||
@@ -901,6 +904,8 @@ class Terminal {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
+    else if (code === 0x09)
+      this.moveTo(this.row, (Math.floor(this.col / SAVED_TAB_WIDTH) + 1) * SAVED_TAB_WIDTH);
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
@@ -933,7 +938,7 @@ class Terminal {
       this.row === this.lines.length - 1 &&
       input.includes("\n") &&
       // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
-      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      !/[^\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
       this.feedPlainLines(input)
     ) {
       return "";
@@ -944,7 +949,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
+      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
         continue;
       }
       flush(index);
@@ -963,7 +968,7 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\t\n\v\f\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });

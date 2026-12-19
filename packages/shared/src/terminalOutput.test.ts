@@ -261,7 +261,7 @@ describe("appendTerminalOutput under adversarial output", () => {
     expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
   });
 
-  it("moves forward one tab stop per forward tab count, as saved output does", () => {
+  it("redraws a status after advancing with CSI I", () => {
     // `tput -T ansi ht` writes CSI I instead of a literal tab.
     expect(feed(["lint:   FAIL\r\u001b[", "IPASS"]).text).toBe("lint:   PASS");
     for (const [line, expected] of [
@@ -271,6 +271,11 @@ describe("appendTerminalOutput under adversarial output", () => {
       expect(feed([line]).text).toBe(expected);
       expect(terminalOutputReplayLineEdits(line)).toBe(expected);
     }
+  });
+
+  it("redraws a status after advancing with a literal tab", () => {
+    expect(feed(["lint:   FAIL", "\r\tPASS"]).text).toBe("lint:   PASS");
+    expect(feed(["a\tFAIL\n", "\u001b[A\r\tPASS"]).text).toBe("a       PASS\n");
   });
 });
 
