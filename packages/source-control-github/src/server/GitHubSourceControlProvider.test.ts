@@ -480,6 +480,73 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  // regression: #60507 every branch of a missing repository asked GitHub about it again
+  it.effect("stops asking in the background about a repository GitHub could not find", () => {
+    let missing = true;
+    let fingerprint = "first";
+    const { layer, graphqlCalls } = harness({
+      remotes,
+      api: {
+        withRepositoryAccount: (input, effect) =>
+          Effect.provideService(effect, GitHubRequestPolicy.GitHubCredentialRepository, {
+            host: input.host,
+            repository: input.repository ?? "",
+            held: { token: Redacted.make("token"), fingerprint },
+          }),
+      },
+      graphql: ({ name }) => (missing && name === "web" ? null : { pullRequests: { nodes: [] } }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const read = (headSelector: string, options?: { repository?: string; user?: boolean }) =>
+        Effect.gen(function* () {
+          const before = graphqlCalls.length;
+          const fiber = yield* gh
+            .listChangeRequests({
+              cwd: "/repo",
+              headSelector,
+              state: "all",
+              ...(options?.repository === undefined ? {} : { repository: options.repository }),
+            })
+            .pipe(
+              Effect.provideService(SourceControlRateLimit.Interactive, options?.user === true),
+              Effect.exit,
+              Effect.forkChild,
+            );
+          yield* TestClock.adjust("500 millis");
+          const exit = yield* Fiber.join(fiber);
+          return [exit._tag, graphqlCalls.length - before] as const;
+        });
+      const first = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "one", state: "all" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const refused = yield* Fiber.join(first);
+      assert.strictEqual(refused.reason, "not-found");
+      assert.include(refused.detail, "could not find the repository acme/web");
+
+      assert.deepStrictEqual(yield* read("two"), ["Failure", 0]);
+      const cooled = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "two", state: "all" })
+        .pipe(Effect.flip);
+      assert.deepStrictEqual([cooled.reason, cooled.detail], [refused.reason, refused.detail]);
+      // Another repository, the user's own action and another credential are all still asked.
+      assert.deepStrictEqual(yield* read("two", { repository: "acme/other" }), ["Success", 1]);
+      assert.deepStrictEqual(yield* read("two", { user: true }), ["Failure", 1]);
+      fingerprint = "second";
+      assert.deepStrictEqual(yield* read("two"), ["Failure", 1]);
+      fingerprint = "first";
+      assert.deepStrictEqual(yield* read("three"), ["Failure", 0]);
+
+      yield* TestClock.adjust("30 minutes");
+      assert.deepStrictEqual(yield* read("three"), ["Failure", 1]);
+      missing = false;
+      assert.deepStrictEqual(yield* read("three"), ["Failure", 0]);
+      assert.deepStrictEqual(yield* read("three", { user: true }), ["Success", 1]);
+      assert.deepStrictEqual(yield* read("four"), ["Success", 1]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names why GitHub would not open a pull request", () => {
     let refusal: GitHubRequestPolicy.GitHubApiError =
       new GitHubRequestPolicy.GitHubApiResponseError({

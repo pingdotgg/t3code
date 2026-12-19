@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -552,6 +553,9 @@ const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW = "500 millis";
 const BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT = 25;
 const HEAD_LOOKUP_MAX_RESPONSE_BYTES = 16_000_000;
 const OWNER_HEAD_SCAN_LIMIT = 100;
+// Each branch backs off on its own, so without this a missing repository is asked about per branch.
+const UNREADABLE_REPOSITORY_COOLDOWN = Duration.minutes(30);
+const UNREADABLE_REPOSITORY_CAPACITY = 256;
 
 function trimmed(value: string): string | null {
   const text = value.trim();
@@ -703,6 +707,91 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW),
   );
 
+  const readByHead = Effect.fnUntraced(function* (input: {
+    readonly locator: GitHubRepositoryLocator;
+    readonly headSelector: string;
+    readonly state: PullRequestListState;
+    readonly limit: number;
+    readonly allowReserve: boolean;
+  }) {
+    const { locator } = input;
+    const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
+    const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
+    const headRefName = ownerMatch?.[2] ?? input.headSelector.trim();
+    if (ownerMatch) {
+      // GraphQL cannot filter heads by owner, and names like a fork's `main` match thousands.
+      const query = new URLSearchParams({
+        head: `${ownerMatch[1]}:${headRefName}`,
+        state: input.state === "all" || input.state === "open" ? input.state : "closed",
+        sort: "created",
+        direction: "desc",
+        per_page: String(OWNER_HEAD_SCAN_LIMIT),
+      });
+      const response = yield* rest(
+        {
+          host: locator.host,
+          operation: "listPullRequestsByHead",
+          allowReserve: input.allowReserve,
+          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls?${query}`,
+        },
+        repositoryUnreadable(locator),
+      );
+      const decoded = decodeRestPullRequests(response.body);
+      if (Result.isFailure(decoded)) {
+        return yield* failure("GitHub returned an invalid change request list.", decoded.failure);
+      }
+      return decoded.success
+        .flatMap((entry) => {
+          const node = Option.getOrNull(decodePullRequestNode(restPullRequestNode(entry)));
+          const record = node === null ? null : toPullRequestRecord(node);
+          return record === null ? [] : [record];
+        })
+        .filter((row) => input.state === "all" || row.state === input.state)
+        .slice(0, limit);
+    }
+    const result = yield* graphqlRead(
+      {
+        host: locator.host,
+        operation: "listPullRequestsByHead",
+        allowReserve: input.allowReserve,
+        // 50 default-branch lookups can each match 100 fork PRs and exceed the usual cap.
+        maxResponseBytes: HEAD_LOOKUP_MAX_RESPONSE_BYTES,
+      },
+      "GitHub returned an invalid change request list.",
+      GraphQLResolver.request(
+        {
+          owner: locator.owner,
+          name: locator.name,
+          head: headRefName,
+          states: GRAPHQL_STATES[input.state],
+          first: limit,
+        },
+        input.allowReserve ? interactiveHeadResolver : backgroundHeadResolver,
+      ),
+      repositoryUnreadable(locator),
+    );
+    if (result.repository === null) {
+      return yield* fromGitHubApiError(
+        new GitHubRequestPolicy.GitHubApiNotFoundError({
+          host: locator.host,
+          operation: "listPullRequestsByHead",
+        }),
+        repositoryUnreadable(locator),
+      );
+    }
+    return (result.repository.pullRequests.nodes ?? []).flatMap((entry) => {
+      const node = Option.getOrNull(decodePullRequestNode(entry));
+      const record = node === null ? null : toPullRequestRecord(node);
+      return record === null ? [] : [record];
+    });
+  });
+
+  // Keyed by repository and credential, so a changed remote or login asks GitHub again at once.
+  const unreadableRepositories = new Map<
+    string,
+    { readonly until: number; readonly failure: GitHubFailure }
+  >();
+
   const listByHead = Effect.fn("GitHubSourceControlProvider.listByHead")(function* (input: {
     readonly cwd: string;
     readonly headSelector: string;
@@ -719,81 +808,47 @@ export const make = Effect.gen(function* () {
         ? base
         : parseGitHubRepositorySelector(input.repository, base.host);
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
-    const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
-    const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
-    const headRefName = ownerMatch?.[2] ?? input.headSelector.trim();
-    if (ownerMatch) {
-      // GraphQL cannot filter heads by owner, and names like a fork's `main` match thousands.
-      const query = new URLSearchParams({
-        head: `${ownerMatch[1]}:${headRefName}`,
-        state: input.state === "all" || input.state === "open" ? input.state : "closed",
-        sort: "created",
-        direction: "desc",
-        per_page: String(OWNER_HEAD_SCAN_LIMIT),
-      });
-      const response = yield* asAccountOf(
-        locator,
-        rest(
-          {
-            host: locator.host,
-            operation: "listPullRequestsByHead",
-            allowReserve: input.allowReserve,
-            path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls?${query}`,
-          },
-          repositoryUnreadable(locator),
-        ),
-      );
-      const decoded = decodeRestPullRequests(response.body);
-      if (Result.isFailure(decoded)) {
-        return yield* failure("GitHub returned an invalid change request list.", decoded.failure);
-      }
-      return decoded.success
-        .flatMap((entry) => {
-          const node = Option.getOrNull(decodePullRequestNode(restPullRequestNode(entry)));
-          const record = node === null ? null : toPullRequestRecord(node);
-          return record === null ? [] : [record];
-        })
-        .filter((row) => input.state === "all" || row.state === input.state)
-        .slice(0, limit);
-    }
-    const result = yield* asAccountOf(
+    return yield* asAccountOf(
       locator,
-      graphqlRead(
-        {
-          host: locator.host,
-          operation: "listPullRequestsByHead",
-          allowReserve: input.allowReserve,
-          // 50 default-branch lookups can each match 100 fork PRs and exceed the usual cap.
-          maxResponseBytes: HEAD_LOOKUP_MAX_RESPONSE_BYTES,
-        },
-        "GitHub returned an invalid change request list.",
-        GraphQLResolver.request(
-          {
-            owner: locator.owner,
-            name: locator.name,
-            head: headRefName,
-            states: GRAPHQL_STATES[input.state],
-            first: limit,
-          },
-          input.allowReserve ? interactiveHeadResolver : backgroundHeadResolver,
-        ),
-        repositoryUnreadable(locator),
-      ),
+      Effect.gen(function* () {
+        const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+        const chosen = yield* GitHubRequestPolicy.GitHubCredentialRepository;
+        const key = [
+          locator.host.toLowerCase(),
+          locator.owner.toLowerCase(),
+          locator.name.toLowerCase(),
+          pinned?.credentialFingerprint ?? chosen?.held?.fingerprint ?? "",
+        ].join("\u0000");
+        const now = yield* Clock.currentTimeMillis;
+        const unreadable = unreadableRepositories.get(key);
+        // A user's own action still asks: it is how a repository made since is noticed early.
+        if (unreadable !== undefined && now < unreadable.until && !input.allowReserve) {
+          return yield* unreadable.failure;
+        }
+        return yield* readByHead({ ...input, locator }).pipe(
+          Effect.tap(() => Effect.sync(() => unreadableRepositories.delete(key))),
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (
+                error.reason !== "not-found" ||
+                (isGitHubApiNotFoundError(error.cause) && error.cause.repositoryVisible === true)
+              ) {
+                return;
+              }
+              unreadableRepositories.delete(key);
+              if (unreadableRepositories.size >= UNREADABLE_REPOSITORY_CAPACITY) {
+                const oldest = unreadableRepositories.keys().next().value;
+                if (oldest !== undefined) unreadableRepositories.delete(oldest);
+              }
+              unreadableRepositories.set(key, {
+                until: now + Duration.toMillis(UNREADABLE_REPOSITORY_COOLDOWN),
+                failure: error,
+              });
+            }),
+          ),
+        );
+      }),
     );
-    if (result.repository === null) {
-      return yield* fromGitHubApiError(
-        new GitHubRequestPolicy.GitHubApiNotFoundError({
-          host: locator.host,
-          operation: "listPullRequestsByHead",
-        }),
-        repositoryUnreadable(locator),
-      );
-    }
-    return (result.repository.pullRequests.nodes ?? []).flatMap((entry) => {
-      const node = Option.getOrNull(decodePullRequestNode(entry));
-      const record = node === null ? null : toPullRequestRecord(node);
-      return record === null ? [] : [record];
-    });
   });
 
   const readPullRequest = Effect.fn("GitHubSourceControlProvider.readPullRequest")(
