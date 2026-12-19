@@ -741,13 +741,13 @@ const make = Effect.gen(function* () {
             input.projectId,
           ).settings;
           const modelSelection =
-            settings.sourceControlWriterModelSelection === null
-              ? settings.textGenerationModelSelection
-              : ServerSettings.resolveSourceControlWriterModelSelection(
+            settings.sourceControlWriterModelSelection !== null
+              ? ServerSettings.resolveSourceControlWriterModelSelection(
                   settings,
                   yield* providerRegistry.getProviders,
                   input.projectId,
-                );
+                )
+              : input.modelSelection;
           return yield* textGeneration
             .generateBranchName({
               naming: {
