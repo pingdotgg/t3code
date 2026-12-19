@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   directories: new Set<string>(),
+  files: new Set<string>(),
   deleted: vi.fn(),
   download: vi.fn(),
   copy: vi.fn(),
@@ -53,6 +54,14 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    get exists(): boolean {
+      return mocks.files.has(this.uri);
+    }
+
+    get size(): number {
+      return 1;
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
@@ -88,6 +97,7 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
+  mocks.files.clear();
   mocks.deleted.mockReset();
   mocks.download.mockReset();
   mocks.copy.mockReset();
@@ -95,7 +105,10 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
-  mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
+  mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => {
+    mocks.files.add(file.uri);
+    return file;
+  });
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
   mocks.shareFromSource.mockResolvedValue(undefined);
@@ -197,5 +210,16 @@ describe("repeated actions on one host file", () => {
     savedAgain?.dispose();
 
     expect(mocks.download).toHaveBeenCalledTimes(1);
+
+    // A file regenerated at the same path, or a copy the OS reclaimed, downloads again.
+    (
+      await downloadAttachmentForPreview({ ...revisioned("signed-d"), fileRevision: "rev-2" })
+    )?.dispose();
+    expect(mocks.download).toHaveBeenCalledTimes(2);
+    mocks.files.clear();
+    (
+      await downloadAttachmentForPreview({ ...revisioned("signed-e"), fileRevision: "rev-2" })
+    )?.dispose();
+    expect(mocks.download).toHaveBeenCalledTimes(3);
   });
 });

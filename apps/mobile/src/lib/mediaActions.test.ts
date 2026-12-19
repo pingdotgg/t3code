@@ -43,8 +43,8 @@ vi.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
 }));
 vi.mock("../state/assets", () => ({
-  useRefreshAssetUrl: (environmentId: string, resource: unknown) => () =>
-    state.refresh(environmentId, resource),
+  useRefreshAssetUrlSuccess: (environmentId: string, resource: unknown) => async () =>
+    resource === null ? null : state.refresh(environmentId, resource),
 }));
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
@@ -111,7 +111,9 @@ function hostSource(_tag: "workspace-file" | "media-file" = "media-file"): Media
 beforeEach(() => {
   state.sessions.clear();
   state.sessions.set(environmentId, denied);
-  state.refresh.mockReset().mockResolvedValue("https://host.test/image.png");
+  state.refresh
+    .mockReset()
+    .mockResolvedValue({ url: "https://host.test/image.png", fileRevision: "rev-1" });
   state.download.mockReset().mockResolvedValue(undefined);
   state.downloadPreview.mockReset();
   state.saveImage.mockReset().mockResolvedValue(undefined);
@@ -147,6 +149,19 @@ it.each([false, true])("uses the media environment's grant (allowed: %s)", async
 
   expect(state.refresh).toHaveBeenCalledTimes(allowed ? 1 : 0);
   expect(state.download).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+it("mints a file viewer's workspace file as a media file so its download can be reused", async () => {
+  state.sessions.set(environmentId, granted);
+
+  await useMediaActions(hostSource("workspace-file")).share();
+
+  expect(state.refresh).toHaveBeenCalledExactlyOnceWith(environmentId, {
+    _tag: "media-file",
+    threadId,
+    path: "/repo/image.png",
+  });
+  expect(state.download).toHaveBeenCalledWith(expect.objectContaining({ fileRevision: "rev-1" }));
 });
 
 it.each(["https://cdn.test/image.png", "file:///device/image.png"])(
