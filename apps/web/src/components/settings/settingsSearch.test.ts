@@ -127,6 +127,11 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
+  it("hides desktop-only settings from browser search", () => {
+    expect(getSettingsSearchTargetScope("history-swipe-navigation")).not.toBeNull();
+    expect(searchSettings("horizontal wheel")).toEqual([]);
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,

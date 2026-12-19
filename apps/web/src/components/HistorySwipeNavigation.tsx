@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import { cn, isMacPlatform } from "../lib/utils";
 import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../navigationHistory";
 
@@ -114,6 +115,12 @@ export function isMomentumTail(deltas: readonly number[]): boolean {
  * macOS only: on Windows and Linux a mouse tilt wheel is indistinguishable from a trackpad swipe.
  */
 export function HistorySwipeNavigation() {
+  const enabled = useClientSettings((settings) => settings.historySwipeNavigation);
+  const hydrated = useClientSettingsHydrated();
+  return hydrated && enabled ? <HistorySwipeNavigationHandler /> : null;
+}
+
+function HistorySwipeNavigationHandler() {
   const [swipe, setSwipe] = useState<SwipeIndicatorState | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
@@ -197,6 +204,7 @@ function SwipeIndicator({ direction, progress, y, bounds, tracking }: SwipeIndic
   return (
     <div
       aria-hidden="true"
+      data-testid="history-swipe-indicator"
       className="pointer-events-none fixed z-100 overflow-hidden"
       style={bounds}
     >
