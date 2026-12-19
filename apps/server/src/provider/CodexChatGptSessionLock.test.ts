@@ -3,10 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSetupError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 
@@ -47,4 +49,33 @@ it.live("excludes another process and releases after the credential update", () 
       assert.strictEqual(yield* probe(directory), "acquired");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "fails with a typed ProviderSetupError instead of a defect when the lock is compromised",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+        const exit = yield* withChatGptSessionLock(
+          directory,
+          "session",
+          instanceId,
+          Effect.gen(function* () {
+            yield* fs.remove(NodePath.join(directory, "session.bin.lock"), { recursive: true });
+            yield* Effect.sync(() => vi.advanceTimersByTime(10_000));
+            return yield* Effect.never;
+          }),
+        ).pipe(Effect.exit);
+        assert.strictEqual(Exit.isFailure(exit), true);
+        if (Exit.isFailure(exit)) {
+          assert.strictEqual(Cause.hasDies(exit.cause), false);
+          const error = Cause.squash(exit.cause);
+          assert.instanceOf(error, ProviderSetupError);
+        }
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );
