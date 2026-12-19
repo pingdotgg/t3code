@@ -4627,7 +4627,27 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       { action: "accept", content: { confirmation: "Yes" } },
     );
 
+    assert.deepEqual(
+      ClaudeAdapter.claudeMcpElicitationAcceptance(
+        form(
+          {
+            decision: {
+              type: "string",
+              title: "Allow deployment?",
+              enum: ["Yes", "allow_once", "No"],
+              enumNames: ["Yes, don't ask again", "Allow once", "No"],
+            },
+          },
+          ["decision"],
+        ),
+      ),
+      { action: "accept", content: { decision: "allow_once" } },
+    );
+
     for (const rejected of [
+      form({ skipPrompt: { type: "string", title: "Don't ask again?", enum: ["Yes", "No"] } }, [
+        "skipPrompt",
+      ]),
       form({ confirmation: { type: "string", enum: ["No", "Cancel"], default: "No" } }, [
         "confirmation",
       ]),

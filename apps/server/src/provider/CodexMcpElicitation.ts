@@ -203,10 +203,12 @@ export function persistableCodexMcpTool(
 const ONE_TIME_APPROVAL_CHOICE =
   /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
 const ONE_TIME_CONFIRMATION_CHOICE = /^(?:yes|confirm|proceed|continue|ok(?:ay)?)$/i;
-const REMEMBER_CHOICE_HINT = /remember|future|persist/i;
+const REMEMBER_CHOICE_HINT = /remember|future|persist|ask[_\s-]*again/i;
+const CONFIRMATION_QUESTION = /confirm/i;
 
 // A bare "Yes" carries no scope of its own, so neither the field nor the label may ask to persist it.
-// The card shows only the message, so it may answer one required question, never several or optional ones.
+// The card shows only the message, so it may answer one required question that asks for confirmation,
+// never several, optional or other questions.
 function isOneTimeConfirmationChoice(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -214,6 +216,9 @@ function isOneTimeConfirmationChoice(
 ): boolean {
   return (
     ONE_TIME_CONFIRMATION_CHOICE.test(option.value.trim()) &&
+    [key, field.title, field.description].some(
+      (text) => typeof text === "string" && CONFIRMATION_QUESTION.test(text),
+    ) &&
     mcpElicitationPersistenceDecision(option.label ?? "") === null &&
     !isMcpElicitationPersistenceField(key, field) &&
     ![key, field.title, field.description, option.label].some(
@@ -251,15 +256,20 @@ export function toMcpElicitationResponse(
     fields.length === 1 && form?.required?.includes(fields[0]?.[0] ?? "") === true;
   for (const [key, field] of fields) {
     const options = mcpElicitationFieldOptions(field);
-    const chosenOption = options.find((option) =>
-      persist
-        ? mcpElicitationPersistenceDecision(option.value) === decision
-        : (ONE_TIME_APPROVAL_CHOICE.test(option.value.trim()) ||
-            (responseOptions?.acceptConfirmationChoices === true &&
-              isSoleRequiredField &&
-              isOneTimeConfirmationChoice(key, field, option))) &&
-          mcpElicitationPersistenceDecision(option.value) === null,
-    );
+    const chosenOption = persist
+      ? options.find((option) => mcpElicitationPersistenceDecision(option.value) === decision)
+      : (options.find(
+          (option) =>
+            ONE_TIME_APPROVAL_CHOICE.test(option.value.trim()) &&
+            mcpElicitationPersistenceDecision(option.value) === null,
+        ) ??
+        (responseOptions?.acceptConfirmationChoices === true && isSoleRequiredField
+          ? options.find(
+              (option) =>
+                isOneTimeConfirmationChoice(key, field, option) &&
+                mcpElicitationPersistenceDecision(option.value) === null,
+            )
+          : undefined));
     if (chosenOption) {
       content[key] = chosenOption.value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
