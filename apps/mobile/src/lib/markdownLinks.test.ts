@@ -33,6 +33,13 @@ describe("resolveMarkdownLinkPresentation", () => {
       label: "AGENTS.md",
       path: "AGENTS.md",
     });
+    expect(resolveMarkdownLinkPresentation("GEMINI.md")).toEqual({
+      kind: "file",
+      href: "GEMINI.md",
+      icon: "gemini",
+      label: "GEMINI.md",
+      path: "GEMINI.md",
+    });
     expect(resolveMarkdownLinkPresentation("package.json")).toEqual({
       kind: "file",
       href: "package.json",

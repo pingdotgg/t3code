@@ -137,6 +137,7 @@ export const fileIconAssets: Record<string, string> = {
   elixir: "nitro_image_a9e27e48e590b0492c8ed629a8056c5f48f97bbd73c1eccb5e0eccbea38144a1",
   eslint: "nitro_image_92cdbef22890012def815d5a2144755a760a8bb85ab712e149b00574fe66e25e",
   font: "nitro_image_57472d14945902755f1860c9772e44d400a351c6f884fb40ca95973f12c510c9",
+  gemini: "nitro_image_dbf7664839e4dfc9c6e32d37731786540fdb30a9c875725f949c4aa585700548",
   git: "nitro_image_9493e5a08324897bb7c96033cb4504a48ccd028557f7598ca78e9ca8a99ff65d",
   go: "nitro_image_1346d4874da70621bc4954d8042a088b722bb1ab397d08522d32ddbcd7a38d52",
   graphql: "nitro_image_44569a17cd4d0bf138ffb5ffa391be0dfb518732f502017ed0d4f84493837ff3",
