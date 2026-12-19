@@ -177,6 +177,28 @@ export interface BotQuestionDraft {
   readonly sent?: string;
 }
 
+type BotAnswerBatch = ReadonlyArray<{ readonly question: BotQuestion; readonly answer: string }>;
+
+/** Locks a batch as sent and keeps each question's picks, so a failed send can give them back. */
+export function withBotAnswersSent(drafts: BotQuestionDrafts, batch: BotAnswerBatch) {
+  const next = new Map(drafts);
+  for (const { question, answer } of batch) {
+    const key = botQuestionKey(question);
+    next.set(key, { ...next.get(key), sent: answer });
+  }
+  return next;
+}
+
+/** Unlocks sent questions with the picks they had, for a send that failed or never reached the bot. */
+export function withoutBotAnswersSent(drafts: BotQuestionDrafts, keys: Iterable<string>) {
+  const next = new Map(drafts);
+  for (const key of keys) {
+    const { sent: _sent, ...picks } = next.get(key) ?? {};
+    next.set(key, picks);
+  }
+  return next;
+}
+
 export type BotQuestionDrafts = ReadonlyMap<string, BotQuestionDraft>;
 
 /** Kept for the session, so closing the bot's pane or drawer keeps the owner's picks. */
@@ -199,9 +221,10 @@ export function botQuestionAnswer(
 // The bot's prompt hook finds this message by its first line and records the JSON on its last.
 export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
 
-export function formatBotQuestionAnswers(
-  answers: ReadonlyArray<{ readonly question: BotQuestion; readonly answer: string }>,
-): string {
+export const isBotAnswersMessage = (text: string | undefined) =>
+  text?.startsWith(`${BOT_ANSWERS_MARKER}\n`) === true;
+
+export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
   return [
     BOT_ANSWERS_MARKER,

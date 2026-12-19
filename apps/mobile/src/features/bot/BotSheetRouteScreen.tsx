@@ -18,7 +18,7 @@ import {
   ThreadId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -337,23 +337,35 @@ function BotWorkButton(props: {
   const botShell = useQuietThreadShell(
     scopeThreadRef(props.environmentId, botThreadId(props.environmentId)),
   );
-  const { waiting } = useBotQuestions(props.environmentId, botShell);
+  const count = useBotQuestions(props.environmentId, botShell).waiting;
   return (
     <View>
       <IconButton
         icon="sidebar.right"
-        accessibilityLabel={gt`Agents, questions, and to-dos`}
+        accessibilityLabel={
+          count === 0
+            ? gt`Agents, questions, and to-dos`
+            : gt`${plural(
+                { count },
+                {
+                  one: part`Agents, questions, and to-dos, ${{ count }} question waiting`,
+                  other: part`Agents, questions, and to-dos, ${{ count }} questions waiting`,
+                },
+              )}`
+        }
         selected={props.shown}
         variant={props.shown ? "tonal" : "standard"}
         onPress={props.onPress}
       />
-      {waiting > 0 ? (
+      {count > 0 ? (
         <View
           pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-warning px-1"
         >
           <Text className="text-3xs font-t3-medium tabular-nums text-warning-foreground">
-            {waiting}
+            {count}
           </Text>
         </View>
       ) : null}

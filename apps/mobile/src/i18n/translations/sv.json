@@ -12712,6 +12712,7 @@
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
   "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
   "ef5edd2b47698b04": "Väntar på ditt svar",
+  "c6fda216837ebf4e": "Skickat till boten",
   "639348f571c60d8b": "Stängda frågor",
   "b66b7f57300969f6": "Det gick inte att läsa frågorna.",
   "3e56a26d0d9459e4": "Frågelistan har ett format som den här versionen inte kan läsa.",
@@ -12728,6 +12729,7 @@
     ]
   ],
   "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
+  "64464b63d87c3af8": "Svara igen",
   "8ae9247689a73694": "Utelämnas vid nästa sändning",
   "72962eee84a18d12": "Ta med igen",
   "e98f16604c716911": "Rekommenderat",
@@ -14496,6 +14498,16 @@
   "6f912b1f808787d4": ["Fäst ", ["name"]],
   "e5e2176f7186dfa4": "Stäng boten",
   "94b0af4a55f04ff6": "Agenter, frågor och uppgifter",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agenter, frågor och uppgifter, ", ["count"], " fråga väntar"],
+        "other": ["Agenter, frågor och uppgifter, ", ["count"], " frågor väntar"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Öppna boten",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Välj botens dator",

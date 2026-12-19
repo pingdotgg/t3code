@@ -8,10 +8,13 @@ import {
   botQuestionAnswer,
   botThreadAgent,
   formatBotQuestionAnswers,
+  isBotAnswersMessage,
   parseBotQuestionGroups,
   parseBotTodoGroups,
   parseBotTodoRuns,
   type BotQuestion,
+  withBotAnswersSent,
+  withoutBotAnswersSent,
 } from "./botWork.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -206,5 +209,28 @@ describe("formatBotQuestionAnswers", () => {
         { id: 2, answer: "my own\nanswer" },
       ],
     });
+  });
+});
+
+describe("withBotAnswersSent", () => {
+  it("locks a sent batch and gives each question its picks back when unlocked", () => {
+    const first = question(1, "pending");
+    const second = question(2, "pending");
+    const drafts = new Map([
+      ["1", { choice: "morning" }],
+      ["2", { custom: "at noon" }],
+    ]);
+    const locked = withBotAnswersSent(drafts, [{ question: first, answer: "morning" }]);
+    expect(botQuestionAnswer(first, locked.get("1"))).toBeNull();
+    expect(botQuestionAnswer(second, locked.get("2"))).toBe("at noon");
+    const unlocked = withoutBotAnswersSent(locked, ["1"]);
+    expect(unlocked.get("1")).toEqual({ choice: "morning" });
+  });
+
+  it("recognizes only a message that starts with the marker line", () => {
+    const text = formatBotQuestionAnswers([{ question: question(1, "pending"), answer: "night" }]);
+    expect(isBotAnswersMessage(text)).toBe(true);
+    expect(isBotAnswersMessage(`please read ${text}`)).toBe(false);
+    expect(isBotAnswersMessage(undefined)).toBe(false);
   });
 });

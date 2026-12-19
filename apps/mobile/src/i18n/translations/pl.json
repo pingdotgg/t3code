@@ -13841,6 +13841,7 @@
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
   "80ef8d73a3ac3bea": "Nie udało się wysłać odpowiedzi.",
   "ef5edd2b47698b04": "Czeka na Twoją odpowiedź",
+  "c6fda216837ebf4e": "Wysłane do bota",
   "639348f571c60d8b": "Zamknięte pytania",
   "b66b7f57300969f6": "Nie udało się odczytać pytań.",
   "3e56a26d0d9459e4": "Lista pytań ma format, którego ta wersja nie potrafi odczytać.",
@@ -13859,6 +13860,7 @@
     ]
   ],
   "1cb79e944d17b42f": ["Wysłano „", ["answer"], "”, czeka na zapisanie przez bota"],
+  "64464b63d87c3af8": "Odpowiedz ponownie",
   "8ae9247689a73694": "Pominięte w następnej wysyłce",
   "72962eee84a18d12": "Przywróć",
   "e98f16604c716911": "Zalecana",
@@ -15765,6 +15767,18 @@
   "6f912b1f808787d4": ["Przypnij ", ["name"]],
   "e5e2176f7186dfa4": "Zamknij bota",
   "94b0af4a55f04ff6": "Agenci, pytania i zadania",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agenci, pytania i zadania, ", ["count"], " pytanie czeka"],
+        "few": ["Agenci, pytania i zadania, ", ["count"], " pytania czekają"],
+        "many": ["Agenci, pytania i zadania, ", ["count"], " pytań czeka"],
+        "other": ["Agenci, pytania i zadania, ", ["count"], " pytania czeka"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Otwórz bota",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Wybierz komputer bota",

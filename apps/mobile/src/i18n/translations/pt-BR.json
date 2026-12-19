@@ -12812,6 +12812,7 @@
   ],
   "80ef8d73a3ac3bea": "Não foi possível enviar as respostas.",
   "ef5edd2b47698b04": "Aguardando sua resposta",
+  "c6fda216837ebf4e": "Enviadas ao bot",
   "639348f571c60d8b": "Perguntas fechadas",
   "b66b7f57300969f6": "Não foi possível ler as perguntas.",
   "3e56a26d0d9459e4": "A lista de perguntas está em um formato que esta versão não consegue ler.",
@@ -12828,6 +12829,7 @@
     ]
   ],
   "1cb79e944d17b42f": ["Enviado “", ["answer"], "”, aguardando o bot registrar"],
+  "64464b63d87c3af8": "Responder de novo",
   "8ae9247689a73694": "Fica de fora do próximo envio",
   "72962eee84a18d12": "Incluir de novo",
   "e98f16604c716911": "Recomendada",
@@ -14631,6 +14633,16 @@
   "6f912b1f808787d4": ["Fixar ", ["name"]],
   "e5e2176f7186dfa4": "Fechar o bot",
   "94b0af4a55f04ff6": "Agentes, perguntas e tarefas",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agentes, perguntas e tarefas, ", ["count"], " pergunta aguardando"],
+        "other": ["Agentes, perguntas e tarefas, ", ["count"], " perguntas aguardando"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Abrir o bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Escolher a máquina do bot",

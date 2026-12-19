@@ -11,6 +11,8 @@ import {
   botQuestionGroupsOf,
   botQuestionKey,
   botQuestionsWaiting,
+  withBotAnswersSent,
+  withoutBotAnswersSent,
   botThreadAgent,
   botTodoRunsFile,
   formatBotQuestionAnswers,
@@ -21,6 +23,7 @@ import {
   type BotAgentGroup,
   type BotQuestion,
   type BotQuestionDraft,
+  type BotQuestionDrafts,
   type BotTodo,
 } from "@t3tools/client-runtime/state/bot-work";
 import {
@@ -987,26 +990,34 @@ function BotQuestionsTab({
   const [failure, setFailure] = useState<string | null>(null);
   const { file, groups, drafts, waiting } = questions;
   const pending = groups?.pending ?? [];
-  const answers = pending.flatMap((question) => {
+  const sentKeys = new Set(
+    pending.map(botQuestionKey).filter((key) => drafts.get(key)?.sent !== undefined),
+  );
+  const open = pending.filter((question) => !sentKeys.has(botQuestionKey(question)));
+  const sent = pending.filter((question) => sentKeys.has(botQuestionKey(question)));
+  const answers = open.flatMap((question) => {
     const answer = botQuestionAnswer(question, drafts.get(botQuestionKey(question)));
     return answer === null ? [] : [{ question, answer }];
   });
   const count = answers.length;
 
   // Drafts of the questions the bot has closed go with the next change.
-  const editDrafts = (edit: (next: Map<string, BotQuestionDraft>) => void) => {
-    const open = new Set(pending.map(botQuestionKey));
-    const next = new Map([...drafts].filter(([key]) => open.has(key)));
-    edit(next);
-    setDrafts(next);
+  const editDrafts = (edit: (current: BotQuestionDrafts) => BotQuestionDrafts) => {
+    const pendingKeys = new Set(pending.map(botQuestionKey));
+    setDrafts((current) => edit(new Map([...current].filter(([key]) => pendingKeys.has(key)))));
   };
   const editDraft = (question: BotQuestion, change: BotQuestionDraft) =>
-    editDrafts((next) => {
+    editDrafts((current) => {
       const key = botQuestionKey(question);
-      next.set(key, { ...next.get(key), ...change });
+      return new Map(current).set(key, { ...current.get(key), ...change });
     });
+  const unlock = (keys: ReadonlyArray<string>) =>
+    setDrafts((current) => withoutBotAnswersSent(current, keys));
   const send = async () => {
     if (botShell === null || count === 0) return;
+    const batch = answers;
+    // Locked before the request, so the tab opened again meanwhile cannot send the batch twice.
+    editDrafts((current) => withBotAnswersSent(current, batch));
     setSending(true);
     setFailure(null);
     const result = await startTurn({
@@ -1014,16 +1025,13 @@ function BotQuestionsTab({
       input: botAnswersTurnInput({
         shell: botShell,
         messageId: newMessageId(),
-        text: formatBotQuestionAnswers(answers),
+        text: formatBotQuestionAnswers(batch),
       }),
     });
     setSending(false);
-    if (result._tag === "Success") {
-      editDrafts((next) => {
-        for (const { question, answer } of answers)
-          next.set(botQuestionKey(question), { sent: answer });
-      });
-    } else if (!isAtomCommandInterrupted(result)) {
+    if (result._tag === "Success") return;
+    unlock(batch.map(({ question }) => botQuestionKey(question)));
+    if (!isAtomCommandInterrupted(result)) {
       setFailure(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Could not send the answers.`,
       );
@@ -1062,15 +1070,30 @@ function BotQuestionsTab({
         )
       }
     >
-      {pending.length > 0 ? (
-        <Section title={gt`Waiting for your answer`} count={pending.length}>
-          {pending.map((question) => (
+      {open.length > 0 ? (
+        <Section title={gt`Waiting for your answer`} count={open.length}>
+          {open.map((question) => (
             <PendingQuestionRow
               key={botQuestionKey(question)}
               question={question}
               draft={drafts.get(botQuestionKey(question))}
               disabled={!canOperate || sending}
               onChange={(change) => editDraft(question, change)}
+              onAnswerAgain={() => unlock([botQuestionKey(question)])}
+            />
+          ))}
+        </Section>
+      ) : null}
+      {sent.length > 0 ? (
+        <Section title={gt`Sent to the bot`} count={sent.length}>
+          {sent.map((question) => (
+            <PendingQuestionRow
+              key={botQuestionKey(question)}
+              question={question}
+              draft={drafts.get(botQuestionKey(question))}
+              disabled={!canOperate || sending}
+              onChange={(change) => editDraft(question, change)}
+              onAnswerAgain={() => unlock([botQuestionKey(question)])}
             />
           ))}
         </Section>
@@ -1110,11 +1133,13 @@ function PendingQuestionRow({
   draft,
   disabled,
   onChange,
+  onAnswerAgain,
 }: {
   readonly question: BotQuestion;
   readonly draft: BotQuestionDraft | undefined;
   readonly disabled: boolean;
   readonly onChange: (change: BotQuestionDraft) => void;
+  readonly onAnswerAgain: () => void;
 }) {
   const gt = useGT();
   const textId = useId();
@@ -1146,8 +1171,13 @@ function PendingQuestionRow({
           <span className="text-2xs text-muted-foreground wrap-anywhere">{question.reason}</span>
         )}
         {state === "sent" ? (
-          <span className="text-2xs text-muted-foreground wrap-anywhere">
-            {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+          <span className="flex items-start gap-1.5 text-2xs text-muted-foreground">
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {gt`Sent “${{ answer: draft?.sent }}”, waiting for the bot to record it`}
+            </span>
+            <Button size="xs" variant="ghost" disabled={disabled} onClick={onAnswerAgain}>
+              {gt`Answer again`}
+            </Button>
           </span>
         ) : state === "skipped" ? (
           <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">

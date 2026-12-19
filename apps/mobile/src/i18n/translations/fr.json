@@ -12872,6 +12872,7 @@
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
   "80ef8d73a3ac3bea": "Impossible d'envoyer les réponses.",
   "ef5edd2b47698b04": "En attente de votre réponse",
+  "c6fda216837ebf4e": "Envoyées au bot",
   "639348f571c60d8b": "Questions closes",
   "b66b7f57300969f6": "Impossible de lire les questions.",
   "3e56a26d0d9459e4": "La liste de questions est dans un format que cette version ne peut pas lire.",
@@ -12888,6 +12889,7 @@
     ]
   ],
   "1cb79e944d17b42f": ["« ", ["answer"], " » envoyé, en attente d'enregistrement par le bot"],
+  "64464b63d87c3af8": "Répondre à nouveau",
   "8ae9247689a73694": "Exclue du prochain envoi",
   "72962eee84a18d12": "Réintégrer",
   "e98f16604c716911": "Recommandée",
@@ -14692,6 +14694,16 @@
   "6f912b1f808787d4": ["Épingler ", ["name"]],
   "e5e2176f7186dfa4": "Fermer le bot",
   "94b0af4a55f04ff6": "Agents, questions et tâches",
+  "91201d6b44643963": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Agents, questions et tâches, ", ["count"], " question en attente"],
+        "other": ["Agents, questions et tâches, ", ["count"], " questions en attente"]
+      }
+    ]
+  ],
   "8d7f717587d4fea0": "Ouvrir le bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Choisir la machine du bot",
