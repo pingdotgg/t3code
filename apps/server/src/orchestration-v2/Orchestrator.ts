@@ -1212,11 +1212,52 @@ function worktreeSetupPending(
   );
 }
 
+interface StartQueuedRunOptions {
+  readonly failedRunId?: RunId;
+  readonly endedRunId?: RunId;
+  readonly queuedRunId?: RunId;
+  /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
+  readonly latestRunEnded?: boolean;
+  readonly userStarted?: boolean;
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  canStart: (run: OrchestrationV2Run) => boolean = () => true,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
+    (run) =>
+      run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run) && canStart(run),
+  );
+}
+
+/**
+ * Prefers a message that can run over one waiting on a usage limit, once a run on another provider
+ * follows the limit. With only limited messages left it returns the first: the caller's limit
+ * check stops an automatic start, and Resume may still send it.
+ */
+function nextRunPastUsageLimit(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "messages" | "turnItems" | "providerSessions"
+  >,
+  now: DateTime.Utc,
+): OrchestrationV2Run | undefined {
+  const first = nextQueuedRun(projection);
+  const latest = latestExecutedRun(projection.runs);
+  if (
+    first === undefined ||
+    latest === null ||
+    usageLimitHoldsQueue(projection, latest.providerInstanceId)
+  ) {
+    return first;
+  }
+  return (
+    nextQueuedRun(
+      projection,
+      (run) =>
+        !usageLimitHoldsQueue(projection, queuedRunModelSelection(projection, run).instanceId, now),
+    ) ?? first
   );
 }
 
@@ -2879,14 +2920,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
-      options?: {
-        readonly failedRunId?: RunId;
-        readonly endedRunId?: RunId;
-        readonly queuedRunId?: RunId;
-        /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
-        readonly latestRunEnded?: boolean;
-        readonly userStarted?: boolean;
-      },
+      /** Set to the run this start picks, so a failed start fails that run. */
+      picked: Ref.Ref<RunId | undefined>,
+      options?: StartQueuedRunOptions,
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
@@ -2909,12 +2945,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
+      const pickedAt = yield* DateTime.now;
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextRunPastUsageLimit(projection, pickedAt)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      yield* Ref.set(picked, storedQueuedRun?.id);
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -2923,7 +2961,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextRunPastUsageLimit(projection, pickedAt);
+        yield* Ref.set(picked, storedQueuedRun?.id);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -3016,9 +3055,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 );
               });
         const now = yield* DateTime.now;
+        // Messages passed over for a usage limit keep waiting for its reset, not for Resume.
+        const order = queuedRunsInDeliveryOrder(projection);
+        const passed = worktreeMissing
+          ? []
+          : order
+              .slice(
+                0,
+                order.findIndex((run) => run.id === queuedRun.id),
+              )
+              .filter((run) =>
+                usageLimitHoldsQueue(
+                  projection,
+                  queuedRunModelSelection(projection, run).instanceId,
+                  pickedAt,
+                ),
+              );
+        const unheld = new Set([...wakes, ...passed].map((run) => run.id));
         yield* writeSystemEvents(
           projection.runs
-            .filter((run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id))
+            .filter((run) => run.status === "queued" && !unheld.has(run.id))
             .map((run) => ({
               type: "run.updated" as const,
               threadId,
@@ -3836,19 +3892,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ],
       );
     },
-    (effect, threadId, options?) =>
+    (effect, threadId, picked, _options?) =>
       effect.pipe(
-        Effect.catch((cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId)),
+        Effect.catch((cause) =>
+          Ref.get(picked).pipe(
+            Effect.flatMap((queuedRunId) => failQueuedRunStart(threadId, cause, queuedRunId)),
+          ),
+        ),
       ),
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
-    );
+  const startNextQueuedRun = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    options?: StartQueuedRunOptions,
+  ) {
+    const picked = yield* Ref.make(options?.queuedRunId);
+    if ((yield* startNextQueuedRunOnce(threadId, picked, options)) === true) {
+      yield* startNextQueuedRunOnce(threadId, yield* Ref.make<RunId | undefined>(undefined));
+    }
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
