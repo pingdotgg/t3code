@@ -390,6 +390,13 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
+function servesReferenceHost(
+  project: Pick<SupportedProject, "host" | "aliasHost">,
+  host: string,
+): boolean {
+  return host === project.host || host === project.aliasHost;
+}
+
 export interface SupportedProject {
   readonly cursorKey: string;
   readonly project: OrchestrationProjectShell;
@@ -397,6 +404,12 @@ export interface SupportedProject {
   readonly kind: SourceControlProviderKind;
   readonly repository: string;
   readonly host: string;
+  /**
+   * The host the project's identity names when its remote is served from another one (a
+   * `url.<base>.insteadOf` proxy or mirror). Links built from the web URLs that host returns
+   * still name it, and they belong to this project.
+   */
+  readonly aliasHost?: string;
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
@@ -868,8 +881,19 @@ function rankFilterOptions<A>(
   };
 }
 
-const remoteHostKey = (recognized: SourceControlProviderInfo, remoteUrl: string) =>
-  `${recognized.baseUrl}\n${isSshRemoteUrl(remoteUrl) ? "ssh" : "web"}`;
+// A GitHub checkout can rewrite its remote (`url.<base>.insteadOf`) in its own config, so its
+// host is resolved per checkout; resolving it is a cached `git remote get-url`.
+const remoteHostKey = (
+  recognized: SourceControlProviderInfo,
+  remoteUrl: string,
+  checkout: {
+    readonly kind: string | undefined;
+    readonly cwd: string;
+    readonly remoteName: string;
+  },
+) =>
+  `${recognized.baseUrl}\n${isSshRemoteUrl(remoteUrl) ? "ssh" : "web"}` +
+  (checkout.kind === "github" ? `\n${checkout.cwd}\n${checkout.remoteName}` : "");
 
 /** An HTTP remote names its server's web host, port included. */
 function httpRemoteHost(remoteUrl: string): string | null {
@@ -981,8 +1005,11 @@ const make = Effect.gen(function* () {
         if (provider?.resolveRemoteWebHost === undefined) continue;
       }
       const host = sourceControlDefinitions.changeRequestHost(identity, "unknown");
+      // A GitHub checkout's `insteadOf` rewrite can serve it from another host, known only once
+      // resolved; the listing filters it by that host.
       if (
         filter.host !== undefined &&
+        identity.provider !== "github" &&
         host !== "unknown" &&
         host !== filter.host.toLowerCase() &&
         httpRemoteHost(identity.locator.remoteUrl) !== filter.host.toLowerCase() &&
@@ -1007,7 +1034,11 @@ const make = Effect.gen(function* () {
             : {}),
         },
       };
-      const key = remoteHostKey(recognized, remoteUrl);
+      const key = remoteHostKey(recognized, remoteUrl, {
+        kind: identity.provider,
+        cwd: project.workspaceRoot,
+        remoteName,
+      });
       const candidates = candidatesByKey.get(key);
       if (candidates === undefined) candidatesByKey.set(key, [candidate]);
       else candidates.push(candidate);
@@ -1257,13 +1288,20 @@ const make = Effect.gen(function* () {
       const remote =
         recognized === null
           ? undefined
-          : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
+          : remoteHosts.get(
+              remoteHostKey(recognized, identity.locator.remoteUrl, {
+                kind: identity.provider,
+                cwd: project.workspaceRoot,
+                remoteName: identity.locator.remoteName,
+              }),
+            );
       kind = remote?.kind ?? kind;
       const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
-      if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
+      const identityHost = sourceControlDefinitions.changeRequestHost(identity, identity.provider);
+      if (host !== identityHost) {
         const projectIds = refinedProjectIdsByHost.get(host);
         if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
         else projectIds.push(project.id);
@@ -1305,6 +1343,7 @@ const make = Effect.gen(function* () {
         project,
         api: withRateLimitBackoff(api, host, rateLimits),
         kind,
+        ...(host !== identityHost && identityHost !== "unknown" ? { aliasHost: identityHost } : {}),
         repository,
         host,
         remote:
@@ -1392,7 +1431,7 @@ const make = Effect.gen(function* () {
         const match = supported.find(
           (candidate) =>
             candidate.repository.toLowerCase() === repository.toLowerCase() &&
-            (host === undefined || host === candidate.host),
+            (host === undefined || servesReferenceHost(candidate, host)),
         );
         if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
@@ -2206,7 +2245,8 @@ const make = Effect.gen(function* () {
     const api = yield* registry.get(project.api.kind);
     if (
       api?.withVerifiedCredential === undefined ||
-      input.host?.toLowerCase() !== project.host.toLowerCase()
+      input.host === undefined ||
+      !servesReferenceHost(project, input.host.toLowerCase())
     ) {
       return yield* rejected();
     }
@@ -3375,7 +3415,7 @@ const make = Effect.gen(function* () {
         (candidate) =>
           candidate.project.id === ref.projectId &&
           candidate.repository.toLowerCase() === repository &&
-          (host === undefined || candidate.host === host),
+          (host === undefined || servesReferenceHost(candidate, host)),
       );
       if (project === undefined || project.api.listChangeRequestStats === undefined) continue;
       wanted.set(`${ref.projectId} ${project.host} ${repository} ${ref.number}`, {
