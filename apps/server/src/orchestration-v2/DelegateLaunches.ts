@@ -611,37 +611,37 @@ const make = Effect.gen(function* () {
 
   // A credit redemption or new sign-in can release a quota hold early. The
   // provider's retry delay remains independent of its quota window.
+  const reconcile = Effect.fnUntraced(function* (snapshots: readonly ServerProvider[]) {
+    const now = yield* Clock.currentTimeMillis;
+    const { sources, latest } = yield* accountSnapshots(snapshots);
+    movePending((id) => sources.get(id)?.key);
+    for (const [key, reports] of latest) {
+      const account = accounts.get(key);
+      if (!account) continue;
+      for (const report of reports) updateLogin(account, report);
+      const hold = account.quota;
+      reconcileModels(account, reports, now, hold?.at ?? Infinity);
+      if (!hold) continue;
+      const quota = reconcileQuota(hold, reports, now);
+      if (quota === hold) continue;
+      if (quota) {
+        account.quota = quota;
+        if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
+      } else {
+        delete account.quota;
+        account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+      }
+    }
+  });
   if (providers)
     yield* providers.streamChanges.pipe(
       Stream.runForEach((snapshots) =>
-        Effect.gen(function* () {
-          if (!accounts.size) return;
-          const now = yield* Clock.currentTimeMillis;
-          const { sources, latest } = yield* accountSnapshots(snapshots);
-          movePending((id) => sources.get(id)?.key);
-          for (const [key, reports] of latest) {
-            const account = accounts.get(key);
-            if (!account) continue;
-            for (const report of reports) updateLogin(account, report);
-            const hold = account.quota;
-            reconcileModels(account, reports, now, hold?.at ?? Infinity);
-            if (!hold) continue;
-            const quota = reconcileQuota(hold, reports, now);
-            if (quota === hold) continue;
-            if (quota) {
-              account.quota = quota;
-              if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
-            } else {
-              delete account.quota;
-              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-            }
-          }
-          yield* signal;
-        }),
+        accounts.size ? reconcile(snapshots).pipe(Effect.andThen(signal)) : Effect.void,
       ),
       Effect.forkScoped,
     );
 
+  let nextQuotaCheck = 0;
   let sequence = 0;
   const dispatch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -681,6 +681,16 @@ const make = Effect.gen(function* () {
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
+        if (providers && pending.size && account.quota?.reset) {
+          // A refill notification can race the hold. Re-read cached snapshots on
+          // arrival and while parked, then restart dispatch since jobs can move.
+          if (now >= nextQuotaCheck) {
+            nextQuotaCheck = now + OBSERVATION_MS;
+            yield* reconcile(yield* providers.getProviders);
+            return;
+          }
+          deadline = Math.min(deadline, nextQuotaCheck);
+        }
         continue;
       }
       if (account.quota?.reset) {
@@ -789,6 +799,7 @@ const make = Effect.gen(function* () {
               ready,
               checkout,
             };
+            if (account.quota?.reset) nextQuotaCheck = 0;
             account.pending.add(queued);
             return queued;
           }),
