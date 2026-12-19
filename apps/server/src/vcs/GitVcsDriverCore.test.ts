@@ -9511,7 +9511,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
           yield* git(cwd, ["checkout", initialBranch]);
           yield* writeTextFile(cwd, "main.txt", "main\n");
-          if (conflict) yield* writeReadme("main version\n");
+          // Resolving removes these lines; a bare CR in them must not read as an added marker.
+          if (conflict) yield* writeReadme("main\r~<<<<<<< label\nversion\r~>>>>>>> label\n");
           yield* git(cwd, ["add", "."]);
           yield* git(cwd, ["commit", "-m", "Main"]);
           const mainHead = yield* git(cwd, ["rev-parse", "HEAD"]);

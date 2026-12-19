@@ -325,6 +325,7 @@ interface ExecuteGitOptions {
   maxOutputBytes?: number | undefined;
   appendTruncationMarker?: boolean | undefined;
   keepLineCallbacksAfterTruncation?: boolean | undefined;
+  stdoutLinesEndAtLf?: boolean | undefined;
   stopAtOutputLimit?: boolean | undefined;
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
@@ -1317,6 +1318,7 @@ const collectOutput = Effect.fnUntraced(function* (
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
   onTruncated?: Effect.Effect<void>,
+  lineSeparator = OUTPUT_LINE_SEPARATOR,
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
   const lineDecoder =
     keepLineCallbacksAfterTruncation && onLine
@@ -1332,14 +1334,14 @@ const collectOutput = Effect.fnUntraced(function* (
 
   // Git redraws progress with bare CR; treat it as a line break.
   const emitCompleteLines = Effect.fnUntraced(function* (flush: boolean) {
-    let separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
+    let separator = lineSeparator.exec(lineBuffer);
     while (separator) {
       const line = lineBuffer.slice(0, separator.index);
       lineBuffer = lineBuffer.slice(separator.index + separator[0].length);
       if (line.length > 0 && onLine) {
         yield* onLine(line);
       }
-      separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
+      separator = lineSeparator.exec(lineBuffer);
     }
 
     if (flush) {
@@ -1834,6 +1836,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.progress?.onStdoutLine,
                 input.keepLineCallbacksAfterTruncation,
                 stopAtLimit,
+                input.stdoutLinesEndAtLf ? /\n/ : OUTPUT_LINE_SEPARATOR,
               ),
             ),
             endGitOnError(
@@ -2019,6 +2022,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? { keepLineCallbacksAfterTruncation: true }
         : {}),
       ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
+      ...(options.stdoutLinesEndAtLf ? { stdoutLinesEndAtLf: true } : {}),
       ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
@@ -5382,8 +5386,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         // Git merges text even under -diff, but diff --check skips it. Read additions against
-        // stage 2 after Git's encoding and clean filters. One diff per file: line callbacks also
-        // split on a bare CR, so a shared diff would let file content forge another file's header.
+        // stage 2 after Git's encoding and clean filters. Lines end at LF only: a bare CR in a
+        // removed line must not start a record that reads as an added marker.
         const conflicted: string[] = [];
         for (const file of unmergedPaths) {
           const markerSize = markerSizes.get(file) ?? 7;
@@ -5409,7 +5413,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               progress: {
                 onStdoutLine: (line) =>
                   Effect.sync(() => {
-                    const marker = /^~(<+|>+)(?:[ \t]|$)/u.exec(line)?.[1];
+                    const marker = /^~(<+|>+)(?:[ \t]|\r?$)/u.exec(line)?.[1];
                     if (marker?.length !== markerSize) return;
                     if (marker[0] === "<") hasOpen = true;
                     else hasClose = true;
@@ -5418,6 +5422,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               maxOutputBytes: 64 * 1024,
               appendTruncationMarker: true,
               keepLineCallbacksAfterTruncation: true,
+              stdoutLinesEndAtLf: true,
             },
           );
           if (hasOpen && hasClose) conflicted.push(file);

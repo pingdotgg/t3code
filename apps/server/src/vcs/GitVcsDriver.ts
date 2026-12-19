@@ -69,6 +69,8 @@ export interface ExecuteGitInput {
   readonly appendTruncationMarker?: boolean;
   /** With appendTruncationMarker, line callbacks continue beyond the buffer cap for progress-only consumers. */
   readonly keepLineCallbacksAfterTruncation?: boolean;
+  /** Ends stdout lines at LF only, for output whose records can hold a bare CR (patches). */
+  readonly stdoutLinesEndAtLf?: boolean;
   /** With appendTruncationMarker, ends Git at the cap instead of reading the rest; exits 0. */
   readonly stopAtOutputLimit?: boolean;
   readonly progress?: ExecuteGitProgress;
