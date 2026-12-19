@@ -10,6 +10,8 @@ All notable changes to **mncode** are documented in this file.
 - Unified account rotation controls in **Settings → Threads → Usage limits** and **Settings → Providers → Account rotation** (Web/Desktop, Mobile, and Mobile-Nitro) with localized `pt-BR` and catalog strings plus updated user docs.
 - Suppressed Claude Code's passive `Advisor is deprecated` informational banner in `ClaudeAdapter.ts` while preserving blocking notices (`prevent_continuation === true`), non-Advisor warnings, `noticeTexts` result-fallback deduplication, historical `advisor_message` usage accounting (`claudeUsage.ts`), and SDK `advisor_tool_result` handling (#26).
 - Click the machine name in an existing thread to continue it on another machine (#28).
+- Updated CLI, web, and SSH install/update commands for fork builds (`-pr.*`, `-mvn.*`) to install from GitHub Releases (`scripts/install.{sh,ps1}`) instead of npm, with `mncode` installer branding and `releases/latest` fork tag support (#29).
+- Hardened Thread Continuity to detect changes hidden by `skip-worktree`, files swapped for escaping symlinks, and both sides of committed renames; refused auto-resume on unmetered terminal turns or multi-repository edit threads, paused contracts when a server restart loses the ignored-file baseline, exposed `worktreePath` in `mn_thread_list` and `allProjects` in `list_scheduled_tasks`, and added `docs/user/continuity.md` (#30).
 
 ## [0.1.17-pr.16076.74] - 2026-12-19
 
