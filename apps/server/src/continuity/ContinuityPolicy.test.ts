@@ -73,6 +73,7 @@ function makeInput(overrides: Partial<ContinuityEvaluationInput> = {}): Continui
       settledOverride: null,
       snoozedUntil: null,
       hasActionableProposedPlan: false,
+      runtimeMode: "auto-accept-edits",
       interactionMode: "default",
       pendingRuntimeRequest: null,
       pendingGuestMessageCount: 0,
@@ -377,6 +378,74 @@ describe("ContinuityPolicy", () => {
     expect(detectFreeTextHumanGate("Reproduced the bug in search.ts and prepared the test.")).toBe(
       false,
     );
+    expect(detectFreeTextHumanGate("I need a decision: A or B.")).toBe(true);
+    expect(
+      detectFreeTextHumanGate("Preciso de uma decisão antes de prosseguir: opção 1 ou opção 2."),
+    ).toBe(true);
+    expect(detectFreeTextHumanGate("Let me know which approach you prefer.")).toBe(true);
+    expect(detectFreeTextHumanGate("Waiting on your sign-off to apply this change.")).toBe(true);
+  });
+
+  it("enforces P1 unverified spend, P5 runtimeMode sandbox gating, and P5 allowedPaths scope", () => {
+    const pilotConfig: ThreadContinuityConfig = {
+      ...DEFAULT_THREAD_CONTINUITY_CONFIG,
+      mode: "pilot",
+      maxCostUsdPerObjective: 5,
+      allowIsolatedWorktreeEdits: true,
+    };
+
+    const unverifiedSpend = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, estimatedContractCostUsd: null }),
+    );
+    expect(unverifiedSpend.destination).toBe("waiting");
+    expect(unverifiedSpend.primaryReason).toBe("incomplete_state");
+    expect(unverifiedSpend.canAutoAdmitInPilot).toBe(false);
+
+    const codexFullAccess = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "codex",
+        shell: { ...makeInput().shell, runtimeMode: "full-access" },
+      }),
+    );
+    expect(codexFullAccess.providerPilotSupported).toBe(false);
+    expect(codexFullAccess.canAutoAdmitInPilot).toBe(false);
+    expect(codexFullAccess.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const claudeFullAccess = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "claudeAgent",
+        shell: { ...makeInput().shell, runtimeMode: "full-access" },
+      }),
+    );
+    expect(claudeFullAccess.providerPilotSupported).toBe(false);
+    expect(claudeFullAccess.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const claudeAuto = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "claudeAgent",
+        shell: { ...makeInput().shell, runtimeMode: "auto" },
+      }),
+    );
+    expect(claudeAuto.providerPilotSupported).toBe(true);
+    expect(claudeAuto.canAutoAdmitInPilot).toBe(true);
+
+    const outOfScope = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        contract: makeContract({
+          allowedAction: "edit_and_verify",
+          requireIsolatedWorktree: true,
+          allowedPaths: ["src/search.ts"],
+        }),
+        hasOutOfScopeDirtyPaths: true,
+      }),
+    );
+    expect(outOfScope.destination).toBe("needs_you");
+    expect(outOfScope.primaryReason).toBe("write_not_authorized");
+    expect(outOfScope.canAutoAdmitInPilot).toBe(false);
   });
 
   it("merges partial threadContinuity pause patches without overwriting other environment fields", () => {

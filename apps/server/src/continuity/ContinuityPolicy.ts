@@ -7,6 +7,7 @@ import type {
   ContinuityWorkspaceInfo,
   OrchestrationV2ThreadShell,
   RunId,
+  RuntimeMode,
   ThreadContinuityConfig,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -15,11 +16,49 @@ import { PROVIDER_GOVERNANCE_CAPABILITIES } from "../agentProfiles/AgentProfileS
 
 export const CONTINUITY_POLICY_VERSION = "v1";
 
-/** Drivers verified to confine writes or used only for local deterministic replay testing. */
-function isProviderPilotSupported(driver: string | null): boolean {
+/** Drivers and runtime modes verified to confine writes, or local replay testing. */
+function isProviderPilotSupported(driver: string | null, runtimeMode: RuntimeMode): boolean {
   if (driver === null) return false;
   if (driver === "devReplay") return true;
-  return PROVIDER_GOVERNANCE_CAPABILITIES[driver]?.nativeSandbox === "supported";
+  if (PROVIDER_GOVERNANCE_CAPABILITIES[driver]?.nativeSandbox !== "supported") return false;
+  // full-access maps to danger-full-access / bypassPermissions, which disable sandbox confinement.
+  return runtimeMode !== "full-access";
+}
+
+export function normalizeScopePath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.includes("\0")) return null;
+  let normalized = trimmed.replaceAll("\\", "/");
+  while (normalized.startsWith("./")) {
+    normalized = normalized.slice(2);
+  }
+  while (normalized.endsWith("/")) {
+    normalized = normalized.slice(0, -1);
+  }
+  if (normalized.length === 0 || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)) {
+    return null;
+  }
+  const segments = normalized.split("/");
+  if (segments.some((segment) => segment.length === 0 || segment === ".." || segment === ".")) {
+    return null;
+  }
+  return normalized;
+}
+
+export function isPathWithinAllowedPaths(
+  filePath: string,
+  allowedPaths: ReadonlyArray<string>,
+): boolean {
+  const normFile = normalizeScopePath(filePath);
+  if (normFile === null) return false;
+  for (const rawAllowed of allowedPaths) {
+    const normAllowed = normalizeScopePath(rawAllowed);
+    if (normAllowed === null) continue;
+    if (normFile === normAllowed || normFile.startsWith(`${normAllowed}/`)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const HIGH_RISK_EXTERNAL_PATTERNS: ReadonlyArray<RegExp> = [
@@ -37,6 +76,23 @@ const FREE_TEXT_QUESTION_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(should\s+i|shall\s+i|may\s+i|can\s+i\s+proceed|would\s+you\s+like\s+me\s+to|do\s+you\s+want\s+me\s+to|please\s+confirm|which\s+option|please\s+choose|awaiting\s+your\s+(approval|confirmation|input|decision))\b/i,
 ];
 
+const FREE_TEXT_DECISION_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bneed(s)?\s+(a|your)\s+(decision|choice|answer|input|approval|confirmation|sign[- ]?off|feedback|guidance|clarification)\b/i,
+  /\b(choose|decide|pick)\s+(between|one|whether|which|an?\s+option)\b/i,
+  /\boption\s+(a|1)\s+or\s+(option\s+)?(b|2)\b/i,
+  /\blet\s+me\s+know\s+(which|how|if|whether|before|what)\b/i,
+  /\b(waiting|awaiting)\s+(for|on)\s+(you|your)\b/i,
+  /\bbefore\s+i\s+(proceed|continue|run|apply|deploy|push|merge|delete|remove|publish)\b/i,
+  /\b(tell|advise)\s+me\s+(which|how|if|whether)\b/i,
+  /\bconfirm\s+(whether|if|before|that\s+you\s+want)\b/i,
+  /\bprecis[oa]\s+de\s+(uma\s+|sua\s+)?(decis[aã]o|escolha|resposta|aprova[cç][aã]o|confirma[cç][aã]o|orienta[cç][aã]o|defini[cç][aã]o)\b/i,
+  /\b(escolh[ae]|decid[ae])\s+(entre|qual|uma|se)\b/i,
+  /\bop[cç][aã]o\s+(a|1)\s+ou\s+(op[cç][aã]o\s+)?(b|2)\b/i,
+  /\bme\s+(avise|diga|informe|confirme)\s+(qual|como|se|antes)\b/i,
+  /\baguardando\s+(voc[eê]|sua|seu)\b/i,
+  /\bantes\s+de\s+(eu\s+)?(prosseguir|continuar|rodar|aplicar|publicar|subir|apagar|remover)\b/i,
+];
+
 /**
  * Defensive veto-only detector for unformalized questions or high-risk external requests
  * in assistant free text. Returning false NEVER grants permission to continue.
@@ -45,6 +101,10 @@ export function detectFreeTextHumanGate(assistantText: string | null | undefined
   if (!assistantText) return false;
   const tail = assistantText.trim().slice(-1_200);
   if (tail.length === 0) return false;
+
+  if (FREE_TEXT_DECISION_PATTERNS.some((pattern) => pattern.test(tail))) {
+    return true;
+  }
 
   const hasQuestionMark = tail.includes("?");
   if (HIGH_RISK_EXTERNAL_PATTERNS.some((pattern) => pattern.test(tail))) {
@@ -81,6 +141,7 @@ export interface ContinuityEvaluationInput {
     | "settledOverride"
     | "snoozedUntil"
     | "hasActionableProposedPlan"
+    | "runtimeMode"
     | "interactionMode"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
@@ -116,6 +177,7 @@ export interface ContinuityEvaluationInput {
   readonly hasUncertainPriorDecision: boolean;
   readonly nowMs: number;
   readonly estimatedContractCostUsd?: number | null;
+  readonly hasOutOfScopeDirtyPaths?: boolean;
 }
 
 export interface ContinuityEvaluationOutput {
@@ -159,7 +221,7 @@ export function evaluateThreadContinuity(
   input: ContinuityEvaluationInput,
 ): ContinuityEvaluationOutput {
   const { shell, contract, workspace, config, nowMs } = input;
-  const providerPilotSupported = isProviderPilotSupported(input.providerDriver);
+  const providerPilotSupported = isProviderPilotSupported(input.providerDriver, shell.runtimeMode);
   const secondaryReasons: Array<ContinuityReasonCode> = [];
 
   const snoozed =
@@ -216,6 +278,10 @@ export function evaluateThreadContinuity(
         (contract.baseStatusDigest !== null &&
           (workspace.statusDigest === null ||
             contract.baseStatusDigest !== workspace.statusDigest)));
+  const costCapConfigured =
+    contract !== null &&
+    (contract.maxCostUsd !== null || config.maxCostUsdPerObjective !== null);
+  const spendUnverified = costCapConfigured && input.estimatedContractCostUsd === null;
   const costCapExhausted =
     contract !== null &&
     input.estimatedContractCostUsd != null &&
@@ -264,7 +330,7 @@ export function evaluateThreadContinuity(
   const nextStepLabel = contract?.nextStep ?? null;
 
   // 1. Incomplete or uncertain prior state fails closed into waiting.
-  if (!input.stateComplete || input.hasUncertainPriorDecision) {
+  if (!input.stateComplete || input.hasUncertainPriorDecision || spendUnverified) {
     return finish({
       destination: "waiting",
       primaryCause: "indeterminate",
@@ -272,7 +338,9 @@ export function evaluateThreadContinuity(
       ownerKind: "none",
       explanation: input.hasUncertainPriorDecision
         ? "A prior continuity dispatch has an uncertain outcome. Reconcile before taking action."
-        : "State coverage is incomplete. Reconcile source data before resuming.",
+        : spendUnverified
+          ? "Continuity cost usage could not be verified. Reconcile before resuming."
+          : "State coverage is incomplete. Reconcile source data before resuming.",
       nextStepLabel,
     });
   }
@@ -654,6 +722,20 @@ export function evaluateThreadContinuity(
       primaryReason: "base_changed",
       ownerKind: "human",
       explanation: "Checkout HEAD or working-tree state changed since the contract was saved.",
+      nextStepLabel,
+    });
+  }
+  if (
+    contract.allowedAction === "edit_and_verify" &&
+    contract.allowedPaths.length > 0 &&
+    input.hasOutOfScopeDirtyPaths === true
+  ) {
+    return finish({
+      destination: "needs_you",
+      primaryCause: "human_decision",
+      primaryReason: "write_not_authorized",
+      ownerKind: "human",
+      explanation: "Working tree contains changes outside the contract's allowed paths.",
       nextStepLabel,
     });
   }

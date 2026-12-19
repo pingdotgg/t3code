@@ -1,9 +1,10 @@
-// oxlint-disable effecttsgo/node-builtin-import -- synchronous path joins and SHA-256 digests of working-tree files for base drift detection
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous path joins, SHA-256 digests, and O_NOFOLLOW | O_NONBLOCK bounded reads for base drift detection
 import * as NodeCrypto from "node:crypto";
+import * as NodeFs from "node:fs";
+import * as NodeFsPromises from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ContinuityWorkspaceInfo, RunId, ThreadId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -27,6 +28,7 @@ function isLinkedWorktreeHeadPath(headPath: string | null): boolean {
 }
 
 const MAX_DIGEST_FILE_BYTES = 512 * 1_024;
+const MAX_DIGEST_FILES = 256;
 
 function hashBytes(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -44,8 +46,6 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const sql = yield* SqlClient.SqlClient;
-  const hostPlatform = yield* HostProcess.Platform;
-  const openNoFollow = hostPlatform !== "win32";
 
   const resolveCanonicalRoot = Effect.fn("WorkspaceIsolation.resolveCanonicalRoot")(function* (
     cwd: string | null,
@@ -57,33 +57,39 @@ export const make = Effect.gen(function* () {
   });
 
   const hashRegularFileBounded = (fullPath: string) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const handle = yield* fileSystem.open(fullPath, {
-          flag: "r",
-          ...(openNoFollow ? { noFollow: true } : {}),
-        });
-        const openInfo = yield* handle.stat;
-        if (openInfo.type !== "File") {
-          return `type:${openInfo.type}`;
+    Effect.tryPromise({
+      try: async () => {
+        const openFlags =
+          NodeFs.constants.O_RDONLY |
+          (NodeFs.constants.O_NOFOLLOW ?? 0) |
+          (NodeFs.constants.O_NONBLOCK ?? 0);
+        const handle = await NodeFsPromises.open(fullPath, openFlags);
+        try {
+          const openStat = await handle.stat();
+          if (!openStat.isFile()) {
+            return "type:non-regular";
+          }
+          if (openStat.size > MAX_DIGEST_FILE_BYTES) {
+            return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
+          }
+          // Cap reads at MAX_DIGEST_FILE_BYTES + 1 so growing/special files cannot exhaust RAM.
+          const buffer = new Uint8Array(MAX_DIGEST_FILE_BYTES + 1);
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+            if (bytesRead <= 0) break;
+            offset += bytesRead;
+          }
+          if (offset > MAX_DIGEST_FILE_BYTES) {
+            return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
+          }
+          return hashBytes(buffer.subarray(0, offset));
+        } finally {
+          await handle.close();
         }
-        if (openInfo.size > MAX_DIGEST_FILE_BYTES) {
-          return formatStatFallback(openInfo);
-        }
-        // Cap reads at MAX_DIGEST_FILE_BYTES + 1 so special or growing files cannot exhaust RAM.
-        const buffer = new Uint8Array(MAX_DIGEST_FILE_BYTES + 1);
-        let offset = 0;
-        while (offset < buffer.length) {
-          const read = yield* handle.read(buffer.subarray(offset));
-          if (read <= 0) break;
-          offset += read;
-        }
-        if (offset > MAX_DIGEST_FILE_BYTES) {
-          return formatStatFallback(openInfo);
-        }
-        return hashBytes(buffer.subarray(0, offset));
-      }),
-    );
+      },
+      catch: () => "unreadable",
+    });
 
   const computeWorkingTreeDigest = Effect.fn("WorkspaceIsolation.computeWorkingTreeDigest")(
     function* (
@@ -100,7 +106,12 @@ export const make = Effect.gen(function* () {
       }
       const sorted = [...files].toSorted((left, right) => left.path.localeCompare(right.path));
       const parts: Array<string> = [];
-      for (const file of sorted) {
+      for (let index = 0; index < sorted.length; index += 1) {
+        const file = sorted[index]!;
+        if (index >= MAX_DIGEST_FILES) {
+          parts.push(`${file.path}:${file.insertions}:${file.deletions}:capped`);
+          continue;
+        }
         let contentTag = "no-root";
         if (canonicalRoot !== null) {
           const fullPath = NodePath.join(canonicalRoot, file.path);
@@ -118,16 +129,105 @@ export const make = Effect.gen(function* () {
               if (info.size > MAX_DIGEST_FILE_BYTES) {
                 return Effect.succeed(formatStatFallback(info));
               }
-              return hashRegularFileBounded(fullPath).pipe(
-                Effect.orElseSucceed(() => formatStatFallback(info)),
-              );
+              return hashRegularFileBounded(fullPath).pipe(Effect.orElseSucceed(() => "unreadable"));
             }),
             Effect.orElseSucceed(() => "missing"),
           );
         }
         parts.push(`${file.path}:${file.insertions}:${file.deletions}:${contentTag}`);
       }
+      if (sorted.length > MAX_DIGEST_FILES) {
+        parts.push(`truncated:${sorted.length}`);
+      }
       return NodeCrypto.createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 24);
+    },
+  );
+
+  const inspectWorkingTreePaths = Effect.fn("WorkspaceIsolation.inspectWorkingTreePaths")(
+    function* (effectiveCwd: string | null) {
+      if (effectiveCwd === null || effectiveCwd.trim().length === 0) return null;
+      const canonicalRoot = yield* resolveCanonicalRoot(effectiveCwd);
+      const localStatus = yield* gitWorkflow
+        .localStatus({ cwd: effectiveCwd })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (localStatus === null) return null;
+      const statusDigest = yield* computeWorkingTreeDigest(
+        canonicalRoot,
+        localStatus.workingTree.files,
+        localStatus.workingTree.filesDigest,
+      );
+      return {
+        headSha: localStatus.headSha ?? null,
+        statusDigest,
+        dirtyPaths: localStatus.workingTree.files.map((file) => file.path),
+      };
+    },
+  );
+
+  const inspectWorkspaceWithPaths = Effect.fn("WorkspaceIsolation.inspectWorkspaceWithPaths")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly effectiveCwd: string | null;
+      readonly peerRoots: ReadonlyMap<ThreadId, string>;
+      readonly activeLeases: ReadonlyMap<string, LeaseRow>;
+    }) {
+      const { threadId, effectiveCwd, peerRoots, activeLeases } = input;
+      if (effectiveCwd === null || effectiveCwd.trim().length === 0) {
+        return {
+          info: {
+            effectiveCwd: null,
+            canonicalRoot: null,
+            isIsolatedWorktree: false,
+            headSha: null,
+            statusDigest: null,
+            dirtyFileCount: 0,
+            sharedWithThreadIds: [],
+            leaseHeldByThreadId: null,
+          } satisfies ContinuityWorkspaceInfo,
+          dirtyPaths: [] as ReadonlyArray<string>,
+        };
+      }
+
+      const canonicalRoot = yield* resolveCanonicalRoot(effectiveCwd);
+      const headPath = yield* gitWorkflow.headPath(effectiveCwd);
+      const localStatus = yield* gitWorkflow
+        .localStatus({ cwd: effectiveCwd })
+        .pipe(Effect.orElseSucceed(() => null));
+
+      const sharedWithThreadIds: Array<ThreadId> = [];
+      if (canonicalRoot !== null) {
+        for (const [peerId, peerRoot] of peerRoots) {
+          if (peerId !== threadId && peerRoot === canonicalRoot) {
+            sharedWithThreadIds.push(peerId);
+          }
+        }
+      }
+      const activeLease = canonicalRoot === null ? undefined : activeLeases.get(canonicalRoot);
+
+      const statusDigest =
+        localStatus === null
+          ? null
+          : yield* computeWorkingTreeDigest(
+              canonicalRoot,
+              localStatus.workingTree.files,
+              localStatus.workingTree.filesDigest,
+            );
+
+      return {
+        info: {
+          effectiveCwd,
+          canonicalRoot,
+          isIsolatedWorktree: isLinkedWorktreeHeadPath(headPath),
+          headSha: localStatus?.headSha ?? null,
+          statusDigest,
+          dirtyFileCount:
+            localStatus?.workingTree.fileCount ?? localStatus?.workingTree.files.length ?? 0,
+          sharedWithThreadIds,
+          leaseHeldByThreadId:
+            activeLease === undefined ? null : (activeLease.thread_id as ThreadId),
+        } satisfies ContinuityWorkspaceInfo,
+        dirtyPaths: localStatus?.workingTree.files.map((file) => file.path) ?? [],
+      };
     },
   );
 
@@ -137,56 +237,8 @@ export const make = Effect.gen(function* () {
     readonly peerRoots: ReadonlyMap<ThreadId, string>;
     readonly activeLeases: ReadonlyMap<string, LeaseRow>;
   }) {
-    const { threadId, effectiveCwd, peerRoots, activeLeases } = input;
-    if (effectiveCwd === null || effectiveCwd.trim().length === 0) {
-      return {
-        effectiveCwd: null,
-        canonicalRoot: null,
-        isIsolatedWorktree: false,
-        headSha: null,
-        statusDigest: null,
-        dirtyFileCount: 0,
-        sharedWithThreadIds: [],
-        leaseHeldByThreadId: null,
-      } satisfies ContinuityWorkspaceInfo;
-    }
-
-    const canonicalRoot = yield* resolveCanonicalRoot(effectiveCwd);
-    const headPath = yield* gitWorkflow.headPath(effectiveCwd);
-    const localStatus = yield* gitWorkflow
-      .localStatus({ cwd: effectiveCwd })
-      .pipe(Effect.orElseSucceed(() => null));
-
-    const sharedWithThreadIds: Array<ThreadId> = [];
-    if (canonicalRoot !== null) {
-      for (const [peerId, peerRoot] of peerRoots) {
-        if (peerId !== threadId && peerRoot === canonicalRoot) {
-          sharedWithThreadIds.push(peerId);
-        }
-      }
-    }
-    const activeLease = canonicalRoot === null ? undefined : activeLeases.get(canonicalRoot);
-
-    const statusDigest =
-      localStatus === null
-        ? null
-        : yield* computeWorkingTreeDigest(
-            canonicalRoot,
-            localStatus.workingTree.files,
-            localStatus.workingTree.filesDigest,
-          );
-
-    return {
-      effectiveCwd,
-      canonicalRoot,
-      isIsolatedWorktree: isLinkedWorktreeHeadPath(headPath),
-      headSha: localStatus?.headSha ?? null,
-      statusDigest,
-      dirtyFileCount:
-        localStatus?.workingTree.fileCount ?? localStatus?.workingTree.files.length ?? 0,
-      sharedWithThreadIds,
-      leaseHeldByThreadId: activeLease === undefined ? null : (activeLease.thread_id as ThreadId),
-    } satisfies ContinuityWorkspaceInfo;
+    const inspected = yield* inspectWorkspaceWithPaths(input);
+    return inspected.info;
   });
 
   const listActiveLeases = Effect.fn("WorkspaceIsolation.listActiveLeases")(function* () {
@@ -333,6 +385,8 @@ export const make = Effect.gen(function* () {
   return {
     resolveCanonicalRoot,
     inspectWorkspace,
+    inspectWorkspaceWithPaths,
+    inspectWorkingTreePaths,
     listActiveLeases,
     acquireWorkspaceLease,
     bindLeaseRunId,

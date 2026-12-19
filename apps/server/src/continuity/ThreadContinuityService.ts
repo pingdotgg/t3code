@@ -59,6 +59,8 @@ import {
   buildCausalKey,
   buildScopedContinuationPrompt,
   evaluateThreadContinuity,
+  isPathWithinAllowedPaths,
+  normalizeScopePath,
 } from "./ContinuityPolicy.ts";
 import * as WorkspaceIsolation from "./WorkspaceIsolation.ts";
 
@@ -92,6 +94,7 @@ const TERMINAL_RUN_STATUSES = new Set([
   "cancelled",
   "rolled_back",
 ]);
+const ACTIVE_PROVIDER_TURN_STATUSES = new Set(["pending", "starting", "running", "waiting"]);
 
 const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeStringArray = Schema.decodeUnknownOption(
@@ -159,6 +162,7 @@ export class ThreadContinuityService extends Context.Service<
     readonly handleStopEvent: (
       threadId: ThreadId,
       runId: RunId | null,
+      options?: { readonly terminal?: boolean },
     ) => Effect.Effect<void, ThreadContinuityError>;
     readonly handleRunTerminal: (
       threadId: ThreadId,
@@ -401,15 +405,20 @@ function validateContractCost(value: number | null | undefined): number | null {
   return value;
 }
 
-function normalizeAllowedPaths(paths: ReadonlyArray<string> | undefined): ReadonlyArray<string> {
+function normalizeAllowedPaths(
+  paths: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> | null {
   if (!paths) return [];
   const seen = new Set<string>();
   const normalized: Array<string> = [];
   for (const raw of paths) {
     const trimmed = raw.trim();
-    if (trimmed.length === 0 || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    normalized.push(trimmed);
+    if (trimmed.length === 0) continue;
+    const clean = normalizeScopePath(trimmed);
+    if (clean === null) return null;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    normalized.push(clean);
   }
   return normalized;
 }
@@ -442,7 +451,11 @@ function normalizeCwdKey(cwd: string | null): string | null {
   return trimmed.length === 0 ? null : trimmed;
 }
 
-function estimateProviderTurnCostUsd(payloadJson: string, overrideRates: RateTable): number | null {
+function estimateProviderTurnCostUsd(
+  payloadJson: string,
+  overrideRates: RateTable,
+  options: { readonly isTerminal: boolean },
+): number | null {
   try {
     const parsed = JSON.parse(payloadJson) as {
       readonly model?: unknown;
@@ -460,9 +473,18 @@ function estimateProviderTurnCostUsd(payloadJson: string, overrideRates: RateTab
         ) {
           return fallbackTokens * CEILING_INPUT_USD_PER_TOKEN;
         }
-        return null;
+        return options.isTerminal ? null : 0;
       }
       const counts = turnTokenCounts(parsed.turnTokenUsage);
+      const totalTokens =
+        counts.uncachedInputTokens +
+        counts.cachedInputTokens +
+        counts.cacheCreationTokens +
+        counts.outputTokens +
+        counts.reasoningTokens;
+      if (parsed.turnTokenUsage.usageStatus === "partial" && options.isTerminal && totalTokens === 0) {
+        return null;
+      }
       const model = typeof parsed.model === "string" ? parsed.model : "";
       if (model.length > 0 && overrideRates.size > 0) {
         const priced = priceUsage(
@@ -498,7 +520,7 @@ function estimateProviderTurnCostUsd(payloadJson: string, overrideRates: RateTab
     if (typeof usedTokens === "number" && Number.isFinite(usedTokens) && usedTokens > 0) {
       return usedTokens * CEILING_INPUT_USD_PER_TOKEN;
     }
-    return 0;
+    return options.isTerminal ? null : 0;
   } catch {
     return null;
   }
@@ -598,7 +620,7 @@ const make = Effect.gen(function* () {
   )(function* (threadIds: ReadonlyArray<ThreadId>) {
     const result = new Map<
       ThreadId,
-      { readonly text: string | null; readonly readable: boolean }
+      { readonly text: string | null; readonly readable: boolean; readonly hasMessage: boolean }
     >();
     for (const threadId of threadIds) {
       const rows = yield* sql<{ readonly text: string | null }>`
@@ -610,10 +632,15 @@ const make = Effect.gen(function* () {
         LIMIT 1
       `.pipe(Effect.result);
       if (rows._tag === "Failure") {
-        result.set(threadId, { text: null, readable: false });
+        result.set(threadId, { text: null, readable: false, hasMessage: false });
       } else {
         const text = rows.success[0]?.text;
-        result.set(threadId, { text: typeof text === "string" ? text : null, readable: true });
+        const normalizedText = typeof text === "string" ? text : null;
+        result.set(threadId, {
+          text: normalizedText,
+          readable: true,
+          hasMessage: normalizedText !== null && normalizedText.trim().length > 0,
+        });
       }
     }
     return result;
@@ -626,8 +653,8 @@ const make = Effect.gen(function* () {
       currentSettings: ServerSettingsContract,
     ) {
       const overrideRates = createOverrideRateTable(currentSettings.usagePriceOverrides);
-      const rows = yield* sql<{ readonly payload_json: string }>`
-        SELECT pt.payload_json
+      const rows = yield* sql<{ readonly status: string; readonly payload_json: string }>`
+        SELECT pt.status, pt.payload_json
         FROM orchestration_v2_projection_provider_turns AS pt
         LEFT JOIN orchestration_v2_projection_run_attempts AS ra
           ON ra.attempt_id = pt.run_attempt_id
@@ -653,7 +680,9 @@ const make = Effect.gen(function* () {
       }
       let total = 0;
       for (const row of rows.success) {
-        const turnCost = estimateProviderTurnCostUsd(row.payload_json, overrideRates);
+        const turnCost = estimateProviderTurnCostUsd(row.payload_json, overrideRates, {
+          isTerminal: !ACTIVE_PROVIDER_TURN_STATUSES.has(row.status),
+        });
         if (turnCost === null) {
           return { costUsd: null, readable: false as const };
         }
@@ -754,27 +783,30 @@ const make = Effect.gen(function* () {
         set.add(row.run_id);
       }
 
-      const mcpApprovalRows =
+      const mcpApprovalResult =
         onlyThreadId !== undefined
           ? yield* sql<{ readonly thread_id: string | null }>`
               SELECT DISTINCT thread_id
               FROM mcp_approvals
               WHERE status = 'pending'
                 AND thread_id = ${onlyThreadId}
-            `.pipe(Effect.orElseSucceed(() => []))
+            `.pipe(Effect.result)
           : yield* sql<{ readonly thread_id: string | null }>`
               SELECT DISTINCT thread_id
               FROM mcp_approvals
               WHERE status = 'pending'
                 AND thread_id IS NOT NULL
-            `.pipe(Effect.orElseSucceed(() => []));
+            `.pipe(Effect.result);
+      const mcpApprovalsReadable = mcpApprovalResult._tag === "Success";
       const mcpApprovalThreads = new Set(
-        mcpApprovalRows.flatMap((row) =>
-          row.thread_id === null ? [] : [row.thread_id as ThreadId],
-        ),
+        mcpApprovalsReadable
+          ? mcpApprovalResult.success.flatMap((row) =>
+              row.thread_id === null ? [] : [row.thread_id as ThreadId],
+            )
+          : [],
       );
 
-      const pausedStretchRows =
+      const pausedStretchResult =
         onlyRootThreadId !== undefined
           ? yield* sql<{ readonly root_thread_id: string }>`
               SELECT DISTINCT root_thread_id
@@ -782,15 +814,18 @@ const make = Effect.gen(function* () {
               WHERE root_thread_id = ${onlyRootThreadId}
                 AND paused_at IS NOT NULL
                 AND pause_token IS NOT NULL
-            `.pipe(Effect.orElseSucceed(() => []))
+            `.pipe(Effect.result)
           : yield* sql<{ readonly root_thread_id: string }>`
               SELECT DISTINCT root_thread_id
               FROM orchestration_v2_stretch_budgets
               WHERE paused_at IS NOT NULL
                 AND pause_token IS NOT NULL
-            `.pipe(Effect.orElseSucceed(() => []));
+            `.pipe(Effect.result);
+      const stretchBudgetsReadable = pausedStretchResult._tag === "Success";
       const pausedStretchRoots = new Set(
-        pausedStretchRows.map((row) => row.root_thread_id as ThreadId),
+        stretchBudgetsReadable
+          ? pausedStretchResult.success.map((row) => row.root_thread_id as ThreadId)
+          : [],
       );
 
       const toolItemsByThread = new Map<ThreadId, Array<TurnItemFlagRow>>();
@@ -830,7 +865,9 @@ const make = Effect.gen(function* () {
         secretThreads,
         stoppedRunsByThread,
         mcpApprovalThreads,
+        mcpApprovalsReadable,
         pausedStretchRoots,
+        stretchBudgetsReadable,
         toolItemsByThread,
       };
     },
@@ -1102,13 +1139,22 @@ const make = Effect.gen(function* () {
         const effectiveCwd = effectiveCwdByThread.get(shell.id) ?? null;
         const inspectFull = inspectedThreadSet.has(shell.id);
         let workspace: ContinuityThreadItem["workspace"] = null;
+        let hasOutOfScopeDirtyPaths = false;
         if (inspectFull) {
-          workspace = yield* workspaceIsolation.inspectWorkspace({
+          const inspected = yield* workspaceIsolation.inspectWorkspaceWithPaths({
             threadId: shell.id,
             effectiveCwd,
             peerRoots,
             activeLeases,
           });
+          workspace = inspected.info;
+          hasOutOfScopeDirtyPaths =
+            contract !== null &&
+            contract.allowedAction === "edit_and_verify" &&
+            contract.allowedPaths.length > 0 &&
+            inspected.dirtyPaths.some(
+              (filePath) => !isPathWithinAllowedPaths(filePath, contract.allowedPaths),
+            );
         } else {
           const cwdKey = normalizeCwdKey(effectiveCwd);
           const peers = cwdKey === null ? [] : (normalizedCwdGroups.get(cwdKey) ?? []);
@@ -1131,15 +1177,28 @@ const make = Effect.gen(function* () {
           (signals.stoppedRunsByThread.get(shell.id)?.has(latestRunId) ?? false);
         const toolItems = signals.toolItemsByThread.get(shell.id) ?? [];
         const dbAssistant = latestAssistantByThread.get(shell.id);
-        const assistantText =
-          shell.latestVisibleMessage?.role === "assistant"
+        const visibleAssistantText =
+          shell.latestVisibleMessage?.role === "assistant" &&
+          shell.latestVisibleMessage.text.trim().length > 0
             ? shell.latestVisibleMessage.text
-            : (dbAssistant?.text ?? null);
+            : null;
+        const assistantText = visibleAssistantText ?? dbAssistant?.text ?? null;
+        const requiresAssistantMessage =
+          contract !== null && contract.status === "active" && latestRunId !== null;
+        const assistantReadable =
+          visibleAssistantText !== null ||
+          (dbAssistant === undefined
+            ? !requiresAssistantMessage
+            : dbAssistant.readable && (!requiresAssistantMessage || dbAssistant.hasMessage));
         const spend =
           contract !== null && contract.status === "active"
             ? yield* computeContractSpendUsd(shell.id, contract, currentSettings)
             : { costUsd: null, readable: true as const };
-        const stateComplete = (dbAssistant === undefined || dbAssistant.readable) && spend.readable;
+        const stateComplete =
+          assistantReadable &&
+          spend.readable &&
+          signals.mcpApprovalsReadable &&
+          signals.stretchBudgetsReadable;
         const providerDriver = resolveProviderDriver(shell, currentSettings.providerInstances);
 
         const evaluated = evaluateThreadContinuity({
@@ -1162,6 +1221,7 @@ const make = Effect.gen(function* () {
           hasUncertainPriorDecision: uncertainThreads.has(shell.id),
           nowMs,
           estimatedContractCostUsd: spend.costUsd,
+          hasOutOfScopeDirtyPaths,
         });
 
         if (options?.includeClosed === false && evaluated.destination === "closed") {
@@ -1540,7 +1600,7 @@ const make = Effect.gen(function* () {
           : item.pilotBlockReason === "cost_cap_required"
             ? "Set a cost cap before enabling pilot admission."
             : item.pilotBlockReason === "provider_unsupported_for_pilot"
-              ? "This provider adapter lacks verified confinement for pilot auto-resumes."
+              ? "This provider adapter or runtime mode lacks verified sandbox confinement for pilot auto-resumes."
               : item.pilotBlockReason === "write_not_authorized"
                 ? "Isolated worktree edits are disabled in continuity settings."
                 : item.pilotBlockReason === "environment_slot_busy"
@@ -1964,6 +2024,13 @@ const make = Effect.gen(function* () {
         });
 
         const allowedPaths = normalizeAllowedPaths(input.allowedPaths);
+        if (allowedPaths === null) {
+          return yield* new ThreadContinuityError({
+            code: "invalid_request",
+            operation: "upsertContract",
+            messageText: "allowedPaths must contain repository-relative paths without '..' segments.",
+          });
+        }
         // Edit-and-verify contracts always enforce isolated Git worktrees server-side.
         const requireIsolatedWorktree =
           input.allowedAction === "edit_and_verify"
@@ -2260,15 +2327,84 @@ const make = Effect.gen(function* () {
     return toDecisionRecord(updatedRow, titles);
   });
 
+  const detectContractScopeViolation = Effect.fn(
+    "ThreadContinuityService.detectContractScopeViolation",
+  )(function* (contract: ContinuityContract, effectiveCwd: string | null) {
+    const wt = yield* workspaceIsolation.inspectWorkingTreePaths(effectiveCwd);
+    if (wt === null) return null;
+    if (contract.allowedAction === "verify_only") {
+      if (
+        (contract.baseHeadSha !== null && wt.headSha !== contract.baseHeadSha) ||
+        (contract.baseStatusDigest !== null && wt.statusDigest !== contract.baseStatusDigest)
+      ) {
+        return "Continuity verify-only contract modified workspace files.";
+      }
+      return null;
+    }
+    if (contract.allowedPaths.length > 0) {
+      const outOfScope = wt.dirtyPaths.find(
+        (filePath) => !isPathWithinAllowedPaths(filePath, contract.allowedPaths),
+      );
+      if (outOfScope !== undefined) {
+        return "Continuity pilot run modified files outside contract allowedPaths.";
+      }
+    }
+    return null;
+  });
+
   const handleStopEvent: ThreadContinuityService["Service"]["handleStopEvent"] = Effect.fn(
     "ThreadContinuityService.handleStopEvent",
-  )(function* (threadId, runId) {
+  )(function* (threadId, runId, options) {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const isTerminal = options?.terminal === true;
     yield* admissionSemaphore.withPermits(1)(
       sql
         .withTransaction(
           Effect.gen(function* () {
-            yield* workspaceIsolation.releaseAllThreadLeases(threadId, nowIso);
+            const releasedLeases = isTerminal
+              ? runId !== null
+                ? yield* sql<Pick<WorkspaceIsolation.LeaseRow, "canonical_root" | "generation">>`
+                    SELECT canonical_root, generation
+                    FROM thread_continuity_workspace_leases
+                    WHERE thread_id = ${threadId}
+                      AND released_at IS NULL
+                      AND (admitted_run_id IS NULL OR admitted_run_id = ${runId})
+                  `
+                : yield* sql<Pick<WorkspaceIsolation.LeaseRow, "canonical_root" | "generation">>`
+                    SELECT canonical_root, generation
+                    FROM thread_continuity_workspace_leases
+                    WHERE thread_id = ${threadId}
+                      AND released_at IS NULL
+                      AND admitted_run_id IS NULL
+                  `
+              : yield* sql<Pick<WorkspaceIsolation.LeaseRow, "canonical_root" | "generation">>`
+                  SELECT canonical_root, generation
+                  FROM thread_continuity_workspace_leases
+                  WHERE thread_id = ${threadId}
+                    AND released_at IS NULL
+                    AND admitted_run_id IS NULL
+                `;
+            if (isTerminal && runId !== null) {
+              yield* sql`
+                UPDATE thread_continuity_workspace_leases
+                SET released_at = ${nowIso}
+                WHERE thread_id = ${threadId}
+                  AND released_at IS NULL
+                  AND (admitted_run_id IS NULL OR admitted_run_id = ${runId})
+              `;
+            } else {
+              // Keep bound leases active until run termination so timeout sweeps can still retry interrupts.
+              yield* sql`
+                UPDATE thread_continuity_workspace_leases
+                SET released_at = ${nowIso}
+                WHERE thread_id = ${threadId}
+                  AND released_at IS NULL
+                  AND admitted_run_id IS NULL
+              `;
+            }
+            for (const lease of releasedLeases) {
+              interruptRetries.delete(`${lease.canonical_root}:${lease.generation}`);
+            }
             yield* sql`
               UPDATE thread_continuity_contracts
               SET status = CASE WHEN status = 'active' THEN 'paused' ELSE status END,
@@ -2298,40 +2434,105 @@ const make = Effect.gen(function* () {
   )(function* (threadId, runId, status) {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     yield* admissionSemaphore.withPermits(1)(
-      sql
-        .withTransaction(
-          Effect.gen(function* () {
-            yield* sql`
-              UPDATE thread_continuity_workspace_leases
-              SET released_at = ${nowIso}
-              WHERE thread_id = ${threadId}
-                AND admitted_run_id = ${runId}
-                AND released_at IS NULL
-            `;
-            if (status === "completed") {
-              yield* sql`
-                UPDATE thread_continuity_decisions
-                SET outcome = 'pilot_completed',
-                    explanation = 'Pilot-admitted run completed.',
-                    updated_at = ${nowIso}
-                WHERE thread_id = ${threadId}
-                  AND admitted_run_id = ${runId}
-                  AND outcome = 'pilot_admitted'
-              `;
-            } else if (status === "failed" || status === "rolled_back") {
-              yield* sql`
-                UPDATE thread_continuity_decisions
-                SET outcome = 'pilot_failed',
-                    explanation = 'Pilot-admitted run failed.',
-                    updated_at = ${nowIso}
-                WHERE thread_id = ${threadId}
-                  AND admitted_run_id = ${runId}
-                  AND outcome = 'pilot_admitted'
-              `;
+      Effect.gen(function* () {
+        let scopeViolation: string | null = null;
+        if (status === "completed") {
+          const boundLeases = yield* sql<WorkspaceIsolation.LeaseRow>`
+            SELECT *
+            FROM thread_continuity_workspace_leases
+            WHERE thread_id = ${threadId}
+              AND admitted_run_id = ${runId}
+              AND released_at IS NULL
+          `.pipe(Effect.orElseSucceed(() => []));
+          const lease = boundLeases[0];
+          if (lease !== undefined) {
+            const contractRows = yield* sql<ContractRow>`
+              SELECT * FROM thread_continuity_contracts WHERE contract_id = ${lease.contract_id}
+            `.pipe(Effect.orElseSucceed(() => []));
+            const contract = contractRows[0] === undefined ? null : toContract(contractRows[0]);
+            if (contract !== null) {
+              const shell = yield* threads
+                .getThreadShell(threadId)
+                .pipe(Effect.orElseSucceed(() => null));
+              const projectSnap = yield* projects.snapshot.pipe(
+                Effect.orElseSucceed(() => ({ projects: [] })),
+              );
+              const project =
+                shell === null
+                  ? undefined
+                  : projectSnap.projects.find((entry) => entry.id === shell.projectId);
+              const effectiveCwd = shell?.worktreePath ?? project?.workspaceRoot ?? null;
+              scopeViolation = yield* detectContractScopeViolation(contract, effectiveCwd);
             }
-          }),
-        )
-        .pipe(Effect.mapError(mapSqlError("handleRunTerminal"))),
+          }
+        }
+
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const releasedLeases = yield* sql<
+                Pick<WorkspaceIsolation.LeaseRow, "canonical_root" | "generation">
+              >`
+                SELECT canonical_root, generation
+                FROM thread_continuity_workspace_leases
+                WHERE thread_id = ${threadId}
+                  AND admitted_run_id = ${runId}
+                  AND released_at IS NULL
+              `;
+              yield* sql`
+                UPDATE thread_continuity_workspace_leases
+                SET released_at = ${nowIso}
+                WHERE thread_id = ${threadId}
+                  AND admitted_run_id = ${runId}
+                  AND released_at IS NULL
+              `;
+              for (const lease of releasedLeases) {
+                interruptRetries.delete(`${lease.canonical_root}:${lease.generation}`);
+              }
+              if (status === "completed") {
+                if (scopeViolation !== null) {
+                  yield* sql`
+                    UPDATE thread_continuity_contracts
+                    SET status = CASE WHEN status = 'active' THEN 'paused' ELSE status END,
+                        revocation_generation = revocation_generation + 1,
+                        updated_at = ${nowIso}
+                    WHERE thread_id = ${threadId}
+                  `;
+                  yield* sql`
+                    UPDATE thread_continuity_decisions
+                    SET outcome = 'pilot_budget_exceeded',
+                        explanation = 'Pilot run modified files outside contract scope. Contract paused for review.',
+                        updated_at = ${nowIso}
+                    WHERE thread_id = ${threadId}
+                      AND admitted_run_id = ${runId}
+                      AND outcome = 'pilot_admitted'
+                  `;
+                } else {
+                  yield* sql`
+                    UPDATE thread_continuity_decisions
+                    SET outcome = 'pilot_completed',
+                        explanation = 'Pilot-admitted run completed.',
+                        updated_at = ${nowIso}
+                    WHERE thread_id = ${threadId}
+                      AND admitted_run_id = ${runId}
+                      AND outcome = 'pilot_admitted'
+                  `;
+                }
+              } else if (status === "failed" || status === "rolled_back") {
+                yield* sql`
+                  UPDATE thread_continuity_decisions
+                  SET outcome = 'pilot_failed',
+                      explanation = 'Pilot-admitted run failed.',
+                      updated_at = ${nowIso}
+                  WHERE thread_id = ${threadId}
+                    AND admitted_run_id = ${runId}
+                    AND outcome = 'pilot_admitted'
+                `;
+              }
+            }),
+          )
+          .pipe(Effect.mapError(mapSqlError("handleRunTerminal")));
+      }),
     );
   });
 
@@ -2349,6 +2550,9 @@ const make = Effect.gen(function* () {
 
           const currentSettings = yield* settings.getSettings.pipe(
             Effect.orElseSucceed(() => null),
+          );
+          const projectSnap = yield* projects.snapshot.pipe(
+            Effect.orElseSucceed(() => ({ projects: [] })),
           );
           let interrupted = 0;
 
@@ -2400,40 +2604,52 @@ const make = Effect.gen(function* () {
 
             let exceededReason: string | null =
               lease.expires_at <= nowIso ? "Continuity extra-time budget exceeded." : null;
-            if (exceededReason === null && currentSettings !== null) {
-              const contractRows = yield* sql<ContractRow>`
-                SELECT * FROM thread_continuity_contracts WHERE contract_id = ${lease.contract_id}
-              `.pipe(Effect.orElseSucceed(() => []));
-              const contract = contractRows[0] === undefined ? null : toContract(contractRows[0]);
-              if (contract !== null) {
-                const cap =
-                  contract.maxCostUsd !== null &&
-                  currentSettings.threadContinuity.maxCostUsdPerObjective !== null
-                    ? Math.min(
-                        contract.maxCostUsd,
-                        currentSettings.threadContinuity.maxCostUsdPerObjective,
-                      )
-                    : (contract.maxCostUsd ??
-                      currentSettings.threadContinuity.maxCostUsdPerObjective);
-                if (cap !== null) {
-                  const spend = yield* computeContractSpendUsd(threadId, contract, currentSettings);
-                  if (!spend.readable || (spend.costUsd !== null && spend.costUsd >= cap)) {
-                    exceededReason = !spend.readable
-                      ? "Continuity cost usage could not be verified."
-                      : "Continuity cost cap exceeded.";
-                  }
+            let pauseContractForViolation = false;
+            const contractRows = yield* sql<ContractRow>`
+              SELECT * FROM thread_continuity_contracts WHERE contract_id = ${lease.contract_id}
+            `.pipe(Effect.orElseSucceed(() => []));
+            const contract = contractRows[0] === undefined ? null : toContract(contractRows[0]);
+
+            if (exceededReason === null && currentSettings !== null && contract !== null) {
+              const cap =
+                contract.maxCostUsd !== null &&
+                currentSettings.threadContinuity.maxCostUsdPerObjective !== null
+                  ? Math.min(
+                      contract.maxCostUsd,
+                      currentSettings.threadContinuity.maxCostUsdPerObjective,
+                    )
+                  : (contract.maxCostUsd ??
+                    currentSettings.threadContinuity.maxCostUsdPerObjective);
+              if (cap !== null) {
+                const spend = yield* computeContractSpendUsd(threadId, contract, currentSettings);
+                if (!spend.readable || (spend.costUsd !== null && spend.costUsd >= cap)) {
+                  exceededReason = !spend.readable
+                    ? "Continuity cost usage could not be verified."
+                    : "Continuity cost cap exceeded.";
                 }
+              }
+            }
+
+            const shell = yield* threads
+              .getThreadShell(threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (exceededReason === null && runId !== null && contract !== null) {
+              const project =
+                shell === null
+                  ? undefined
+                  : projectSnap.projects.find((entry) => entry.id === shell.projectId);
+              const effectiveCwd = shell?.worktreePath ?? project?.workspaceRoot ?? null;
+              const violation = yield* detectContractScopeViolation(contract, effectiveCwd);
+              if (violation !== null) {
+                exceededReason = violation;
+                pauseContractForViolation = true;
               }
             }
 
             if (exceededReason === null) continue;
 
-            const shell = yield* threads
-              .getThreadShell(threadId)
-              .pipe(Effect.orElseSucceed(() => null));
-            const targetRunId = runId ?? shell?.activeRunId ?? null;
-            if (targetRunId === null) {
-              // Orphaned lease with no active run left to interrupt.
+            // Never fall back to shell.activeRunId for an unbound lease so a user-started run cannot be stopped.
+            if (runId === null) {
               yield* workspaceIsolation
                 .releaseWorkspaceLease({
                   canonicalRoot: lease.canonical_root,
@@ -2453,6 +2669,16 @@ const make = Effect.gen(function* () {
             }
             interruptRetries.set(retryKey, attemptsSoFar + 1);
 
+            if (pauseContractForViolation) {
+              yield* sql`
+                UPDATE thread_continuity_contracts
+                SET status = CASE WHEN status = 'active' THEN 'paused' ELSE status END,
+                    revocation_generation = revocation_generation + 1,
+                    updated_at = ${nowIso}
+                WHERE contract_id = ${lease.contract_id}
+              `.pipe(Effect.ignore);
+            }
+
             // Record budget outcome before interrupting so handleStopEvent cannot overwrite it.
             yield* sql`
               UPDATE thread_continuity_decisions
@@ -2460,7 +2686,7 @@ const make = Effect.gen(function* () {
                   explanation = ${exceededReason},
                   updated_at = ${nowIso}
               WHERE thread_id = ${threadId}
-                AND admitted_run_id = ${targetRunId}
+                AND admitted_run_id = ${runId}
                 AND outcome = 'pilot_admitted'
             `.pipe(Effect.ignore);
 
@@ -2472,7 +2698,7 @@ const make = Effect.gen(function* () {
                     `continuity-timeout:${lease.canonical_root}:${lease.generation}:${NodeCrypto.randomUUID().slice(0, 8)}`,
                   ),
                   threadId,
-                  runId: targetRunId,
+                  runId,
                   reason: exceededReason,
                 })
                 .pipe(Effect.ignore);
