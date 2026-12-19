@@ -10,7 +10,9 @@ import type {
 } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { cn } from "../../lib/cn";
+import { SymbolView } from "./AppSymbol";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
@@ -136,6 +138,8 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const groupSearchMenus = compactSearch && props.hideBarWithBottomSearch;
+  const searchEndActions = groupSearchMenus ? (props.actions ?? []) : [];
+  const barActions = groupSearchMenus ? [] : (props.actions ?? []);
   const menu = groupSearchMenus && !menus?.[1] ? undefined : menus?.[0];
   const searchEndMenu = groupSearchMenus ? (menus?.[1] ?? menus?.[0]) : undefined;
   const trailingMenus = compactSearch
@@ -147,15 +151,15 @@ export function AppBar(props: AppBarProps) {
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
+    barActions.length + trailingMenus.length > 1;
+  const actions = groupTrailing ? [] : barActions;
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
           title: gt`More actions`,
           icon: "ellipsis",
           items: [
-            ...(props.actions ?? []).map((action) => ({
+            ...barActions.map((action) => ({
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
               icon: iosIcon(action.icon),
@@ -199,6 +203,9 @@ export function AppBar(props: AppBarProps) {
           props.optionsVersion,
           compactSearch ? menu : undefined,
           searchEndMenu,
+          searchEndActions.map(
+            (action) => `${action.accessibilityLabel}:${action.selected ? 1 : 0}`,
+          ),
           locale,
         ]}
         options={{
@@ -253,6 +260,35 @@ export function AppBar(props: AppBarProps) {
                         },
                         m,
                       ),
+                      ...searchEndActions.map((action) => ({
+                        type: "custom" as const,
+                        element: (
+                          <Pressable
+                            key={action.accessibilityLabel}
+                            accessibilityLabel={action.accessibilityLabel}
+                            accessibilityRole="switch"
+                            accessibilityState={{
+                              checked: action.selected === true,
+                              disabled: action.disabled === true,
+                            }}
+                            disabled={action.disabled}
+                            className={cn(
+                              "size-9 items-center justify-center rounded-full active:opacity-60",
+                              action.selected && "bg-primary/15",
+                            )}
+                            onPress={action.onPress}
+                          >
+                            <SymbolView
+                              name={action.icon}
+                              size={20}
+                              tintColorClassName={
+                                action.selected ? "accent-primary-text" : "accent-foreground"
+                              }
+                              type="monochrome"
+                            />
+                          </Pressable>
+                        ),
+                      })),
                     ]
                   : () => [],
                 headerSearchBarOptions: compactSearch
@@ -324,6 +360,32 @@ export function AppBar(props: AppBarProps) {
                 >
                   <AppActivityIndicator color={action.tintColor} />
                 </View>
+              </Toolbar.Custom>
+            ) : action.icon === "workflow" ? (
+              <Toolbar.Custom key={action.accessibilityLabel}>
+                <Pressable
+                  accessibilityLabel={action.accessibilityLabel}
+                  accessibilityRole="switch"
+                  accessibilityState={{
+                    checked: action.selected === true,
+                    disabled: action.disabled === true,
+                  }}
+                  disabled={action.disabled}
+                  className={cn(
+                    "size-9 items-center justify-center rounded-full active:opacity-60",
+                    action.selected && "bg-primary/15",
+                  )}
+                  onPress={action.onPress}
+                >
+                  <SymbolView
+                    name={action.icon}
+                    size={20}
+                    tintColorClassName={
+                      action.selected ? "accent-primary-text" : "accent-foreground"
+                    }
+                    type="monochrome"
+                  />
+                </Pressable>
               </Toolbar.Custom>
             ) : (
               <ScreenHeaderButton

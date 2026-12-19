@@ -108,7 +108,7 @@ import {
   providerCatalogRefreshError,
 } from "./provider-catalog-refresh";
 import { useBarOverlap, useSearchToolbarInset } from "../../components/ui/useBarInset";
-import type { AppBarMenu, AppBarSearch } from "../../components/ui/AppBar";
+import type { AppBarAction, AppBarMenu, AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import { fitModelPickerDetent, modelPickerDetent } from "./modelPickerDetent";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
@@ -290,14 +290,6 @@ function OptionToggle(props: {
         props.onChange(!value);
       }}
     >
-      {props.descriptor.id === "ultracode" ? (
-        <SymbolView
-          name="workflow"
-          size={16}
-          tintColorClassName={value ? "accent-primary-text" : "accent-icon-muted"}
-          type="monochrome"
-        />
-      ) : null}
       <Text
         className={cn(
           "text-[16px] leading-[21px] font-t3-medium",
@@ -844,6 +836,28 @@ function isSpeedOption(descriptor: ProviderOptionDescriptor) {
   );
 }
 
+function isUltracodeOption(
+  descriptor: ProviderOptionDescriptor,
+): descriptor is Extract<ProviderOptionDescriptor, { type: "boolean" }> {
+  return descriptor.type === "boolean" && descriptor.id === "ultracode";
+}
+
+function useUltracodeAction(): AppBarAction | null {
+  const session = useThreadSettingsSession();
+  const ultracode = session.displayedDescriptors.find(isUltracodeOption);
+  if (!ultracode) return null;
+  const on = ultracode.currentValue === true;
+  return {
+    accessibilityLabel: ultracode.label,
+    icon: "workflow",
+    selected: on,
+    onPress: () => {
+      void Haptics.selectionAsync();
+      session.applyOptionChange(ultracode.id, !on);
+    },
+  };
+}
+
 function useModelSettingsMenus(): AppBarMenu[] {
   const gt = useGT();
   const m = useMessages();
@@ -946,7 +960,7 @@ function ThreadSettingsOptionsItem(props: {
     ) : null;
 
   return (
-    <View className="px-[10px] pt-[10px] pb-[12px]">
+    <View className="px-[10px] pt-[4px] pb-[10px]">
       <ChatGptSharingStatus provider={selectedProvider} />
       {!showSegments || descriptors.length - toggles.length > 1 || props.showModel ? (
         <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
@@ -1026,12 +1040,14 @@ function ThreadSettingsOptionsItem(props: {
         })}
         {showSegments ? (
           <View className="basis-full gap-1.5">
-            <View className="min-h-[35px] flex-row items-center justify-between gap-2">
-              <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
-                {reasoning.label}
-              </Text>
-              {toggleControls}
-            </View>
+            {toggleControls ? (
+              <View className="min-h-[35px] flex-row items-center justify-between gap-2">
+                <Text className="pl-1.5 text-xs font-t3-semibold text-foreground-muted">
+                  {reasoning.label}
+                </Text>
+                {toggleControls}
+              </View>
+            ) : null}
             <SegmentedControl
               size="large"
               variant="card"
@@ -1075,7 +1091,7 @@ function ModelRail(props: { readonly onContentHeight: (height: number) => void }
     <View className="w-[58px] items-center">
       <ScrollView
         className="w-full flex-1"
-        contentContainerClassName="grow justify-end pt-[7px] pb-[12px]"
+        contentContainerClassName="pt-[6px] pb-[8px]"
         contentInsetAdjustmentBehavior="never"
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -1083,7 +1099,7 @@ function ModelRail(props: { readonly onContentHeight: (height: number) => void }
       >
         <View
           className="items-center gap-[4px]"
-          onLayout={(event) => props.onContentHeight(event.nativeEvent.layout.height + 19)}
+          onLayout={(event) => props.onContentHeight(event.nativeEvent.layout.height + 14)}
         >
           {choices.map(({ key, label, model }) => {
             const selected = session.rail === key;
@@ -1222,7 +1238,7 @@ function ThreadSettingsMainContent(props: {
   const [itemSizes, setItemSizes] = useState<ReadonlyMap<string, number>>(new Map());
   const searching = session.searchQuery.trim().length > 0;
   const descriptors = session.displayedDescriptors.filter(
-    (descriptor) => !isSpeedOption(descriptor),
+    (descriptor) => !isSpeedOption(descriptor) && !isUltracodeOption(descriptor),
   );
   const pinsOptions =
     !searching && (props.fitsContent || height >= Math.max(400, 200 + descriptors.length * 64));
@@ -1233,7 +1249,7 @@ function ThreadSettingsMainContent(props: {
     searching || pinsOptions
       ? catalogItems
       : [...catalogItems, { kind: "options", key: "options" } as const];
-  const listPaddingBottom = pinsOptions ? 20 : 16;
+  const listPaddingBottom = pinsOptions ? 8 : 12;
   let listHeight = 6 + listPaddingBottom;
   for (const item of listItems) listHeight += itemSizes.get(item.key) ?? 50;
   const fitHeight =
@@ -1348,7 +1364,6 @@ function ThreadSettingsMainContent(props: {
             {
               // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
               <AnimatedLegendList
-                alignItemsAtEnd
                 alwaysBounceVertical
                 automaticallyAdjustsScrollIndicatorInsets
                 key={searching ? "search" : session.rail}
@@ -1406,6 +1421,7 @@ function ThreadSettingsModelsScreen() {
   const insets = useSafeAreaInsets();
   const overlap = useBarOverlap();
   const settingsMenus = useModelSettingsMenus();
+  const ultracodeAction = useUltracodeAction();
   const search: AppBarSearch = {
     value: session.searchQuery,
     onChangeText: session.setSearchQuery,
@@ -1445,6 +1461,7 @@ function ThreadSettingsModelsScreen() {
         title=""
         onBack={() => navigation.goBack()}
         search={search}
+        actions={ultracodeAction ? [ultracodeAction] : undefined}
         menus={settingsMenus}
         hideBarWithBottomSearch
         hideBottomBorder
