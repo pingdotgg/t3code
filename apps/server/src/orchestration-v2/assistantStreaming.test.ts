@@ -1,4 +1,4 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
@@ -35,6 +35,39 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
 const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated" ? event.message.text : null;
+
+it("shows the latest reasoning while a single paragraph keeps growing", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const thinking = (text: string): ProviderAdapter.ProviderAdapterEvent => ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("pi"),
+    turnItem: {
+      id: TurnItemId.make("thought"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: createdAt,
+      completedAt: null,
+      updatedAt: createdAt,
+      type: "reasoning",
+      text,
+      streaming: true,
+    },
+  });
+  const latest = thinking("Checking the diff");
+  assert.isNull(filter.filter(thinking("Checking"), 0));
+  assert.isNull(filter.filter(latest, 500));
+  assert.deepEqual(filter.takeIdleFlushes(800), [latest]);
+  assert.isNull(filter.filter(thinking("Checking the diff again"), 900));
+  assert.equal(filter.nextIdleFlushAt(), 1_700);
+});
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
