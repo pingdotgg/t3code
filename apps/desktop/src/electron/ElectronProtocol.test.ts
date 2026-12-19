@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Act as the Vite plugin with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
   DESKTOP_FRONTEND_HEADER,
@@ -33,12 +32,15 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronDialog from "./ElectronDialog.ts";
 
 const layerProtocol = ElectronProtocol.layer.pipe(Layer.provide(NodeServices.layer));
+const reload = vi.fn<(command: DesktopWindow.MainWindowContentsCommand) => void>();
 
 const frontendLayer = (settings = DesktopAppSettings.layerTest()) =>
   DesktopCustomFrontend.layer.pipe(
     Layer.provideMerge(settings),
     Layer.provideMerge(
-      Layer.mock(DesktopWindow.DesktopWindow, { runMainContentsCommand: () => Effect.void }),
+      Layer.mock(DesktopWindow.DesktopWindow, {
+        runMainContentsCommand: (command) => Effect.sync(() => reload(command)),
+      }),
     ),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog, {
@@ -54,6 +56,7 @@ describe("ElectronProtocol", () => {
     handleMock.mockReset();
     netFetchMock.mockReset();
     unhandleMock.mockReset();
+    reload.mockReset();
   });
 
   it.effect("serves the bundled client from disk without a backend", () =>
@@ -175,8 +178,8 @@ describe("ElectronProtocol", () => {
         });
         const request = (path: string) =>
           Effect.promise(() => handler!(new Request(`t3code://app${path}`)));
-        let changed = yield* Deferred.make<void>();
-        yield* frontend.onChange(() => Deferred.doneUnsafe(changed, Effect.void));
+        const changed = vi.fn<() => void>();
+        yield* frontend.onChange(changed);
         const select = (server: string) => frontend.choose({ server }, () => Effect.succeed(true));
         for (const origin of [
           "http://127.0.0.1:5733@example.com:5733/",
@@ -243,15 +246,64 @@ describe("ElectronProtocol", () => {
         }
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
+        const document = () =>
+          Effect.promise(() =>
+            handler!(new Request("t3code://app/", { headers: { accept: "text/html" } })),
+          );
+        assert.equal((yield* document()).status, 200);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
+        const reconnect = Effect.promise(async () => {
+          const closed = stream.writable;
+          stream = new TransformStream<Uint8Array, Uint8Array>();
+          await closed.close();
+          // Backpressure releases only once the replacement watch is being read.
+          const writer = stream.writable.getWriter();
+          await writer.write(new TextEncoder().encode(": ping\n\n"));
+          writer.releaseLock();
+        });
+        assert.equal(reload.mock.calls.length, 1);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 1);
+        assert.equal(changed.mock.calls.length, 0);
+
+        // The document request starts on the old watch but fails on the new one.
+        const response = Promise.withResolvers<Response>();
+        const started = Promise.withResolvers<void>();
+        netFetchMock.mockImplementationOnce(() => {
+          started.resolve();
+          return response.promise;
+        });
+        const pending = handler!(
+          new Request("t3code://app/", { headers: { accept: "text/html" } }),
+        );
+        yield* Effect.promise(() => started.promise);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 1);
+        response.resolve(new Response(null, { status: 503 }));
+        assert.equal((yield* Effect.promise(() => pending)).status, 200);
+        assert.equal(reload.mock.calls.length, 1);
+
+        netFetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        const unavailable = yield* document();
+        assert.include(yield* Effect.promise(() => unavailable.text()), "Try again");
+        yield* reconnect;
+        assert.deepEqual(reload.mock.calls.at(-1), ["forceReload"]);
+        assert.equal(reload.mock.calls.length, 2);
+
+        assert.equal((yield* document()).status, 200);
+        netFetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        assert.equal((yield* request("/src/bootstrap.ts")).status, 503);
+        yield* reconnect;
+        assert.deepEqual(reload.mock.calls.at(-1), ["reloadIfBooting"]);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 3);
+
         // A Vite restart: the same checkout key answers with a new instance.
-        const closed = stream.writable;
-        stream = new TransformStream<Uint8Array, Uint8Array>();
         instance = "vite-2";
-        changed = yield* Deferred.make<void>();
-        yield* Effect.promise(() => closed.close());
-        yield* Deferred.await(changed);
+        yield* reconnect;
+        assert.equal(reload.mock.calls.length, 4);
+        assert.equal(changed.mock.calls.length, 1);
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");

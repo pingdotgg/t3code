@@ -18,7 +18,9 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 type Selection = DesktopAppSettings.CustomFrontend;
 type FrontendInput = { readonly server: string } | { readonly directory: string };
-export type CustomFrontendSource = Required<ProxySource> | { readonly assetDirectory: string };
+export type CustomFrontendSource =
+  | (Required<ProxySource> & { watchVersion?: number; loadFailure?: "document" | "script" })
+  | { readonly assetDirectory: string };
 
 export class DesktopCustomFrontend extends Context.Service<
   DesktopCustomFrontend,
@@ -115,8 +117,9 @@ const make = Effect.gen(function* () {
       : yield* openDirectory(input.directory);
   });
 
-  // A restarted Vite gets a new instance id. Until the same checkout answers again,
-  // requests fail against the old one and the window shows the unavailable page.
+  // The watch can drop without Vite restarting. Only a new signed instance or
+  // an unavailable document needs a reload here: if the HMR socket dropped too,
+  // Vite's client reloads itself when it missed updates (see desktopViteClient).
   // Untraced: it lives as long as the frontend; each reconnect gets its own span.
   const follow = Effect.fnUntraced(function* (opened: Opened) {
     let next = opened;
@@ -125,11 +128,25 @@ const make = Effect.gen(function* () {
       let reopened: Opened | undefined;
       while (!(reopened = yield* open(next.selection))) yield* Effect.sleep("1 second");
       next = reopened;
-      yield* Effect.sync(() => {
+      yield* Effect.gen(function* () {
+        if (
+          current &&
+          "identity" in current &&
+          "identity" in next.source &&
+          current.identity.instance === next.source.identity.instance
+        ) {
+          current.watchVersion = (current.watchVersion ?? 0) + 1;
+          if (current.loadFailure === "document") yield* reload;
+          else if (current.loadFailure === "script") {
+            delete current.loadFailure;
+            yield* window.runMainContentsCommand("reloadIfBooting");
+          }
+          return;
+        }
         current = next.source;
+        yield* notify;
+        yield* reload;
       }).pipe(
-        Effect.andThen(notify),
-        Effect.andThen(reload),
         switches.withPermits(1),
         Effect.onInterrupt(() => reopened.cancel),
         Effect.withSpan("desktop.customFrontend.reconnect"),

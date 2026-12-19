@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Plugin } from "vite-plus";
+import type { HotPayload, Plugin } from "vite-plus";
 
 import {
   DESKTOP_FRONTEND_HEADER,
@@ -13,6 +13,7 @@ import {
   DESKTOP_FRONTEND_KEY_TYPE,
   DESKTOP_FRONTEND_MAX_BYTES,
   DESKTOP_FRONTEND_PROOF,
+  DESKTOP_FRONTEND_VERSION_EVENT,
   DESKTOP_FRONTEND_WATCH_PATH,
   frontendFingerprint,
   frontendProof,
@@ -54,6 +55,22 @@ export function desktopFrontendPlugin(
     configureServer(server) {
       let identity: ReturnType<typeof worktreeKey> | undefined;
       const instance = NodeCrypto.randomUUID();
+      // Each update is followed by the new count on the same socket, so a page that
+      // reconnects and hears the same count has applied every update.
+      const hot = server.environments.client.hot;
+      const send = hot.send.bind(hot);
+      let version = 0;
+      const versionPayload = () =>
+        ({ type: "custom", event: DESKTOP_FRONTEND_VERSION_EVENT, data: version }) as const;
+      hot.send = ((payload: HotPayload | string, data?: unknown) => {
+        if (typeof payload === "string") return send(payload, data);
+        send(payload);
+        if (payload.type === "update" || payload.type === "full-reload") {
+          version++;
+          send(versionPayload());
+        }
+      }) as typeof hot.send;
+      hot.on("vite:client:connect", (_data, client) => client.send(versionPayload()));
       server.middlewares.use((req, res, next) => {
         const challenge = req.headers[DESKTOP_FRONTEND_HEADER];
         if (typeof challenge !== "string" || !/^[a-f0-9]{32}$/.test(challenge)) return next();

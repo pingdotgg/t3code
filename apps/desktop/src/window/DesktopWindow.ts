@@ -134,7 +134,11 @@ export type DesktopWindowError =
   | PreviewManager.PreviewManagerError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
-export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
+export type MainWindowContentsCommand =
+  | "reload"
+  | "forceReload"
+  | "reloadIfBooting"
+  | "toggleDevTools";
 
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
@@ -1473,7 +1477,16 @@ export const make = Effect.gen(function* () {
       const webContents = window.value.webContents;
       if (command === "reload") webContents.reload();
       else if (command === "forceReload") webContents.reloadIgnoringCache();
-      else webContents.toggleDevTools();
+      else if (command === "reloadIfBooting") {
+        // A failed lazy import in an already running app must not discard edits.
+        yield* Effect.promise(() =>
+          webContents
+            .executeJavaScriptInIsolatedWorld(1002, [
+              { code: 'if (document.getElementById("boot-shell")) location.reload()' },
+            ])
+            .catch(() => {}),
+        );
+      } else webContents.toggleDevTools();
     }),
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;

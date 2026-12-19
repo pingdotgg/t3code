@@ -200,6 +200,14 @@ function isDocumentRequest(request: Request) {
     : destination === "document";
 }
 
+function isScriptRequest(request: Request) {
+  // Electron can omit fetch metadata on custom schemes, including module imports.
+  const destination = request.headers.get("sec-fetch-dest");
+  if (destination !== null) return destination === "script";
+  const { pathname } = new URL(request.url);
+  return pathname === "/@vite/client" || /\.[cm]?[jt]sx?$/.test(pathname);
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
@@ -218,7 +226,9 @@ export const make = Effect.gen(function* () {
             Electron.protocol.handle(input.scheme, async (request) => {
               const custom = input.custom();
               const source = custom ?? input;
-              const response = await runPromise(
+              const server = custom && "identity" in custom ? custom : undefined;
+              const watchVersion = server?.watchVersion;
+              const load =
                 "assetDirectory" in source
                   ? serveDesktopAsset(request, source.assetDirectory, !!custom)
                   : proxyRequest(request, source, DESKTOP_HOST).pipe(
@@ -228,14 +238,25 @@ export const make = Effect.gen(function* () {
                             ? Effect.succeed(new Response(null, { status: 502 }))
                             : Effect.die(error.cause),
                       }),
-                    ),
-              );
-              if (
-                custom &&
-                !response.ok &&
-                request.method === "GET" &&
-                isDocumentRequest(request)
-              ) {
+                    );
+              let response = await runPromise(load);
+              const customDocument =
+                custom && request.method === "GET" && isDocumentRequest(request);
+              if (server && request.method === "GET") {
+                if (!response.ok && (customDocument || isScriptRequest(request))) {
+                  // The watch can recover before an in-flight load fails. Retry once with a fresh proof.
+                  if (server.watchVersion !== watchVersion && input.custom() === server) {
+                    await response.body?.cancel().catch(() => {});
+                    response = await runPromise(load);
+                  }
+                  if (!response.ok) {
+                    if (customDocument) server.loadFailure = "document";
+                    else server.loadFailure ??= "script";
+                  }
+                }
+                if (customDocument && response.ok) delete server.loadFailure;
+              }
+              if (customDocument && !response.ok) {
                 await response.body?.cancel().catch(() => {});
                 return new Response(unavailableHtml(custom), {
                   status: 503,
