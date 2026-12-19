@@ -185,7 +185,7 @@ function NoticeText({
  * Whether a visible card that closes on Escape takes this key. It listens on its document while
  * bubbling, so the composer's own Escape (menus, suggestions, held sends) runs first and window
  * shortcuts such as Stop run after. It yields to open layers, find bars, terminals, previews,
- * dictation and other text fields, and only takes Escape from its own chat pane.
+ * dictation and other text fields, and only takes Escape from its own chat column.
  */
 function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
   if (event.key !== "Escape" || event.defaultPrevented) return false;
@@ -194,18 +194,15 @@ function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
   // A maximized right panel leaves the chat column mounted but inert.
   if (banner.closest("[inert]") || banner.getClientRects().length === 0) return false;
   const doc = banner.ownerDocument;
-  // A layer hosting the card, such as the narrow right panel sheet, does not outrank it.
-  for (const layer of doc.querySelectorAll(ESCAPE_LAYER_SELECTOR)) {
-    if (!layer.contains(banner)) return false;
-  }
+  if (doc.querySelector(ESCAPE_LAYER_SELECTOR)) return false;
   if (getTerminalFocusOwner(doc) !== null || isPreviewFocused(doc)) return false;
   if (hasPresentedActiveVoiceInput() || backgroundVoiceInput() !== null) return false;
   const target = event.target;
   if (!isElementOfAnyWindow(target)) return false;
   const pane = banner.closest("[data-side-chat-pane]");
   // Escape from the page body belongs to the main chat, whose Stop also takes it.
-  const targetPane = target === doc.body ? null : target.closest("[data-side-chat-pane]");
-  if (targetPane !== pane) return false;
+  if (target === doc.body ? pane !== null : !banner.closest("[data-chat-column]")?.contains(target))
+    return false;
   for (const bar of doc.querySelectorAll("[data-thread-find-bar]")) {
     if (bar.closest("[data-side-chat-pane]") === pane) return false;
   }
