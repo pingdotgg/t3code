@@ -629,7 +629,7 @@ function ScheduledTaskEnvironmentList({
   const loaded = states.filter((state) => state.connected && state.error === null && state.tasks);
   const populated = loaded.filter((state) => state.tasks && state.tasks.length > 0);
   const loading = states.some(
-    (state) => state.pending || (state.connected && state.error === null && !state.tasks),
+    (state) => (state.connected || state.pending) && state.error === null && !state.tasks,
   );
   // Until one machine has tasks to show, rows stand in for the list instead of a status line.
   const placeholder = loading && populated.length === 0;
@@ -641,9 +641,7 @@ function ScheduledTaskEnvironmentList({
   };
   for (const { environment, connected, pending, tasks, error } of states) {
     const label = settingsScopeEnvironmentLabel(environment, environments);
-    if (pending) {
-      if (!placeholder) summaries["Loading scheduled tasks on"]!.push(label);
-    } else if (!connected) {
+    if (!connected && !pending) {
       summaries["Not connected:"]!.push(
         `${label} (${connectionStatusTitle(environment.connection, messages)})`,
       );

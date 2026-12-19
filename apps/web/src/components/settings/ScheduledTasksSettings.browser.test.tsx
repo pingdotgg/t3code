@@ -342,6 +342,7 @@ describe("ScheduledTasksSettings", () => {
       }),
     );
   });
+
   it("shows loading instead of disconnected while a machine's config is pending", async () => {
     setup();
     state.connected = false;
