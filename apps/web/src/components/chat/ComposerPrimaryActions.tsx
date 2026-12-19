@@ -288,7 +288,7 @@ function useSendButtonModifier() {
     const capture = { capture: true, signal: controller.signal };
     const clear = () => setPointer(null);
     const onKey = (event: KeyboardEvent) => {
-      if (event[key] !== pointer || event.key === (key === "metaKey" ? "Meta" : "Control")) clear();
+      if (event[key] !== pointer) clear();
     };
     view.addEventListener("keydown", onKey, capture);
     view.addEventListener("keyup", onKey, capture);
