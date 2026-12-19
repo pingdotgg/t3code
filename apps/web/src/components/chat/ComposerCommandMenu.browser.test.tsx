@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createRef, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -16,11 +16,14 @@ const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   description: `${LONG} ${index}`,
 }));
 
+const NO_FORM = createRef<HTMLFormElement>();
+
 function Menu(props: { activeItemId: string | null; loading?: boolean }) {
   return (
     <div className="w-80">
       <ComposerCommandMenu
         listId="suggestions"
+        composerFormRef={NO_FORM}
         items={props.loading ? [] : items}
         resolvedTheme="light"
         isLoading={props.loading ?? false}
@@ -28,6 +31,7 @@ function Menu(props: { activeItemId: string | null; loading?: boolean }) {
         activeItemId={props.activeItemId}
         onHighlightedItemChange={() => {}}
         onSelect={() => {}}
+        onDismiss={() => {}}
       />
     </div>
   );
@@ -119,6 +123,7 @@ function HoverMenu(props: { activeItemId?: string }) {
       <div className="w-80 **:data-[slot=scroll-area-viewport]:max-h-68" data-testid="menu-host">
         <ComposerCommandMenu
           listId="suggestions"
+          composerFormRef={NO_FORM}
           items={items}
           resolvedTheme="light"
           isLoading={false}
@@ -126,6 +131,7 @@ function HoverMenu(props: { activeItemId?: string }) {
           activeItemId={props.activeItemId ?? activeItemId}
           onHighlightedItemChange={setActiveItemId}
           onSelect={() => {}}
+          onDismiss={() => {}}
         />
       </div>
     </>
@@ -202,4 +208,44 @@ it("keeps descriptions closed when slash search results arrive after focus leave
   await expect.element(screen.getByText("/command-0", { exact: true })).toBeVisible();
   await expect.element(outside).toHaveFocus();
   expect(tooltipText()).toBeNull();
+});
+
+function Composer() {
+  const composerFormRef = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <div>
+      <button type="button">Conversation</button>
+      <form ref={composerFormRef}>
+        <textarea aria-label="Message" defaultValue="#" />
+      </form>
+      {open && (
+        <ComposerCommandMenu
+          listId="composer-suggestions"
+          composerFormRef={composerFormRef}
+          items={[]}
+          resolvedTheme="light"
+          isLoading={false}
+          triggerKind="pull-request"
+          emptyStateText="Pull requests are not available for this project."
+          activeItemId={null}
+          onHighlightedItemChange={() => {}}
+          onSelect={() => {}}
+          onDismiss={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+it("closes on a click outside the drawer and the composer, and stays open on clicks inside them", async () => {
+  await using screen = await render(<Composer />);
+  const notice = screen.getByText("Pull requests are not available for this project.");
+
+  await notice.click();
+  await screen.getByRole("textbox", { name: "Message" }).click();
+  await expect.element(notice).toBeVisible();
+
+  await screen.getByRole("button", { name: "Conversation" }).click();
+  await expect.element(notice).not.toBeInTheDocument();
 });
