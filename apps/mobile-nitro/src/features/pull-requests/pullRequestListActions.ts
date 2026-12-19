@@ -13,7 +13,6 @@ import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, forgeEnvironmentsAtom, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import type { MenuEntry } from "../../ui/ContextMenu.tsx";
 import { confirmAlert, copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
@@ -49,11 +48,18 @@ export function openPullRequestReference(
 ): boolean {
   const reference = parsePullRequestReference(query);
   if (reference === null) return false;
+  // Server configs are cached, so a loaded one says nothing about the machine being reachable.
+  const environments = appAtomRegistry.get(forgeEnvironmentsAtom);
   const target = resolveChangeRequestLinkTarget({
     url: reference,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
     configLoaded: (environmentId) =>
-      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null,
+      environments.some(
+        (environment) =>
+          environment.environmentId === environmentId &&
+          environment.connected &&
+          environment.pullRequests,
+      ),
     lendHostProject: true,
   });
   if (target === null) return false;
