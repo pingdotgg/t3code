@@ -9423,6 +9423,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "commits selected files with a newline in the separate Git directory",
+      () =>
+        Effect.gen(function* () {
+          const sandbox = yield* makeTmpDir();
+          const path = yield* Path.Path;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = path.join(sandbox, "checkout");
+          const gitDir = path.join(sandbox, "metadata\ncheckout");
+          const prefix = path.join(sandbox, "metadata");
+          yield* fs.makeDirectory(cwd);
+          // An existing prefix of the Git directory is not a MERGE_HEAD.
+          yield* fs.makeDirectory(prefix);
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["init", "--separate-git-dir", gitDir]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(cwd, "selected.txt", "selected\n");
+
+          yield* writeTextFile(cwd, "README.md", "staged\n");
+          yield* git(cwd, ["add", "README.md"]);
+          yield* writeTextFile(cwd, "README.md", "editing\n");
+
+          // A custom message from the Commit dialog checks the selection in a scratch index first.
+          yield* driver.commit(cwd, "Add selected", "", {
+            stage: { filePaths: ["selected.txt"], unverified: true },
+          });
+          assert.equal(
+            yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]),
+            "selected.txt",
+          );
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "staged");
+          yield* git(cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "README.md"]);
+
+          // A real merge must still refuse a partial commit.
+          yield* git(cwd, ["checkout", "-b", "other"]);
+          yield* writeTextFile(cwd, "other.txt", "other\n");
+          yield* git(cwd, ["add", "other.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add other"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* git(cwd, ["merge", "--no-commit", "--no-ff", "other"]);
+          const error = yield* driver
+            .commit(cwd, "Partial merge", "", {
+              stage: { filePaths: ["other.txt"], unverified: true },
+            })
+            .pipe(Effect.flip);
+          assert.include(error.detail, "Cannot commit selected files during a merge");
+        }),
+    );
+
     it.effect("treats selected file paths literally", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
