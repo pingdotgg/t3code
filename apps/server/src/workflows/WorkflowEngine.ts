@@ -48,7 +48,6 @@ import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
   answerStamped,
-  END_STEP,
   type EngineWorkflow,
   engineTag,
   engineWorkflow,
@@ -83,6 +82,7 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { END_STEP } from "./WorkflowStore.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -219,6 +219,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ? {}
       : { tags: WorkflowStore.jsonValue(row.tags_json) as ReadonlyArray<string> }),
     ...(row.subject_json === null ? {} : { subject: WorkflowStore.subjectOf(row.subject_json) }),
+    ...(row.stage === null ? {} : { stage: row.stage }),
     startedAt: row.started_at,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
@@ -825,7 +826,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     holdResuming(runId);
     const resumed = yield* Effect.gen(function* () {
       // Marked first: once the engine is resumed, the step may fail again and pause the run, and
-      // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
+      // that must be the last word. The sweep corrects the run if a crash interrupts the resume.
       if (row.status === "paused") {
         const unpaused = yield* store.runUnpaused(
           runId,
@@ -913,7 +914,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
-      yield* store.stepStarted(row.run_id, END_STEP, "step");
+      yield* store.stepStarted(row.run_id, END_STEP, "step", undefined);
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
       yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
@@ -1596,6 +1597,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           result: step.result_json === null ? null : WorkflowStore.jsonValue(step.result_json),
           said: step.said,
           ...(step.ahead === null ? {} : { ahead: Number(step.ahead) }),
+          ...(step.stage === null ? {} : { stage: step.stage }),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),

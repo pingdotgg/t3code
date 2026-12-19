@@ -15,6 +15,7 @@ export {
   invoke,
   skip,
   sleep,
+  stage,
   step,
   stop,
   subject,
