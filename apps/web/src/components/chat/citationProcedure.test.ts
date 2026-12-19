@@ -133,6 +133,38 @@ describe("citedThreadSnapshot", () => {
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
 
+  it("finds a cited HTML render by its item id, but no other tool", () => {
+    const tool = (toolName: string) =>
+      citedThreadSnapshot({
+        ...unloaded,
+        thread: {
+          projection: {
+            visibleTurnItems: [
+              {
+                item: {
+                  type: "dynamic_tool",
+                  id: "cited",
+                  status: "completed",
+                  toolName,
+                  output: { htmlRender: { attachmentId: "page.html", title: "Page", height: 200 } },
+                },
+              },
+            ],
+          },
+        } as never,
+      });
+    expect(tool("html_render")).toEqual({
+      message: "assistant",
+      hasMoreHistory: false,
+      deferredTurnFolds: 0,
+    });
+    expect(tool("shell")).toEqual({
+      message: "other",
+      hasMoreHistory: false,
+      deferredTurnFolds: 0,
+    });
+  });
+
   it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
     const threadWithAnchor = (deferredTurn: boolean) =>
       ({

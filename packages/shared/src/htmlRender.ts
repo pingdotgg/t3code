@@ -17,6 +17,7 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  SELECTION_CHANGED_METHOD,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
@@ -413,6 +414,52 @@ export function readHtmlRenderImageRequest(
   return at >= 0 && gallery[at]?.src === clicked.src
     ? { images: gallery, index: at }
     : { images: [clicked], index: 0 };
+}
+
+export interface HtmlRenderBox {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** Boxes are in the frame's viewport coordinates. */
+export interface HtmlRenderSelection {
+  readonly text: string;
+  /** The last line box, where Cite sits. */
+  readonly rect: HtmlRenderBox;
+  /** The whole selection, so a visible start keeps Cite when the last line is scrolled away. */
+  readonly bounds: HtmlRenderBox;
+}
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+function readHtmlRenderBox(value: unknown): HtmlRenderBox | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { left, top, right, bottom } = value as Record<string, unknown>;
+  return isFiniteNumber(left) &&
+    isFiniteNumber(top) &&
+    isFiniteNumber(right) &&
+    isFiniteNumber(bottom) &&
+    right >= left &&
+    bottom >= top
+    ? { left, top, right, bottom }
+    : undefined;
+}
+
+/** Null clears the page's reported selection. */
+export function readHtmlRenderSelection(data: unknown): HtmlRenderSelection | null | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SELECTION_CHANGED_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { text, rect, bounds } = params as Record<string, unknown>;
+  if (typeof text !== "string") return undefined;
+  if (text.trim().length === 0) return null;
+  const line = readHtmlRenderBox(rect);
+  const box = readHtmlRenderBox(bounds);
+  return line && box ? { text, rect: line, bounds: box } : undefined;
 }
 
 export function readHtmlRenderKeyDown(data: unknown):

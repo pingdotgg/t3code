@@ -5,6 +5,7 @@ import {
   type AssistantCitation,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { HtmlRenderBox, HtmlRenderSelection } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import {
@@ -20,6 +21,7 @@ import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
+  createAssistantTextSelector,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -30,6 +32,7 @@ import {
   resolveSelectionToolbarPosition,
   type SelectionPoint,
 } from "~/lib/selectionActions";
+import { HTML_RENDER_SELECTION_EVENT } from "../files/BrowserDocumentFrame";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
@@ -48,7 +51,10 @@ export function AssistantSelectionToolbar({
   viewport: HTMLElement | null;
   isWorking: boolean;
   threadRef: ScopedThreadRef;
-  onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onCite?: (
+    citation: AssistantCitation,
+    sourceAnchor: AssistantCitationSourceAnchor | undefined,
+  ) => boolean;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
@@ -64,10 +70,14 @@ export function AssistantSelectionToolbar({
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft" | "release"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor: AssistantCitationSourceAnchor | undefined;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const frameSelectionRef = useRef<{
+    frame: HTMLIFrameElement;
+    selection: HtmlRenderSelection;
+  } | null>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
@@ -141,7 +151,53 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
+    // A sandboxed frame reports its own selection. The focused document owns the selection,
+    // so that report yields to the host's once focus leaves the frame.
+    const updateFromFrame = () => {
+      const reported = frameSelectionRef.current;
+      if (!reported) return false;
+      const { frame, selection: frameSelection } = reported;
+      const source = frame.closest<HTMLElement>("[data-assistant-citation-source]");
+      const messageId = source?.dataset.assistantCitationSource;
+      if (
+        frame.ownerDocument.activeElement !== frame ||
+        !source ||
+        !viewport.contains(source) ||
+        !messageId
+      ) {
+        frameSelectionRef.current = null;
+        return false;
+      }
+      const frameRect = frame.getBoundingClientRect();
+      const inHost = (box: HtmlRenderBox) => ({
+        left: frameRect.left + box.left,
+        top: frameRect.top + box.top,
+        right: frameRect.left + box.right,
+        bottom: frameRect.top + box.bottom,
+      });
+      const selectionRect = inHost(frameSelection.rect);
+      const viewportRect = viewport.getBoundingClientRect();
+      const selector = createAssistantTextSelector(
+        frameSelection.text,
+        0,
+        frameSelection.text.length,
+      );
+      if (
+        !selector ||
+        !isSelectionRectVisible(inHost(frameSelection.bounds), [frameRect, viewportRect])
+      ) {
+        clear();
+        return true;
+      }
+      setSelection({
+        sourceAnchor: undefined,
+        citation: { version: 1, ...threadRef, messageId: MessageId.make(messageId), ...selector },
+        placement: { bounds: viewportRect, selection: selectionRect, anchorLeft: frameRect.left },
+      });
+      return true;
+    };
     const update = (release: SelectionPoint | null) => {
+      if (updateFromFrame()) return;
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -227,14 +283,30 @@ export function AssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
+    const onFrameSelection = (event: Event) => {
+      const frame = event.target;
+      if (!(frame instanceof HTMLIFrameElement)) return;
+      const reported = (event as CustomEvent<HtmlRenderSelection | null>).detail;
+      if (reported) {
+        frameSelectionRef.current = { frame, selection: reported };
+        actions.selectionReported();
+      } else if (frameSelectionRef.current?.frame === frame) {
+        frameSelectionRef.current = null;
+        actions.cancel();
+        clear();
+      }
+    };
+    viewport.addEventListener(HTML_RENDER_SELECTION_EVENT, onFrameSelection);
     // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
     if (!hiddenThread) view.document.addEventListener("keydown", handleKeyDown, true);
     view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
+      viewport.removeEventListener(HTML_RENDER_SELECTION_EVENT, onFrameSelection);
       view.document.removeEventListener("keydown", handleKeyDown, true);
       view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
+      frameSelectionRef.current = null;
     };
   }, [hiddenThread, threadRef, view, viewport]);
 
@@ -242,12 +314,14 @@ export function AssistantSelectionToolbar({
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();
+    frameSelectionRef.current = null;
     setSelection(null);
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     let { sourceAnchor } = selection;
     // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
     if (
+      sourceAnchor &&
       event.detail > 0 &&
       !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
     ) {
@@ -268,9 +342,12 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   const { messageId } = selection.citation;
-  const readable = readFromHere?.canRead(messageId) === true;
+  // An HTML render's selection lives in its frame, so it has no anchor to read from.
+  const { sourceAnchor } = selection;
+  const readable = sourceAnchor !== undefined && readFromHere?.canRead(messageId) === true;
   const read = () => {
-    const { range } = selection.sourceAnchor;
+    if (!sourceAnchor) return;
+    const { range } = sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
     view.getSelection()?.removeAllRanges();
     dismiss();

@@ -1,5 +1,6 @@
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
+import { listenForSelection } from "./selection.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -131,5 +132,6 @@ if (sheet) {
     reportHeight();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
+    listenForSelection();
   }
 }
