@@ -48,10 +48,13 @@ vi.mock("~/state/server", async (original) => {
     ),
   };
 });
+let beforeTrackerRead: (() => Promise<void>) | undefined;
+
 // The environment's Linear connection, with the project bound to the WEB team.
 vi.mock("~/state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: () => async () =>
-    AsyncResult.success({
+  useAtomQueryRunner: () => async () => {
+    await beforeTrackerRead?.();
+    return AsyncResult.success({
       trackers: [
         {
           tracker: IssueTrackerKind.make("linear"),
@@ -69,7 +72,8 @@ vi.mock("~/state/use-atom-query-runner", () => ({
       bindings: {
         [ProjectId.make("project")]: { tracker: IssueTrackerKind.make("linear"), scope: "WEB" },
       },
-    }),
+    });
+  },
 }));
 
 // Asks to close twice when told to, and answers only the first teardown, so
@@ -226,6 +230,31 @@ describe("McpAppFrame", () => {
       } else {
         expect(panel).toMatchObject({ isOpen: true, surfaces: [surface] });
         expect(external).not.toHaveBeenCalled();
+      }
+
+      if (surface?.kind === "issue") {
+        const started = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        beforeTrackerRead = () => {
+          started.resolve();
+          return resume.promise;
+        };
+        try {
+          await userEvent.click(screen.getByTitle("Demo app"));
+          const pending = requestLink(app, url);
+          await started.promise;
+          const ref = scopeThreadRef(environmentId, ThreadId.make("conversation"));
+          useRightPanelStore.getState().close(ref);
+          resume.resolve();
+          await pending;
+          expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(ref)]?.isOpen).toBe(
+            false,
+          );
+          expect(external).not.toHaveBeenCalled();
+        } finally {
+          beforeTrackerRead = undefined;
+          resume.resolve();
+        }
       }
     },
   );

@@ -43,7 +43,10 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
-import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
+import {
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "~/lib/openPullRequestLink";
 import { issueTrackerEnvironment } from "~/state/issueTrackers";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -225,6 +228,7 @@ export function McpAppFrame(props: {
     updateModelContext,
     displayMode,
     toolDefinition,
+    conversationRef,
     openChangeRequestLink,
     openIssueLink,
     readTrackers,
@@ -365,7 +369,9 @@ export function McpAppFrame(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
-        const { environmentId } = readLive().props;
+        const current = readLive();
+        const { environmentId } = current.props;
+        const isCurrentOpen = startDeferredChangeRequestLinkOpen(current.conversationRef);
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const candidates = threadLinkCandidates(link, environmentId);
@@ -379,7 +385,6 @@ export function McpAppFrame(props: {
           });
           return;
         }
-        const current = readLive();
         // Only a standalone tracker's link needs the bindings. They are normally read already;
         // a click before that read finishes waits for it.
         const trackers = !isStandaloneIssueLink(url)
@@ -389,6 +394,7 @@ export function McpAppFrame(props: {
               .readTrackers({ environmentId: current.props.environmentId, input: {} })
               .then((result) => (result._tag === "Success" ? result.value : undefined))));
         requireCurrentDocument();
+        if (!isCurrentOpen()) return;
         const click = {
           metaKey: false,
           ctrlKey: false,
