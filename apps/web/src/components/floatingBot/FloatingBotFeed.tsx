@@ -916,17 +916,18 @@ export function FloatingBotFeed({
               height="100%"
               colorInterpolationFilters="sRGB"
             >
+              <feFlood y={dockBandTop} result="band" />
+              <feComposite in="SourceGraphic" in2="band" operator="in" result="behind" />
               <feGaussianBlur
-                in="SourceGraphic"
+                in="behind"
                 stdDeviation={DOCK_BLUR_STD_DEVIATION}
                 y={dockBandTop}
-                result="behind"
+                result="blurred"
               />
-              <feFlood y={dockBandTop} result="band" />
               <feComposite in="SourceGraphic" in2="band" operator="out" result="clear" />
               <feMerge>
                 <feMergeNode in="clear" />
-                <feMergeNode in="behind" />
+                <feMergeNode in="blurred" />
               </feMerge>
             </filter>
           </svg>
