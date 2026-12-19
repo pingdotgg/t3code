@@ -130,7 +130,7 @@ export interface EventSinkV2Shape {
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-    readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
+    readonly moveTurnItemsToEnd?: ReadonlyArray<OrchestrationV2TurnItem["id"]>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
     /**
@@ -552,7 +552,7 @@ const layerBase: Layer.Layer<
 
     const normalizeEvents = (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
+      moveTurnItemsToEnd?: ReadonlyArray<OrchestrationV2TurnItem["id"]>,
       keepStoredContextUsage = false,
     ) => {
       const runOrdinals = new Map(
@@ -574,7 +574,7 @@ const layerBase: Layer.Layer<
             const payload = yield* turnItemPositions.normalize(
               event.payload,
               event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
-              event.payload.id === moveTurnItemToEnd,
+              moveTurnItemsToEnd?.includes(event.payload.id) === true,
             );
             return { ...event, payload };
           }),
@@ -712,7 +712,7 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "skipUnchangedNode">,
+        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemsToEnd" | "skipUnchangedNode">,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -739,7 +739,7 @@ const layerBase: Layer.Layer<
         const position =
           event.type === "turn-item.updated" &&
           (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
-          input.moveTurnItemToEnd === undefined
+          input.moveTurnItemsToEnd === undefined
             ? TurnItemPositionStore.preparePosition(sql, {
                 threadId: event.payload.threadId,
                 turnItemId: event.payload.id,
@@ -813,7 +813,7 @@ const layerBase: Layer.Layer<
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
               : events,
-            input.moveTurnItemToEnd,
+            input.moveTurnItemsToEnd,
             input.keepStoredContextUsage,
           );
           const committed = yield* eventStore.append({

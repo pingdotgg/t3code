@@ -396,6 +396,55 @@ describe("Regressions: Provider Event Ingestion", () => {
     );
   });
 
+  it.effect("moves a side answer with its steer when the agent reads it", () => {
+    const t1 = Thread.ref("side-answer-steer");
+    const ordinalOf = (p: OrchestrationV2ThreadProjection, id: string) =>
+      p.turnItems.find((item) => item.id === id)?.ordinal ?? -1;
+    const steerOf = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.find((item) => item.type === "user_message" && item.inputIntent === "steer");
+    return story(
+      Story.runningTurn(t1, "run the build"),
+      Story.when(Thread.steer(t1, "how's it going?")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "how's it going?" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "side-answer",
+          type: "assistant_message",
+          status: "completed",
+          messageId: MessageId.make("message:side-answer"),
+          text: "Still building.",
+          streaming: false,
+          delivery: "async",
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "progress",
+          type: "assistant_message",
+          status: "completed",
+          messageId: MessageId.make("message:progress"),
+          text: "The build step finished.",
+          streaming: false,
+        }),
+      ),
+      Story.emit(
+        Provider.steerUpdated(t1, {
+          status: "completed",
+          atPromptStart: true,
+          replyItemId: "side-answer",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        const steerAt = steerOf(p)?.ordinal ?? -1;
+        assert.isAbove(steerAt, ordinalOf(p, "progress"));
+        assert.equal(ordinalOf(p, "side-answer"), steerAt + 1);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("[PR #19316] stores a bounded copy of a large file-change diff", () => {
     const t1 = Thread.ref("large-diff");
     const largeDiff = `@@ -0,0 +1 @@\n${"+generated line\n".repeat(150_000)}`;
