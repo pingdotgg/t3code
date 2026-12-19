@@ -2,7 +2,6 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import {
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_THREAD_CONTINUITY_CONFIG,
-  ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -368,8 +367,6 @@ describe("ContinuityPolicy", () => {
         }),
       ).ownerKind,
     ).toBe("pull_request_watch");
-    // Ensure ProjectId import stays exercised only via type-level contract tests if needed.
-    expect(ProjectId.make("p1")).toBe("p1");
   });
 
   it("detects free-text questions and high-risk external requests while allowing neutral progress text", () => {

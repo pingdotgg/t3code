@@ -1560,6 +1560,18 @@ describe("ThreadContinuityService", () => {
         const withSkip = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
         expect(withSkip?.dirtyPaths).toContain("tracked.txt");
         expect(withSkip?.statusDigest).not.toBe(baseDigest);
+
+        // 3c. Swapping the flagged file for an escaping symlink to identical bytes is caught too.
+        NodeFS.writeFileSync(NodePath.join(outsideDir, "same-bytes.txt"), "clean\n");
+        NodeFS.unlinkSync(NodePath.join(dir, "tracked.txt"));
+        NodeFS.symlinkSync(
+          NodePath.join(outsideDir, "same-bytes.txt"),
+          NodePath.join(dir, "tracked.txt"),
+        );
+        const withSwap = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
+        expect(withSwap?.dirtyPaths).toContain("tracked.txt");
+        expect(withSwap?.hasEscapingSymlink).toBe(true);
+        NodeFS.unlinkSync(NodePath.join(dir, "tracked.txt"));
         NodeFS.writeFileSync(NodePath.join(dir, "tracked.txt"), "clean\n");
         git(["update-index", "--no-skip-worktree", "tracked.txt"]);
 

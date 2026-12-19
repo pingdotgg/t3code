@@ -399,25 +399,27 @@ export const make = Effect.gen(function* () {
 
     const dirtySet = new Set<string>(parsed.dirtyPaths);
     const extraTags: Array<string> = [];
-    let flaggedChecked = 0;
-    for (const token of lsFilesRes.success.split("\0")) {
-      if (token.length < 3 || token[1] !== " ") continue;
-      const flag = token[0]!;
-      if (flag !== "S" && !/^[a-z]$/.test(flag)) continue;
-      if (flaggedChecked >= MAX_DIGEST_FILES) {
-        return {
-          headSha,
-          statusDigest: null,
-          dirtyPaths: [...dirtySet].toSorted(),
-          ignoredSnapshot: new Map<string, string>(),
-          capped: true,
-          hasEscapingSymlink: false,
-        } satisfies WorkingTreeInspection;
-      }
-      flaggedChecked += 1;
+    // Git hides changes to files flagged skip-worktree (S) or assume-unchanged (lowercase).
+    const flaggedTokens = lsFilesRes.success.split("\0").filter((token) => /^[Sa-z] /.test(token));
+    if (flaggedTokens.length > MAX_DIGEST_FILES) {
+      return {
+        headSha,
+        statusDigest: null,
+        dirtyPaths: [...dirtySet].toSorted(),
+        ignoredSnapshot: new Map<string, string>(),
+        capped: true,
+        hasEscapingSymlink: false,
+      } satisfies WorkingTreeInspection;
+    }
+    for (const token of flaggedTokens) {
       const trackedPath = token.slice(2);
       const contentTag = yield* hashPathContentTag(canonicalRoot, trackedPath);
-      extraTags.push(`flagged:${flag}:${trackedPath}:${contentTag}`);
+      extraTags.push(`flagged:${token[0]!}:${trackedPath}:${contentTag}`);
+      // hash-object follows symlinks, so a swapped-in link to identical bytes would look clean.
+      if (/^(symlink:|type:|missing$)/.test(contentTag)) {
+        dirtySet.add(trackedPath);
+        continue;
+      }
       const [diskHashRes, headHashRes] = yield* Effect.all([
         runGitReadOnly(canonicalRoot, ["hash-object", "--", trackedPath]).pipe(Effect.result),
         runGitReadOnly(canonicalRoot, ["rev-parse", `HEAD:${trackedPath}`]).pipe(Effect.result),
