@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- A fixed instant keeps calendar-window assertions deterministic.
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
 import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
@@ -53,11 +53,16 @@ describe("token formatting", () => {
 });
 
 describe("hourly usage formatting", () => {
-  it("builds an exact minute-aligned 24-hour request", () => {
+  it("builds a 24-hour request on the viewer's clock hours", () => {
+    const resolved = new Intl.DateTimeFormat().resolvedOptions();
+    using _zone = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ ...resolved, timeZone: "Asia/Kolkata" });
+    // 18:07 in Kolkata, where hours start on the UTC half hour.
     const window = makeWindow(1, new Date("2026-08-11T12:37:42.123Z"), "hour");
 
     expect(window.resolution).toBe("hour");
-    expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
-    expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+    expect(window.sinceTime).toBe("2026-08-10T13:30:00.000Z");
+    expect(window.untilTime).toBe("2026-08-11T13:30:00.000Z");
   });
 });
