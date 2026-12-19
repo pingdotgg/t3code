@@ -157,6 +157,7 @@ import {
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
+  AccountFallback,
   CanRememberProjectApproval,
   CommandPolicyV2,
   followUpOwnerRun,
@@ -8415,6 +8416,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const fallback = yield* AccountFallback;
+    const automaticFallback = fallback?.commandId === command.commandId ? fallback : undefined;
+    if (automaticFallback && command.manualContinuationOfRunId === undefined) {
+      const mode = resolveMessageDispatchIntent(
+        projection,
+        command.dispatchMode,
+        command.deliveryIntent,
+      );
+      if (
+        ((mode.type === "steer_active" || mode.type === "restart_active") &&
+          command.freshContext !== true &&
+          command.outputSchema === undefined) ||
+        !modelSelectionsEqual(projection.thread.modelSelection, automaticFallback.threadSelection)
+      ) {
+        command = {
+          ...command,
+          modelSelection: automaticFallback.requestedSelection,
+        };
+      }
+    }
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
@@ -8455,7 +8476,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (automaticFallback !== undefined &&
+          (projection.thread.settledOverride === "settled" ||
+            !modelSelectionsEqual(source.modelSelection, automaticFallback.threadSelection) ||
+            !modelSelectionsEqual(
+              projection.thread.modelSelection,
+              automaticFallback.threadSelection,
+            ) ||
+            (projection.thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                DateTime.toEpochMillis(yield* DateTime.now)) ||
+            (yield* stopReachedRun(command, command.threadId, source.id))))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -8610,6 +8642,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
+      (automaticFallback === undefined ? undefined : command.manualContinuationOfRunId) ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const continuedTaskId = projection.runs.find((run) =>
       taskSourceRunId === undefined
@@ -9247,6 +9280,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // A queued send that named no model keeps following the thread's pick until it starts.
+    if (
+      shouldQueue &&
+      automaticFallback !== undefined &&
+      automaticFallback.requestedSelection === undefined &&
+      command.manualContinuationOfRunId === undefined
+    ) {
+      command = { ...command, modelSelection: undefined };
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
