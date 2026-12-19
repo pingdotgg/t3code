@@ -6,7 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
+import { canShareGroup, launchGroupFor, launchGroupId } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
@@ -92,10 +92,26 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if no thread joins.
- * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
- * the parent's command run one time per launched thread.
+ * The parent's launch group as a thread it launched still shows it, or undefined. An open thread
+ * outranks a settled one, which a rename may have missed. Null when the threads cannot be read.
+ */
+const groupLeftBy = (threads: Threads, parentId: ThreadId) =>
+  threads.getShellSnapshot({ location: "active", groupId: launchGroupId(parentId) }).pipe(
+    Effect.map(({ threads }) => {
+      const members = threads.filter((thread) => thread.id !== parentId && canShareGroup(thread));
+      const open = members.filter(
+        (thread) => thread.settledAt === null && thread.settledOverride !== "settled",
+      );
+      return (open.at(-1) ?? members.at(-1))?.group ?? undefined;
+    }),
+    Effect.orElseSucceed(() => null),
+  );
+
+/**
+ * Groups a thread `parentId` just launched while Thread groups is on. A parent taken out of its
+ * launch group stays out, and the thread joins the ones it left. Any other ungrouped parent joins
+ * that group first, so racing launches share it, and leaves it if no thread joins. Not for a
+ * retry: a linked launch cannot tell, so `once` runs the parent's command once per thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
@@ -127,17 +143,21 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
   if (parent === null || !canShareGroup(parent)) return;
-  const made = parent.group ? undefined : newGroupFor(parent);
-  let group = parent.group ?? made;
+  const left = parent.group ? undefined : yield* groupLeftBy(threads, parentId);
+  if (left === null) return;
+  const made = parent.group || left ? undefined : launchGroupFor(parent);
+  let group = parent.group ?? left ?? made;
   if (group === undefined) return;
-  if (made !== undefined || once !== undefined) {
-    // Not interruptible, so a cancelled launch still records the group that it made.
+  if (made !== undefined || left !== undefined || once !== undefined) {
+    // Not interruptible, so a cancelled launch still records the group that it made. A parent
+    // that left its launch group stays out: its claim changes nothing, but it still runs `once`
+    // and still sees the user move the parent first.
     const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
         commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
         threadId: parentId,
-        group,
+        group: left ? null : group,
         expectedGroup: parent.group ?? null,
       })
       .pipe(
