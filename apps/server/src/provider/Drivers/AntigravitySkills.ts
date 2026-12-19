@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
 
@@ -49,7 +50,9 @@ const SKILL_READ_CHUNK_BYTES = 1024;
 const SkillFrontmatter = Schema.Struct({
   name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
+  "disable-model-invocation": Schema.optional(Schema.Unknown),
 });
+const YAML_TRUE_SCALARS = new Set(["true", "True", "TRUE"]);
 const decodeSkillFrontmatter = Schema.decodeUnknownSync(SkillFrontmatter);
 const SkillConfigEntry = Schema.Struct({
   path: Schema.String,
@@ -164,10 +167,37 @@ function parseSkillFrontmatter(
     const description = frontmatter.description?.trim();
     // Native names are not trimmed. Do not rename one to fit the picker contract.
     if (!name || name !== name.trim()) return undefined;
-    return { name, ...(description ? { description } : {}) };
+    const disableModelInvocation = frontmatter["disable-model-invocation"];
+    // failsafe YAML parses plain booleans as strings; agy uses YAML 1.2 (yaml/v3).
+    const userInvocationOnly =
+      disableModelInvocation === true ||
+      (typeof disableModelInvocation === "string" && YAML_TRUE_SCALARS.has(disableModelInvocation));
+    return {
+      name,
+      ...(description ? { description } : {}),
+      ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
+    };
   } catch {
     return undefined;
   }
+}
+
+export function hasAntigravitySkillMention(text: string): boolean {
+  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
+
+/** Enabled skills the text mentions, once each, in mention order. */
+export function antigravityMentionedSkills(
+  text: string,
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ReadonlyArray<ServerProviderSkill> {
+  const byName = new Map(skills.flatMap((skill) => (skill.enabled ? [[skill.name, skill]] : [])));
+  const mentioned = new Set<ServerProviderSkill>();
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+    const skill = byName.get(match[2] ?? "");
+    if (skill !== undefined) mentioned.add(skill);
+  }
+  return [...mentioned];
 }
 
 /** The native loader orders child paths with Go's URL.EscapedPath encoding. */
