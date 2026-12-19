@@ -207,6 +207,7 @@ import {
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
+  readComposerDraftResetGeneration,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
   replaceComposerDraftAttachments,
@@ -1894,5 +1895,93 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("invalidates pending dictation finalization when an environment is removed", async () => {
+    const { VoiceInputSession } = await import("../features/voice-input/voiceInputSession");
+    const removedEnv = EnvironmentId.make("environment-removed");
+    const keptEnv = EnvironmentId.make("environment-kept");
+    const emptyThreadKey = `${removedEnv}:thread-empty`;
+    const newTaskKey = createNewTaskDraft({
+      environmentId: removedEnv,
+      projectId: ProjectId.make("project-removed"),
+    });
+    const keptKey = `${keptEnv}:thread-kept`;
+    setComposerDraftText(keptKey, "keep me");
+
+    const beforeKept = readComposerDraftResetGeneration(keptKey);
+    const beforeNewTask = readComposerDraftResetGeneration(newTaskKey);
+
+    let finishFinalize = () => {};
+    const finalizeReady = new Promise<void>((resolve) => {
+      finishFinalize = resolve;
+    });
+    const discard = vi.fn();
+    const sent = vi.fn();
+    const attachment = {
+      type: "image" as const,
+      id: "mosaic-removed",
+      name: "markup-mosaic.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 123,
+      previewUri: "file:///mosaic-removed.jpg",
+    };
+
+    const session = new VoiceInputSession({
+      recorder: {
+        uri: "file:///clip.m4a",
+        prepareToRecordAsync: async () => {},
+        record: () => {},
+        stop: async () => {},
+      },
+      canStart: () => true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          locale: "en-US",
+          transcribe: async () => "circle this",
+        }),
+      }),
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => {},
+      deleteRecording: () => {},
+      sampleRecording: () => null,
+      onCaptureConfirmed: () => {},
+      keepAwake: () => () => {},
+    });
+
+    await session.start({
+      ownerKey: emptyThreadKey,
+      environmentId: removedEnv,
+      readDraft: () => ({
+        ownerKey: emptyThreadKey,
+        text: getComposerDraftSnapshot(emptyThreadKey).text,
+        selection: { start: 0, end: 0 },
+      }),
+      readResetGeneration: () => readComposerDraftResetGeneration(emptyThreadKey),
+      commitDraft: (text, _selection, _rebase, image) => {
+        setComposerDraftText(emptyThreadKey, text, image);
+      },
+      finalizeTranscript: async () => {
+        await finalizeReady;
+        return { text: "Screen Markup\n\ncircle this", attachment, discard };
+      },
+    });
+
+    const stopped = session.controller.stop();
+    expect(session.queueSend(emptyThreadKey, sent)).toBe(true);
+    await clearComposerDraftsEnvironment(removedEnv);
+    finishFinalize();
+    await stopped;
+
+    expect(readComposerDraftResetGeneration(newTaskKey)).toBeGreaterThan(beforeNewTask);
+    expect(readComposerDraftResetGeneration(keptKey)).toBe(beforeKept);
+    expect(appAtomRegistry.get(composerDraftsAtom)[emptyThreadKey]).toBeUndefined();
+    expect(appAtomRegistry.get(composerDraftsAtom)[newTaskKey]).toBeUndefined();
+    expect(appAtomRegistry.get(composerDraftsAtom)[keptKey]?.text).toBe("keep me");
+    expect(discard).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    expect(session.getSnapshot().state.phase).toBe("error");
+    expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
   });
 });

@@ -139,6 +139,11 @@ const composerDraftResetAtom = Atom.family((_draftKey: string) =>
   // A recording can outlive every editor for this draft. Losing the stamp would look like a reset.
   Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel("mobile:composer-draft-reset")),
 );
+const environmentDraftResetGenerations = new Map<EnvironmentId, number>();
+const environmentDraftResetAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:composer-draft-environment-reset"),
+);
 const NO_COMPOSER_DRAFT_RESET_ATOM = Atom.make(0);
 
 function nextComposerDraftReset(): number {
@@ -150,6 +155,35 @@ function markComposerDraftReset(draftKey: string): void {
   appAtomRegistry.set(composerDraftResetAtom(draftKey), nextComposerDraftReset());
 }
 
+function markEnvironmentComposerDraftsReset(
+  environmentId: EnvironmentId,
+  current: Record<string, ComposerDraft>,
+  next: Record<string, ComposerDraft>,
+): void {
+  const generation = nextComposerDraftReset();
+  environmentDraftResetGenerations.set(environmentId, generation);
+  appAtomRegistry.set(environmentDraftResetAtom, generation);
+  for (const draftKey of Object.keys(current)) {
+    if (next[draftKey] === undefined) {
+      appAtomRegistry.set(composerDraftResetAtom(draftKey), generation);
+    }
+  }
+}
+
+export function readComposerDraftResetGeneration(draftKey: string): number {
+  let generation = appAtomRegistry.get(composerDraftResetAtom(draftKey));
+  for (const [environmentId, environmentReset] of environmentDraftResetGenerations) {
+    if (
+      environmentReset > generation &&
+      (draftKey.startsWith(`${environmentId}:`) ||
+        draftKey.startsWith(`new-task:${environmentId}:`))
+    ) {
+      generation = environmentReset;
+    }
+  }
+  return generation;
+}
+
 /**
  * Raised when a draft's text is replaced outright (sent, discarded), or when the editor switches
  * drafts. iOS editor events read it synchronously, so an edit the editor made before applying the
@@ -159,13 +193,18 @@ export function useComposerDraftResetGeneration(draftKey: string | null): () => 
   const atom = draftKey === null ? NO_COMPOSER_DRAFT_RESET_ATOM : composerDraftResetAtom(draftKey);
   // Subscribing re-renders the editor so it sends the reset even when the text did not change.
   useAtomValue(atom);
+  useAtomValue(environmentDraftResetAtom);
   // The editor stays mounted across drafts (remounting drops the keyboard), so a switch takes a
   // fresh generation; the selected draft's own, possibly older, stamp would move it backwards.
   const [selected, setSelected] = useState({ draftKey, generation: 0 });
   if (selected.draftKey !== draftKey) {
     setSelected({ draftKey, generation: nextComposerDraftReset() });
   }
-  return () => Math.max(selected.generation, appAtomRegistry.get(atom));
+  return () =>
+    Math.max(
+      selected.generation,
+      draftKey === null ? 0 : readComposerDraftResetGeneration(draftKey),
+    );
 }
 
 export function rememberComposerDraftSelection(
@@ -2252,6 +2291,12 @@ export function findNewTaskDraftKeys(
 }
 
 export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
+  const inMemory = appAtomRegistry.get(composerDraftsAtom);
+  markEnvironmentComposerDraftsReset(
+    environmentId,
+    inMemory,
+    removeComposerDraftsForEnvironment(inMemory, environmentId),
+  );
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
@@ -2259,6 +2304,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
 
   const current = appAtomRegistry.get(composerDraftsAtom);
   const next = removeComposerDraftsForEnvironment(current, environmentId);
+  markEnvironmentComposerDraftsReset(environmentId, current, next);
   const removedAttachments = Object.entries(current)
     .filter(([draftKey]) => next[draftKey] === undefined)
     .flatMap(([, draft]) => draft.attachments);
