@@ -1128,6 +1128,17 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export interface DesktopFileDownload {
+  /** The address the download was started with; it names the download. */
+  url: string;
+  /** `interrupted` with `canResume` false, like `cancelled`, is final. */
+  state: "progressing" | "interrupted" | "completed" | "cancelled";
+  canResume: boolean;
+  receivedBytes: number;
+  /** 0 when the server did not say. */
+  totalBytes: number;
+}
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1241,12 +1252,10 @@ export interface DesktopBridge {
   ) => Promise<T | null>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
-  /** Drags a file on this computer, or (macOS) another environment's file after fetching `url` to a temporary folder. */
-  startFileDrag: (
-    input: { environmentId: EnvironmentId; path: string } | { url: string; name: string },
-  ) => Promise<boolean>;
-  /** Stops a `startFileDrag` that is still fetching its file. */
-  cancelFileDrag: () => Promise<void>;
+  startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
+  /** Hears every download the window starts, including a file dragged out of it. */
+  onFileDownload: (listener: (download: DesktopFileDownload) => void) => () => void;
+  resumeFileDownload: (url: string) => Promise<void>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
