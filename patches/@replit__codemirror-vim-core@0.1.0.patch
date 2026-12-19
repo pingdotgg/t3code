@@ -127,12 +127,15 @@ index 3cafa6bcf0..f832e39558 100644
 +                else clearInputState(cm);
                } else {
                  commandDispatcher.processCommand(cm, vim, command);
-@@ -1082,5 +1113,8 @@ export function initVim(CM) {
+@@ -1082,5 +1113,11 @@ export function initVim(CM) {
  
      exitVisualMode: exitVisualMode,
 -    exitInsertMode: exitInsertMode
 +    exitInsertMode: exitInsertMode,
 +    enterInsertMode: function(cm) { actions.enterInsertMode(cm, {}, maybeInitVimState(cm)); },
++    userMappings: function*() {
++      for (var i = 0; i < defaultKeymap.length - defaultKeymapLength; i++) yield defaultKeymap[i];
++    },
 +    clearInputState: clearInputState,
 +    clearSearchHighlight: clearSearchHighlight
    };
@@ -410,7 +413,7 @@ index 3cafa6bcf0..f832e39558 100644
 +      if (edits) {
 +        edits.push({from: searchCursor.from(), to: searchCursor.to(), text: newText});
 +        modifiedLineNumber = unmodifiedLineNumber;
-+        joined = modifiedLineNumber > searchCursor.from().line && !newText.includes('\n');
++        joined = modifiedLineNumber - searchCursor.from().line > (newText.match(/\n/g) || []).length;
 +        return;
 +      }
        searchCursor.replace(newText);

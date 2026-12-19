@@ -17,7 +17,7 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { Mapping, StepMap } from "@tiptap/pm/transform";
+import { Mapping, ReplaceStep, StepMap } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -43,10 +43,6 @@ import {
   serializeSelection,
   splitOrLiftListItem,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-import {
-  composerBookmarkMapping,
-  recordComposerStepMap,
-} from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import {
   type ComposerVimController,
   type ComposerVimHooks,
@@ -147,6 +143,31 @@ Vim.defineAction("paste", function (this: vimActions, cm, args, vim) {
   if (args.registerName === "+") void cm.readClipboard(put);
   else put(register.toString());
 });
+
+// Keep bookmarks in unchanged gaps when history inverts a coalesced substitution.
+class SubstituteStep extends ReplaceStep {
+  constructor(
+    from: number,
+    to: number,
+    slice: Slice,
+    private readonly positions: StepMap,
+  ) {
+    super(from, to, slice);
+  }
+
+  override getMap() {
+    return this.positions;
+  }
+
+  override invert(doc: ProseMirrorNode): SubstituteStep {
+    const { from, to, slice } = super.invert(doc);
+    return new SubstituteStep(from, to, slice, this.positions.invert());
+  }
+
+  override merge() {
+    return null;
+  }
+}
 
 class ComposerVimHost extends VimHost {
   pasting: PasteContext | null = null;
@@ -325,23 +346,23 @@ class ComposerVimBuffer implements VimBuffer {
       const replacement = parts.reverse().join("");
       if (replacement === projection.text.slice(left, to)) continue;
       const tr = (this.pendingTr ??= this.view.state.tr);
-      tr.replaceWith(
-        composerVimPosition(projection, left),
-        composerVimPosition(projection, to),
-        composerVimInlineContent(replacement, doc.type.schema, node.marks),
-      );
-      if (hasGaps) {
-        const ranges: number[] = [];
-        for (let j = i; j <= last; j++) {
-          const edit = edits[j]!;
-          ranges.push(
-            composerVimPosition(projection, edit.from),
-            edit.to - edit.from,
-            edit.text.length,
-          );
-        }
-        recordComposerStepMap(tr.mapping.maps.at(-1)!, new StepMap(ranges));
+      const startPos = composerVimPosition(projection, left);
+      const endPos = composerVimPosition(projection, to);
+      const content = composerVimInlineContent(replacement, doc.type.schema, node.marks);
+      if (!hasGaps) {
+        tr.replaceWith(startPos, endPos, content);
+        continue;
       }
+      const ranges: number[] = [];
+      for (let j = i; j <= last; j++) {
+        const edit = edits[j]!;
+        ranges.push(
+          composerVimPosition(projection, edit.from),
+          edit.to - edit.from,
+          edit.text.length,
+        );
+      }
+      tr.step(new SubstituteStep(startPos, endPos, new Slice(content, 0, 0), new StepMap(ranges)));
     }
   }
 
@@ -932,7 +953,7 @@ export function createComposerVimController(
   startNormal = false,
 ): ComposerVimController & { readonly host: VimHost } {
   const { isMac } = VimHost;
-  const mappings = applyVimrc(options.vimrc);
+  applyVimrc(options.vimrc);
   const buffer = new ComposerVimBuffer(editor, options);
   const { host, input: dom } = buffer;
   let handling = false;
@@ -940,8 +961,6 @@ export function createComposerVimController(
   let destroyed = false;
   let pendingInsertOnEditable = false;
   let pendingDeadKey = false;
-
-  dom.setAttribute("data-vim-enabled", "true");
 
   const alive = () => !destroyed && !editor.isDestroyed;
 
@@ -964,13 +983,14 @@ export function createComposerVimController(
     const context = input.operator ? "operatorPending" : mappingMode(mode);
     const keys: string = input.keyBuffer.join("");
     const prefix = typesText(mode) ? keys : keys.replace(/^\d+/, "");
-    for (const lhs of mappings[context].keys()) {
-      if (lhs.startsWith(prefix)) yield lhs.slice(prefix.length);
+    for (const mapping of Vim.userMappings()) {
+      if (mapping.context ? mapping.context !== context : context === "insert") continue;
+      if (mapping.keys.startsWith(prefix)) yield mapping.keys.slice(prefix.length);
     }
   }
 
   const mappedKey = (event: KeyboardEvent, mode: VimMode) => {
-    if (!options.vimrc || !editor.view.editable) return;
+    if (!editor.view.editable) return;
     const name = vimKeyName(host, event);
     if (!name) return;
     for (const remaining of pendingMappings(mode)) {
@@ -1078,6 +1098,7 @@ export function createComposerVimController(
     returnToInsert();
   });
   host.on("vim-mode-change", (event: { mode: string }) => {
+    host.clipboardRequest = null;
     // Entering insert mode while a leaf block (such as a horizontal rule) is node-selected
     // opens a paragraph before it so typing does not overwrite the block.
     if (
@@ -1118,7 +1139,7 @@ export function createComposerVimController(
       const after = buffer.projection;
       // Map marks through every rewrite, but record only the user's edit for macros and dot.
       const edit = originalComposerEdit(transaction);
-      const mapping = new Mapping(transactions.flatMap((tr) => composerBookmarkMapping(tr).maps));
+      const mapping = new Mapping(transactions.flatMap((tr) => tr.mapping.maps));
       host.onChange(
         (offset, assoc) => {
           const result = mapping.mapResult(composerVimPosition(before, offset), assoc);
@@ -1218,7 +1239,7 @@ export function createComposerVimController(
     // In insert and replace mode, Escape always dismisses open menus or leaves the mode first.
     if (isEscapeKey(event) && typesText(mode)) {
       if (hooks.dismiss(event)) return true;
-      run(event);
+      run(event, "<Esc>");
       return true;
     }
     // A key the user mapped is theirs, even one the composer would otherwise keep.
@@ -1238,7 +1259,7 @@ export function createComposerVimController(
       ) {
         return false;
       }
-      run(event);
+      run(event, "<Esc>");
       return true;
     }
     const chord = (!isAltGraph && (event.ctrlKey || event.altKey)) || event.metaKey;
@@ -1328,7 +1349,6 @@ export function createComposerVimController(
       dom.removeEventListener("focusout", onFocusOut);
       dom.removeEventListener("compositionstart", onCompositionStart);
       dom.removeEventListener("copy", onCopy);
-      dom.removeAttribute("data-vim-enabled");
       buffer.showPanel(null);
       detachVimHost(host);
       if (!editor.isDestroyed) editor.view.dispatch(setComposerVimState(editor.state.tr));

@@ -103,9 +103,6 @@ const KNOWN_DIFFERENCES = new Set<string>([
   "vim_]p_with_spaces_translated_to_tabs",
   // macOS keyboard input.
   "vim_option_key_on_mac",
-  // Mapped keys the composer keeps for itself (Escape in normal mode, Ctrl+Enter).
-  "vim_ex_api_test",
-  "vim_map <Esc> in normal mode",
 ]);
 
 // Cases whose own assertions run unawaited and would fail after the suite returns.

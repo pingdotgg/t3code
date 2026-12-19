@@ -11,7 +11,7 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "./inlineContextReferences.ts";
-import { composerBookmarkMapping, markAsClipboardEdit } from "./undoGrouping.ts";
+import { markAsClipboardEdit } from "./undoGrouping.ts";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
@@ -45,9 +45,8 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       const insertion: { order: number; from: number; end: number } | undefined =
         tr.getMeta(INSERTION_ORDER_META);
       const followsEarlier = insertion !== undefined && insertion.order < order;
-      const mapping = composerBookmarkMapping(tr);
-      const start = mapping.mapResult(from, followsEarlier ? 1 : -1);
-      const end = mapping.mapResult(to, followsEarlier ? 1 : -1);
+      const start = tr.mapping.mapResult(from, followsEarlier ? 1 : -1);
+      const end = tr.mapping.mapResult(to, followsEarlier ? 1 : -1);
       // Replacing the following space maps its start left regardless of association.
       if (followsEarlier && from === to && from === insertion.from) {
         from = to = insertion.end;
