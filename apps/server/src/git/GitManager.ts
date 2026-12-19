@@ -61,6 +61,7 @@ import {
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { withThreadTextGenerationModel } from "@t3tools/shared/serverSettings";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -4954,7 +4955,18 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
+        const threadModelSelection =
+          input.threadId === undefined
+            ? null
+            : yield* threads.getThreadShell(input.threadId).pipe(
+                Effect.map((thread) => thread?.modelSelection ?? null),
+                Effect.orElseSucceed(() => null),
+              );
         const textGenerationSettings = yield* projectSettingsFor(input).pipe(
+          Effect.map(({ settings, projectId }) => ({
+            settings: withThreadTextGenerationModel(settings, threadModelSelection),
+            projectId,
+          })),
           Effect.flatMap(({ settings, projectId }) =>
             settings.sourceControlWriterModelSelection === null
               ? Effect.succeed({

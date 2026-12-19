@@ -2,6 +2,7 @@ import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
   codexMcpToolApprovalKey,
   DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -26,6 +27,7 @@ import {
   type ServerSettingsPatch,
   withIdleCompaction,
 } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -125,6 +127,21 @@ function isTextGenerationTargetUsable(
     isProviderAvailable(provider) &&
     isProviderTextGenerationCapable(provider)
   );
+}
+
+/** An unchosen text generation model follows the thread's model, then the default thread model. */
+export function withThreadTextGenerationModel(
+  settings: ServerSettings,
+  threadModelSelection: ModelSelection | null | undefined,
+): ServerSettings {
+  const threadModel = threadModelSelection ?? settings.defaultModelSelection;
+  return threadModel === null ||
+    !Equal.equals(
+      settings.textGenerationModelSelection,
+      DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    )
+    ? settings
+    : { ...settings, textGenerationModelSelection: threadModel };
 }
 
 export function resolveSourceControlWriterModelSelection(

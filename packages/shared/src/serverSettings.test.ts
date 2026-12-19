@@ -26,6 +26,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
+  withThreadTextGenerationModel,
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -82,6 +83,37 @@ describe("fallbackTextGenerationModelSelection", () => {
     expect(
       fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
     ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
+  });
+});
+
+describe("withThreadTextGenerationModel", () => {
+  const threadModel = createModelSelection(
+    ProviderInstanceId.make("claudeAgent"),
+    "claude-sonnet-4-6",
+  );
+  const threadDefault = createModelSelection(ProviderInstanceId.make("cursor"), "composer-2.5");
+
+  it("uses the thread's model, then the default thread model, while none is chosen", () => {
+    expect(
+      withThreadTextGenerationModel(DEFAULT_SERVER_SETTINGS, threadModel)
+        .textGenerationModelSelection,
+    ).toEqual(threadModel);
+    expect(
+      withThreadTextGenerationModel(
+        { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: threadDefault },
+        null,
+      ).textGenerationModelSelection,
+    ).toEqual(threadDefault);
+  });
+
+  it("keeps a chosen text generation model", () => {
+    const chosen = createModelSelection(ProviderInstanceId.make("opencode"), "opencode/big-pickle");
+    expect(
+      withThreadTextGenerationModel(
+        { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: chosen },
+        threadModel,
+      ).textGenerationModelSelection,
+    ).toEqual(chosen);
   });
 });
 
