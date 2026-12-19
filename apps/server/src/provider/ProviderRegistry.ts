@@ -427,7 +427,11 @@ export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
 ): ServerProvider => {
-  if (!previousProvider || hasAccountIdentityChanged(previousProvider.auth, nextProvider.auth)) {
+  if (
+    !previousProvider ||
+    hasAccountIdentityChanged(previousProvider.auth, nextProvider.auth) ||
+    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
+  ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
