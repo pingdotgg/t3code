@@ -1,6 +1,8 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
+import { InitialPriorityEnvironment, PRIORITY_HEAD_START_MS } from "../src/connection/registry.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -889,6 +891,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("prioritizes the viewed environment on startup up to the head-start cap", () => {
+    const host = (id: string) =>
+      Story.Host.define(id, { label: id, httpBaseUrl: `https://${id}.example.test` });
+    const viewed = host("env-startup-priority-viewed");
+    const other = host("env-startup-priority-other");
+    let priority: string | null = null;
+    const readPriority = Effect.sync(() => priority);
+
+    return Story.make({ name: "startup-priority-viewed-environment", hosts: [viewed, other] })(
+      Story.Client.registerBearer(viewed),
+      Story.Client.registerBearer(other),
+      Story.Client.awaitConnected(viewed, { minGeneration: 1 }),
+      Story.Client.awaitConnected(other, { minGeneration: 1 }),
+      Connection.setEndpoint(viewed, { socketOpenDelay: "200 millis" }),
+      Story.do("restart prioritizing viewed", (state) => {
+        priority = viewed.environmentId;
+        return state.restart();
+      }),
+      Story.settle(),
+      Connection.expectTransport(viewed, { socketCount: 2 }),
+      Story.Client.expectPhase(other, "connecting"),
+      Story.advance("200 millis"),
+      Story.settle(),
+      Story.Client.expectConnected(viewed, { generation: 1 }),
+      Story.Client.expectConnected(other, { generation: 1 }),
+      Connection.setEndpoint(viewed, { socketOpenDelay: null, httpSilent: true }),
+      Story.Client.restart(),
+      Story.settle(),
+      Story.advance(`${PRIORITY_HEAD_START_MS - 100} millis`),
+      Story.Client.expectPhase(other, "connecting"),
+      Story.advance("100 millis"),
+      Story.settle(),
+      Story.Client.expectConnected(other, { generation: 1 }),
+    ).pipe(Effect.provideService(InitialPriorityEnvironment, readPriority));
+  });
 
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {

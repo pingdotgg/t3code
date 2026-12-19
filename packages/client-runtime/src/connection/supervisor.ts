@@ -232,6 +232,8 @@ export interface EnvironmentSupervisorOptions {
   ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
   /** Records the active route id after connecting so future cold starts skip dead routes. */
   readonly rememberConnectedRoute?: (routeId: string) => Effect.Effect<void>;
+  readonly waitForStartupGate?: Effect.Effect<void>;
+  readonly onStartupAttemptSettled?: Effect.Effect<void>;
 }
 
 function retryDelayMs(failureCount: number, random: number): number {
@@ -1521,6 +1523,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     const synchronizedRoutes =
       adopting !== undefined ? replacementSynchronizedRoutes : yield* Ref.make(0);
+    if (!seamless && adopting === undefined && !ignoreOffline && options?.waitForStartupGate) {
+      const interrupted = yield* Effect.raceFirst(
+        options.waitForStartupGate.pipe(Effect.as(null)),
+        waitForEstablishmentInterrupt(ignoreOffline),
+      );
+      if (interrupted !== null) {
+        return {
+          _tag: "Interrupted" as const,
+          established: false,
+          stable: false,
+          resetRetry: interrupted,
+        };
+      }
+    }
     const establishment = yield* Effect.raceAllFirst([
       Effect.exit(
         adopting !== undefined
@@ -1531,7 +1547,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               lastFailure,
               pendingRetry,
               synchronizedRoutes,
-            ),
+            ).pipe(Effect.ensuring(options?.onStartupAttemptSettled ?? Effect.void)),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
           _tag: "Completed",
