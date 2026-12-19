@@ -495,7 +495,7 @@ async function odfHtml(
   // an empty <p> collapses into the margins around it.
   const blank = paragraph && !children && !text(node);
   // A line break that ends a paragraph gives it one more, empty line in Writer; a <br> that ends a block draws none.
-  const endsInBreak = paragraph && /<br>(?:<\/[a-z]+>)*$/.test(content);
+  const endsInBreak = paragraph && /<br>(?:<\/(?:span|strong|em|u|s|sub|sup)>)*$/.test(content);
   const markup = `<${tag}${attributes}>${blank ? "<br>" : endsInBreak ? `${content}<br>` : content}</${tag}>`;
   reserveMarkup(count * markup.length - children.length);
   return markup.repeat(count);
