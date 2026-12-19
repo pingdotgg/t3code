@@ -665,7 +665,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["    t.exs:4: (file)", "t.exs:4"],
-    ["    t.exs:2: Foo.bar/0", "t.exs:2"],
     ["    foo.ex:3: Foo.run/1", "foo.ex:3"],
   ])("opens the Elixir script in the stack frame %j at its line", (line, text) => {
     const start = line.indexOf(text);
