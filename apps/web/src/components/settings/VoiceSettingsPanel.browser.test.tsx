@@ -28,6 +28,19 @@ import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
+const projectScope = vi.hoisted(() => ({ selected: false }));
+vi.mock(import("./SettingsScopeContext"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useOptionalSettingsScope: () => {
+      const context = actual.useOptionalSettingsScope();
+      return context && projectScope.selected
+        ? { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope }
+        : context;
+    },
+  };
+});
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
@@ -705,4 +718,23 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps device-only voice preferences read-only while a project is selected", async () => {
+  projectScope.selected = true;
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => {
+    projectScope.selected = false;
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  for (const locator of [
+    screen.getByRole("switch", { name: "Clean up transcripts" }),
+    screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
+    screen.getByRole("combobox", { name: "Read-aloud provider" }),
+  ])
+    expect(locator.element().closest("[inert]")).not.toBeNull();
 });

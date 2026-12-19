@@ -657,6 +657,7 @@ export function ReadAloudSettingsSection() {
       <SettingsSearchTarget id="read-aloud">
         <SettingsRow
           title={gt`Speech provider`}
+          devicePreference
           description={
             keyMissing && cloudProvider ? (
               <span className="text-destructive">
@@ -862,6 +863,7 @@ export function ReadAloudSettingsSection() {
           {cloudProvider && catalog.supportsModelSelection && catalog.models.length > 0 && (
             <SettingsRow
               title={gt({ context: "text-to-speech model setting" })`Model`}
+              devicePreference
               description={gt`The ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} model that reads replies aloud.`}
               control={
                 <div className="w-64 max-w-full">
@@ -883,6 +885,7 @@ export function ReadAloudSettingsSection() {
             (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
             <SettingsRow
               title={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
+              devicePreference
               description={gt`An empty value uses the provider’s default voice.`}
               control={
                 <div className="w-64 max-w-full">
@@ -915,6 +918,7 @@ export function ReadAloudSettingsSection() {
           )}
           <SettingsRow
             title={gt`Speed`}
+            devicePreference
             description={gt`Playback speed.`}
             control={
               <Select
@@ -946,6 +950,7 @@ export function ReadAloudSettingsSection() {
           )}
           <SettingsRow
             title={gt`Skip code blocks`}
+            devicePreference
             description={gt`Read the prose and inline identifiers without narrating fenced code blocks.`}
             control={
               <Switch

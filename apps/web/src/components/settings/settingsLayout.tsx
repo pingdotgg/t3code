@@ -552,7 +552,7 @@ export function SettingsRow({
           </div>
         ) : null}
       </div>
-      {unavailable && children ? (
+      {(unavailable || (devicePreference && !writable)) && children ? (
         <div inert className="opacity-50">
           {children}
         </div>
