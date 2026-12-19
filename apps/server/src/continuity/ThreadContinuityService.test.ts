@@ -1006,14 +1006,14 @@ describe("ThreadContinuityService", () => {
           INSERT INTO orchestration_v2_projection_run_attempts (
             attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, provider_turn_id, status, payload_json
           ) VALUES (
-            'att-r1-other-2', 't-r1-other', 'run-r1-other-2', 1, 'n1', 'codex', 'pth1', 'pt-r1-other-2', 'completed', '{}'
+            'att-r1-other-2', 't-r1-other', 'run-r1-other-2', 1, 'n1', 'codex', 'pth-r1-other', 'pt-r1-other-2', 'completed', '{}'
           )
         `;
         yield* sql`
           INSERT INTO orchestration_v2_projection_provider_turns (
             provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
           ) VALUES (
-            'pt-r1-other-2', 't-r1-other', 'pth1', 'n1', 'att-r1-other-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            'pt-r1-other-2', 't-r1-other', 'pth-r1-other', 'n1', 'att-r1-other-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
             ${JSON.stringify({
               model: "gpt-5",
               turnTokenUsage: {
@@ -1052,14 +1052,14 @@ describe("ThreadContinuityService", () => {
           INSERT INTO orchestration_v2_projection_run_attempts (
             attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, provider_turn_id, status, payload_json
           ) VALUES (
-            'att-r1-sub-2', 't-r1-sub', 'run-r1-sub-2', 1, 'n1', 'codex', 'pth1', 'pt-r1-sub-2', 'completed', '{}'
+            'att-r1-sub-2', 't-r1-sub', 'run-r1-sub-2', 1, 'n1', 'codex', 'pth-r1-sub', 'pt-r1-sub-2', 'completed', '{}'
           )
         `;
         yield* sql`
           INSERT INTO orchestration_v2_projection_provider_turns (
             provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
           ) VALUES (
-            'pt-r1-sub-2', 't-r1-sub', 'pth1', 'n1', 'att-r1-sub-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            'pt-r1-sub-2', 't-r1-sub', 'pth-r1-sub', 'n1', 'att-r1-sub-2', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
             ${JSON.stringify({
               model: "gpt-5",
               turnTokenUsage: {
@@ -1112,14 +1112,14 @@ describe("ThreadContinuityService", () => {
           INSERT INTO orchestration_v2_projection_run_attempts (
             attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, provider_turn_id, status, payload_json
           ) VALUES (
-            'att-r1-child-1', 't-r1-child', 'run-r1-child-1', 1, 'n1', 'codex', 'pth1', 'pt-r1-child-1', 'completed', '{}'
+            'att-r1-child-1', 't-r1-child', 'run-r1-child-1', 1, 'n1', 'codex', 'pth-r1-child', 'pt-r1-child-1', 'completed', '{}'
           )
         `;
         yield* sql`
           INSERT INTO orchestration_v2_projection_provider_turns (
             provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
           ) VALUES (
-            'pt-r1-child-1', 't-r1-child', 'pth1', 'n1', 'att-r1-child-1', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            'pt-r1-child-1', 't-r1-child', 'pth-r1-child', 'n1', 'att-r1-child-1', 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
             ${JSON.stringify({
               model: "gpt-5",
               turnTokenUsage: {
@@ -1142,7 +1142,7 @@ describe("ThreadContinuityService", () => {
           INSERT INTO orchestration_v2_projection_provider_turns (
             provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, started_at, completed_at, payload_json
           ) VALUES (
-            'pt-r1-orphan-1', 't-r1-orphan', 'pth1', 'n1', NULL, 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
+            'pt-r1-orphan-1', 't-r1-orphan', 'pth-r1-orphan', 'n1', NULL, 1, 'completed', '2099-01-01T00:00:00.000Z', '2099-01-01T00:00:05.000Z',
             ${JSON.stringify({
               model: "gpt-5",
               turnTokenUsage: {
