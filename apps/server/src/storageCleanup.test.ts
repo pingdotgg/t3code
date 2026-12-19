@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { removeWorktreeContents } from "./vcs/worktreeContentsWorker.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -2589,6 +2592,167 @@ describe("deleted thread worktrees", () => {
       });
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
     }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+});
+
+describe("worktree removal leftovers", () => {
+  const notKept = (report: { readonly entries: ReadonlyArray<{ readonly outcome: string }> }) =>
+    report.entries.filter((entry) => entry.outcome !== "kept");
+  const recordsDir = (config: ServerConfig.ServerConfig["Service"]) =>
+    `${config.stateDir}/worktree-removals`;
+  const record = (fs: FileSystem.FileSystem, dir: string, name: string, aside: string) =>
+    Effect.gen(function* () {
+      yield* fs.makeDirectory(dir, { recursive: true });
+      yield* fs.writeFileString(`${dir}/${name}.aside`, aside);
+      return `${dir}/${name}.aside`;
+    });
+
+  it.live("records an aside only after every file has moved, until it is deleted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(`${root}/feature/src`, { recursive: true });
+      yield* fs.writeFileString(`${root}/feature/src/file`, "x\n");
+      // A file that cannot move stops the removal, and nothing is recorded.
+      const enforcesDirModes =
+        HostProcess.Platform.defaultValue() !== "win32" && process.getuid?.() !== 0;
+      if (enforcesDirModes) {
+        yield* fs.makeDirectory(`${root}/feature/locked`);
+        yield* fs.writeFileString(`${root}/feature/locked/file`, "x\n");
+        yield* fs.chmod(`${root}/feature/locked`, 0o555);
+        expect(() => removeWorktreeContents(`${root}/feature`, `${root}/records`)).toThrow();
+        yield* fs.chmod(`${root}/feature/locked`, 0o755);
+        expect(yield* fs.exists(`${root}/feature/src/file`)).toBe(true);
+        expect(yield* fs.exists(`${root}/records`)).toBe(false);
+        yield* fs.remove(`${root}/feature/locked`, { recursive: true });
+      }
+      removeWorktreeContents(`${root}/feature`, `${root}/records`);
+      expect(yield* fs.readDirectory(root)).toEqual(["records"]);
+      expect(yield* fs.readDirectory(`${root}/records`)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("deletes a recorded aside and leaves unrecorded and young ones alone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        const { fs } = fixture;
+        const path = yield* Path.Path;
+        fixture.setThreads([]);
+        const records = recordsDir(fixture.config);
+        const project = path.join(fixture.config.worktreesDir, "repository");
+        const stale = path.join(project, "feature.removing-AbC123");
+        yield* fs.makeDirectory(path.join(stale, "node_modules", "pkg"), { recursive: true });
+        yield* fs.writeFileString(path.join(stale, "node_modules", "pkg", "index.js"), "x\n");
+        yield* fs.writeFileString(path.join(stale, "README.md"), "x\n");
+        // Like the junction Next.js keeps in `.next`, it dangles once its worktree moved aside.
+        const gone = path.join(fixture.config.worktreesDir, "gone");
+        yield* fs.makeDirectory(gone);
+        yield* Effect.promise(() =>
+          NodeFSP.symlink(gone, path.join(stale, "node_modules", "dangling"), "junction"),
+        );
+        yield* fs.remove(gone);
+        yield* fs.utimes(stale, 1, 1);
+        yield* fs.utimes(yield* record(fs, records, "stale", stale), 1, 1);
+        // A move cut off before `.git`, its checkout since renamed for recovery: never recorded.
+        const interrupted = path.join(project, "other.removing-XyZ789");
+        yield* fs.makeDirectory(interrupted, { recursive: true });
+        yield* fs.writeFileString(path.join(interrupted, "only-copy"), "x\n");
+        yield* fs.makeDirectory(path.join(project, "other-backup"));
+        yield* fs.utimes(interrupted, 1, 1);
+        const young = path.join(project, "young.removing-YnG123");
+        yield* fs.makeDirectory(young);
+        yield* record(fs, records, "young", young);
+        yield* fs.utimes(yield* record(fs, records, "missing", `${young}-gone`), 1, 1);
+
+        expect(notKept(yield* fixture.service.runNow)).toEqual([
+          {
+            kind: "worktree",
+            outcome: "removed",
+            reason: "Deleted a worktree folder an earlier removal left behind",
+            path: stale,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          },
+        ]);
+        expect(yield* fs.exists(stale)).toBe(false);
+        expect(yield* fs.exists(path.join(interrupted, "only-copy"))).toBe(true);
+        expect(yield* fs.exists(young)).toBe(true);
+        expect(yield* fs.readDirectory(records)).toEqual(["young.aside"]);
+      }),
+    ),
+  );
+
+  // Windows ignores directory modes, and root bypasses them on Linux.
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "reports a recorded aside it cannot delete and retries it",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          const { fs } = fixture;
+          const path = yield* Path.Path;
+          fixture.setThreads([]);
+          const leftover = path.join(
+            fixture.config.worktreesDir,
+            "repository",
+            "feature.removing-AbC123",
+          );
+          const stuck = path.join(leftover, "stuck");
+          yield* fs.makeDirectory(stuck, { recursive: true });
+          yield* fs.writeFileString(path.join(stuck, "file"), "x\n");
+          yield* fs.chmod(stuck, 0o555);
+          yield* fs.utimes(leftover, 1, 1);
+          yield* fs.utimes(yield* record(fs, recordsDir(fixture.config), "a", leftover), 1, 1);
+
+          // The fixture's folder is deleted before test finalizers run, so restore the mode first.
+          const report = yield* fixture.service.runNow.pipe(
+            Effect.ensuring(fs.chmod(stuck, 0o755).pipe(Effect.ignore)),
+          );
+          expect(notKept(report)).toEqual([
+            expect.objectContaining({
+              path: leftover,
+              outcome: "failed",
+              reason: expect.stringMatching(
+                /^Could not delete a worktree folder an earlier removal left behind: (?:EACCES|ENOTEMPTY)/,
+              ),
+            }),
+          ]);
+          expect(notKept(yield* fixture.service.runNow)).toEqual([
+            expect.objectContaining({ path: leftover, outcome: "removed" }),
+          ]);
+        }),
+      ),
+  );
+
+  it.live(
+    "preserves a recorded aside if Git worktree registration was repaired to point at it",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          const { fs } = fixture;
+          const path = yield* Path.Path;
+          fixture.setThreads([]);
+          const aside = path.join(
+            fixture.config.worktreesDir,
+            "repository",
+            "repaired.removing-AbC123",
+          );
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "repaired-aside", aside]);
+          yield* fs.writeFileString(path.join(aside, "saved.txt"), "keep\n");
+          const records = recordsDir(fixture.config);
+          yield* fs.utimes(aside, 1, 1);
+          yield* fs.utimes(yield* record(fs, records, "repaired", aside), 1, 1);
+
+          expect(notKept(yield* fixture.service.runNow)).toEqual([]);
+          expect(yield* fs.exists(path.join(aside, "saved.txt"))).toBe(true);
+          expect(yield* fs.readDirectory(records)).toEqual([]);
+        }),
+      ),
   );
 });
 

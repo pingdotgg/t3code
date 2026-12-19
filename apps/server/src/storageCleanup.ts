@@ -65,8 +65,13 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { REMOVAL_RECORD_EXTENSION } from "./vcs/worktreeContentsWorker.ts";
 import {
   isLinkedWorktree,
+  isRemovalActiveForAside,
+  REMOVAL_ASIDE_NAME,
+  REMOVAL_RECORDS_FOLDER,
+  removeLeftoverFolder,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
@@ -119,6 +124,8 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
+// A removal worker may still be deleting its aside, including one a crashed server left running.
+const REMOVAL_RECORD_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
@@ -1395,6 +1402,104 @@ const make = Effect.gen(function* () {
     yield* fs.remove(adminDir, { recursive: true });
     return true;
   });
+  // A removal records its aside once every file has moved into it and drops the record once the
+  // aside is deleted, so a recorded aside is garbage whatever became of its thread or task folder.
+  const removalRecords = path.join(config.stateDir, REMOVAL_RECORDS_FOLDER);
+  const isRegisteredWorktree = Effect.fn("StorageCleanup.isRegisteredWorktree")(function* (
+    aside: string,
+  ) {
+    const gitEntry = path.join(aside, ".git");
+    const stat = yield* fs
+      .lstat(gitEntry)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (stat === null) return false;
+    if (stat.type === "Directory") return true;
+    let adminDir: string;
+    if (stat.type === "File") {
+      const match = /^gitdir:\s*(.+)$/m.exec(yield* fs.readFileString(gitEntry));
+      if (match === null) return false;
+      adminDir = path.resolve(aside, match[1]!.trim());
+    } else if (stat.type === "SymbolicLink") {
+      adminDir = path.resolve(aside, yield* fs.readLink(gitEntry));
+    } else {
+      return true;
+    }
+    if (/^(?:\\\\|\/\/)/.test(adminDir)) return true;
+    const registeredGitFile = yield* fs
+      .readFileString(path.join(adminDir, "gitdir"))
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (registeredGitFile === null) return false;
+    const pointsBackTo = path.dirname(path.resolve(adminDir, registeredGitFile.trim()));
+    if (/^(?:\\\\|\/\/)/.test(pointsBackTo)) return true;
+    const targetRealPath = yield* fs
+      .realPath(pointsBackTo)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (targetRealPath === null) return false;
+    return pathKey(targetRealPath) === pathKey(yield* fs.realPath(aside));
+  });
+  const retryRemovals = Effect.fn("StorageCleanup.retryRemovals")(function* (
+    now: number,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const names = yield* fs
+      .readDirectory(removalRecords)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+    for (const name of names) {
+      if (!name.endsWith(REMOVAL_RECORD_EXTENSION)) continue;
+      const record = path.join(removalRecords, name);
+      const failure = yield* Effect.gen(function* () {
+        const modified = Option.getOrNull((yield* fs.stat(record)).mtime)?.getTime() ?? 0;
+        if (modified > now - REMOVAL_RECORD_GRACE_MS) return null;
+        const aside = (yield* fs.readFileString(record)).trim();
+        if (
+          path.isAbsolute(aside) &&
+          REMOVAL_ASIDE_NAME.test(path.basename(aside)) &&
+          (yield* fs.exists(aside))
+        ) {
+          const asideModified = Option.getOrNull((yield* fs.stat(aside)).mtime)?.getTime() ?? 0;
+          if (asideModified > now - REMOVAL_RECORD_GRACE_MS) return null;
+          if (isRemovalActiveForAside(aside, path)) return null;
+          if (!(yield* isRegisteredWorktree(aside))) {
+            const failure = yield* removeLeftoverFolder(aside).pipe(
+              Effect.catchDefect((cause) => Effect.succeed(String(cause))),
+            );
+            if (failure !== undefined) return { path: aside, reason: failure };
+            entries.push({
+              kind: "worktree",
+              outcome: "removed",
+              reason: "Deleted a worktree folder an earlier removal left behind",
+              path: aside,
+              projectPath: null,
+              threadId: null,
+              threadTitle: null,
+              bytes: null,
+              files: null,
+            });
+          }
+        }
+        yield* fs.remove(record);
+        return null;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed({ path: record, reason: cleanupFailureReason(error) }),
+        ),
+      );
+      if (failure === null) continue;
+      entries.push({
+        kind: "worktree",
+        outcome: "failed",
+        reason: `Could not delete a worktree folder an earlier removal left behind: ${failure.reason}`,
+        path: failure.path,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: null,
+      });
+      yield* Effect.logWarning("storage cleanup failed for a worktree removal leftover", failure);
+    }
+  });
+
   const retryLeftovers = Effect.fn("StorageCleanup.retryLeftovers")(function* (
     entries: StorageCleanupReportEntry[],
   ) {
@@ -2446,6 +2551,7 @@ const make = Effect.gen(function* () {
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
               allowUntracked: settings.worktreeKeepWhen === "tracked-changes",
+              removalRecords,
               execute: git.execute,
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
@@ -2782,6 +2888,26 @@ const make = Effect.gen(function* () {
             files: null,
           });
           yield* Effect.logWarning("storage cleanup could not read leftover git metadata", {
+            error,
+          });
+        }),
+      ),
+    );
+    yield* retryRemovals(now, entries).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          entries.push({
+            kind: "worktree",
+            outcome: "failed",
+            reason: `Could not read the records of unfinished worktree removals: ${cleanupFailureReason(error)}`,
+            path: removalRecords,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+          yield* Effect.logWarning("storage cleanup could not read worktree removal records", {
             error,
           });
         }),
