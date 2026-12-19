@@ -3002,14 +3002,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // The root's last `state_update` background snapshot; null while the agent reports none.
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         const agentTerminalsById = makeAcpAgentTerminals();
-        // Which terminal last wrote a shared tool's output, so its evicted output can be recovered.
-        const projectedTerminalByToolCallId = new Map<string, string>();
+        // The terminal whose output a tool's rawOutput holds; an agent patch replacing it ends that.
+        const projectedOutputTerminal = new WeakMap<object, string>();
         const clearAgentTerminals = () => {
           agentBackgroundWork = null;
           agentTerminalsById.clear();
           embeddedTerminalsByToolCallId.clear();
           toolCallIdsByAgentTerminalId.clear();
-          projectedTerminalByToolCallId.clear();
         };
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
@@ -3025,7 +3024,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (toolCallIds?.size === 0) toolCallIdsByAgentTerminalId.delete(terminalKey);
           }
           embeddedTerminalsByToolCallId.delete(toolCallKey);
-          projectedTerminalByToolCallId.delete(toolCallKey);
           embeddedTerminalsByToolCallId.set(toolCallKey, {
             sessionId: input.sessionId,
             terminalIds: input.terminalIds,
@@ -3048,7 +3046,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (toolCallIds?.size === 0) toolCallIdsByAgentTerminalId.delete(terminalKey);
             }
             embeddedTerminalsByToolCallId.delete(oldest);
-            projectedTerminalByToolCallId.delete(oldest);
           }
         };
         const embeddedTerminalCommands = (
@@ -8169,20 +8166,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update,
             () => {
               if (context?.nativeThreadId !== notification.sessionId) return undefined;
-              const toolCallId = embeddedToolCallIds?.values().next().value;
-              const toolCallKey =
-                toolCallId === undefined
-                  ? undefined
-                  : sessionScopedId(notification.sessionId, toolCallId);
-              // A shared tool's last output can belong to a different terminal.
-              if (
-                toolCallKey !== undefined &&
-                embeddedTerminalsByToolCallId.get(toolCallKey)?.terminalIds.length !== 1 &&
-                projectedTerminalByToolCallId.get(toolCallKey) !== terminalKey
-              )
-                return undefined;
-              const tool = context.tools.get(toolCallId ?? syntheticId);
-              return tool === undefined ? undefined : toolOutputText(tool);
+              if (embeddedToolCallIds === undefined || embeddedToolCallIds.size === 0) {
+                const tool = context.tools.get(syntheticId);
+                return tool === undefined ? undefined : toolOutputText(tool);
+              }
+              for (const toolCallId of embeddedToolCallIds) {
+                const tool = context.tools.get(toolCallId);
+                if (tool === undefined) continue;
+                // A shared tool's output can belong to a different terminal.
+                if (
+                  embeddedTerminalsByToolCallId.get(
+                    sessionScopedId(notification.sessionId, toolCallId),
+                  )?.terminalIds.length === 1 ||
+                  (typeof tool.data.rawOutput === "object" &&
+                    tool.data.rawOutput !== null &&
+                    projectedOutputTerminal.get(tool.data.rawOutput) === terminalKey)
+                )
+                  return toolOutputText(tool);
+              }
+              return undefined;
             },
           );
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
@@ -8216,13 +8218,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               status: (linked ? existing?.status : undefined) ?? status,
               ...(next.command === undefined ? {} : { command: next.command }),
             };
-            const writesOutput = outputKnown || existing === undefined;
-            if (writesOutput && linked) {
-              const toolCallKey = sessionScopedId(notification.sessionId, toolCallId);
-              if (embeddedTerminalsByToolCallId.has(toolCallKey))
-                projectedTerminalByToolCallId.set(toolCallKey, terminalKey);
+            if (outputKnown || existing === undefined) {
+              const projected = setToolOutputText(patched, output);
+              projectedOutputTerminal.set(projected.data.rawOutput as object, terminalKey);
+              yield* emitTool(context, projected);
+            } else {
+              yield* emitTool(context, patched);
             }
-            yield* emitTool(context, writesOutput ? setToolOutputText(patched, output) : patched);
           }
           return true;
         });
