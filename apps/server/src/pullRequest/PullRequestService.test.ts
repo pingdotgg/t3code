@@ -1456,6 +1456,17 @@ it.effect("routes a hosted reference to another repository through a project on 
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          withVerifiedCredential: (_, use) =>
+            use({
+              accountId: "101",
+              viewer: "octocat",
+              credentialFingerprint: "credential-a",
+            }),
+          getChangeRequest: (input) =>
+            Effect.sync(() => ({
+              ...hostedChangeRequest(""),
+              number: input.number,
+            })),
           getChangeRequestSummary: (input) =>
             Effect.sync(() => {
               seen.push({ cwd: input.cwd, repository: input.repository, host: input.host });
@@ -1473,19 +1484,36 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(summary.number, 7);
     assert.deepStrictEqual(seen, [{ cwd: "/web", repository: "acme/api", host: "github.com" }]);
 
-    // A sync sweep resolves the project once for all of its references, then reads fresh again.
+    // A standalone cross-repo read reads the selected project and the host's projects once each.
     const readsPerReference = projectReads;
     const read = (number: number) =>
       service.summary(
         { projectId: "frontend" as ProjectId, host: "github.com", repository: "acme/api", number },
         { recoverTransientFailure: false },
       );
-    assert.isAbove(readsPerReference, 2);
+    assert.strictEqual(readsPerReference, 2);
     yield* service.withSharedProjectReads(Effect.all([read(8), read(9), read(10)]));
     // One read of the project and one of the host's projects, for all three references.
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+
+    // A routed read verifies the credential and reads through one project read.
+    const readsBeforeOwnDetail = projectReads;
+    const ownRef = {
+      projectId: "frontend" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 14,
+      expectedAccountId: "101",
+    };
+    yield* service.withRoutingCredential(ownRef, service.detail(ownRef));
+    assert.strictEqual(projectReads, readsBeforeOwnDetail + 1);
+    yield* service.withRoutingCredential(
+      ownRef,
+      service.summary(ownRef, { recoverTransientFailure: false }),
+    );
+    assert.strictEqual(projectReads, readsBeforeOwnDetail + 2);
 
     // A failed read is not replayed to later lookups in the same sweep.
     const recovered = yield* service.withSharedProjectReads(
@@ -1500,7 +1528,11 @@ it.effect("routes a hosted reference to another repository through a project on 
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];
+    let projectReads = 0;
     const service = yield* makeService({
+      onProjectRead: () => {
+        projectReads += 1;
+      },
       projects: ["org-a", "org-b"].map((organization) =>
         project({
           id: organization,
@@ -1533,8 +1565,132 @@ it.effect("routes Azure reads and writes through the requested organization's ch
       number: 7,
     };
     yield* service.summary(reference, { recoverTransientFailure: false });
+    // One read of org-a and one workspace scan to resolve org-b.
+    assert.strictEqual(projectReads, 2);
     yield* service.runAction({ ...reference, action: "merge" });
     assert.deepStrictEqual(seen, ["read /org-b web", "write /org-b web", "read /org-b web"]);
+  }),
+);
+
+it.effect(
+  "does not alias ambiguous bare Azure selectors across folders during shared project reads",
+  () =>
+    Effect.gen(function* () {
+      const azureIdentity = (organization: string) =>
+        project({
+          id: organization,
+          title: organization,
+          workspaceRoot: `/ws/${organization}`,
+          repository: `${organization}/project/_git/web`,
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+        }).repositoryIdentity!;
+      const identities: Record<string, ReturnType<typeof azureIdentity>> = {
+        "/ws/org-a": azureIdentity("org-a"),
+        "/ws/org-b": azureIdentity("org-b"),
+      };
+      const seen: Array<string> = [];
+      const service = yield* makeService({
+        projects: [
+          {
+            ...project({ id: "ws", title: "ws", workspaceRoot: "/ws" }),
+            trackedFolders: [
+              { name: "org-a", path: "/ws/org-a", discovered: true },
+              { name: "org-b", path: "/ws/org-b", discovered: true },
+            ],
+          },
+        ],
+        resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+            ...keyedByCanonicalKey,
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                seen.push(`${input.cwd} ${input.repository}`);
+                return changeRequest(input.number, "2026-07-02T00:00:00Z");
+              }),
+          }),
+        ],
+      });
+      yield* service.withSharedProjectReads(
+        Effect.gen(function* () {
+          yield* service.summary(
+            {
+              projectId: "ws" as ProjectId,
+              host: "dev.azure.com",
+              repository: "org-b/project/_git/web",
+              number: 7,
+            },
+            { recoverTransientFailure: false },
+          );
+          yield* service.summary(
+            {
+              projectId: "ws" as ProjectId,
+              host: "dev.azure.com",
+              repository: "web",
+              number: 8,
+            },
+            { recoverTransientFailure: false },
+          );
+        }),
+      );
+      // Bare "web" still resolves to the first matching checkout (/ws/org-a), matching uncached lookup.
+      assert.strictEqual(seen[1], "/ws/org-a web");
+    }),
+);
+
+it.effect("resolves project checkouts freshly for post-merge confirmation rereads", () =>
+  Effect.gen(function* () {
+    const repoIdentity = project({
+      id: "ws",
+      title: "ws",
+      workspaceRoot: "/ws/old-web",
+      repository: "acme/web",
+    }).repositoryIdentity!;
+    let activeFolder = "/ws/old-web";
+    const seen: Array<string> = [];
+    const harness = yield* makePullRequestServiceHarness({
+      projects: [
+        {
+          ...project({ id: "ws", title: "ws", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "old-web", path: "/ws/old-web", discovered: true },
+            { name: "new-web", path: "/ws/new-web", discovered: true },
+          ],
+        },
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === activeFolder ? repoIdentity : null),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          runAction: (input) =>
+            Effect.sync(() => {
+              seen.push(`write ${input.cwd}`);
+              activeFolder = "/ws/new-web";
+            }),
+          getChangeRequestSummary: (input) =>
+            Effect.sync(() => {
+              seen.push(`read ${input.cwd}`);
+              return {
+                ...changeRequest(input.number, "2026-07-02T00:00:00Z"),
+                state: "merged",
+                mergedAt: "2026-07-02T00:01:00Z",
+              };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "ws" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+    };
+    yield* harness.service.withRoutingCredential(
+      ref,
+      harness.service.runAction({ ...ref, action: "merge" }),
+    );
+    assert.deepStrictEqual(seen, ["write /ws/old-web", "read /ws/new-web"]);
   }),
 );
 
