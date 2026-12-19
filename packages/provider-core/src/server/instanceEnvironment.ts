@@ -154,21 +154,6 @@ export const gitConfigEntriesEnv = (
   return result;
 };
 
-export const hasExactGitConfigEntries = (
-  env: NodeJS.ProcessEnv,
-  entries: ReadonlyArray<readonly [string, string]>,
-  platform: NodeJS.Platform,
-): boolean => {
-  const isWin = platform === "win32";
-  const count = parseGitConfigCount(readEffectiveEnv(env, "GIT_CONFIG_COUNT", isWin));
-  if (count !== entries.length) return false;
-  return entries.every(
-    ([key, value], index) =>
-      readEffectiveEnv(env, `GIT_CONFIG_KEY_${index}`, isWin) === key &&
-      readEffectiveEnv(env, `GIT_CONFIG_VALUE_${index}`, isWin) === value,
-  );
-};
-
 // A lazy fetch during commit-graph maintenance can start another detached maintenance run.
 // Guard the whole process tree: a shell can change repositories and servers can serve many.
 export const GIT_MAINTENANCE_CONFIG = [
