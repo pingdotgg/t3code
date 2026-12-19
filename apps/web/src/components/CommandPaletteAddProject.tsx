@@ -138,10 +138,7 @@ export function NewProjectSummary(props: {
           variant="palette"
           icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
           title={
-            <span
-              className="truncate"
-              dir={props.name.length > 0 ? textDirection(props.name) : undefined}
-            >
+            <span className="truncate" dir={textDirection(props.name)}>
               {props.name.length > 0 ? props.name : gt`New project`}
             </span>
           }
