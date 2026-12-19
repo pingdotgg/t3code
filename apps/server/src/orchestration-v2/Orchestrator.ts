@@ -5999,6 +5999,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
+            ...(thread.projectId !== command.projectId && thread.lineage.sideChat === true
+              ? { lineage: { ...thread.lineage, sideChat: false } }
+              : {}),
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
@@ -10171,11 +10174,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
-    const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
-    // Opened during the parent's first turn: the digest is the whole context.
+    // Only side chats can fork without a source run. Moving projects can clear the
+    // side-chat flag before the first send, but the transfer still needs its digest.
     const sideChatWithoutSource =
-      sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
+      pendingForkTransfer !== undefined && pendingForkTransfer.sourcePoint.runId === undefined;
+    const sideChatFork =
+      pendingForkTransfer !== undefined &&
+      (projection.thread.lineage.sideChat === true || sideChatWithoutSource);
     if (pendingForkTransfer !== undefined) {
       if (!sideChatWithoutSource && (sourceRun === null || sourceProviderThread === undefined)) {
         return yield* new OrchestratorDispatchError({

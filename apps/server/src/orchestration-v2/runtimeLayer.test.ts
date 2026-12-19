@@ -34,6 +34,7 @@ import {
   ComposerContextId,
   EnvironmentId,
   EventId,
+  isListedThreadLineage,
   MessageId,
   NodeId,
   RuntimeRequestId,
@@ -4975,7 +4976,19 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         workspaceRoot: destination,
       });
       const { folder, createThread } = yield* setup("workspace-move");
-      const threadId = yield* createThread("main", folder);
+      const parentId = yield* createThread("main", folder);
+      const threadId = ThreadId.make("move-thread-side-chat");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("move-thread-side-chat"),
+        sourceThreadId: parentId,
+        targetThreadId: threadId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.isTrue((yield* shellOf(threadId))?.lineage.sideChat);
       const { task } = yield* tasks.upsert({
         id: ScheduledTaskId.make("move-thread-bound"),
         title: "Bound",
@@ -4997,6 +5010,8 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
+      assert.equal(shell?.lineage.parentThreadId, parentId);
+      assert.isTrue(shell && isListedThreadLineage(shell.lineage));
       assert.isNull(shell?.worktreePath);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
