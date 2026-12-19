@@ -28,7 +28,7 @@ const ROUTING_CEILINGS = {
   "relay-refused-dead-direct-http-probes": 4,
   "mobile-long-resume-dead-socket-ms": 1_500,
   "mobile-long-resume-open-sockets": 1,
-  "mobile-short-resume-slow-link-new-sockets": 0,
+  "mobile-short-resume-slow-link-replacements": 0,
   "reconnect-https-descriptor-fetches": 0,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
@@ -467,27 +467,32 @@ const measureSlowLinkResumeAndHttpsReconnect = Effect.fn(
     httpBaseUrl: httpsOrigin,
   });
 
-  let slowResumeNewSockets = 0;
+  let slowResumeReplacements = 0;
   let reconnectDescriptorFetches = 0;
 
   yield* Story.make({ name: "bench-slow-resume-and-https-reconnect", hosts: [box] })(
     Story.Client.registerBearer(box, { httpBaseUrl: httpsOrigin }),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
     Story.do(
-      "measure slow-link short resume replacement sockets and HTTPS reconnect descriptor fetches",
+      "measure slow-link short resume replacements and HTTPS reconnect descriptor fetches",
       (state) =>
         Effect.gen(function* () {
           const host = state.host(box);
-          // Establish a 300ms RTT measurement via a foreground probe on the live socket.
+          const replacementAttempts = () =>
+            host.sockets.length +
+            host.httpRequests.filter((r) => r.pathname.startsWith("/api/auth/websocket-ticket"))
+              .length;
+          // The first resume on a 300ms link teaches the session its RTT.
           host.setProbeBehavior({ mode: "ok", delay: "300 millis" });
-          yield* state.platform.emitWakeup("application-active");
-          yield* TestClock.adjust("350 millis");
+          yield* state.platform.emitWakeup("application-active-probe");
+          yield* TestClock.adjust("2 seconds");
+          expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
 
-          // Short background return on a healthy 300ms-RTT link must wait past 150ms and open 0 extra sockets.
-          const socketsBeforeResume = host.sockets.length;
+          // The next short resume waits out that RTT instead of racing a replacement at 150ms.
+          const attemptsBeforeResume = replacementAttempts();
           yield* state.platform.emitWakeup("application-active-probe");
           yield* TestClock.adjust("400 millis");
-          slowResumeNewSockets = host.sockets.length - socketsBeforeResume;
+          slowResumeReplacements = replacementAttempts() - attemptsBeforeResume;
           expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
 
           // Reconnect on the verified HTTPS origin must reuse the saved descriptor (0 descriptor GETs).
@@ -509,7 +514,7 @@ const measureSlowLinkResumeAndHttpsReconnect = Effect.fn(
     ),
   );
 
-  return { slowResumeNewSockets, reconnectDescriptorFetches };
+  return { slowResumeReplacements, reconnectDescriptorFetches };
 });
 
 const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(function* () {
@@ -774,11 +779,11 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           ceiling: ROUTING_CEILINGS["mobile-long-resume-open-sockets"],
         },
         {
-          id: "mobile-short-resume-slow-link-new-sockets",
-          label: "Extra sockets opened on healthy 300ms-RTT short resume",
+          id: "mobile-short-resume-slow-link-replacements",
+          label: "Replacement connects started on a healthy 300ms-RTT short resume",
           unit: "count",
-          observed: slowResumeAndReconnect.slowResumeNewSockets,
-          ceiling: ROUTING_CEILINGS["mobile-short-resume-slow-link-new-sockets"],
+          observed: slowResumeAndReconnect.slowResumeReplacements,
+          ceiling: ROUTING_CEILINGS["mobile-short-resume-slow-link-replacements"],
         },
         {
           id: "reconnect-https-descriptor-fetches",

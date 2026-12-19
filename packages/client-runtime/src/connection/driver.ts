@@ -466,12 +466,6 @@ export const make = Effect.gen(function* () {
             return remote.diagnoseCachedDescriptorFailure({
               expectedEnvironmentId: prepared.environmentId,
               httpBaseUrl: prepared.httpBaseUrl,
-              connectionMethod:
-                prepared.target._tag === "RelayConnectionTarget"
-                  ? "relay"
-                  : prepared.target._tag === "SshConnectionTarget"
-                    ? "ssh"
-                    : "direct",
               cause: error,
             });
           }),

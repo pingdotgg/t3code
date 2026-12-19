@@ -159,7 +159,6 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     readonly diagnoseCachedDescriptorFailure: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
-      readonly connectionMethod: ClientConnectionMethod;
       readonly cause: ConnectionAttemptError;
     }) => Effect.Effect<never, ConnectionAttemptError>;
     /**
@@ -408,7 +407,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   )(function* (input: {
     readonly expectedEnvironmentId: EnvironmentId;
     readonly httpBaseUrl: string;
-    readonly connectionMethod: ClientConnectionMethod;
     readonly cause: ConnectionAttemptError;
   }): Effect.fn.Return<never, ConnectionAttemptError> {
     yield* forgetVerifiedDescriptor(input.expectedEnvironmentId, input.httpBaseUrl);
@@ -437,7 +435,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     fromCache: boolean,
     expectedEnvironmentId: EnvironmentId,
     httpBaseUrl: string,
-    connectionMethod: ClientConnectionMethod,
     effect: Effect.Effect<A, ConnectionAttemptError>,
   ): Effect.Effect<A, ConnectionAttemptError> =>
     fromCache
@@ -452,7 +449,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               diagnoseCachedDescriptorFailure({
                 expectedEnvironmentId,
                 httpBaseUrl,
-                connectionMethod,
                 cause,
               }),
           ),
@@ -530,7 +526,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         fromCache,
         input.expectedEnvironmentId,
         input.httpBaseUrl,
-        input.connectionMethod,
         options.directWebSocketHeaders === true
           ? resolveDirectBearerWebSocketConnection({
               wsBaseUrl: input.wsBaseUrl,
@@ -940,7 +935,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         fromCache,
         input.expectedEnvironmentId,
         input.httpBaseUrl,
-        "direct",
         Effect.gen(function* () {
           let credential = yield* directDpopToken(connection);
           let socket = yield* openSocket(credential);
@@ -1098,7 +1092,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           directFromCache,
           input.expectedEnvironmentId,
           endpoint.httpBaseUrl,
-          "direct",
           Effect.fail(mapped),
         );
       }
@@ -1121,7 +1114,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           true,
           input.expectedEnvironmentId,
           endpoint.httpBaseUrl,
-          "direct",
           Effect.fail(mapped),
         );
       }
