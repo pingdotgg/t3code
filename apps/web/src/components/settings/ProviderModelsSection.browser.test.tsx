@@ -73,6 +73,34 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await expect.element(displayName).not.toBeInTheDocument();
 });
 
+it("edits and removes a custom model the provider also lists, keeping its preferences", async () => {
+  const onChange = vi.fn(async () => true);
+  const onFavoriteModelsChange = vi.fn();
+  const onModelOrderChange = vi.fn();
+  const entry = { slug: "listed-model", name: "Stale name", capabilities: null };
+  await using screen = await render(
+    section({
+      onChange,
+      onFavoriteModelsChange,
+      onModelOrderChange,
+      models: [{ ...entry, isCustom: false }],
+      customModels: [entry],
+      favoriteModels: [entry.slug],
+      modelOrder: [entry.slug],
+    }),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit listed-model", exact: true }));
+  await userEvent.fill(screen.getByRole("textbox", { name: "Display name" }), "Renamed");
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  expect(onChange).toHaveBeenLastCalledWith([{ ...entry, name: "Renamed" }]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove listed-model", exact: true }));
+  expect(onChange).toHaveBeenLastCalledWith([]);
+  expect(onFavoriteModelsChange).not.toHaveBeenCalled();
+  expect(onModelOrderChange).not.toHaveBeenCalled();
+});
+
 it("names the custom model field and links its error for screen readers", async () => {
   await using screen = await render(section({}));
   await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
