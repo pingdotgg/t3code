@@ -15,13 +15,16 @@ export function normalizeSearchText(value: string): string {
   if (!NON_ASCII.test(value)) {
     return value.toLowerCase().replace(/\s+/g, " ").trim();
   }
-  return value
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/ς/g, "σ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return (
+    value
+      .normalize("NFKD")
+      // Fold accents and presentation selectors, not vowel signs that distinguish words.
+      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}]/gu, "")
+      .toLowerCase()
+      .replace(/ς/g, "σ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 }
 
 export function normalizeSearchQuery(
