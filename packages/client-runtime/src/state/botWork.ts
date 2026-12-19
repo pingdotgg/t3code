@@ -134,12 +134,12 @@ export interface BotQuestionGroups {
 export function parseBotQuestionGroups(contents: string): BotQuestionGroups | null {
   const file = Option.getOrNull(decodeQuestions(contents));
   if (file === null) return null;
-  const closedAt = (question: BotQuestion) => question.resolvedAt ?? question.askedAt;
+  const closedAt = (question: BotQuestion) => Date.parse(question.resolvedAt ?? question.askedAt);
   return {
     pending: file.questions.filter((question) => question.status === "pending"),
     closed: file.questions
       .filter((question) => question.status !== "pending")
-      .sort((left, right) => closedAt(right).localeCompare(closedAt(left))),
+      .sort((left, right) => closedAt(right) - closedAt(left)),
   };
 }
 
@@ -218,7 +218,8 @@ export function botQuestionAnswer(
   return choice !== null && question.options.includes(choice) ? choice : null;
 }
 
-// The bot's prompt hook finds this message by its first line and records the JSON on its last.
+// The bot's prompt hook finds this message by its marker line, not the prompt's first line, since
+// the server can put context before it (`User message:`), and records the JSON on its last line.
 export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
 
 export const isBotAnswersMessage = (text: string | undefined) =>

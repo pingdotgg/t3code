@@ -633,6 +633,7 @@ function BotWorkPage(props: {
       importantForAccessibility={props.shown ? "auto" : "no-hide-descendants"}
     >
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingBottom: props.footer ? 16 : Math.max(insets.bottom, 16) + 8,
