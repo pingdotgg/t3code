@@ -259,6 +259,101 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(JSON.parse(event!.payload_json), JSON.parse(row!.payload_json));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("upgrades from 164 to 165 and enforces Council schema constraints", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* runMigrations({ toMigrationInclusive: 164 });
+      assert.deepStrictEqual(yield* runMigrations(), [[165, "CouncilFoundation"]]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+
+      const tables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table' AND name LIKE 'council_%'
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(
+        tables.map((row) => row.name),
+        [
+          "council_events",
+          "council_findings",
+          "council_messages",
+          "council_participants",
+          "council_sessions",
+        ],
+      );
+
+      const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'index' AND name LIKE 'council_%'
+        ORDER BY name
+      `;
+      const indexNames = indexes.map((row) => row.name);
+      for (const expected of [
+        "council_sessions_project_updated_idx",
+        "council_sessions_host_thread_idx",
+        "council_sessions_status_updated_idx",
+        "council_sessions_project_idempotency_key_idx",
+        "council_participants_single_host_idx",
+        "council_participants_session_idx",
+        "council_participants_thread_idx",
+        "council_messages_session_order_idx",
+        "council_messages_session_round_idx",
+        "council_findings_session_filter_idx",
+        "council_findings_session_created_idx",
+      ]) {
+        assert.include(indexNames, expected);
+      }
+
+      const now = "2026-12-19T00:00:00.000Z";
+      yield* sql`
+        INSERT INTO council_sessions
+          (session_id, project_id, host_thread_id, mode, status, title, revision, idempotency_key, created_at, updated_at)
+        VALUES
+          ('s1', 'proj-1', 'thread-1', 'ask', 'created', 'Session 1', 1, 'idem-1', ${now}, ${now}),
+          ('s2', 'proj-1', 'thread-2', 'loop', 'created', 'Session 2', 1, NULL, ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO council_participants
+          (participant_id, session_id, role, status, created_at, updated_at)
+        VALUES
+          ('p1', 's1', 'host', 'ready', ${now}, ${now}),
+          ('p2', 's2', 'host', 'ready', ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO council_messages
+          (message_id, session_id, participant_id, round, content, metadata_json, created_at)
+        VALUES ('m1', 's1', 'p1', 0, 'hello', '{"k":1}', ${now})
+      `;
+      yield* sql`
+        INSERT INTO council_findings
+          (finding_id, session_id, participant_id, severity, path, evidence, proposed_fix, disposition, created_at, updated_at)
+        VALUES ('f1', 's1', NULL, 'high', NULL, 'ev', 'fix', 'pending', ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO council_events
+          (event_id, session_id, sequence, event_type, payload_json, occurred_at)
+        VALUES ('e1', 's1', 1, 'session.created', '{}', ${now})
+      `;
+
+      const invalidInserts = [
+        sql`INSERT INTO council_sessions (session_id, project_id, host_thread_id, mode, status, title, revision, created_at, updated_at) VALUES ('bad-mode', 'proj-1', 't', 'invalid', 'created', 'Bad', 1, ${now}, ${now})`,
+        sql`INSERT INTO council_sessions (session_id, project_id, host_thread_id, mode, status, title, revision, created_at, updated_at) VALUES ('bad-status', 'proj-1', 't', 'ask', 'invalid', 'Bad', 1, ${now}, ${now})`,
+        sql`INSERT INTO council_participants (participant_id, session_id, role, status, created_at, updated_at) VALUES ('p-second-host', 's1', 'host', 'ready', ${now}, ${now})`,
+        sql`INSERT INTO council_participants (participant_id, session_id, role, status, created_at, updated_at) VALUES ('p-orphan', 'missing', 'reviewer', 'ready', ${now}, ${now})`,
+        sql`INSERT INTO council_messages (message_id, session_id, participant_id, round, content, metadata_json, created_at) VALUES ('m-cross', 's1', 'p2', 0, 'x', NULL, ${now})`,
+        sql`INSERT INTO council_messages (message_id, session_id, participant_id, round, content, metadata_json, created_at) VALUES ('m-json', 's1', 'p1', 0, 'x', '{bad', ${now})`,
+        sql`INSERT INTO council_findings (finding_id, session_id, participant_id, severity, path, evidence, proposed_fix, disposition, created_at, updated_at) VALUES ('f-cross', 's1', 'p2', 'low', NULL, 'e', 'f', 'pending', ${now}, ${now})`,
+        sql`INSERT INTO council_events (event_id, session_id, sequence, event_type, payload_json, occurred_at) VALUES ('e-json', 's1', 2, 'session.created', '{bad', ${now})`,
+        sql`INSERT INTO council_events (event_id, session_id, sequence, event_type, payload_json, occurred_at) VALUES ('e-dup-seq', 's1', 1, 'session.created', '{}', ${now})`,
+      ];
+      for (const stmt of invalidInserts) {
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(stmt)));
+      }
+      assert.deepStrictEqual((yield* history).at(-1), [165, "CouncilFoundation"]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
 });
 
 // The npm launcher reads the highest migration id from these file names.
