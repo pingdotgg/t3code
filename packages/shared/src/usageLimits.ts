@@ -35,6 +35,18 @@ export function planUsageWindows(
     : windows;
 }
 
+export function effectiveUsageWindows(
+  limits: ServerProviderUsageLimits,
+): ReadonlyArray<ServerProviderUsageWindow> {
+  if (!limits.usageBlocked) return limits.windows;
+  return limits.windows.map((window) => ({
+    ...window,
+    usedPercent: 100,
+    resetsAt: undefined,
+    windowDurationMins: undefined,
+  }));
+}
+
 const SCOPED_WINDOW_PREFIX = "seven_day_";
 const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
@@ -57,6 +69,12 @@ export function exhaustedUsageWindow(
   model?: string | null,
 ) {
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
+  if (provider?.usageLimits?.usageBlocked) {
+    const first = windows[0];
+    return first
+      ? { ...first, usedPercent: 100, resetsAt: undefined, windowDurationMins: undefined }
+      : { id: "blocked", kind: "other" as const, label: "Usage", usedPercent: 100 };
+  }
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
   const hasClaudePlanWindows =
     provider?.driver === "claudeAgent" &&
@@ -711,7 +729,7 @@ function withOrderedWindows(
   driver: ServerProvider["driver"],
   limits: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
-  const windows = sortUsageWindows(driver, limits.windows);
+  const windows = sortUsageWindows(driver, effectiveUsageWindows(limits));
   return windows === limits.windows ? limits : { ...limits, windows };
 }
 
@@ -779,6 +797,13 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
 }
 
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+  if (account.limits.usageBlocked) {
+    return {
+      account,
+      window: { ...reported, usedPercent: 100, resetsAt: undefined, windowDurationMins: undefined },
+      refillPercent: 0,
+    };
+  }
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(

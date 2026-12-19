@@ -72,6 +72,35 @@ describe("applyUsageLimitsUpdate", () => {
       windows: [{ ...session, usedPercent: 55 }, weekly],
     });
   });
+
+  it("toggles usageBlocked on windowless updates and preserves identity on repeats", () => {
+    const blocked = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], usageBlocked: true },
+    });
+    expect(blocked).toEqual({
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [session, weekly],
+      usageBlocked: true,
+    });
+    expect(
+      applyUsageLimitsUpdate({
+        previous: blocked,
+        checkedAt: "2026-09-03T12:00:06.000Z",
+        update: { windows: [], usageBlocked: true },
+      }),
+    ).toBe(blocked);
+    const unblocked = applyUsageLimitsUpdate({
+      previous: blocked,
+      checkedAt: "2026-09-03T12:00:07.000Z",
+      update: { windows: [], usageBlocked: false },
+    });
+    expect(unblocked).toEqual({
+      checkedAt: "2026-09-03T12:00:07.000Z",
+      windows: [session, weekly],
+    });
+  });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {
@@ -110,5 +139,31 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
+  });
+
+  it("keeps a newer streamed usageBlocked over an older probe without overriding a newer probe flag", () => {
+    const streamedBlock = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [], usageBlocked: true },
+    });
+    const olderProbe = { checkedAt: "2026-09-03T12:00:03.000Z", windows: [session, weekly] };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: streamedBlock, probed: olderProbe }),
+    ).toMatchObject({ checkedAt: "2026-09-03T12:00:05.000Z", usageBlocked: true });
+
+    const windowTick = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+    const blockedProbe = {
+      checkedAt: "2026-09-03T12:00:03.000Z",
+      windows: [session, weekly],
+      usageBlocked: true,
+    };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: windowTick, probed: blockedProbe }),
+    ).toMatchObject({ checkedAt: "2026-09-03T12:00:05.000Z", usageBlocked: true });
   });
 });

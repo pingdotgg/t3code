@@ -431,7 +431,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-        const complete = update.complete && update.windows.length > 0;
+        const complete =
+          update.complete && (update.windows.length > 0 || update.usageBlocked === true);
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
           ? previous?.needsUsageAccess

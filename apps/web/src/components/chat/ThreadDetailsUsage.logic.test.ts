@@ -124,4 +124,48 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+
+  it("shows blocked Codex instances as 100% used with no reset countdown", () => {
+    const codexId = ProviderInstanceId.make("codex");
+    const blockedCodex: ServerProvider = {
+      ...claudeInstance({
+        checkedAt,
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 0,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-30T13:17:00.000Z",
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10_080,
+            resetsAt: "2026-11-03T12:00:00.000Z",
+          },
+        ],
+        usageBlocked: true,
+      }),
+      instanceId: codexId,
+      driver: codex,
+      auth: { status: "authenticated" },
+    };
+    const resolved = resolveThreadDetailsLimits(codexId, "gpt-5.4", [blockedCodex], [], now);
+    expect(resolved?.kind).toBe("instance");
+    if (resolved?.kind !== "instance") return;
+    expect(
+      resolved.limits.windows.map((w) => ({
+        id: w.id,
+        usedPercent: w.usedPercent,
+        resetsAt: w.resetsAt,
+      })),
+    ).toEqual([
+      { id: "primary", usedPercent: 100, resetsAt: undefined },
+      { id: "secondary", usedPercent: 100, resetsAt: undefined },
+    ]);
+  });
 });
