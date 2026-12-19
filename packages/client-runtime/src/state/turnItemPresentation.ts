@@ -40,6 +40,7 @@ interface FinalBotReplyInfo {
 interface BotReplyPresentation {
   readonly hiddenIds: ReadonlySet<string>;
   readonly metaByAssistantItemId: ReadonlyMap<string, BotSentMessageMeta>;
+  readonly assistantItemIdBySentItemId: ReadonlyMap<string, string>;
 }
 
 const finalBotReplies = new WeakMap<ToolItem, FinalBotReplyInfo | null>();
@@ -69,6 +70,7 @@ function analyzeBotReplyCopies(
   >();
   const hiddenIds = new Set<string>();
   const metaByAssistantItemId = new Map<string, BotSentMessageMeta>();
+  const assistantItemIdBySentItemId = new Map<string, string>();
   for (const { item } of rows) {
     if (item.type === "user_message") replies.clear();
     if (item.providerTurnId === null) continue;
@@ -88,12 +90,17 @@ function analyzeBotReplyCopies(
       if (!item.streaming && text === reply.text) {
         hiddenIds.add(reply.itemId);
         metaByAssistantItemId.set(item.id, reply.meta);
+        assistantItemIdBySentItemId.set(reply.itemId, item.id);
       } else {
         hiddenIds.add(item.id);
       }
     }
   }
-  const result: BotReplyPresentation = { hiddenIds, metaByAssistantItemId };
+  const result: BotReplyPresentation = {
+    hiddenIds,
+    metaByAssistantItemId,
+    assistantItemIdBySentItemId,
+  };
   botReplyPresentationByRows.set(rows, result);
   return result;
 }
@@ -117,6 +124,13 @@ export function botReplyMetadataByAssistantItemId(
   rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
 ): ReadonlyMap<string, BotSentMessageMeta> {
   return analyzeBotReplyCopies(rows).metaByAssistantItemId;
+}
+
+/** The settled `assistant_message` the feeds show in place of each hidden final `send_message`. */
+export function botReplyAssistantItemIdBySentItemId(
+  rows: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+): ReadonlyMap<string, string> {
+  return analyzeBotReplyCopies(rows).assistantItemIdBySentItemId;
 }
 
 export function workspacePreparationRetryRunIds(

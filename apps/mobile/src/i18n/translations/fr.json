@@ -12898,6 +12898,8 @@
   "79977d0c5da9592a": ["Annulée : ", ["reason"]],
   "8add4081e25298b3": "Répondue",
   "3c759bd460fcd593": ["Réponse : ", ["answer"]],
+  "80f7630ac601bc2b": "Afficher dans la conversation",
+  "1599432631d231b2": "Impossible de trouver le message de cette question",
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",

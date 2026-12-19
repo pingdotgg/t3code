@@ -760,6 +760,8 @@ export interface ArchiveOlderThreadsPlan {
   readonly eligibleThreadIds: ReadonlyArray<ThreadId>;
   readonly skipped: OrchestrationV2ArchiveOlderThreadsSkipped;
   readonly anchorStatus: OrchestrationV2ArchiveOlderAnchorStatus | null;
+  /** With a limit: the target for the candidates after this plan's, null when none are left. */
+  readonly next: OrchestrationV2ArchiveOlderThreadsTarget | null;
 }
 
 export interface ProjectionStoreV2Shape {
@@ -901,9 +903,13 @@ export interface ProjectionStoreV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
-  /** Classifies candidate threads older than an anchor for bulk archive dry-run or execution. */
+  /**
+   * Classifies candidate threads older than an anchor for bulk archive dry-run or execution, or
+   * only the next `limit` of them in sidebar order.
+   */
   readonly planArchiveOlderThreads: (
     target: OrchestrationV2ArchiveOlderThreadsTarget,
+    limit?: number,
   ) => Effect.Effect<ArchiveOlderThreadsPlan, ProjectionStoreV2Error>;
   /**
    * Callers that combine the shell with other reads run this inside their own
@@ -13550,7 +13556,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const planArchiveOlderThreads: ProjectionStoreV2Shape["planArchiveOlderThreads"] = Effect.fn(
       "ProjectionStore.planArchiveOlderThreads",
-    )(function* (target) {
+    )(function* (target, limit) {
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const expectedSection = target.type === "settled_before" ? "settled" : "active";
       return yield* sql.withTransaction(
@@ -13576,6 +13582,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const delegatedTaskIds = new Set(delegatedTaskRows.map((row) => row.thread_id));
           const skipped = { running: 0, delegatedTasks: 0, pinned: 0, unavailable: 0 };
           const eligibleThreadIds: Array<ThreadId> = [];
+          let next: OrchestrationV2ArchiveOlderThreadsTarget | null = null;
 
           const selectCandidateRows = (ids: ReadonlyArray<ThreadId>) =>
             ids.length === 0
@@ -13651,18 +13658,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR (older.settled_at = ${normalizedBefore} AND older.thread_id > ${before.threadId}))`;
               const rows = yield* sql<{
                 readonly thread_id: string;
+                readonly settled_at: string;
                 readonly pinned_at: string | null;
                 readonly snoozed_until: string | null;
               }>`
                 WITH older AS (${older})
-                SELECT older.thread_id, older.pinned_at, older.snoozed_until
+                SELECT older.thread_id, older.settled_at, older.pinned_at, older.snoozed_until
                 FROM older
                 WHERE ${belowCursor}
                   AND older.workflow_step IS NOT 1
                   AND (older.delegated_from_environment_id IS NULL OR older.delegated_from_thread_id IS NULL)
                   ${anchorThreadId === undefined ? sql`` : sql`AND older.thread_id <> ${anchorThreadId}`}
                 ORDER BY older.settled_at DESC, older.thread_id ASC
+                ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}
               `;
+              const last = rows.at(-1);
+              // The cursor passes every row of this call, so a thread skipped under the lock is
+              // never planned again.
+              if (limit !== undefined && rows.length === limit && last !== undefined) {
+                next = {
+                  ...target,
+                  includeAnchor: false,
+                  before: { settledAt: last.settled_at, threadId: ThreadId.make(last.thread_id) },
+                };
+              }
               for (const row of rows) {
                 if (isRowSnoozed(row.snoozed_until, nowMs)) continue;
                 if (row.pinned_at !== null) {
@@ -13678,11 +13697,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
           } else {
             const seen = new Set<ThreadId>();
-            const candidateIds: Array<ThreadId> = [];
+            const listedIds: Array<ThreadId> = [];
             for (const threadId of target.threadIds) {
               if (threadId === target.anchorThreadId || seen.has(threadId)) continue;
               seen.add(threadId);
-              candidateIds.push(threadId);
+              listedIds.push(threadId);
+            }
+            const candidateIds = limit === undefined ? listedIds : listedIds.slice(0, limit);
+            if (candidateIds.length < listedIds.length) {
+              next = {
+                ...target,
+                includeAnchor: false,
+                threadIds: listedIds.slice(candidateIds.length),
+              };
             }
             const rows = yield* selectCandidateRows(candidateIds);
             const rowById = new Map(rows.map((row) => [row.thread_id, row] as const));
@@ -13730,6 +13757,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             eligibleThreadIds,
             skipped,
             anchorStatus,
+            next,
           };
         }),
       );

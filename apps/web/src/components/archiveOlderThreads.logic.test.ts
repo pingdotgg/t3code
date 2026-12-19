@@ -1,12 +1,16 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  aggregateArchiveOlderExecution,
   aggregateArchiveOlderPreview,
+  ARCHIVE_OLDER_BATCH_SIZE,
   buildArchiveOlderThreadsPlanRequest,
   canShowArchiveOlderMenuItem,
   computeArchiveOlderTotal,
+  runArchiveOlderEnvironment,
+  summarizeArchiveOlderRun,
   type ArchiveOlderAnchorThread,
 } from "./archiveOlderThreads.logic";
 
@@ -37,6 +41,9 @@ function makeThread(
 const configWithBulk = {
   environment: { capabilities: { threadBulkArchiveOlder: true } },
 } as never;
+const configWithBatches = {
+  environment: { capabilities: { threadBulkArchiveOlder: true, threadBulkArchiveBatches: true } },
+} as never;
 const configWithoutBulk = {
   environment: { capabilities: {} },
 } as never;
@@ -45,7 +52,7 @@ describe("archiveOlderThreads.logic", () => {
   it("builds settled_before requests per environment for Projects All, project filters, and No project", () => {
     const anchor = makeThread({ id: "anchor" });
     const serverConfigs = new Map([
-      [envLocal, configWithBulk],
+      [envLocal, configWithBatches],
       [envRemote, configWithBulk],
       [envOld, configWithoutBulk],
     ]);
@@ -75,6 +82,7 @@ describe("archiveOlderThreads.logic", () => {
         environmentId: envLocal,
         label: envLocal,
         ownsAnchor: true,
+        batches: true,
         target: {
           type: "settled_before",
           before: { settledAt: "2026-06-01T12:00:00.000Z", threadId: ThreadId.make("anchor") },
@@ -178,6 +186,7 @@ describe("archiveOlderThreads.logic", () => {
         environmentId: envLocal,
         label: envLocal,
         ownsAnchor: true,
+        batches: false,
         target: {
           type: "active_threads",
           threadIds: [ThreadId.make("a-3"), ThreadId.make("a-4")],
@@ -223,7 +232,7 @@ describe("archiveOlderThreads.logic", () => {
     ).toBe(false);
   });
 
-  it("aggregates multi-environment dry-run previews and execution summaries", () => {
+  it("aggregates multi-environment dry-run previews", () => {
     const preview = aggregateArchiveOlderPreview([
       {
         ownsAnchor: true,
@@ -255,28 +264,141 @@ describe("archiveOlderThreads.logic", () => {
     });
     expect(computeArchiveOlderTotal(preview, false)).toBe(15);
     expect(computeArchiveOlderTotal(preview, true)).toBe(16);
+  });
 
-    const execution = aggregateArchiveOlderExecution(
-      [
-        {
-          environmentId: envLocal,
-          result: {
-            dryRun: false,
-            eligibleCount: 11,
-            archivedCount: 11,
-            skipped: { running: 1, delegatedTasks: 0, pinned: 0, unavailable: 0 },
-            anchorStatus: "eligible",
-            anchorArchived: true,
-          },
-        },
-      ],
-      [{ running: 0, delegatedTasks: 2, pinned: 0, unavailable: 0 }],
-    );
-    expect(execution).toEqual({
-      archivedCount: 11,
-      skipped: { running: 1, delegatedTasks: 2, pinned: 0, unavailable: 0 },
+  const noSkips = { running: 0, delegatedTasks: 0, pinned: 0, unavailable: 0 };
+  const settledTarget = {
+    type: "settled_before" as const,
+    before: { settledAt: "2026-06-01T12:00:00.000Z", threadId: ThreadId.make("anchor") },
+    anchorThreadId: ThreadId.make("anchor"),
+  };
+  const environment = (batches: boolean) => ({
+    environmentId: envLocal,
+    label: "Laptop",
+    ownsAnchor: true,
+    batches,
+    target: settledTarget,
+  });
+  const executed = (archivedCount: number, next?: typeof settledTarget) =>
+    AsyncResult.success({
+      dryRun: false,
+      eligibleCount: archivedCount,
+      archivedCount,
+      skipped: noSkips,
+      anchorArchived: false,
+      ...(next === undefined ? {} : { next }),
+    });
+
+  it("stops a batched run between calls and counts what is left", async () => {
+    const stop = new AbortController();
+    const calls: Array<{ limit: number | undefined; signal: AbortSignal | undefined }> = [];
+    const progress: number[] = [];
+
+    const run = await runArchiveOlderEnvironment({
+      env: environment(true),
+      includeAnchor: false,
+      plannedCount: ARCHIVE_OLDER_BATCH_SIZE * 2 + 20,
+      stop: stop.signal,
+      call: async (input, signal) => {
+        calls.push({ limit: input.limit, signal });
+        return executed(ARCHIVE_OLDER_BATCH_SIZE, settledTarget);
+      },
+      onProgress: (archivedCount) => {
+        progress.push(archivedCount);
+        if (progress.length === 2) stop.abort();
+      },
+    });
+
+    expect(calls).toEqual([
+      { limit: ARCHIVE_OLDER_BATCH_SIZE, signal: undefined },
+      { limit: ARCHIVE_OLDER_BATCH_SIZE, signal: undefined },
+    ]);
+    expect(progress).toEqual([ARCHIVE_OLDER_BATCH_SIZE, ARCHIVE_OLDER_BATCH_SIZE * 2]);
+    expect(run).toMatchObject({
+      archivedCount: ARCHIVE_OLDER_BATCH_SIZE * 2,
+      leftCount: 20,
+      failure: null,
+    });
+  });
+
+  it("interrupts an older server's single call and recounts what it archived", async () => {
+    const stop = new AbortController();
+    const inputs: unknown[] = [];
+
+    const run = await runArchiveOlderEnvironment({
+      env: environment(false),
+      includeAnchor: true,
+      plannedCount: 31,
+      stop: stop.signal,
+      call: async (input, signal) => {
+        inputs.push(input);
+        if (input.dryRun) {
+          return AsyncResult.success({
+            dryRun: true,
+            eligibleCount: 12,
+            archivedCount: 0,
+            skipped: noSkips,
+            anchorStatus: "unavailable",
+            anchorArchived: false,
+          });
+        }
+        stop.abort();
+        expect(signal?.aborted).toBe(true);
+        return AsyncResult.failure(Cause.interrupt());
+      },
+      onProgress: () => undefined,
+    });
+
+    expect(inputs).toEqual([
+      { dryRun: false, target: { ...settledTarget, includeAnchor: true } },
+      { dryRun: true, target: { ...settledTarget, includeAnchor: true } },
+    ]);
+    expect(run).toMatchObject({
+      archivedCount: 19,
       anchorArchived: true,
-      archivedEnvironmentIds: [envLocal],
+      leftCount: 12,
+      failure: null,
+    });
+  });
+
+  it("reports a lost connection or an error as a failure and keeps what was archived", async () => {
+    const serverError = new Error("Database is locked");
+    const run = (
+      env: ReturnType<typeof environment>,
+      plannedCount: number,
+      results: ReadonlyArray<ReturnType<typeof executed> | AsyncResult.Failure<never, unknown>>,
+    ) => {
+      let call = 0;
+      return runArchiveOlderEnvironment({
+        env,
+        includeAnchor: false,
+        plannedCount,
+        stop: new AbortController().signal,
+        call: async () => results[call++]!,
+        onProgress: () => undefined,
+      });
+    };
+    const runs = await Promise.all([
+      run(environment(true), 80, [
+        executed(50, settledTarget),
+        AsyncResult.failure(Cause.interrupt()),
+      ]),
+      run({ ...environment(true), environmentId: envRemote, label: "Desktop" }, 7, [executed(7)]),
+      run({ ...environment(true), environmentId: envOld, label: "Server" }, 5, [
+        AsyncResult.failure(Cause.fail(serverError)),
+      ]),
+    ]);
+
+    expect(summarizeArchiveOlderRun(runs, [{ ...noSkips, pinned: 2 }])).toEqual({
+      archivedCount: 57,
+      leftCount: 35,
+      skipped: { ...noSkips, pinned: 2 },
+      anchorArchived: false,
+      archivedEnvironmentIds: [envLocal, envRemote],
+      failures: [
+        expect.objectContaining({ label: "Laptop", connectionLost: true }),
+        { label: "Server", connectionLost: false, error: serverError },
+      ],
     });
   });
 });
