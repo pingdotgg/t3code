@@ -90,13 +90,15 @@ function forEachMentionMatch(
   });
 }
 
+const MODEL_MENTION_TRAILING = /^[,.;:!?)\]"']*\s/;
+
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
 function collectModelTokens(
   text: string,
   inlineTokens: ReadonlyArray<{ start: number; end: number }>,
 ) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
-    /\s/.test(text[mention.end] ?? ""),
+    MODEL_MENTION_TRAILING.test(text.slice(mention.end)),
   );
   if (mentions.length === 0) return [];
   const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];

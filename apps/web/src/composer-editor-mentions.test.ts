@@ -115,6 +115,33 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
+  it("splits model mentions followed by punctuation and whitespace, not unfinished references", () => {
+    expect(
+      splitPromptIntoComposerSegments(
+        "Use model:codex/gpt-5.4, then ask (model:codex/gpt-6.1). Next",
+      ),
+    ).toEqual([
+      { type: "text", text: "Use " },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "gpt-5.4",
+        source: "model:codex/gpt-5.4",
+      },
+      { type: "text", text: ", then ask (" },
+      {
+        type: "model",
+        instanceId: "codex",
+        model: "gpt-6.1",
+        source: "model:codex/gpt-6.1",
+      },
+      { type: "text", text: "). Next" },
+    ]);
+    expect(splitPromptIntoComposerSegments("Use model:codex/gpt-5.")).toEqual([
+      { type: "text", text: "Use model:codex/gpt-5." },
+    ]);
+  });
+
   it.each([
     ["Paid $20 for [a.md](a.md) ($$x$$) ok", ["$$x$$"], ["mention"]],
     ["Use $review on [a.md](a.md) and **$$x$$** now", ["$$x$$"], ["skill", "mention"]],
