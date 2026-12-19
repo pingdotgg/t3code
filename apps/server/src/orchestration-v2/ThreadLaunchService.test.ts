@@ -868,3 +868,34 @@ it.live(
       }),
     ),
 );
+
+it.live("custom branch naming suffixes a generated name that another branch already has", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      // A parallel launch with the same first message already took the generated name.
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "t3/six-hours-outline"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom", branchNameInstructions: "t3/ and 3 words" },
+        generateBranchName: () => Effect.succeed({ branch: "t3/six-hours-outline" }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:custom-taken",
+            thread: "thread:custom-taken",
+            message: "How many hours are in six days?",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.thread.branch, "t3/six-hours-outline-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
