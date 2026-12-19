@@ -13,7 +13,8 @@ function withApi(routes: Readonly<Record<string, unknown>>) {
     paths.push(input.path);
     if (input.method !== undefined && input.method !== "GET") {
       writes.push([input.method, input.path, input.body]);
-      return Effect.succeed("{}");
+      const body = routes[input.path];
+      return Effect.succeed(body === undefined ? "{}" : JSON.stringify(body));
     }
     const body = routes[input.path];
     return body === undefined
@@ -190,4 +191,86 @@ describe("TanStackSourceIssueTracker", () => {
       );
     });
   });
+
+  it.effect(
+    "normalizes owner-marked scopes in issue URLs and linked pull request repositories",
+    () => {
+      const { tracker } = withApi({
+        "/user": { username: "alice" },
+        "/repos/TanStack/ai/issues": { number: 42 },
+        "/repos/TanStack/ai/issues?state=open": { items: [row(42, "open", 1_000)], next: null },
+        "/repos/TanStack/ai/issues/42": {
+          ...row(42, "open", 1_000),
+          kind: "issue",
+          body: "Body.",
+          timeline: [{ id: 7, comment: "Hi.", author: "bob", at: 2_000 }],
+          next: null,
+          fixedBy: [{ number: 43, title: "Fix it", state: "open" }],
+        },
+        "/repos/TanStack/ai/issues/42?cursor=c2": {
+          ...row(42, "open", 1_000),
+          kind: "issue",
+          body: "Body.",
+          timeline: [{ id: 9, comment: "Later.", author: "bob", at: 3_000 }],
+          next: null,
+        },
+      });
+      return Effect.gen(function* () {
+        const issues = yield* tracker;
+        for (const scope of ["@TanStack/ai", "%40TanStack/ai"]) {
+          const scoped = { ...target, scope };
+          const listed = yield* issues.listIssues({
+            ...scoped,
+            involvement: "all",
+            state: "open",
+            limit: 10,
+            sort: "created",
+          });
+          assert.strictEqual(
+            listed.items[0]?.url,
+            "https://source.tanstack.com/@TanStack/ai/issues/42",
+            scope,
+          );
+
+          const detail = yield* issues.getIssue({ ...scoped, key: "42" });
+          assert.strictEqual(
+            detail.url,
+            "https://source.tanstack.com/@TanStack/ai/issues/42",
+            scope,
+          );
+          assert.strictEqual(
+            detail.comments[0]?.url,
+            "https://source.tanstack.com/@TanStack/ai/issues/42#comment-7",
+            scope,
+          );
+          assert.strictEqual(detail.linkedPullRequests[0]?.repository, "TanStack/ai", scope);
+          assert.strictEqual(
+            detail.linkedPullRequests[0]?.url,
+            "https://source.tanstack.com/@TanStack/ai/pull/43",
+            scope,
+          );
+
+          const comments = yield* issues.getComments({ ...scoped, key: "42", cursor: "c2" });
+          assert.strictEqual(
+            comments.comments[0]?.url,
+            "https://source.tanstack.com/@TanStack/ai/issues/42#comment-9",
+            scope,
+          );
+
+          const created = yield* issues.create!({
+            ...scoped,
+            title: "Bug",
+            body: "",
+            labels: [],
+            assignees: [],
+          });
+          assert.strictEqual(
+            created.url,
+            "https://source.tanstack.com/@TanStack/ai/issues/42",
+            scope,
+          );
+        }
+      });
+    },
+  );
 });
