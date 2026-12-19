@@ -99,6 +99,106 @@ function streamingProjection(text: string, streaming = true): OrchestrationV2Thr
 }
 
 describe("applyThreadStreamItem text-delta", () => {
+  it("keeps a cancelled secret cancelled when an older page arrives after its update", () => {
+    const pending: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("old-secret"),
+      type: "secret_request",
+      threadId: v2ThreadId,
+      runId: RunId.make("old-run"),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "waiting",
+      title: "API key",
+      label: "API key",
+      reason: "Connect",
+      secretStatus: "pending",
+      startedAt: v2Now,
+      completedAt: null,
+      updatedAt: v2Now,
+    };
+    const run = {
+      id: pending.runId!,
+      threadId: v2ThreadId,
+      ordinal: 1,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      modelSelection: v2Projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("old-message"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "running" as const,
+      requestedAt: v2Now,
+      startedAt: v2Now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const seeded = applyThreadStreamItem(initialThreadStreamState, {
+      kind: "snapshot",
+      snapshotSequence: 10,
+      historyCursor: "cursor-1",
+      hasMoreHistory: true,
+      latestLocalTurnOrdinal: 1,
+      projection: { ...streamingProjection("Recent"), runs: [run] },
+    });
+    const stopped = applyThreadStreamItem(seeded, {
+      kind: "event",
+      sequence: 11,
+      event: {
+        id: EventId.make("cancel-old-run"),
+        type: "run.updated",
+        threadId: v2ThreadId,
+        occurredAt: LATER,
+        payload: { ...run, status: "cancelled", completedAt: LATER },
+      },
+    });
+    const cancelled = applyThreadStreamItem(stopped, {
+      kind: "event",
+      sequence: 12,
+      event: {
+        id: EventId.make("cancel-old-secret"),
+        type: "turn-item.updated",
+        threadId: v2ThreadId,
+        occurredAt: LATER,
+        payload: {
+          ...pending,
+          status: "cancelled",
+          secretStatus: "cancelled",
+          completedAt: LATER,
+          updatedAt: LATER,
+        },
+      },
+    });
+    expect(cancelled.projection?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+      ITEM_ID,
+    ]);
+    const paged = applyThreadHistoryPage(cancelled, "cursor-1", {
+      snapshotSequence: 10,
+      items: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: v2ThreadId,
+          sourceItemId: pending.id,
+          item: pending,
+        },
+      ],
+      nextCursor: null,
+      hasMoreHistory: false,
+    });
+    expect(paged.projection?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+      pending.id,
+      ITEM_ID,
+    ]);
+    expect(
+      paged.projection?.visibleTurnItems.find((row) => row.sourceItemId === pending.id)?.item,
+    ).toMatchObject({ secretStatus: "cancelled" });
+  });
+
   it("applies matching text-deltas and leaves state intact on mismatch", () => {
     const seeded = applyThreadStreamItem(initialThreadStreamState, {
       kind: "snapshot",
