@@ -23864,5 +23864,19 @@
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
-  "8077d6efcae6cf94": "Chargement des tickets"
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "ea79a9bdaf3f211e": "Les plages horaires ne sont pas disponibles ici",
+  "350d45b2f5665f4a": "Cet environnement exécute une ancienne version de T3 Code. Mettez-le à jour pour limiter un intervalle à certaines heures.",
+  "e08770fb8b445af3": "Plage horaire",
+  "b469e026959b797f": "Exécuter uniquement entre ces heures les jours sélectionnés.",
+  "c5aa4f2f520896b3": "De",
+  "2948deb38f27a614": "à",
+  "9cb25f85b72e8dcf": "tous les jours",
+  "3a38300b49708382": "en semaine",
+  "a059de8e68c36ebb": "Plage horaire non valide",
+  "a2f7b8d400f9345e": "Saisissez une heure de début et de fin.",
+  "6658b7af9942d482": "La fin doit être après le début.",
+  "3837bda636c984a9": "Sélectionnez au moins un jour.",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

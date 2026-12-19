@@ -17,6 +17,7 @@ import {
   changeDraftProject,
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  scheduleLabel,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
 
@@ -146,6 +147,55 @@ describe("fixed-time scheduled tasks", () => {
     expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
     // A native time input reports "" when it is cleared or only partly filled.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
+  });
+});
+
+describe("interval time windows", () => {
+  it("round-trips a window and keeps an interval without one running all day", () => {
+    expect(taskToDraft(legacyTask).intervalWindowEnabled).toBe(false);
+    expect(scheduleFromDraft(taskToDraft(legacyTask))).toEqual({
+      type: "interval",
+      everyMs: 60_000,
+    });
+    const window = { start: "9:00", end: "17:30", weekdays: [1, 2, 3, 4, 5] };
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "interval", everyMs: 3_600_000, window },
+    });
+    expect(draft).toMatchObject({
+      intervalWindowEnabled: true,
+      intervalWindowStart: "09:00",
+      intervalWindowEnd: "17:30",
+    });
+    expect(scheduleFromDraft(draft)).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+      window: { ...window, start: "09:00" },
+    });
+    // Every day is saved without a weekday list; turning the window off drops it.
+    expect(scheduleFromDraft({ ...draft, weekdays: new Set([0, 1, 2, 3, 4, 5, 6]) })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+      window: { start: "09:00", end: "17:30" },
+    });
+    expect(scheduleFromDraft({ ...draft, intervalWindowEnabled: false })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+    });
+    expect(scheduleLabel({ type: "interval", everyMs: 3_600_000, window }, "24-hour")).toBe(
+      "Every 60 min, weekdays 09:00–17:30",
+    );
+  });
+
+  it("rejects an empty day selection and a window that ends before it starts", () => {
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "interval", everyMs: 60_000, window: { start: "10:00", end: "20:00" } },
+    });
+    expect(draft.weekdays.size).toBe(7);
+    expect(scheduleFromDraft({ ...draft, weekdays: new Set() })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, intervalWindowEnd: "10:00" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, intervalWindowStart: "" })).toBeNull();
   });
 });
 

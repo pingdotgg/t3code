@@ -23448,5 +23448,19 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
-  "8077d6efcae6cf94": "Loading issues"
+  "8077d6efcae6cf94": "Loading issues",
+  "ea79a9bdaf3f211e": "Time windows are not available here",
+  "350d45b2f5665f4a": "This environment runs an older T3 Code. Update it to limit an interval to set hours.",
+  "e08770fb8b445af3": "Time window",
+  "b469e026959b797f": "Run only between these times on the selected days.",
+  "c5aa4f2f520896b3": "From",
+  "2948deb38f27a614": "to",
+  "9cb25f85b72e8dcf": "every day",
+  "3a38300b49708382": "weekdays",
+  "a059de8e68c36ebb": "Invalid time window",
+  "a2f7b8d400f9345e": "Enter a start and end time.",
+  "6658b7af9942d482": "End must be after start.",
+  "3837bda636c984a9": "Select at least one day.",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

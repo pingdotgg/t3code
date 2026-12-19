@@ -23589,5 +23589,19 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
-  "8077d6efcae6cf94": "Läser in ärenden"
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "ea79a9bdaf3f211e": "Tidsfönster är inte tillgängliga här",
+  "350d45b2f5665f4a": "Den här miljön kör en äldre version av T3 Code. Uppdatera den för att begränsa ett intervall till vissa tider.",
+  "e08770fb8b445af3": "Tidsfönster",
+  "b469e026959b797f": "Kör bara mellan de här tiderna på valda dagar.",
+  "c5aa4f2f520896b3": "Från",
+  "2948deb38f27a614": "till",
+  "9cb25f85b72e8dcf": "varje dag",
+  "3a38300b49708382": "vardagar",
+  "a059de8e68c36ebb": "Ogiltigt tidsfönster",
+  "a2f7b8d400f9345e": "Ange en start- och sluttid.",
+  "6658b7af9942d482": "Slutet måste vara efter starten.",
+  "3837bda636c984a9": "Välj minst en dag.",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }
