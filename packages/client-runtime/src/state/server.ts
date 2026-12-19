@@ -83,6 +83,7 @@ import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
+import { coalesceEnvironmentAtom } from "./environmentBatch.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
   EMPTY_SERVER_LIFECYCLE_STATE,
@@ -1054,10 +1055,13 @@ export function createServerEnvironmentAtoms<R, E>(
       subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
   );
   const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(
-      Stream.unwrap(
-        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-          servers.projection(environmentId),
+    coalesceEnvironmentAtom(
+      environmentId,
+      runtime.atom(
+        Stream.unwrap(
+          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+            servers.projection(environmentId),
+          ),
         ),
       ),
     ),

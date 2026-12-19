@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +16,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createEnvironmentCatalogAtoms } from "./connections.ts";
+import { coalesceEnvironmentAtom } from "./environmentBatch.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("catalog-environment");
 
@@ -97,4 +98,40 @@ describe("environment catalog atoms", () => {
       ).not.toBe(first);
     }),
   );
+
+  it("batches multi-environment syncing updates without stalling arrived environments", () => {
+    vi.useFakeTimers();
+    try {
+      const registry = AtomRegistry.make();
+      const sourceA = Atom.make({ syncing: false, rev: 0 });
+      const sourceB = Atom.make({ syncing: false, rev: 0 });
+      const atomA = coalesceEnvironmentAtom(EnvironmentId.make("a"), sourceA, (v) => v.syncing);
+      const atomB = coalesceEnvironmentAtom(EnvironmentId.make("b"), sourceB, (v) => v.syncing);
+      const seen: Array<string> = [];
+      const cancel = registry.subscribe(
+        Atom.make((get) => `${get(atomA).rev}:${get(atomB).rev}`),
+        (value) => seen.push(value),
+      );
+
+      // Concurrent syncing updates coalesce into one batch when both settle.
+      registry.set(sourceA, { syncing: true, rev: 1 });
+      registry.set(sourceB, { syncing: true, rev: 1 });
+      registry.set(sourceA, { syncing: false, rev: 2 });
+      expect(seen).toEqual([]);
+      registry.set(sourceB, { syncing: false, rev: 2 });
+      expect(seen).toEqual(["2:2"]);
+
+      // Settled updates pass through synchronously; a stuck peer cannot hold an arrived update past the window.
+      registry.set(sourceA, { syncing: false, rev: 3 });
+      expect(seen).toEqual(["2:2", "3:2"]);
+      registry.set(sourceB, { syncing: true, rev: 3 });
+      registry.set(sourceA, { syncing: false, rev: 4 });
+      expect(seen).toEqual(["2:2", "3:2"]);
+      vi.advanceTimersByTime(100);
+      expect(seen).toEqual(["2:2", "3:2", "4:3"]);
+      cancel();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
