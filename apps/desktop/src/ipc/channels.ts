@@ -161,6 +161,8 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+export const FILE_DOWNLOAD_CHANNEL = "desktop:file-download";
+export const RESUME_FILE_DOWNLOAD_CHANNEL = "desktop:resume-file-download";
 export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
 export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";
 export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";

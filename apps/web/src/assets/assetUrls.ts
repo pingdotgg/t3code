@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type AssetUrlState as RuntimeAssetUrlState,
@@ -13,14 +13,18 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { AssetResource, AuthFilesystemReadScope, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
-import { usePreparedConnection } from "~/state/session";
+import {
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -103,6 +107,29 @@ export function useAssetUrlRefresh(
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+  };
+}
+
+/** Mints a URL that serves a file as a download; null when the environment's files cannot be read. */
+export function useFileDownloadUrl(environmentId: EnvironmentId | null) {
+  const gt = useGT();
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
+  if (!canReadFiles || environmentId === null) return null;
+  return async (cwd: string, path: string) => {
+    const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+    if (!httpBaseUrl) throw new Error(gt`Reconnect to the environment and try again.`);
+    const result = await createUrl({
+      environmentId,
+      input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+    if (!url) throw new Error(gt`The file could not be loaded. Try again.`);
+    return url;
   };
 }
 

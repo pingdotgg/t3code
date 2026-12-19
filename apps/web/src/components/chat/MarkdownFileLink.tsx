@@ -36,6 +36,7 @@ import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
+  cwd: string | undefined;
   href: string;
   targetPath: string;
   iconPath: string;
@@ -69,6 +70,7 @@ const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
 
 export const MarkdownFileLink = memo(function MarkdownFileLink({
   environmentId,
+  cwd,
   href,
   targetPath,
   iconPath,
@@ -96,7 +98,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const m = useMessages();
   const gt = useGT();
-  const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
+  const nativeDrag = useNativeFileDrag(environmentId, cwd, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
@@ -471,6 +473,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.targetPath === next.targetPath &&
     previous.iconPath === next.iconPath &&
     previous.environmentId === next.environmentId &&
+    previous.cwd === next.cwd &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&

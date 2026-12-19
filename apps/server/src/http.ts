@@ -30,6 +30,7 @@ import {
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -86,7 +87,13 @@ import {
   DESKTOP_RENDERER_ORIGINS,
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
-import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
+import {
+  downloadFileEtag,
+  matchesConditionalHeaders,
+  matchesIfNoneMatch,
+  matchesIfRange,
+  weakFileEtag,
+} from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -390,7 +397,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   if (!isMedia && !isFilePreview) {
     if (mediaInfo) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
-      headers.ETag = weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
+      headers.ETag = asset.download
+        ? downloadFileEtag(mediaInfo, yield* Clock.currentTimeMillis)
+        : weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
     } else {
       const fs = yield* FileSystem.FileSystem;
       fileInfo = yield* fs.stat(asset.path);
@@ -414,7 +423,11 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   {
     headers["Accept-Ranges"] = "bytes";
     // If-Range requires a matching validator. A full response is safe when we cannot validate it.
-    if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
+    if (
+      method === "GET" &&
+      rangeHeader &&
+      (ifRangeHeader === undefined || matchesIfRange(ifRangeHeader, headers.ETag))
+    ) {
       const fs = yield* FileSystem.FileSystem;
       const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);

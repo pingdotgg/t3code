@@ -39,6 +39,7 @@ import {
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
+import { reportFileDownloads } from "../ipc/methods/fileDrag.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -850,6 +851,7 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
+    reportFileDownloads(window);
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {
       const session = window.webContents.session;

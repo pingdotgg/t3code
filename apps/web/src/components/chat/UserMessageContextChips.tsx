@@ -140,7 +140,7 @@ function UserMessageMentionChip(props: {
 }) {
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
-  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
+  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, ctx.workspaceRoot, () =>
     resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
   );
   return (

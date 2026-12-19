@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import {
   HttpBody,
   HttpClient,
@@ -55,6 +56,7 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
+import { downloadFileEtag } from "./httpConditional.ts";
 import * as ServerHttp from "./http.ts";
 
 describe("MCP app asset responses", () => {
@@ -1425,6 +1427,86 @@ describe("asset conditional requests", () => {
         expect(oversizedRange.headers.get("last-modified")).toBeNull();
         expect(yield* Effect.promise(() => oversizedRange.text())).toBe("xxxx");
       }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("resumes a download only against a settled file that has not changed", () =>
+    Effect.gen(function* () {
+      const at = 1_800_000_000_000;
+      const ns = (ms: number) => BigInt(ms) * 1_000_000n;
+      const stat = { size: 10n, mtimeNs: ns(at), ctimeNs: ns(at) };
+      const strong = downloadFileEtag(stat, at + 3_000);
+      expect(strong).toMatch(/^"/);
+      expect(downloadFileEtag(stat, at + 2_999)).toBe(`W/${strong}`);
+      // Rewritten in place with the modified time put back, as `rsync --inplace -t` does: only
+      // the changed time moves, and the file settles again from it.
+      const rewrittenInPlace = { ...stat, ctimeNs: ns(at + 60_000) };
+      expect(downloadFileEtag(rewrittenInPlace, at + 120_000)).not.toBe(strong);
+      expect(downloadFileEtag(rewrittenInPlace, at + 62_000)).toMatch(/^W\//);
+      // A filesystem that keeps no changed time cannot show such a rewrite.
+      expect(downloadFileEtag({ ...stat, ctimeNs: 0n }, at + 120_000)).toMatch(/^W\//);
+
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-resume-" });
+      const filePath = path.join(directory, "capture.bin");
+      yield* fs.writeFileString(filePath, "0123456789");
+      const canonicalPath = yield* fs.realPath(filePath);
+      const open = Effect.gen(function* () {
+        const file = yield* openMediaFile(canonicalPath);
+        if (!file) throw new Error("Expected an opened media file");
+        return file;
+      });
+      const writtenAt = Effect.map(open, ({ info }) =>
+        Number(info.mtimeMs > info.ctimeMs ? info.mtimeMs : info.ctimeMs),
+      );
+      const respond = Effect.fn(function* (range?: string, ifRange?: string) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            {
+              path: canonicalPath,
+              file: yield* open,
+              download: true,
+              mimeType: "application/octet-stream",
+            },
+            range,
+            ifRange,
+          ),
+        );
+        return {
+          status: response.status,
+          etag: response.headers.get("etag"),
+          contentRange: response.headers.get("content-range"),
+          body: yield* Effect.promise(() => response.text()),
+        };
+      });
+
+      yield* TestClock.setTime((yield* writtenAt) + 500);
+      const unsettled = yield* respond();
+      expect(unsettled.etag).toMatch(/^W\//);
+      expect(yield* respond("bytes=4-", unsettled.etag!)).toMatchObject({
+        status: 200,
+        body: "0123456789",
+      });
+
+      yield* TestClock.setTime((yield* writtenAt) + 60_000);
+      const settled = yield* respond();
+      expect(settled.etag).toMatch(/^"[0-9a-f]+-[0-9a-f]+-[0-9a-f]+"$/);
+      expect(yield* respond("bytes=4-", settled.etag!)).toEqual({
+        status: 206,
+        etag: settled.etag,
+        contentRange: "bytes 4-9/10",
+        body: "456789",
+      });
+
+      const rewritten = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-10T00:00:00.000Z"));
+      yield* fs.writeFileString(filePath, "abcdefghij");
+      yield* fs.utimes(filePath, rewritten, rewritten);
+      expect(yield* respond("bytes=4-", settled.etag!)).toMatchObject({
+        status: 200,
+        contentRange: null,
+        body: "abcdefghij",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
   );
 
   it.effect("keeps audio and video assets no-store without validators or 304 responses", () =>

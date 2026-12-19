@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopFileDownload,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -286,6 +287,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
+  onFileDownload: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, download: DesktopFileDownload) =>
+      listener(download);
+    ipcRenderer.on(IpcChannels.FILE_DOWNLOAD_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.FILE_DOWNLOAD_CHANNEL, wrappedListener);
+    };
+  },
+  resumeFileDownload: (id) => ipcRenderer.invoke(IpcChannels.RESUME_FILE_DOWNLOAD_CHANNEL, id),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   writeClipboardPng: (png: Uint8Array) =>
