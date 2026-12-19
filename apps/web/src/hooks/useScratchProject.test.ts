@@ -29,6 +29,7 @@ function actions(
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primary,
+    loadBalancingWeights: () => null,
     registry: AtomRegistry.make(),
     handleNewThread: async () => null,
   });
