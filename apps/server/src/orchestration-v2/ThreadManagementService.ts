@@ -1,3 +1,15 @@
+import {
+  activeSortKeys,
+  activeThreadPlacedAt,
+  inboxActiveOrder,
+  shellGroupAnchors,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+  sortWorkingThreadsBySend,
+} from "@t3tools/shared/threadSort";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import { groupOrderAnchor } from "./ProjectionStore.ts";
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -131,6 +143,8 @@ function existingThreadIdsForCommand(
 ): ReadonlyArray<ThreadId> {
   switch (command.type) {
     case "thread.create":
+      return [];
+    case "thread.group.reorder":
       return [];
     // Read-state commands only rewrite the thread payload's visited/unread
     // watermark and open stats; they never touch messages, so they do not need the imported
@@ -444,6 +458,95 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
+// Keep the first position and explicit bounds. Bisect in balanced order so
+// saving a long chain of inherited positions does not copy every suffix.
+function compactGroupPositions(
+  slots: string[],
+  rows: readonly { readonly activeOrderKey?: string | null | undefined }[],
+) {
+  const fill = (start: number, end: number, lower: string, upper: string): boolean => {
+    if (start >= end) return true;
+    const key = pinOrderKeyBetween(lower, upper);
+    if (key === null) return false;
+    const middle = Math.floor((start + end) / 2);
+    slots[middle] = key;
+    return fill(start, middle, lower, key) && fill(middle + 1, end, key, upper);
+  };
+  for (let start = 0; start < slots.length;) {
+    const lower = slots[start]!;
+    let end = start + 1;
+    while (
+      end < slots.length &&
+      (slots[end] === lower ||
+        (rows[end]!.activeOrderKey == null &&
+          slots[end]!.startsWith(lower) &&
+          /^n+$/.test(slots[end]!.slice(lower.length))))
+    )
+      end++;
+    if (end > start + 1) {
+      const next = slots[end];
+      const upper = next !== undefined && next < lower + "n" ? next : lower + "n";
+      if (!fill(start + 1, end, lower, upper)) return false;
+    }
+    start = end;
+  }
+  return true;
+}
+
+const isThreadGroupsDisabled = Schema.is(Orchestrator.ThreadGroupsDisabled);
+
+export class ThreadGroupOrderError extends Schema.TaggedError<ThreadGroupOrderError>()(
+  "ThreadGroupOrderError",
+  {
+    groupId: Schema.String,
+    reason: Schema.Literals([
+      "disabled",
+      "remote_attention",
+      "empty_group",
+      "multiple_projects",
+      "pinned",
+      "automatic_order",
+      "invalid_members",
+      "no_position",
+      "clock_behind",
+      "stale_group",
+    ]),
+    detail: Schema.optionalKey(Schema.String),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "disabled":
+        return "Thread groups is off on this machine. The user can turn it on in its Settings → Labs.";
+      case "remote_attention":
+        return "A task on a linked machine could wake a snoozed member. This machine cannot check its approval state to confirm the sidebar order.";
+      case "empty_group":
+        return "No active or pinned threads in this group on this machine.";
+      case "multiple_projects":
+        return "The Boring sidebar shows these threads in separate project folders, each with its own order.";
+      case "pinned":
+        return "Only Active groups can be reordered.";
+      case "automatic_order":
+        return "The Boring sidebar sorts Active threads by send time. Manual ordering is off.";
+      case "invalid_members":
+        return "Use read_order and supply every returned thread id exactly once.";
+      case "no_position":
+        return "Cannot assign a sidebar position.";
+      case "clock_behind":
+        return "The server clock is behind the sidebar activity. Retry after the clock catches up.";
+      case "stale_group":
+        return this.detail ?? "The group changed. Read its order again before retrying.";
+    }
+  }
+}
+
+export const SidebarOrder = Schema.Literals(["working", "manual", "boring"]);
+interface GroupOrder {
+  readonly warning?: string;
+  readonly section: "active" | "pinned";
+  readonly orderedThreadIds: readonly ThreadId[];
+}
+
 export interface ThreadManagementServiceShape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -517,7 +620,10 @@ export interface ThreadManagementServiceShape {
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
-    options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
+    options?: Pick<
+      ShellSnapshotOptions,
+      "location" | "familyOf" | "worktreePath" | "threadIds" | "groupAnchors"
+    >,
   ) => Effect.Effect<
     Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>,
     Orchestrator.OrchestratorV2Error
@@ -527,6 +633,19 @@ export interface ThreadManagementServiceShape {
   readonly findAppOwnedTaskThreadId: Orchestrator.OrchestratorV2["Service"]["findAppOwnedTaskThreadId"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly groupOrder: (
+    groupId: string,
+    sidebar: typeof SidebarOrder.Type,
+    change?: {
+      readonly orderedThreadIds: readonly ThreadId[];
+      readonly commandId: CommandId;
+    },
+  ) => Effect.Effect<
+    GroupOrder,
+    | ThreadGroupOrderError
+    | Orchestrator.OrchestratorV2Error
+    | ThreadManagementProviderInstanceDisabledError
+  >;
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly threadId?: ThreadId | undefined;
@@ -949,6 +1068,146 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
+  // Serialize agent requests from the initial read through commit.
+  const groupLocks = yield* KeyedLock.make<string>();
+  const readGroupOrder = Effect.fn("ThreadManagementService.readGroupOrder")(function* (
+    groupId: string,
+    sidebar: typeof SidebarOrder.Type,
+  ) {
+    if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled)
+      return yield* new ThreadGroupOrderError({ groupId, reason: "disabled" });
+    const group = yield* orchestrator.getSidebarGroup(groupId);
+    if (group.needsRemoteAttentionState) {
+      return yield* new ThreadGroupOrderError({ groupId, reason: "remote_attention" });
+    }
+    const visible = new Set(group.members);
+    const context = group.context.map((thread) => ({
+      id: thread.id,
+      group: thread.group,
+      createdAt: DateTime.formatIso(thread.createdAt),
+      unsettledAt: thread.unsettledAt && DateTime.formatIso(thread.unsettledAt),
+      activeOrderAt: thread.activeOrderAt && DateTime.formatIso(thread.activeOrderAt),
+      activeOrderKey: thread.activeOrderKey,
+      groupOrigin: thread.groupOrigin,
+      settledOverride: thread.settledOverride,
+      latestUserAuthoredMessageAt:
+        thread.latestUserAuthoredMessageAt &&
+        DateTime.formatIso(thread.latestUserAuthoredMessageAt),
+      latestRun:
+        thread.latestRunId === null
+          ? null
+          : {
+              requestedAt:
+                thread.latestRunRequestedAt && DateTime.formatIso(thread.latestRunRequestedAt),
+              completedAt:
+                thread.latestRunCompletedAt && DateTime.formatIso(thread.latestRunCompletedAt),
+            },
+      pinOrderKey: thread.pinOrderKey,
+      pinned: thread.pinnedAt != null,
+      visible: visible.has(thread),
+    }));
+    const members = context.filter((row) => row.visible);
+    if (!members.length)
+      return yield* new ThreadGroupOrderError({ groupId, reason: "empty_group" });
+    const pinned = members.some((row) => row.pinned);
+    if (
+      !pinned &&
+      sidebar === "boring" &&
+      new Set(group.members.map((thread) => thread.projectId)).size > 1
+    ) {
+      return yield* new ThreadGroupOrderError({ groupId, reason: "multiple_projects" });
+    }
+    const policy = sidebar === "working" ? inboxActiveOrder() : undefined;
+    const rows = pinned
+      ? sortPinnedThreadsByOrderKey(members)
+      : sidebar === "boring"
+        ? sortWorkingThreadsBySend(members)
+        : sortActiveThreadsByOrderKey(members, policy, context);
+    const order: GroupOrder = {
+      section: pinned ? "pinned" : "active",
+      orderedThreadIds: rows.map((row) => row.id),
+      ...(!pinned &&
+        policy &&
+        context.some((row) => row.groupOrigin?.estimated) && {
+          warning:
+            "Older run or queue history is incomplete. The group's original sidebar position is an estimate.",
+        }),
+    };
+    return { order, rows, context, policy, shells: group.context };
+  });
+
+  const groupOrder: ThreadManagementServiceShape["groupOrder"] = Effect.fn(
+    "ThreadManagementService.groupOrder",
+  )(
+    function* (groupId, sidebar, change) {
+      const { order, rows, context, policy, shells } = yield* readGroupOrder(groupId, sidebar);
+      if (!change) return order;
+      if (order.section === "pinned") {
+        return yield* new ThreadGroupOrderError({ groupId, reason: "pinned" });
+      }
+      if (sidebar === "boring") {
+        return yield* new ThreadGroupOrderError({ groupId, reason: "automatic_order" });
+      }
+      const ids = change.orderedThreadIds;
+      const requested = new Set(ids);
+      if (
+        ids.length !== rows.length ||
+        requested.size !== ids.length ||
+        rows.some((row) => !requested.has(row.id))
+      ) {
+        return yield* new ThreadGroupOrderError({ groupId, reason: "invalid_members" });
+      }
+      if (rows.every((row, i) => row.id === ids[i])) return order;
+
+      // Preserve the group's position. An implied key depends on the oldest member,
+      // so assigning its place to another thread can change the other implied keys.
+      const keys = activeSortKeys(rows, policy, context);
+      const slots = rows.map((row) => keys.get(row)!);
+      if (!compactGroupPositions(slots, rows))
+        return yield* new ThreadGroupOrderError({ groupId, reason: "no_position" });
+      // A backward clock correction can make Working ignore a new move or clamp
+      // two keys to the same position. Check the exact stamp all members will use.
+      const orderedAt = yield* DateTime.now;
+      const positions = ids.map((threadId, i) => ({ threadId, orderKey: slots[i]! }));
+      if (policy) {
+        const { first, second } = shellGroupAnchors(shells).get(groupId)!;
+        const formation = second && { second, formedAt: DateTime.toEpochMillis(second.createdAt) };
+        const activeOrderAt = DateTime.formatIso(orderedAt);
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        for (const { threadId, orderKey } of positions) {
+          const row = { ...byId.get(threadId)!, activeOrderAt, activeOrderKey: orderKey };
+          const since = activeThreadPlacedAt(
+            row,
+            policy,
+            threadId === first.id ? formation : undefined,
+          );
+          if (policy.arrangedKey(row, since) === orderKey) continue;
+          return yield* new ThreadGroupOrderError({ groupId, reason: "clock_behind" });
+        }
+      }
+      yield* dispatch({
+        type: "thread.group.reorder",
+        commandId: change.commandId,
+        threadId: ids[0]!,
+        groupId,
+        expectedContext: shells.map(groupOrderAnchor),
+        orderedAt,
+        positions,
+      }).pipe(
+        Effect.mapError((error) =>
+          error._tag === "OrchestratorDispatchError" && isThreadGroupsDisabled(error.cause)
+            ? new ThreadGroupOrderError({ groupId, reason: "disabled" })
+            : error._tag === "OrchestratorCommandPreviouslyRejectedError"
+              ? new ThreadGroupOrderError({ groupId, reason: "stale_group", detail: error.detail })
+              : error,
+        ),
+      );
+      // Report the order committed by this command. A subsequent wake or drag is a new change.
+      return { section: order.section, orderedThreadIds: ids };
+    },
+    (effect, groupId) => groupLocks.withLock(groupId, effect),
+  );
 
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
     orchestrator.listActiveThreads(input.projectId, input.liveCandidatesOnly, input.threadId).pipe(
@@ -2396,6 +2655,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    groupOrder,
     sendToThread,
     steerQueuedRun,
     submitRunOutput,

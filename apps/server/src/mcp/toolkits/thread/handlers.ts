@@ -29,7 +29,7 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -194,6 +194,32 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
         ),
   ),
 );
+
+const groupOrder = Effect.fn("mcp.groupOrder")(function* (
+  groupId: string | undefined,
+  sidebar: typeof ThreadManagement.SidebarOrder.Type = "working",
+  orderedThreadIds?: readonly ThreadId[],
+) {
+  yield* threadGroupsOn;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const id = yield* required(groupId, "groupId");
+  return yield* threads
+    .groupOrder(
+      id,
+      sidebar,
+      orderedThreadIds ? { orderedThreadIds, commandId: yield* newCommandId() } : undefined,
+    )
+    .pipe(
+      Effect.mapError((error) =>
+        error._tag === "ThreadGroupOrderError"
+          ? new OrchestratorMcpFailure({
+              code: error.reason === "disabled" ? "capability_denied" : "invalid_request",
+              message: error.message,
+            })
+          : dispatchFailure(error),
+      ),
+    );
+});
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
@@ -545,40 +571,59 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_group: writesThread((input) =>
-    Effect.gen(function* () {
-      yield* threadGroupsOn;
-      const { threads, projection } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      const current = projection.thread.group ?? null;
-      if (input.action === "group" && !input.group) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "group requires `group` with an id and name.",
-        });
-      }
-      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
-      if (input.action === "group" && current !== null && current.id !== input.group?.id) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
-        });
-      }
-      const icon =
-        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
-      const result = yield* threads
-        .dispatch(
-          input.action === "group" && input.group
-            ? {
-                ...common,
-                type: "thread.group.set",
-                group: { ...input.group, ...(icon ? { icon } : {}) },
-                expectedGroup: current,
-              }
-            : { ...common, type: "thread.group.set", group: null },
-        )
-        .pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+  t3_thread_group: McpToolAccess.either(
+    (input) => input.action === "read_order",
+    McpToolAccess.readsHistory((input) => groupOrder(input.groupId, input.sidebar)),
+    McpToolAccess.writesThreads(
+      (input) => {
+        if (input.action !== "reorder") return [input.threadId];
+        const ids = input.orderedThreadIds ?? [];
+        return new Set(ids).size === ids.length
+          ? ids
+          : new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Use read_order and supply every returned thread id exactly once.",
+            });
+      },
+      (input) =>
+        Effect.gen(function* () {
+          if (input.action === "reorder") {
+            const ids = yield* required(input.orderedThreadIds, "orderedThreadIds");
+            return yield* groupOrder(input.groupId, input.sidebar, ids);
+          }
+          yield* threadGroupsOn;
+          const { threads, projection } = yield* readThread(input.threadId);
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          const current = projection.thread.group ?? null;
+          if (input.action === "group" && !input.group) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "group requires `group` with an id and name.",
+            });
+          }
+          // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
+          if (input.action === "group" && current !== null && current.id !== input.group?.id) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
+            });
+          }
+          const icon =
+            input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+          const result = yield* threads
+            .dispatch(
+              input.action === "group" && input.group
+                ? {
+                    ...common,
+                    type: "thread.group.set",
+                    group: { ...input.group, ...(icon ? { icon } : {}) },
+                    expectedGroup: current,
+                  }
+                : { ...common, type: "thread.group.set", group: null },
+            )
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }),
+    ),
   ),
 });

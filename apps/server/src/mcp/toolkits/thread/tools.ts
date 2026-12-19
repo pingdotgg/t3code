@@ -83,11 +83,22 @@ const commandTool = {
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:
-    'Put a thread in a group, or take it out. Omit `threadId` for this thread. `group` needs `group` {id, name, icon?}: threads that share an id form one group across projects and machines. Reuse a group by passing its id, name and icon exactly as `t3_thread_list` shows them, or use a new UUID and a short topic name. For a new group, set `icon` {kind: "lucide", name, color}: the Lucide name that best fits the work (any name on lucide.dev, such as credit-card, flask-conical or rocket) and a color other groups do not use. Changing a group\'s name or icon updates one thread: apply it to every member. To organize loose threads, list with `allProjects` and group only threads that have no group. A thread in another group needs `ungroup` first.',
+    'Group loose threads by {id,name,icon} from t3_thread_list (allProjects) or a new UUID and short name. The same id groups threads across projects and machines. For a new group, set `icon` {kind: "lucide", name, color}: the Lucide name that best fits the work (any name on lucide.dev) and a color other groups do not use. Apply name or icon changes to every member. Omit threadId for this thread. Ungroup before moving. read_order(groupId) uses local pins and members. Reorder Active with all IDs. Default working, manual if Working off, boring read-only.',
+  success: Schema.Union([
+    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      section: Schema.Literals(["active", "pinned"]),
+      orderedThreadIds: Schema.Array(ThreadId),
+      warning: Schema.optionalKey(Schema.String),
+    }),
+  ]),
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    action: Schema.Literals(["group", "ungroup"]),
+    action: Schema.Literals(["group", "ungroup", "read_order", "reorder"]),
+    groupId: Schema.optional(ThreadGroup.fields.id),
+    sidebar: Schema.optional(ThreadManagementService.SidebarOrder),
+    orderedThreadIds: Schema.optional(Schema.Array(ThreadId)),
     group: Schema.optional(ThreadGroup),
   }),
 })
