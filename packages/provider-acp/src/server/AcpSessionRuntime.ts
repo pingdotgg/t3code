@@ -997,8 +997,10 @@ export function selectAcpAgentAuthMethod(
   return authMethods?.find((method) => method.type === undefined || method.type === "agent");
 }
 
-function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
-  return error._tag === "AcpRequestError" && error.code === -32000;
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+export function isAcpAuthenticationRequired(error: unknown): boolean {
+  return isAcpRequestError(error) && error.code === -32000;
 }
 
 export const acceptsHttpMcpServers = (
@@ -2385,11 +2387,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
+        // A rejected sign-in leaves the session needing auth; keep the -32000 so
+        // callers show the sign-in message and stop instead of retrying.
         yield* runLoggedRequest(
           "authenticate",
           authenticatePayload,
           acp.agent.authenticate(authenticatePayload),
-        );
+        ).pipe(Effect.catchTags({ AcpRequestError: () => Effect.fail(authRequiredError) }));
       },
     );
 

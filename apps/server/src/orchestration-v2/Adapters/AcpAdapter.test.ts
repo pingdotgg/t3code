@@ -3314,6 +3314,27 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports sign-in instead of opening a fresh session when resume needs auth", () =>
+    Effect.gen(function* () {
+      let starts = 0;
+      const error = yield* openAcpHarness({
+        initialNativeThreadId: "signed-out-session",
+        ensureThread: false,
+        runtime: () => ({
+          onStart: () => {
+            starts += 1;
+            return Effect.fail(
+              acpRequestError({ code: -32000, message: "Sign in", method: "session/load" }),
+            );
+          },
+        }),
+      }).pipe(Effect.flip);
+      assert.equal(starts, 1);
+      assert.equal(error._tag, "ProviderAdapterOpenSessionError");
+      assert.isTrue(error._tag === "ProviderAdapterOpenSessionError" && error.requiresSignIn);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   const openInactivityHarness = Effect.fn("openInactivityHarness")(function* (
     opts: {
       readonly runtimeMode?: RuntimeMode;

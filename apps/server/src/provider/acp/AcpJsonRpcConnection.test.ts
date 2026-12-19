@@ -622,6 +622,43 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
+  it.effect("keeps auth-required when signing in after a failed session/load also fails", () => {
+    const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+    return Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+      const result = yield* Effect.result(runtime.start());
+
+      expect(
+        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
+      ).toEqual(["initialize", "session/load", "authenticate"]);
+      if (!Result.isFailure(result)) return expect.fail("expected the resume to fail");
+      expect(result.failure).toMatchObject({ _tag: "AcpRequestError", code: -32000 });
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          resumeSessionId: "mock-session-1",
+          spawn: {
+            command: mockAgentCommand,
+            args: mockAgentArgs,
+            env: {
+              T3_ACP_AUTH_METHOD_ID: "test",
+              T3_ACP_REQUIRE_AUTH: "1",
+              T3_ACP_FAIL_AUTHENTICATE: "1",
+            },
+          },
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+          requestLogger: (event) =>
+            Effect.sync(() => {
+              requestEvents.push(event);
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+  });
+
   it.effect("can surface auth-required without authenticating during discovery", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
     let advertisedAuthMethodName: string | undefined;
