@@ -44,7 +44,11 @@ export function PullRequestEditScreen() {
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  // The text the edit started from, kept so a save can say what it replaces, as in apps/mobile.
+  const [edit, setEdit] = useState<{ body: string; original: string | null } | null>(null);
+  const draft = edit?.body ?? null;
+  const setDraft = (body: string) =>
+    setEdit((current) => ({ body, original: current?.original ?? original }));
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
@@ -104,7 +108,14 @@ export function PullRequestEditScreen() {
               ...target,
               input: {
                 ...target.input,
-                ...(params.field === "title" ? { title: value.trim() } : { body: value }),
+                ...(params.field === "title"
+                  ? { title: value.trim() }
+                  : {
+                      body: value,
+                      ...(edit?.original === null || edit?.original === undefined
+                        ? {}
+                        : { expectedBody: edit.original }),
+                    }),
               },
             },
             { reportFailure: false },

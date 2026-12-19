@@ -308,7 +308,7 @@ const forgeFailureReason = (
   depth = 0,
 ): { readonly reason?: SourceControlFailureReason } => {
   if (isPullRequestProviderError(error)) {
-    return error.reason === "failed" ? {} : { reason: error.reason };
+    return error.reason === "failed" || error.reason === "conflict" ? {} : { reason: error.reason };
   }
   if (isSourceControlProviderError(error) && error.reason !== undefined) {
     return { reason: error.reason };
@@ -726,6 +726,7 @@ const make = Effect.gen(function* () {
         if (end !== null) lineShown.add(comment);
         if (end === null || start === null) continue;
         placed.set(comment, {
+          ...(diff.headSha === undefined ? {} : { headSha: diff.headSha }),
           path: comment.path,
           ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
           position: end.position,
@@ -1555,6 +1556,9 @@ const make = Effect.gen(function* () {
               ...ref,
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.body === undefined || input.expectedBody === undefined
+                ? {}
+                : { expectedBody: input.expectedBody }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }

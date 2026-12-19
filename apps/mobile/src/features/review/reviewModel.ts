@@ -88,6 +88,8 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  /** The new side's blob id from the patch's index line, which a viewed mark pins. */
+  readonly newObjectId?: string;
   readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
@@ -554,6 +556,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    ...(file.newObjectId ? { newObjectId: file.newObjectId } : {}),
     hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,

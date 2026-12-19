@@ -71,7 +71,8 @@ export function PullRequestDiffScreen() {
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
   if (diffHead.scopeKey !== scopeKey || (diffHead.sha === null && detail?.headSha))
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
-  const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
+  const shownHeadSha = diff.headSha ?? diffHead.sha;
+  const staleDiff = Boolean(shownHeadSha && detail?.headSha && shownHeadSha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
   const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
   const reviewThreads = activity?.reviewThreads;
@@ -81,15 +82,15 @@ export function PullRequestDiffScreen() {
         baseData,
         staleDiff ? [] : (reviewThreads ?? []),
         reviewDraft.draft.comments,
-        diffHead.sha ?? undefined,
+        shownHeadSha ?? undefined,
         m,
       ),
-    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
+    [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, shownHeadSha, m],
   );
   const handle = useRef<ReviewDiffHandle | null>(null);
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
     reviewDraft.draft,
-    reviewDraft.ready ? diffHead.sha : null,
+    reviewDraft.ready ? shownHeadSha : null,
     params.replacingDraftId,
   );
   const canCommentOnDiff =
@@ -118,7 +119,7 @@ export function PullRequestDiffScreen() {
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);
     const file = data.files.find((entry) => entry.id === row?.fileId);
-    if (row === undefined || file === undefined || diffHead.sha === null) return;
+    if (row === undefined || file === undefined || shownHeadSha === null) return;
     if (staleDiff) {
       alert(
         mNow(msg("The branch changed")),
@@ -139,7 +140,7 @@ export function PullRequestDiffScreen() {
       path: file.path,
       ...(oldPath ? { oldPath } : {}),
       position,
-      headSha: diffHead.sha,
+      headSha: shownHeadSha,
       code: row.content ?? "",
     });
   };
@@ -326,7 +327,12 @@ export function PullRequestDiffScreen() {
                     next.delete(fileId);
                     return next;
                   });
-                  void viewed.toggle(file.path);
+                  void viewed.toggle(
+                    file.path,
+                    parsed.kind === "files"
+                      ? parsed.files.find((entry) => entry.id === file.id)?.newObjectId
+                      : undefined,
+                  );
                 },
               }
             : {})}
