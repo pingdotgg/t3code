@@ -1178,53 +1178,53 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const navigate = useNavigate();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts or releases server attachment uploads as upload capability, limits and draft attachments change
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved voice recordings from IndexedDB and starts or releases server attachment uploads as upload capability, limits and draft attachments change
   useEffect(() => {
     let cancelled = false;
-    const missingFiles = composerFiles.filter(composerFileNeedsReattach);
-    if (missingFiles.length > 0) {
-      void Promise.all(
-        missingFiles.map(async (file) => {
-          const recovered = await readVoiceRecording(file);
-          if (!cancelled && recovered) {
-            restoreComposerDraftFileBytes(attachmentDraftTarget, file.id, recovered);
-          }
-        }),
-      );
-    }
-    if (attachmentUploadsCapabilityKnown) {
-      if (!supportsAttachmentUploads) {
-        // Reconnect or version skew can hide upload support; retain hydrated uploads.
-        for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss([
-          ...composerImages,
-          ...composerFiles,
-        ])) {
-          releaseAttachmentUpload(attachment.id);
-        }
-      } else if (canOperateThread) {
-        const fitsLimit = (file: ComposerFileAttachment) =>
-          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
-        const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
-        for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
-          releaseAttachmentUpload(attachment.id);
-        }
-        const uploadableFiles = composerFiles.filter(fitsLimit);
-        const uploadableAttachments = [...composerImages, ...uploadableFiles];
-        for (const attachment of uploadableAttachments) {
-          if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
-            continue;
-          }
-          startAttachmentUpload({
-            environmentId,
-            image: attachment,
-            draftTarget: attachmentDraftTarget,
-          });
-        }
-      }
-    }
-    return () => {
+    const cancel = () => {
       cancelled = true;
     };
+    // In-app recordings keep their bytes in IndexedDB, so a reload restores them instead of asking to reattach.
+    for (const file of composerFiles.filter(composerFileNeedsReattach)) {
+      void readVoiceRecording(file).then((recovered) => {
+        if (!cancelled && recovered) {
+          restoreComposerDraftFileBytes(attachmentDraftTarget, file.id, recovered);
+        }
+      });
+    }
+    if (!attachmentUploadsCapabilityKnown) {
+      return cancel;
+    }
+    if (!supportsAttachmentUploads) {
+      // Reconnect or version skew can hide upload support; retain hydrated uploads.
+      for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss([
+        ...composerImages,
+        ...composerFiles,
+      ])) {
+        releaseAttachmentUpload(attachment.id);
+      }
+      return cancel;
+    }
+    if (!canOperateThread) return cancel;
+    const fitsLimit = (file: ComposerFileAttachment) =>
+      fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
+    const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
+    for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
+      releaseAttachmentUpload(attachment.id);
+    }
+    const uploadableFiles = composerFiles.filter(fitsLimit);
+    const uploadableAttachments = [...composerImages, ...uploadableFiles];
+    for (const attachment of uploadableAttachments) {
+      if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
+        continue;
+      }
+      startAttachmentUpload({
+        environmentId,
+        image: attachment,
+        draftTarget: attachmentDraftTarget,
+      });
+    }
+    return cancel;
   }, [
     attachmentUploadsCapabilityKnown,
     attachmentDraftTarget,
