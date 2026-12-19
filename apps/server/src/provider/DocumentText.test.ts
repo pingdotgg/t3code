@@ -67,6 +67,32 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
+  it.effect("preserves Word Symbol characters in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "symbols.docx");
+      const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          `<d:document xmlns:d="${ns}" xmlns:s="${ns}" xmlns:x="urn:other"><d:body><d:p><d:r>` +
+          '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t><d:sym s:font="Symbol" s:char="F0E2"/>' +
+          '<d:sym s:font="Wingdings" s:char="F061"/><d:sym s:font="Symbol" s:char="F081"/>' +
+          '<x:sym s:font="Symbol" s:char="F062"/><d:sym x:font="Symbol" s:char="F062"/>' +
+          '</d:r><d:r><d:rPr><d:vanish/></d:rPr><d:sym s:font="Symbol" s:char="F062"/></d:r></d:p></d:body></d:document>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v26.txt";
+      NodeFS.writeFileSync(stale, "= 52");
+      const expected = "α = 5±2®";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v27.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
@@ -613,7 +639,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "a/b′");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v26.txt" : "-v23.txt");
+        const current = path + (word ? "-v27.txt" : "-v23.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1153,7 +1179,7 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v10.txt"
               : item.ext === "docx"
-                ? path + "-v26.txt"
+                ? path + "-v27.txt"
                 : item.ext === "pptx"
                   ? path + "-v23.txt"
                   : item.ext === "epub"
