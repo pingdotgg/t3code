@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { NATIVE_MARKDOWN_URL_LIMIT } from "./markdownNativeSize.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -53,6 +54,7 @@ export function nativeAutolinkEdit(
   const end = link.position?.end.offset;
   if (
     label?.type !== "text" ||
+    link.url.length > NATIVE_MARKDOWN_URL_LIMIT ||
     label.value !== link.url ||
     !/^https?:\/\/[^\s<>\\]+$/i.test(link.url) ||
     start === undefined ||

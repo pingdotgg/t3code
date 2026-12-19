@@ -1,12 +1,23 @@
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippet,
+} from "@t3tools/shared/markdownNativeSize";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback } from "react";
 import { Platform } from "nitro-ui-core";
-import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
+import {
+  registerView,
+  type SharedViewProps,
+  Text,
+  View,
+  viewPropsSetters,
+} from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import {
   joinLinksJson,
   type MarkdownImage,
@@ -89,7 +100,7 @@ export function prewarmMarkdown(
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
-  if (text.trim().length === 0) return;
+  if (text.trim().length === 0 || isNativeMarkdownTooLarge(text)) return;
   prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const windowsDrivePaths = options?.windowsDrivePaths;
@@ -143,8 +154,32 @@ export interface MarkdownProps {
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
+function MarkdownSnippet(props: {
+  readonly text: string;
+  readonly variant?: MarkdownStyleVariant | undefined;
+}) {
+  const theme = useTheme();
+  const size = useTextRoles();
+  const fontSize = size("body");
+  return (
+    <View>
+      <Text
+        fontSize={fontSize}
+        lineHeight={Math.round(fontSize * 1.4)}
+        color={props.variant === "userBubble" ? theme.userBubbleForeground : theme.foreground}
+        numberOfLines={0}
+      >
+        {nativeMarkdownSnippet(props.text)}
+      </Text>
+    </View>
+  );
+}
+
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  if (isNativeMarkdownTooLarge(props.text)) {
+    return <MarkdownSnippet text={props.text} variant={props.variant} />;
+  }
   const parts = props.renderImage ? markdownParts(props.text) : null;
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
@@ -167,13 +202,17 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  let imageIndex = 0;
+  const imageIndexes = parts.map((part, index) =>
+    part.kind === "image"
+      ? parts.slice(0, index).filter((candidate) => candidate.kind === "image").length
+      : -1,
+  );
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image, imageIndex++)}
+            {props.renderImage!(part.image, imageIndexes[index]!)}
           </View>
         ) : (
           <MarkdownText

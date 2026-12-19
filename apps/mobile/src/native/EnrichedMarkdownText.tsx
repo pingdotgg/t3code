@@ -9,7 +9,11 @@ import {
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippet,
+} from "@t3tools/shared/markdownNativeSize";
+import { Platform, Share, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -232,7 +236,7 @@ function codeBlockElement(
   return undefined;
 }
 
-export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+function RenderedEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
@@ -551,6 +555,41 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     </Menu>
   ) : (
     renderMarkdown()
+  );
+}
+
+function PlainMarkdownSnippet(props: SelectableMarkdownTextProps) {
+  const { textStyle } = props;
+  return (
+    <View
+      style={{
+        flexShrink: 1,
+        minWidth: 0,
+        marginTop: props.marginTop,
+        marginBottom: props.marginBottom,
+      }}
+    >
+      <Text
+        selectable
+        selectionColor={textStyle.selectionColor}
+        style={{
+          color: textStyle.color,
+          fontFamily: textStyle.fontFamily,
+          fontSize: textStyle.fontSize,
+          lineHeight: textStyle.lineHeight,
+        }}
+      >
+        {nativeMarkdownSnippet(props.markdown)}
+      </Text>
+    </View>
+  );
+}
+
+export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+  return isNativeMarkdownTooLarge(props.markdown) ? (
+    <PlainMarkdownSnippet {...props} />
+  ) : (
+    <RenderedEnrichedMarkdownText {...props} />
   );
 }
 

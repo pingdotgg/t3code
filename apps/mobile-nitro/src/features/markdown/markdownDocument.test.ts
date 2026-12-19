@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { NATIVE_MARKDOWN_URL_LIMIT } from "@t3tools/shared/markdownNativeSize";
 
 import {
   extractInlineMarkdownImageUrls,
@@ -38,6 +39,11 @@ describe("markdownWithNativeAutolinks", () => {
     "[docs](https://demo--app.example.xyz) and [https://demo--app.example.xyz now](u)",
     "<https://demo--app.example.xyz> as written",
   ])("leaves code and links alone: %s", (markdown) => {
+    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+  });
+
+  it("does not wrap a bare URL over the native autolink limit", () => {
+    const markdown = `See https://example.xyz/${"x".repeat(NATIVE_MARKDOWN_URL_LIMIT)} now`;
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
 });
