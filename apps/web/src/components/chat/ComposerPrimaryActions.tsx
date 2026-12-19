@@ -18,10 +18,10 @@ import {
   ListPlusIcon,
 } from "lucide-react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
-import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
@@ -269,45 +269,6 @@ export function CollapsedComposerStopAction({
   );
 }
 
-function useSendButtonModifier() {
-  const view = useOwnerWindow();
-  const key = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
-  const keyboard = useShortcutModifierState()[key];
-  const [pointer, setPointer] = useState<boolean | null>(null);
-  const alternateModifier = pointer ?? keyboard;
-
-  // Paste clears shortcut hints for dictation. Over Send, the pointer can
-  // still report the modifier that the click handler will use.
-  const sync: PointerEventHandler<HTMLButtonElement> = (event) => {
-    if (event[key] !== alternateModifier) setPointer(event[key] === keyboard ? null : event[key]);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for key releases and resets while the pointer is stationary over Send.
-  useEffect(() => {
-    if (pointer === null) return;
-    const controller = new AbortController();
-    const capture = { capture: true, signal: controller.signal };
-    const clear = () => setPointer(null);
-    const onKey = (event: KeyboardEvent) => {
-      if (event[key] !== pointer) clear();
-    };
-    view.addEventListener("keydown", onKey, capture);
-    view.addEventListener("keyup", onKey, capture);
-    view.addEventListener("paste", clear, capture);
-    view.addEventListener("blur", clear, { signal: controller.signal });
-    return () => controller.abort();
-  }, [key, pointer, view]);
-
-  return {
-    alternateModifier,
-    pointerProps: {
-      onPointerEnter: sync,
-      onPointerMove: sync,
-      onPointerDownCapture: sync,
-      onPointerLeave: () => setPointer(null),
-    },
-  };
-}
-
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
@@ -354,14 +315,43 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const { alternateModifier, pointerProps } = useSendButtonModifier();
+  const isMac = isMacPlatform(navigator.platform);
+  const key = isMac ? "metaKey" : "ctrlKey";
+  const keyboard = useShortcutModifierState()[key];
+  const [pointer, setPointer] = useState<boolean | null>(null);
+
+  // Paste clears shortcut hints for dictation. Over Send, preview what a click would do.
+  const syncPointer: PointerEventHandler<HTMLButtonElement> = (event) => {
+    const override = event[key] === keyboard ? null : event[key];
+    if (override !== pointer) setPointer(override);
+  };
+
+  // Send can be replaced by Stop without a pointerleave or a change to the keyboard snapshot.
+  const watchModifier = useStableCallback((button: HTMLButtonElement | null) => {
+    const view = button?.ownerDocument.defaultView;
+    if (!view) return;
+    const controller = new AbortController();
+    const capture = { capture: true, signal: controller.signal };
+    const clear = () => setPointer(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event[key] !== pointer) clear();
+    };
+    view.addEventListener("keydown", onKey, capture);
+    view.addEventListener("keyup", onKey, capture);
+    view.addEventListener("paste", clear, capture);
+    view.addEventListener("blur", clear, { signal: controller.signal });
+    return () => {
+      controller.abort();
+      clear();
+    };
+  });
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
       canSteer,
-      alternateModifier,
+      alternateModifier: pointer ?? keyboard,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
@@ -497,7 +487,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt`Updating queued message`
               : gt`Submitting message`
             : null));
-  const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  const modifier = isMac ? "⌘" : "Ctrl";
   const dispatchTooltip =
     alternateAction === "queue"
       ? alternateShortcutLabel
@@ -525,7 +515,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
-      {...pointerProps}
+      ref={pointer === null ? undefined : watchModifier}
+      onPointerEnter={syncPointer}
+      onPointerMove={syncPointer}
+      onPointerDownCapture={syncPointer}
+      onPointerLeave={() => setPointer(null)}
       onClick={(event) => {
         if (stopPhase === "landed") {
           event.preventDefault();
