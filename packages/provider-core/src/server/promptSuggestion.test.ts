@@ -49,5 +49,7 @@ describe("offerablePromptSuggestion", () => {
     assert.isNull(offerablePromptSuggestion(turn, "(Empty)"));
     assert.isNull(offerablePromptSuggestion(turn, "Next step isn't obvious, so no suggestion."));
     assert.equal(offerablePromptSuggestion(turn, "Run the tests."), "Run the tests.");
+    const request = "Add a test for when autocomplete returns no suggestions.";
+    assert.equal(offerablePromptSuggestion(turn, request), request);
   });
 });
