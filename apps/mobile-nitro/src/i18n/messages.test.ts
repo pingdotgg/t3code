@@ -37,6 +37,8 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(currentFormattingLocale()).toBe("de-CH");
     expect(m(msg("Cancel"))).toBe("Abbrechen");
     expect(m(msg`#${{ number: 42 }} changes`)).not.toBe("#42 changes");
+    await applyLanguage("tr", []);
+    expect(m(msg("Cancel"))).toBe("İptal");
     await applyLanguage("en", []);
     expect(m(msg("Cancel"))).toBe("Cancel");
   });
