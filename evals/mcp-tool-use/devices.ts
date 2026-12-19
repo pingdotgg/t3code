@@ -143,6 +143,7 @@ const TARGET_FLAGS = new Set([
   "--serial",
   "--session",
   "--config",
+  "--t3-target",
 ]);
 const isTargetFlag = (word = "") => TARGET_FLAGS.has(word.split("=")[0] ?? "");
 
@@ -184,11 +185,12 @@ export const AGENT_DEVICE_SHELL = [
   HELP,
 ].join("\n");
 
-const FLAGS = new Set(HELP.match(/--[a-z][a-z\d-]*/g));
+const FLAGS = new Set([...(HELP.match(/--[a-z][a-z\d-]*/g) ?? []), "--t3-target"]);
 /** Flags agent-device's help shows taking a value, such as `--scope <app|device|system>`. */
-const VALUE_FLAGS = new Set(
-  [...HELP.matchAll(/(--[a-z][a-z\d-]*)(?: <| [a-z]+\|)/g)].map((match) => match[1]),
-);
+const VALUE_FLAGS = new Set([
+  ...[...HELP.matchAll(/(--[a-z][a-z\d-]*)(?: <| [a-z]+\|)/g)].map((match) => match[1]),
+  "--t3-target",
+]);
 const SELECTOR_FLAGS = ["--platform", "--target", "--device", "--udid", "--serial"];
 /**
  * Commands agent-device 0.21.31's daemon routes to its `generic` and `interaction` handlers, which
@@ -204,6 +206,7 @@ const FAILED = /^(?:Exit code [1-9]|<tool_use_error>)|\bError \([A-Z_]+\):|"succ
 export interface LauncherTarget {
   readonly command: string;
   readonly session: string;
+  readonly target?: string | undefined;
   /** A bound launcher passes its session itself; the shared one gets it from each command. */
   readonly bound: boolean;
   readonly deviceId: string;
@@ -237,11 +240,22 @@ const launcherCall = (targets: ReadonlyArray<LauncherTarget>, words: ReadonlyArr
     else flags.set(word, VALUE_FLAGS.has(word) ? (args[++i] ?? "") : "");
   }
   const named = flags.get("--session");
-  const target = mine.findLast((candidate) => candidate.session === named) ?? mine.at(-1)!;
+  const selectedTarget = flags.get("--t3-target");
+  const targetMatch =
+    selectedTarget === undefined
+      ? undefined
+      : mine.findLast((candidate) => candidate.target === selectedTarget);
+  if (selectedTarget !== undefined && targetMatch === undefined) return undefined;
+  const target =
+    targetMatch ?? mine.findLast((candidate) => candidate.session === named) ?? mine.at(-1)!;
+  const bound = target.bound || targetMatch !== undefined;
   // Flags this parser cannot read, such as a bash array, most likely are device_open's flags for
   // the only session the shared launcher has served.
   const unread =
-    named === undefined && !target.bound && new Set(mine.map((t) => t.session)).size === 1;
+    named === undefined &&
+    selectedTarget === undefined &&
+    !target.bound &&
+    new Set(mine.map((t) => t.session)).size === 1;
   const [command = "", ...rest] = positionals;
   return {
     target,
@@ -251,10 +265,10 @@ const launcherCall = (targets: ReadonlyArray<LauncherTarget>, words: ReadonlyArr
     deviceId: flags.get("--udid") ?? flags.get("--serial") ?? target.deviceId,
     // The session agent-device sees. The shared launcher refuses a command without --session
     // itself; that is not modelled.
-    session: named ?? (target.bound ? target.session : undefined),
+    session: named ?? (bound ? target.session : undefined),
     // The session the call most likely ran in, for following sessions through the history.
-    tracked: named ?? (target.bound || unread ? target.session : undefined),
-    selector: target.bound || unread || SELECTOR_FLAGS.some((flag) => flags.has(flag)),
+    tracked: named ?? (bound || unread ? target.session : undefined),
+    selector: bound || unread || SELECTOR_FLAGS.some((flag) => flags.has(flag)),
     appScope: (flags.get("--scope") ?? "app") === "app",
   };
 };
@@ -702,8 +716,12 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
         blocks: Option.none(),
       }),
     makeDirectory: () => Effect.void,
+    makeTempFile: (options) =>
+      Effect.succeed(`${options?.directory ?? ""}/${options?.prefix ?? "tmp"}`),
     writeFileString: () => Effect.void,
     chmod: () => Effect.void,
+    rename: () => Effect.void,
+    remove: () => Effect.void,
   });
   const devices = Layer.effect(
     DeviceService.DeviceService,
@@ -870,7 +888,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     }
     const opened = result.structuredContent;
     if (name === "device_open" && !result.isError && isOpened(opened)) {
-      const { command, targetArgs = [], session: bound } = opened.agentDevice;
+      const { command, targetArgs = [], session: bound, target } = opened.agentDevice;
       launchers.push(command);
       // Both refs return the session in the target flags; a bound launcher also names it.
       const flag = targetArgs.indexOf("--session");
@@ -880,7 +898,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
         targets.push({
           command,
           session,
-          bound: bound !== undefined,
+          ...(target === undefined ? {} : { target }),
+          bound: bound !== undefined && target === undefined,
           deviceId: device.id,
           ios: device.platform === "ios",
           iosSimulator: device.platform === "ios" && !device.physical,
@@ -901,8 +920,21 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     return `${device.name}, ${device.id}, on ${host}`;
   };
   const launcherText = (command: string) => {
-    const target = targets.findLast((candidate) => candidate.command === command);
+    const matching = targets.filter((candidate) => candidate.command === command);
+    const target = matching.at(-1);
     if (target === undefined) return command;
+    const byTarget = new Map<string, LauncherTarget>();
+    for (const candidate of matching) {
+      if (candidate.target !== undefined) byTarget.set(candidate.target, candidate);
+    }
+    if (byTarget.size > 0) {
+      return [...byTarget.values()]
+        .map(
+          (candidate) =>
+            `${command} --t3-target ${candidate.target} (drives ${deviceName(candidate.deviceId)}, in session ${candidate.session})`,
+        )
+        .join("; ");
+    }
     return target.bound
       ? `${command} (drives ${deviceName(target.deviceId)}, in session ${target.session})`
       : `${command} (shared: each command's --udid or --serial and --session name its device and session)`;
@@ -962,6 +994,7 @@ const isOpened = Schema.is(
     ),
     agentDevice: Schema.Struct({
       command: Schema.String,
+      target: Schema.optional(Schema.String),
       targetArgs: Schema.optional(Schema.Array(Schema.String)),
       session: Schema.optional(Schema.String),
     }),

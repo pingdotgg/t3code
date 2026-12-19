@@ -277,7 +277,10 @@ const defaultDeviceOverrides: Partial<DeviceService.DeviceService["Service"]> = 
       args: ["--config", "/host.json", "--session", "thread-device"],
     }),
   agentLauncher: ({ targetArgs }) =>
-    Effect.succeedSome(`/state/device/targets/thread-device/${targetArgs.join("_")}/agent-device`),
+    Effect.succeedSome({
+      command: "/state/device/bin/agent-device",
+      target: targetArgs.includes("SIM-UDID") ? "thread-device" : "unexpected-target",
+    }),
 };
 
 const layerTest = makeToolkitLayer(defaultDeviceOverrides);
@@ -297,11 +300,18 @@ it.effect("registers the device tools and returns the screenshot as image conten
         .pipe(callWith(["device"]), Effect.provideService(McpSchema.McpServerClient, client));
       expect(opened.isError).toBe(false);
       const openedContent = opened.structuredContent as {
-        agentDevice: { command: string; targetArgs: ReadonlyArray<string>; session: string };
+        agentDevice: {
+          command: string;
+          target: string;
+          targetArgs: ReadonlyArray<string>;
+          session: string;
+        };
         quickStart: string;
       };
       // Callers that pass the target flags, like test-t3-mobile's pair-client.sh, keep working.
       expect(openedContent.agentDevice).toMatchObject({
+        command: "/state/device/bin/agent-device",
+        target: "thread-device",
         targetArgs: [
           "--platform",
           "ios",
@@ -315,11 +325,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
         session: "thread-device",
       });
       expect(openedContent.quickStart).toContain(
-        `${openedContent.agentDevice.command} snapshot -i`,
-      );
-      // The launcher selects the device by agent-device's id for it, not T3's.
-      expect(openedContent.agentDevice.command).toBe(
-        "/state/device/targets/thread-device/--platform_ios_--udid_SIM-UDID_--config_/host.json_--session_thread-device/agent-device",
+        `${openedContent.agentDevice.command} snapshot -i --t3-target ${openedContent.agentDevice.target}`,
       );
 
       const shot = yield* server
@@ -513,7 +519,8 @@ describe("device targeting across hosts", () => {
           session: "thread-device",
           args: ["--config", "/mac.json", "--session", "thread-device"],
         }),
-      agentLauncher: () => Effect.succeedSome("/state/device/targets/thread-device/agent-device"),
+      agentLauncher: () =>
+        Effect.succeedSome({ command: "/state/device/bin/agent-device", target: "thread-device" }),
       ...overrides,
     };
     const call = (name: string, args: Record<string, unknown>) =>
@@ -628,12 +635,15 @@ describe("device targeting across hosts", () => {
           const result = yield* call("device_open", { platform: "android", hostId: "local" });
           const { quickStart } = result.structuredContent as { quickStart: string };
           expect(quickStart).toContain(
-            "  & 'C:\\Users\\O''Neil\\T3 Code\\O’’Brien\\agent-device.cmd' snapshot -i  #",
+            "  & 'C:\\Users\\O''Neil\\T3 Code\\O’’Brien\\agent-device.cmd' snapshot -i --t3-target thread-device  #",
           );
         }),
       {
         agentLauncher: () =>
-          Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\O’Brien\\agent-device.cmd"),
+          Effect.succeedSome({
+            command: "C:\\Users\\O'Neil\\T3 Code\\O’Brien\\agent-device.cmd",
+            target: "thread-device",
+          }),
       },
     ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
@@ -659,7 +669,10 @@ describe("device targeting across hosts", () => {
         agentLauncher: (target) =>
           Effect.sync(() => {
             targets.push(target.deviceId);
-            return Option.some("/state/device/targets/thread-device/agent-device");
+            return Option.some({
+              command: "/state/device/bin/agent-device",
+              target: "thread-device",
+            });
           }),
       },
     );

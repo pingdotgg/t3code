@@ -43,6 +43,7 @@ import {
   ensureDeviceHub,
 } from "./DeviceToolchain.ts";
 import {
+  AGENT_DEVICE_TARGET_FLAG,
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
   ensureAgentDeviceShim,
@@ -220,15 +221,18 @@ export class DeviceService extends Context.Service<
       DeviceError
     >;
     /**
-     * The command agents run for one agent-device session; it is removed when the session ends.
-     * None when the session closed before it could be bound.
+     * The stable command and target id agents run for one agent-device session; the target
+     * binding is removed when the session ends. None when the session closed before it could be bound.
      */
     readonly agentLauncher: (input: {
       readonly threadId: ThreadId;
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly targetArgs: ReadonlyArray<string>;
-    }) => Effect.Effect<Option.Option<string>, DeviceError>;
+    }) => Effect.Effect<
+      Option.Option<{ readonly command: string; readonly target: string }>,
+      DeviceError
+    >;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
     readonly configure: (
@@ -325,7 +329,7 @@ export interface AgentDeviceLaunchers {
   /** Removes every launcher whose session is not in `live`. */
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
   /** Ends the agent-device session behind a launcher, which releases its claim on the device. */
-  readonly release?: (launcher: string) => Effect.Effect<void>;
+  readonly release?: (launcher: string, session: string) => Effect.Effect<void>;
 }
 
 export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* (
@@ -412,7 +416,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const ending = retired.filter(([session]) => !hostSessionLaunchers.delete(session));
       const release = launchers.release;
       if (release)
-        yield* Effect.forEach(ending, ([, launcher]) => release(launcher), {
+        yield* Effect.forEach(ending, ([session, launcher]) => release(launcher, session), {
           concurrency: "unbounded",
           discard: true,
         });
@@ -433,7 +437,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             ).pipe(Effect.provideService(Digest.Digest, digest));
             const launcher = boundLaunchers.get(name);
             if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) return;
-            yield* launchers.release(launcher);
+            yield* launchers.release(launcher, name);
             boundLaunchers.delete(name);
           }),
         { discard: true },
@@ -1522,9 +1526,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               )
             )
               return Option.none();
-            const launcher = yield* launchers.bind({ session, targetArgs });
-            boundLaunchers.set(session, launcher);
-            return Option.some(launcher);
+            const command = yield* launchers.bind({ session, targetArgs });
+            boundLaunchers.set(session, command);
+            return Option.some({ command, target: session });
           }),
         );
       }),
@@ -1683,12 +1687,17 @@ export const make = Effect.gen(function* () {
       ),
     // Best effort: an unreachable host fails fast in the launcher's connection check, and the
     // launcher goes either way. Only a failed or timed-out close can leave the device claimed.
-    release: (launcher) =>
+    release: (launcher, session) =>
       resolveNodeExecutable("Device automation").pipe(
         Effect.flatMap((node) =>
           runner.run({
             command: node,
-            args: [path.join(path.dirname(launcher), "agent-device-launcher.mjs"), "close"],
+            args: [
+              path.join(path.dirname(launcher), "agent-device-launcher.mjs"),
+              "close",
+              AGENT_DEVICE_TARGET_FLAG,
+              session,
+            ],
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             timeout: "15 seconds",
             timeoutBehavior: "timedOutResult",
