@@ -2,6 +2,10 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.73] - 2026-12-19
+
+- Hardened Thread Continuity (Retomadas) for optional Pilot mode (`M1-R` and `P1`–`P5`): opened digested working-tree files with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` and capped hashing to `256` files (`WorkspaceIsolation.ts`), failed closed on unmetered finished non-local provider turns (`P1`), retained bound workspace leases until run termination rather than interrupt request creation (`P2`), removed `shell.activeRunId` fallback for unbound expired leases (`P3`), failed closed on MCP-approval/stretch-budget query errors and missing assistant messages while broadening declarative free-text decision vetoes (`P4`), and gated Pilot support on sandboxed `runtimeMode` (rejecting `full-access`) with validated and enforced `allowedPaths` / `verify_only` scope checks (`P5`).
+
 ## [0.1.17-pr.16076.72] - 2026-12-19
 
 - Anchored the always-present `Continuity` sidebar utility icon immediately after `Usage` (before capability-gated items) in `SidebarChrome.tsx` so late capability arrival cannot shift it horizontally.
