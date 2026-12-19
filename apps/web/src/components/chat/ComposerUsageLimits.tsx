@@ -25,7 +25,13 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
-function AccountSummary({ account }: { readonly account: UsageLimitsReport["accounts"][number] }) {
+function AccountSummary({
+  account,
+  showEmail = false,
+}: {
+  readonly account: UsageLimitsReport["accounts"][number];
+  readonly showEmail?: boolean;
+}) {
   const gt = useGT();
   const label = accountLabel(account);
   return (
@@ -43,6 +49,15 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
         label
       )}
       {account.plan ? ` · ${account.plan}` : null}
+      {showEmail && account.email && !label.includes("@") ? (
+        <RedactedSensitiveText
+          value={account.email}
+          ariaLabel={gt`Toggle account email visibility`}
+          revealTooltip={gt`Click to reveal email`}
+          hideTooltip={gt`Click to hide email`}
+          className="w-fit"
+        />
+      ) : null}
     </>
   );
 }
@@ -182,7 +197,7 @@ function UsageLimitsBannerBody({
                   credits={account.limits.resetCredits}
                   now={now}
                   provider={providerClients.get(account.driver)?.label ?? String(account.driver)}
-                  account={<AccountSummary account={account} />}
+                  account={<AccountSummary account={account} showEmail />}
                 />
               ) : null}
             </div>
