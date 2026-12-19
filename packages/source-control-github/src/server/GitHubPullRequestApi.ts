@@ -2819,10 +2819,12 @@ export const make = Effect.gen(function* () {
             ? readableFirstPage()
             : Effect.succeed({ patch: response.body, truncated: false, nextCursor: null }),
         ),
-        // Above 300 changed files (or about 20,000 lines), GitHub returns 406; use the paged
-        // files API. That refusal also covers a single file's read, so none is offered.
+        // Above 300 changed files (or about 20,000 lines), GitHub returns 406, and to a
+        // write-only collaborator on a private repository it returns 404; use the paged files
+        // API. That refusal also covers a single file's read, so none is offered.
         Effect.catchTags({
           GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
+          GitHubApiNotFoundError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
         }),
       );
     }),

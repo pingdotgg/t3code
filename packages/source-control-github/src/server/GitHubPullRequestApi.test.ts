@@ -452,6 +452,11 @@ const diffRefused = new GitHubRequestPolicy.GitHubApiResponseError({
   status: 406,
 });
 
+const diffNotFound = new GitHubRequestPolicy.GitHubApiNotFoundError({
+  host: "github.com",
+  operation: "getPullRequestDiff",
+});
+
 function callAt(index: number): ApiCall {
   const call = mockedExecute.mock.calls[index];
   assert.isDefined(call);
@@ -2689,28 +2694,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("reads one files page when GitHub refuses the diff, and says it is the last", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(2, 1))));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  it.effect.each([
+    { name: "too large", refusal: diffRefused },
+    // GitHub hides the diff media type from write-only collaborators on private repositories.
+    { name: "hidden", refusal: diffNotFound },
+  ])(
+    "reads one files page when GitHub refuses the diff as $name, and says it is the last",
+    ({ refusal }) =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(Effect.fail(refusal));
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(2, 1))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const diff = yield* cli.getPullRequestDiff({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.acme.dev",
-        number: 7,
-      });
+        const diff = yield* cli.getPullRequestDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.acme.dev",
+          number: 7,
+        });
 
-      assert.isFalse(diff.truncated);
-      assert.isNull(diff.nextCursor);
-      // The refusal covers one file's read too.
-      assert.isUndefined(diff.withheldFilesReadable);
-      expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
-      expect(diff.patch).toContain("diff --git a/src/file2.ts b/src/file2.ts");
-      assert.strictEqual(callAt(1).host, "github.acme.dev");
-      assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
-    }),
+        assert.isFalse(diff.truncated);
+        assert.isNull(diff.nextCursor);
+        // The refusal covers one file's read too.
+        assert.isUndefined(diff.withheldFilesReadable);
+        expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+        expect(diff.patch).toContain("diff --git a/src/file2.ts b/src/file2.ts");
+        assert.strictEqual(callAt(1).host, "github.acme.dev");
+        assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
+      }),
   );
 
   it.effect("cuts one withheld file out of GitHub's whole diff", () =>
