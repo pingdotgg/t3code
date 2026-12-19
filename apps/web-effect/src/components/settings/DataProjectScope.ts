@@ -18,7 +18,7 @@ import { Settings } from "../../ui/index.ts";
 const PROJECT_SCOPED_KEYS: ReadonlySet<string> = new Set(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
 export const ENVIRONMENT_WIDE_NOTE = msg(
-  "Environment-wide setting. Select an environment to change it.",
+  "Environment-wide setting. Select All projects to change it.",
 );
 
 /** The page's environment's project ids in the picked project group, or [] for all projects. */
