@@ -1903,8 +1903,34 @@ describe("v2 run and attempt history", () => {
               attempt: supersededAttempt,
               entry: { id: "old-work", createdAt: at(1), runId, label: "Read", tone: "tool" },
             },
+            {
+              id: "answered-question",
+              kind: "work",
+              createdAt: at(1),
+              attempt: supersededAttempt,
+              entry: {
+                id: "answered-question",
+                createdAt: at(1),
+                runId,
+                label: "Answered questions",
+                tone: "info",
+                itemType: "user_input_request",
+                questionAnswer: {
+                  requestId: RuntimeRequestId.make("scope"),
+                  answers: { scope: "Web" },
+                  attachmentsByQuestionId: {},
+                },
+              },
+            },
             assistantEntry("status-entry", supersededAttempt, 1, "commentary"),
             assistantEntry("old-reply-entry", supersededAttempt, replyCompletedSecond, phase),
+            {
+              id: "late-tool",
+              kind: "work",
+              createdAt: at(8),
+              attempt: supersededAttempt,
+              entry: { id: "late-tool", createdAt: at(8), runId, label: "Read", tone: "tool" },
+            },
             {
               id: "steer-user-entry",
               kind: "message",
@@ -1947,6 +1973,8 @@ describe("v2 run and attempt history", () => {
           for (const visibility of ["showAll", "zen"] as const) {
             const rows = rowsFor(completedSecond, runStatus, visibility, phase);
             expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
+            expect(rows.some((row) => row.id === "late-tool")).toBe(false);
+            expect(rows.some((row) => row.id === "answered-question")).toBe(retained);
             if (phase !== undefined && runStatus === "completed") {
               const nativeRows = rowsFor(completedSecond, runStatus, visibility, phase, true);
               expect(nativeRows.some((row) => row.id === "old-reply-entry")).toBe(retained);
