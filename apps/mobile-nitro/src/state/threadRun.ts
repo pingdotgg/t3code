@@ -353,8 +353,9 @@ export function installMovedThreadDrafts(): () => void {
       ) {
         return;
       }
-      // A send queued behind a dictation there was pressed without this draft in view.
-      globalVoiceSession.cancelPendingSend(toKey);
+      // A send queued behind a dictation there was pressed without this draft in view. One queued
+      // while editing a queued message saves that edit, which the moved text does not enter.
+      if (composerDraftKey(to) === toKey) globalVoiceSession.cancelPendingSend(toKey);
       moveComposerDraft(fromKey, toKey);
       moveDraftAttachments(fromKey, toKey, to.environmentId);
       // An open composer holds its own text. "append" leaves a dictation under way there running.
