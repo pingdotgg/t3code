@@ -148,7 +148,14 @@ async function macActiveWindow(): Promise<ActiveWindow | undefined> {
           reference.bounds.x - bounds.x <=
             reference.bounds.width * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO &&
           bounds.width <= bounds.height * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO &&
-          bounds.width <= reference.bounds.width * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO)
+          bounds.width <= reference.bounds.width * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO) ||
+        // Floating helpers (tooltips, find bars, point-sized windows) sit inside the content.
+        (bounds.x >= reference.bounds.x &&
+          bounds.y >= reference.bounds.y &&
+          bounds.x + bounds.width <= reference.bounds.x + reference.bounds.width &&
+          bounds.y + bounds.height <= reference.bounds.y + reference.bounds.height &&
+          bounds.width <= reference.bounds.width * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO &&
+          bounds.height <= reference.bounds.height * MAC_HELPER_STRIP_MAX_THICKNESS_RATIO)
       );
     });
   });
