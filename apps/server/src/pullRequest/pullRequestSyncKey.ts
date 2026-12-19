@@ -74,13 +74,14 @@ export function ownPullRequestRepositories(
   const candidates: Array<RepositoryIdentity> = [identity];
   const origin = identity.origin;
   const [, ...path] = origin?.canonicalKey.split("/") ?? [];
-  const projectKey = origin === undefined ? "" : canonicalKey(identity.canonicalKey);
-  const originKey = origin === undefined ? "" : canonicalKey(origin.canonicalKey);
+  // Compare canonical keys so Azure DevOps cloud host aliases count as one host and one repository.
+  const originKey = origin && canonicalKey(origin.canonicalKey);
+  const projectKey = canonicalKey(identity.canonicalKey);
   if (
     origin?.remoteUrl !== undefined &&
     path.length > 0 &&
     originKey !== projectKey &&
-    originKey.split("/")[0] === projectKey.split("/")[0]
+    originKey?.split("/")[0] === projectKey.split("/")[0]
   ) {
     const { owner: _owner, name: _name, ...primary } = identity;
     candidates.push({

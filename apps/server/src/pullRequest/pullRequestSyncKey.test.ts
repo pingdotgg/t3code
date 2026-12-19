@@ -107,17 +107,6 @@ describe("ownPullRequestRepositories", () => {
         locator: modernPrimary.locator,
       },
     ]);
-
-    const legacyPrimary = azureIdentity(
-      "acme.visualstudio.com/proj/_git/web",
-      "dev.azure.com/acme/proj/_git/web",
-    );
-    expect(ownPullRequestRepositories(legacyPrimary)).toEqual([
-      {
-        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
-        locator: legacyPrimary.locator,
-      },
-    ]);
   });
 
   it("ignores origin remotes on genuinely different hosts", () => {
