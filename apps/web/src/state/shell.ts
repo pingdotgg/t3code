@@ -13,8 +13,10 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
+import { Persistence } from "@t3tools/client-runtime/platform";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -22,6 +24,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
@@ -40,6 +43,34 @@ export function useEnvironmentShellStatus(
   return useAtomValue(
     environmentId === null ? NO_SHELL_STATUS_ATOM : environmentShell.statusAtom(environmentId),
   );
+}
+
+export function isEnvironmentShellStale(status: EnvironmentShellStatus | null): boolean {
+  return status === "cached" || status === "synchronizing";
+}
+
+const isLiveShellStatus = (status: EnvironmentShellStatus | null) => status === "live";
+
+export function useEnvironmentShellLive(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_SHELL_STATUS_ATOM : environmentShell.statusAtom(environmentId),
+    isLiveShellStatus,
+  );
+}
+
+export function readEnvironmentShellLive(environmentId: EnvironmentId): boolean {
+  return appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live";
+}
+
+const clearEnvironmentCacheAtom = connectionAtomRuntime.fn<EnvironmentId>()(
+  Effect.fn("web.clearEnvironmentCache")(function* (environmentId) {
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    yield* cache.clear(environmentId).pipe(Effect.ignore);
+  }),
+);
+
+export function clearEnvironmentCache(environmentId: EnvironmentId): void {
+  appAtomRegistry.set(clearEnvironmentCacheAtom, environmentId);
 }
 
 export function useEnvironmentShellHasSnapshot(environmentId: EnvironmentId | null): boolean {

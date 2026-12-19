@@ -114,4 +114,42 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("disables live-only actions including mark-unread and guest sharing until the environment is live", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: true,
+      isLive: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "snooze",
+      "snooze:hour",
+      "snooze:custom",
+      "settle",
+      "mark-unread",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "hand-off",
+      "continue-elsewhere",
+      "share-guest",
+      "archive",
+      "delete",
+    ]);
+  });
 });

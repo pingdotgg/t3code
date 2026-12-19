@@ -18,7 +18,8 @@ export const Route = createFileRoute("/pair")({
     if (
       authGateState.status === "authenticated" ||
       authGateState.status === "hosted-static" ||
-      authGateState.status === "guest"
+      authGateState.status === "guest" ||
+      authGateState.status === "unconfirmed"
     ) {
       throw redirect({ to: "/", replace: true });
     }
@@ -40,6 +41,10 @@ function PairRouteView() {
 
   if (authGateState.status === "hosted-pairing") {
     return <HostedPairingRouteSurface />;
+  }
+
+  if (authGateState.status !== "requires-auth") {
+    return null;
   }
 
   return (
