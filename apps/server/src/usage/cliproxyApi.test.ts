@@ -19,14 +19,14 @@ const accounts = [
     auth_index: "a",
     provider: "codex",
     email: "first@example.com",
-    id_token: { chatgpt_account_id: "account-a" },
+    id_token: { chatgpt_account_id: "account-a", plan_type: "pro" },
   },
   {
     id: "second.json",
     auth_index: "b",
     provider: "codex",
     email: "second@example.com",
-    id_token: { chatgpt_account_id: "account-b" },
+    id_token: { chatgpt_account_id: "account-b", plan_type: "pro" },
   },
 ];
 const credit = (id: string, expires_at = "2099-01-01T00:00:00Z") => ({
@@ -104,7 +104,7 @@ function fixture(
                 ],
               }
             : {
-                plan_type: "pro",
+                plan_type: body?.auth_index === "a" ? "promax" : "unknown",
                 rate_limit: {
                   secondary_window: {
                     used_percent: 78,
@@ -151,6 +151,22 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
+  it.effect("keeps the generic plan when usage omits it and metadata says unknown", () =>
+    Effect.gen(function* () {
+      const api = yield* fixture({
+        accounts: [
+          { ...accounts[0]!, id_token: { chatgpt_account_id: "a", plan_type: "unknown" } },
+        ],
+        upstream: () => ({
+          status: 200,
+          body: { rate_limit: { primary_window: { used_percent: 42 } } },
+        }),
+      }).api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result.map((account) => account.plan)).toEqual(["ChatGPT Subscription"]);
+    }),
+  );
+
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
     () =>
@@ -159,6 +175,10 @@ describe("CLIProxyAPI built-in management API", () => {
         const test = fixture();
         const api = yield* test.api;
         const { accounts: result } = yield* api.readAccounts(config);
+        expect(result.map((account) => account.plan)).toEqual([
+          "ChatGPT Pro 500 Subscription",
+          "ChatGPT Pro 200 Subscription",
+        ]);
         expect(result.map((account) => account.usageLimits.resetCredits)).toEqual([
           { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },
           { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },

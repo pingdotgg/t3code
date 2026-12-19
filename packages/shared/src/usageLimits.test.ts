@@ -1001,6 +1001,23 @@ describe("pooled account columns", () => {
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
 
+  it.each([
+    [200, 30, 41],
+    [100, 35, 48],
+  ])("weights Pro 500 alongside an exhausted Pro %i", (tier, remaining, refill) => {
+    const codex = (plan: number, usedPercent: number) => ({
+      ...account(String(plan), [{ ...weekly, usedPercent }]),
+      driver: ProviderDriverKind.make("codex"),
+      plan: `ChatGPT Pro ${plan} Subscription`,
+    });
+    const [pool] = collectLimitPools([codex(500, 58), codex(tier, 100)], now);
+    const pooled = pool?.windows[0];
+    expect(pooled?.remainingPercent).toBe(remaining);
+    expect(pooled?.resets.find(({ member }) => member.account.key === "500")?.restoresPercent).toBe(
+      refill,
+    );
+  });
+
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],

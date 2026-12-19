@@ -754,8 +754,9 @@ function accountSortName(account: LimitAccount): string {
 
 const CODEX_PLAN_CAPACITY: Record<string, number> = {
   "ChatGPT Plus Subscription": 1,
-  "ChatGPT Pro 100 Subscription": 5,
+  "ChatGPT Pro 100 Subscription": 10,
   "ChatGPT Pro 200 Subscription": 20,
+  "ChatGPT Pro 500 Subscription": 50,
 };
 // Claude's published plan multipliers describe the session allowance only.
 const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };

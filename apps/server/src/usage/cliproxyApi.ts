@@ -45,8 +45,8 @@ const AuthFile = Schema.Struct({
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
-      chatgpt_plan_type: Schema.optional(Schema.String),
-      plan_type: Schema.optional(Schema.String),
+      chatgpt_plan_type: Schema.optional(Schema.NullOr(Schema.String)),
+      plan_type: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 });
@@ -61,7 +61,7 @@ const CodexWindow = Schema.Struct({
   limit_window_seconds: Schema.optional(Schema.Number),
 });
 const CodexUsage = Schema.Struct({
-  plan_type: Schema.optional(Schema.String),
+  plan_type: Schema.optional(Schema.NullOr(Schema.String)),
   rate_limit: Schema.NullOr(
     Schema.Struct({
       primary_window: Schema.optional(Schema.NullOr(CodexWindow)),
@@ -328,8 +328,14 @@ const CODEX_HUB: HubProvider = {
           }
         : null;
     const next = available?.[0];
+    const planTypes = [
+      usage.plan_type,
+      account.id_token?.plan_type,
+      account.id_token?.chatgpt_plan_type,
+    ];
     const planType =
-      usage.plan_type ?? account.id_token?.plan_type ?? account.id_token?.chatgpt_plan_type;
+      planTypes.find((value) => value !== "unknown" && codexPlanLabel(value) !== undefined) ??
+      planTypes.find((value) => value != null);
     return {
       ...listedIdentity(account),
       plan: codexPlanLabel(planType),
