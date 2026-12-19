@@ -1,3 +1,9 @@
+import { Atom, AtomRegistry } from "effect/reactivity";
+import {
+  deferredUserInputAtom,
+  deferredUserInputId,
+  deferDictationQuestions,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
@@ -144,6 +150,34 @@ describe("global voice input", () => {
       );
     },
   );
+
+  it("keeps an offscreen question held when dictation finishes before return", async () => {
+    const { session } = createSession();
+    const registry = AtomRegistry.make();
+    const requests = Atom.make<{ userInputs: { requestId: string }[] } | null>({ userInputs: [] });
+    const owner = "local:thread";
+    const held = deferredUserInputAtom(owner);
+    const commit = vi.fn();
+    try {
+      await session.start({
+        ...createVoiceInputTarget(owner, () => "", commit, { start: 0, end: 0 }),
+        watchQuestions: () => deferDictationQuestions(registry, owner, requests),
+      });
+      session.setOwnerFocused(owner, false);
+      registry.set(requests, { userInputs: [{ requestId: "away" }] });
+      registry.set(requests, null);
+      await session.controller.stop();
+      expect(commit).toHaveBeenCalledWith("spoken text", expect.anything(), expect.any(Function));
+      expect(registry.get(deferredUserInputAtom("remote:thread"))).toBeNull();
+      expect(deferredUserInputId(registry.get(held), "away", false)).toBe("away");
+      registry.set(held, null);
+      registry.set(requests, { userInputs: [{ requestId: "idle" }] });
+      expect(registry.get(held)).toBeNull();
+    } finally {
+      session.dispose();
+      registry.dispose();
+    }
+  });
 
   it("appends to the starting draft after its screen leaves and another draft opens", async () => {
     const { session, recorder } = createSession();

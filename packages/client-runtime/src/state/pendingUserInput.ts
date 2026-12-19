@@ -1,3 +1,62 @@
+import { Atom, type AtomRegistry } from "effect/reactivity";
+
+// Retain only deferred request IDs when a thread's composer unmounts.
+const deferredRequests = Atom.make(new Map<string, string>()).pipe(Atom.keepAlive);
+export const deferredUserInputAtom = Atom.family((scopedThreadKey: string) =>
+  Atom.writable(
+    (get) => get(deferredRequests).get(scopedThreadKey) ?? null,
+    (context, requestId: string | null) => {
+      const next = new Map(context.get(deferredRequests));
+      if (requestId === null) next.delete(scopedThreadKey);
+      else next.set(scopedThreadKey, requestId);
+      context.set(deferredRequests, next);
+    },
+  ),
+);
+
+/** An unloaded thread (undefined) cannot resolve a question. Ending dictation cannot open it. */
+export function deferredUserInputId(
+  previous: string | null,
+  requestId: string | null | undefined,
+  dictating: boolean,
+): string | null {
+  if (requestId === undefined) return previous;
+  return dictating || previous === requestId ? requestId : null;
+}
+
+/** The recording can outlive its editor. Keep the original thread live until voice processing ends. */
+export function deferDictationQuestions(
+  registry: AtomRegistry.AtomRegistry,
+  threadKey: string,
+  requests: Atom.Atom<{
+    readonly userInputs: ReadonlyArray<{ readonly requestId: string }>;
+  } | null>,
+) {
+  const deferred = deferredUserInputAtom(threadKey);
+  return registry.subscribe(
+    requests,
+    (pending) => {
+      if (pending === null) return;
+      const id = pending.userInputs[0]?.requestId ?? null;
+      if (registry.get(deferred) !== id) registry.set(deferred, id);
+    },
+    { immediate: true },
+  );
+}
+
+/** A delayed tap must not open a replacement request. */
+export function openDictationQuestion(
+  registry: AtomRegistry.AtomRegistry,
+  threadKey: string,
+  requestId: string,
+  dictating: boolean,
+): boolean {
+  const deferred = deferredUserInputAtom(threadKey);
+  if (dictating || registry.get(deferred) !== requestId) return false;
+  registry.set(deferred, null);
+  return true;
+}
+
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;

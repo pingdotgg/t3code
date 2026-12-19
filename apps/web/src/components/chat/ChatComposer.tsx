@@ -309,7 +309,13 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  MessageCircleQuestionIcon,
+  PlayIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
@@ -333,6 +339,8 @@ import {
   type ComposerDispatchMode,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { deferDictationQuestions } from "@t3tools/client-runtime/state/pending-user-input";
+import { environmentThreadDetails } from "~/state/threads";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   providerSkillHasFile,
@@ -545,6 +553,7 @@ export interface ChatComposerProps {
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
+  pendingUserInputsLoaded: boolean;
   pendingUserInputs: PendingUserInput[];
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
@@ -757,6 +766,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
+    pendingUserInputsLoaded,
     pendingUserInputs: incomingPendingUserInputs,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
@@ -831,14 +841,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
+    questionDeferred,
+    openQuestion,
     onDraftChange: onTypingGuardDraftChange,
     onFocus: onTypingGuardFocus,
     onBlur: onTypingGuardBlur,
     onSend: onTypingGuardSend,
-  } = useComposerTypingGuard(composerDraftTargetKey, [
-    ...pendingApprovals.map((request) => request.requestId),
-    ...incomingPendingUserInputs.map((request) => request.requestId),
-  ]);
+  } = useComposerTypingGuard(
+    composerDraftTargetKey,
+    [
+      ...pendingApprovals.map((request) => request.requestId),
+      ...incomingPendingUserInputs.map((request) => request.requestId),
+    ],
+    scopedThreadKey(routeThreadRef),
+    pendingUserInputsLoaded ? (incomingPendingUserInputs[0]?.requestId ?? null) : undefined,
+  );
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {
@@ -849,7 +866,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? incomingPendingApproval
       : null;
   const holdingUserInput = incomingPendingUserInputs[0]
-    ? heldRequestIds.has(incomingPendingUserInputs[0].requestId)
+    ? questionDeferred || heldRequestIds.has(incomingPendingUserInputs[0].requestId)
     : false;
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
@@ -2361,6 +2378,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
       : {
+          watchQuestions:
+            routeKind === "server"
+              ? () =>
+                  deferDictationQuestions(
+                    appAtomRegistry,
+                    scopedThreadKey(routeThreadRef),
+                    environmentThreadDetails.pendingRequestsAtom(routeThreadRef),
+                  )
+              : undefined,
           readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
           commitStoredText: (text) => {
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
@@ -4900,6 +4926,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
+      {questionDeferred ? (
+        <div className="mb-2 flex justify-center" aria-live="polite">
+          <Button variant="glass" size="sm-pill" disabled={voiceInputActive} onClick={openQuestion}>
+            <MessageCircleQuestionIcon aria-hidden="true" />
+            <T>Agent has a question</T>
+          </Button>
+        </div>
+      ) : null}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />

@@ -1,5 +1,7 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   buildPendingUserInputAnswers,
+  deferredUserInputAtom,
   type PendingUserInputDraftAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -66,6 +68,11 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   }
   const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
   if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
+  const deferred = deferredUserInputAtom(scopedThreadKey({ environmentId, threadId }));
+  const id = appAtomRegistry.get(deferred);
+  if (id !== null && !pendingRequestIds.some((pending) => pending === id)) {
+    appAtomRegistry.set(deferred, null);
+  }
 });
 
 /** The question drafts the card shows: edits over the provider's suggested answers. */

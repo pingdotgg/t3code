@@ -18,6 +18,7 @@ import { createVoiceInputTarget, type VoiceInputTarget } from "./voiceInputSessi
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
+  readonly watchQuestions?: (() => () => void) | undefined;
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
@@ -81,6 +82,7 @@ export function useVoiceInputController(input: {
         () =>
           (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
       ),
+      watchQuestions: captured.watchQuestions,
       readResetGeneration: captured.readResetGeneration,
       waitForDraft: captured.waitForDraft,
       label: captured.label,
