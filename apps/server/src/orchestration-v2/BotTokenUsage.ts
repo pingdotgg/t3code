@@ -334,11 +334,23 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
     }
 
     if (row.cache_creation_tokens !== null) item.cacheWriteReported = true;
+    const otherTokens = (row.other_input_tokens ?? 0) + (row.other_output_tokens ?? 0);
     if (row.other_input_tokens !== null || row.other_output_tokens !== null) {
       item.otherTokens = {
         inputTokens: (item.otherTokens?.inputTokens ?? 0) + (row.other_input_tokens ?? 0),
         outputTokens: (item.otherTokens?.outputTokens ?? 0) + (row.other_output_tokens ?? 0),
       };
+    }
+    const tokens = totals === null ? 0 : tokenSum(totals);
+    const hourTokens = tokens + otherTokens;
+    if (hourTokens > 0 && activityAt !== null) {
+      const hourStart = `${activityAt.slice(0, 13)}:00:00.000Z`;
+      let hour = hours.get(hourStart);
+      if (hour === undefined) {
+        hour = { hourStart, main: 0, routine: 0, delegation: 0 };
+        hours.set(hourStart, hour);
+      }
+      hour[item.source] += hourTokens;
     }
     if (totals === null) {
       item.unmeasuredTurns += 1;
@@ -350,19 +362,10 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
     sum.cacheCreationTokens += totals.cacheCreationTokens;
     sum.outputTokens += totals.outputTokens;
     sum.reasoningTokens += totals.reasoningTokens;
-    const tokens = tokenSum(totals);
     if (model !== null) {
       accumulator.tokensByModel.set(model, (accumulator.tokensByModel.get(model) ?? 0) + tokens);
     }
-    if (tokens > 0 && activityAt !== null) {
-      const hourStart = `${activityAt.slice(0, 13)}:00:00.000Z`;
-      let hour = hours.get(hourStart);
-      if (hour === undefined) {
-        hour = { hourStart, main: 0, routine: 0, delegation: 0 };
-        hours.set(hourStart, hour);
-      }
-      hour[item.source] += tokens;
-    }
+    if (tokens === 0) continue;
     if (model === null) {
       item.unpricedTurns += 1;
       continue;

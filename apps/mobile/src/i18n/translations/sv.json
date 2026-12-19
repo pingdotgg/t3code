@@ -14530,6 +14530,7 @@
   "341fb96f3b34be88": [["hour"], " i dag"],
   "5f147898039c1cbb": [["hour"], " i går"],
   "5b1bfab58992edac": "Användning över tid",
+  "197fd42be3cfb3d1": "Övriga förfrågningar",
   "0f80253bfc75844a": "Uppdelning",
   "78026a1190107d3a": "Per källa",
   "afa080e52a3fa77e": "Per post",
@@ -14545,10 +14546,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " kontext"],
-  "0e03c68fcddc00fc": [
-    "Inte med i summorna: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " token för komprimering och inbyggda subagenter."
+    " token kom från övriga förfrågningar från samma agent, till exempel komprimering och subagenter. De saknar cacheuppdelning, så kostnaden räknar inte med dem."
   ],
   "43152c9559d7130e": [
     [

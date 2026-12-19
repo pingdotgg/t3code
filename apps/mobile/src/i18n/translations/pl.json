@@ -15801,6 +15801,7 @@
   "341fb96f3b34be88": [["hour"], " dzisiaj"],
   "5f147898039c1cbb": [["hour"], " wczoraj"],
   "5b1bfab58992edac": "Użycie w czasie",
+  "197fd42be3cfb3d1": "Inne żądania",
   "0f80253bfc75844a": "Podział",
   "78026a1190107d3a": "Według źródła",
   "afa080e52a3fa77e": "Według pozycji",
@@ -15818,10 +15819,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " kontekstu"],
-  "0e03c68fcddc00fc": [
-    "Poza sumami: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokenów na kompaktowanie i wbudowane subagenty."
+    " tokenów pochodzi z innych żądań tego samego agenta, takich jak kompaktowanie i subagenci. Nie mają podziału na cache, więc koszt ich nie uwzględnia."
   ],
   "43152c9559d7130e": [
     [

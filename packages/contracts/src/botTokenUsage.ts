@@ -61,7 +61,7 @@ export const BotTokenUsageItem = Schema.Struct({
   unpricedTurns: NonNegativeInt,
   /** Finished turns that reported no counts. */
   unmeasuredTurns: NonNegativeInt,
-  /** Compaction and the model's built-in subagents. The provider splits neither cache nor model. */
+  /** Other requests of the same agent, such as compaction and subagents. The provider splits neither cache nor model. */
   otherTokens: Schema.NullOr(
     Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
   ),

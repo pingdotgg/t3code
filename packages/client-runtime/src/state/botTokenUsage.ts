@@ -51,6 +51,14 @@ export const tokenTotal = (totals: UsageTokenTotals) =>
   totals.cacheCreationTokens +
   totals.outputTokens;
 
+/** Other requests of the same agent, such as compaction and subagents. They have no cache split. */
+export const otherRequestTokens = (item: BotTokenUsageItem) =>
+  item.otherTokens === null ? 0 : item.otherTokens.inputTokens + item.otherTokens.outputTokens;
+
+/** A settled item's tokens, other requests included. */
+export const itemTokenTotal = (item: BotTokenUsageItem) =>
+  tokenTotal(item.totals) + otherRequestTokens(item);
+
 const addTotals = (left: UsageTokenTotals, right: UsageTokenTotals): UsageTokenTotals => ({
   uncachedInputTokens: left.uncachedInputTokens + right.uncachedInputTokens,
   cachedInputTokens: left.cachedInputTokens + right.cachedInputTokens,
@@ -64,6 +72,10 @@ const addCost = (left: number | null, right: number | null) =>
 
 export interface BotTokenUsageTally {
   readonly totals: UsageTokenTotals;
+  /** Never priced, since they have no cache split. */
+  readonly otherTokens: number;
+  /** `totals` and `otherTokens` together. */
+  readonly tokens: number;
   /** Null when nothing in it could be priced. */
   readonly costUsd: number | null;
   readonly cacheWriteReported: boolean;
@@ -76,6 +88,8 @@ const tally = (items: ReadonlyArray<BotTokenUsageItem>): BotTokenUsageTally =>
   items.reduce<BotTokenUsageTally>(
     (sum, item) => ({
       totals: addTotals(sum.totals, item.totals),
+      otherTokens: sum.otherTokens + otherRequestTokens(item),
+      tokens: sum.tokens + itemTokenTotal(item),
       costUsd: addCost(sum.costUsd, item.costUsd),
       cacheWriteReported: sum.cacheWriteReported || item.cacheWriteReported,
       unpricedTurns: sum.unpricedTurns + item.unpricedTurns,
@@ -84,6 +98,8 @@ const tally = (items: ReadonlyArray<BotTokenUsageItem>): BotTokenUsageTally =>
     }),
     {
       totals: EMPTY_TOTALS,
+      otherTokens: 0,
+      tokens: 0,
       costUsd: null,
       cacheWriteReported: false,
       unpricedTurns: 0,
@@ -104,14 +120,13 @@ export interface BotTokenUsageRunningEntry extends BotTokenUsageRunningTurn {
 
 export interface BotTokenUsageSummary extends BotTokenUsageTally {
   readonly groups: ReadonlyArray<BotTokenUsageGroup>;
-  readonly otherTokens: { readonly inputTokens: number; readonly outputTokens: number } | null;
   readonly running: ReadonlyArray<BotTokenUsageRunningEntry>;
   /** Settled tokens and cost plus what running turns reported so far: main asked for, the rest on its own. */
   readonly live: { readonly asked: number; readonly own: number; readonly costUsd: number | null };
 }
 
 const byTokens = (left: BotTokenUsageItem, right: BotTokenUsageItem) =>
-  tokenTotal(right.totals) - tokenTotal(left.totals) || (right.costUsd ?? 0) - (left.costUsd ?? 0);
+  itemTokenTotal(right) - itemTokenTotal(left) || (right.costUsd ?? 0) - (left.costUsd ?? 0);
 
 /** Every item, the most tokens first. */
 export const botTokenUsageItemsByTokens = (usage: BotTokenUsage) => [...usage.items].sort(byTokens);
@@ -128,7 +143,7 @@ export function summarizeBotTokenUsage(usage: BotTokenUsage): BotTokenUsageSumma
     costUsd: null,
   };
   for (const item of usage.items) {
-    let tokens = tokenTotal(item.totals);
+    let tokens = itemTokenTotal(item);
     live.costUsd = addCost(live.costUsd, item.costUsd);
     for (const turn of item.running) {
       if (turn.totals !== null) tokens += tokenTotal(turn.totals);
@@ -137,17 +152,7 @@ export function summarizeBotTokenUsage(usage: BotTokenUsage): BotTokenUsageSumma
     if (item.source === "main") live.asked += tokens;
     else live.own += tokens;
   }
-  const otherTokens = usage.items.reduce<BotTokenUsageSummary["otherTokens"]>(
-    (sum, item) =>
-      item.otherTokens === null
-        ? sum
-        : {
-            inputTokens: (sum?.inputTokens ?? 0) + item.otherTokens.inputTokens,
-            outputTokens: (sum?.outputTokens ?? 0) + item.otherTokens.outputTokens,
-          },
-    null,
-  );
-  return { groups, running, live, otherTokens, ...tally(usage.items) };
+  return { groups, running, live, ...tally(usage.items) };
 }
 
 export interface BotTokenUsageBar {

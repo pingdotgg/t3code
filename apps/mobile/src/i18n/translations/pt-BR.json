@@ -14665,6 +14665,7 @@
   "341fb96f3b34be88": ["Hoje às ", ["hour"]],
   "5f147898039c1cbb": ["Ontem às ", ["hour"]],
   "5b1bfab58992edac": "Uso ao longo do tempo",
+  "197fd42be3cfb3d1": "Outras solicitações",
   "0f80253bfc75844a": "Detalhamento",
   "78026a1190107d3a": "Por origem",
   "afa080e52a3fa77e": "Por item",
@@ -14680,10 +14681,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " de contexto"],
-  "0e03c68fcddc00fc": [
-    "Fora dos totais: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokens de compactação e subagentes integrados."
+    " tokens vieram de outras solicitações do mesmo agente, como compactação e subagentes. Eles não têm divisão de cache, então o custo não os inclui."
   ],
   "43152c9559d7130e": [
     [

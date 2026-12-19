@@ -14444,6 +14444,7 @@
   "341fb96f3b34be88": [["hour"], " today"],
   "5f147898039c1cbb": [["hour"], " yesterday"],
   "5b1bfab58992edac": "Usage over time",
+  "197fd42be3cfb3d1": "Other requests",
   "0f80253bfc75844a": "Breakdown",
   "78026a1190107d3a": "By source",
   "afa080e52a3fa77e": "By item",
@@ -14459,10 +14460,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " context"],
-  "0e03c68fcddc00fc": [
-    "Not in the totals: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokens for compaction and built-in subagents."
+    " tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out."
   ],
   "43152c9559d7130e": [
     [

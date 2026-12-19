@@ -24259,13 +24259,6 @@
   "311e5d0b7f459a5f": ["Kontext ", ["tokens"]],
   "a11fa822d8a1c7f4": "wird am Ende der Runde gezählt",
   "fc934bd22f76b206": ["bisher ", ["tokens"]],
-  "5e386a786e68737b": [
-    "Komprimierung und integrierte Subagenten: ",
-    ["input"],
-    " Eingabe, ",
-    ["output"],
-    " Ausgabe. Nicht in den Summen enthalten."
-  ],
   "bee99468b8256bd6": "Eine Schätzung zu API-Listenpreisen. Ein Abo wird anders abgerechnet.",
   "0e01074cc43f8d7d": "Geschätzte Kosten",
   "8a7787e36d302109": "Unbekannt",
@@ -24318,14 +24311,14 @@
       }
     ]
   ],
-  "0e03c68fcddc00fc": [
-    "Nicht in den Summen: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " Tokens für Komprimierung und integrierte Subagenten."
+    " Tokens stammen aus sonstigen Anfragen desselben Agenten, etwa Komprimierung und Subagenten. Sie haben keine Cache-Aufteilung, daher bleiben sie bei den Kosten unberücksichtigt."
   ],
   "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
   "dd47d3df97fd884f": "Token-Nutzung konnte nicht gelesen werden.",
   "fc54abde6d3c42ba": "Keine Token-Nutzung in diesem Zeitraum.",
+  "197fd42be3cfb3d1": "Sonstige Anfragen",
   "6382e57e6c65d60a": "Unterhaltung",
   "58f90f8d734c4452": "Routinen",
   "59d87b787ed2f50c": "Delegierte Aufgaben",

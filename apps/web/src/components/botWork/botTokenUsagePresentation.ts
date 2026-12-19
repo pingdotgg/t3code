@@ -19,6 +19,13 @@ export const SOURCE_COLORS: Record<BotTokenUsageSource, string> = {
 /** Work the bot did on its own: routines and delegations, drawn hatched beside the solid main. */
 export const OWN_WORK_FILL = `repeating-linear-gradient(135deg, ${primary(55)} 0 2px, ${primary(28)} 2px 4px)`;
 
+// Teal, apart from the gray token types and the primary sources; 3:1 or more on white and on black.
+export const OTHER_REQUESTS_COLOR = "oklch(0.6 0.118 184.704)";
+
+export const OTHER_REQUESTS_LABEL = msg({
+  context: "token type: other requests the same agent made, such as compaction and subagents",
+})`Other requests`;
+
 export const SOURCE_LABELS = {
   main: msg({ context: "token usage source: runs a person or another agent started" })`Main`,
   routine: msg({ context: "token usage source: runs scheduled tasks started" })`Routines`,

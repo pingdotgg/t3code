@@ -5,6 +5,8 @@ import {
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   botTokenUsageBars,
   botTokenUsageItemsByTokens,
+  itemTokenTotal,
+  otherRequestTokens,
   summarizeBotTokenUsage,
   tokenTotal,
   type BotTokenUsageBar,
@@ -55,6 +57,8 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { UsageShareBar } from "../usage/UsageShareBar";
 import { TYPE_COLORS, tokenTypeSegments } from "../usage/usageBreakdown";
 import {
+  OTHER_REQUESTS_COLOR,
+  OTHER_REQUESTS_LABEL,
   SOURCE_COLORS,
   SOURCE_LABELS,
   WINDOW_LABELS,
@@ -138,7 +142,7 @@ function UsageReport({
   const gt = useGT();
   const locale = useFormattingLocale();
   const summary = summarizeBotTokenUsage(usage);
-  const total = tokenTotal(summary.totals);
+  const total = summary.tokens;
   const [grouping, setGrouping] = useState<"source" | "item">("source");
   if (total === 0 && summary.running.length === 0) {
     return (
@@ -183,7 +187,14 @@ function UsageReport({
       <div className="px-1">
         <UsageShareBar
           label={gt`Token types`}
-          segments={tokenTypeSegments(summary.totals)}
+          segments={[
+            ...tokenTypeSegments(summary.totals),
+            {
+              label: OTHER_REQUESTS_LABEL,
+              value: summary.otherTokens,
+              color: OTHER_REQUESTS_COLOR,
+            },
+          ]}
           format={(value) => formatTokens(value, locale)}
         />
       </div>
@@ -406,13 +417,17 @@ function GroupRow({
         main?.model ? modelName(main.model) : null,
         runningCount > 0 ? gt`${{ count: runningCount }} running` : null,
       ]}
-      tokens={tokenTotal(group.totals)}
+      tokens={group.tokens}
       costUsd={group.costUsd}
       defaultOpen={group.source === "delegation"}
     >
       {group.items.length === 0 ? undefined : (
         <>
-          <TokenTypes totals={group.totals} cacheWriteReported={group.cacheWriteReported} />
+          <TokenTypes
+            totals={group.totals}
+            otherTokens={group.otherTokens}
+            cacheWriteReported={group.cacheWriteReported}
+          />
           {main !== undefined ? (
             <ItemDetails item={main} environmentId={environmentId} />
           ) : (
@@ -458,10 +473,14 @@ function ItemRow({
                 ? gt`Stopped`
                 : null,
       ]}
-      tokens={tokenTotal(item.totals)}
+      tokens={itemTokenTotal(item)}
       costUsd={item.costUsd}
     >
-      <TokenTypes totals={item.totals} cacheWriteReported={item.cacheWriteReported} />
+      <TokenTypes
+        totals={item.totals}
+        otherTokens={otherRequestTokens(item)}
+        cacheWriteReported={item.cacheWriteReported}
+      />
       <ItemDetails item={item} environmentId={environmentId} />
     </UsageRow>
   );
@@ -484,7 +503,7 @@ function ItemIcon({ item }: { readonly item: BotTokenUsageItem }) {
   );
 }
 
-/** What a row adds below its four numbers: turns still running and the unsplit compaction share. */
+/** The turns of a row still running, below its token types. */
 function ItemDetails({
   item,
   environmentId,
@@ -513,23 +532,21 @@ function ItemDetails({
           </span>
         </p>
       ))}
-      {item.otherTokens === null ? null : (
-        <p className="m-0 text-2xs text-muted-foreground">
-          {gt`Compaction and built-in subagents: ${{ input: formatTokens(item.otherTokens.inputTokens, locale) }} input, ${{ output: formatTokens(item.otherTokens.outputTokens, locale) }} output. Not in the totals.`}
-        </p>
-      )}
     </>
   );
 }
 
 function TokenTypes({
   totals,
+  otherTokens,
   cacheWriteReported,
 }: {
   readonly totals: UsageTokenTotals;
+  readonly otherTokens: number;
   readonly cacheWriteReported: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const locale = useFormattingLocale();
   const values = [
     {
@@ -544,8 +561,11 @@ function TokenTypes({
       color: TYPE_COLORS.cacheWrite,
     },
     { label: gt`Output`, value: totals.outputTokens, color: TYPE_COLORS.output },
+    ...(otherTokens > 0
+      ? [{ label: m(OTHER_REQUESTS_LABEL), value: otherTokens, color: OTHER_REQUESTS_COLOR }]
+      : []),
   ];
-  const sum = tokenTotal(totals);
+  const sum = tokenTotal(totals) + otherTokens;
   return (
     <div className="flex flex-col gap-1.5">
       {sum > 0 ? (
@@ -604,10 +624,6 @@ function Footnotes({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const otherTokens =
-    summary.otherTokens === null
-      ? 0
-      : summary.otherTokens.inputTokens + summary.otherTokens.outputTokens;
   const notes = [
     summary.unmeasuredTurns > 0
       ? gt`${plural(
@@ -636,9 +652,9 @@ function Footnotes({
           },
         )}`
       : null,
-    otherTokens === 0
+    summary.otherTokens === 0
       ? null
-      : gt`Not in the totals: ${{ tokens: formatTokens(otherTokens, locale) }} tokens for compaction and built-in subagents.`,
+      : gt`${{ tokens: formatTokens(summary.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
     gt`Threads the bot launched are not counted.`,
   ];
   return (

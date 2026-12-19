@@ -23890,13 +23890,6 @@
   "311e5d0b7f459a5f": ["context ", ["tokens"]],
   "a11fa822d8a1c7f4": "counted when the turn ends",
   "fc934bd22f76b206": [["tokens"], " so far"],
-  "5e386a786e68737b": [
-    "Compaction and built-in subagents: ",
-    ["input"],
-    " input, ",
-    ["output"],
-    " output. Not in the totals."
-  ],
   "bee99468b8256bd6": "An estimate at API list prices. A subscription plan bills differently.",
   "0e01074cc43f8d7d": "Estimated cost",
   "8a7787e36d302109": "Unknown",
@@ -23943,14 +23936,14 @@
       }
     ]
   ],
-  "0e03c68fcddc00fc": [
-    "Not in the totals: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokens for compaction and built-in subagents."
+    " tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out."
   ],
   "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
   "dd47d3df97fd884f": "Could not read token usage.",
   "fc54abde6d3c42ba": "No token usage in this window.",
+  "197fd42be3cfb3d1": "Other requests",
   "6382e57e6c65d60a": "Main",
   "58f90f8d734c4452": "Routines",
   "59d87b787ed2f50c": "Delegations",

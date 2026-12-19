@@ -9,6 +9,8 @@ import {
   botTokenUsageBars,
   botTokenUsageItemsByTokens,
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
+  itemTokenTotal,
+  otherRequestTokens,
   summarizeBotTokenUsage,
   tokenTotal,
   type BotTokenUsageGroup,
@@ -65,6 +67,9 @@ const SOURCE_DOT_CLASS = {
   routine: "bg-primary/55",
   delegation: "bg-primary/28",
 } as const satisfies Record<BotTokenUsageSource, string>;
+
+// The web tab's teal, apart from the gray token types; 3:1 or more on white and on black.
+const OTHER_REQUESTS_COLOR = "#009689";
 
 const WINDOW_LABELS = {
   "24h": {
@@ -204,7 +209,7 @@ function UsageContent(props: { readonly usage: BotTokenUsage; readonly launchedT
   const gt = useGT();
   const summary = summarizeBotTokenUsage(usage);
   // The server always lists main, so an empty window is one with no tokens and nothing running.
-  if (tokenTotal(summary.totals) === 0 && summary.running.length === 0) {
+  if (summary.tokens === 0 && summary.running.length === 0) {
     return (
       <>
         <Text textRole="footnote" className="py-3 text-foreground-muted">
@@ -230,7 +235,11 @@ function UsageContent(props: { readonly usage: BotTokenUsage; readonly launchedT
       <CostSummary summary={summary} />
       <UsageOverTime usage={usage} summary={summary} />
       <SectionTitle title={gt`Token types`} />
-      <TokenTypes totals={summary.totals} cacheWriteReported={summary.cacheWriteReported} />
+      <TokenTypes
+        totals={summary.totals}
+        otherTokens={summary.otherTokens}
+        cacheWriteReported={summary.cacheWriteReported}
+      />
       <Breakdown usage={usage} summary={summary} />
       <Footnotes summary={summary} usage={usage} launchedThreads={props.launchedThreads} />
     </>
@@ -268,7 +277,7 @@ function CostSummary({ summary }: { readonly summary: BotTokenUsageSummary }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const total = tokenTotal(summary.totals);
+  const total = summary.tokens;
   return (
     <View className="gap-1 pt-4">
       <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -394,7 +403,7 @@ function UsageOverTime(props: {
               <SourceDot source={group.source} />
               <Text className="text-xs text-foreground-muted">{sourceLabel(group.source)}</Text>
               <Text className="text-xs tabular-nums text-foreground">
-                {formatTokens(tokenTotal(group.totals), locale)}
+                {formatTokens(group.tokens, locale)}
               </Text>
             </View>
           ))}
@@ -404,9 +413,10 @@ function UsageOverTime(props: {
   );
 }
 
-/** Uncached input, cache read, cache write and output as one share bar with their counts. */
+/** Uncached input, cache read, cache write, output and other requests as one share bar with their counts. */
 function TokenTypes(props: {
   readonly totals: UsageTokenTotals;
+  readonly otherTokens: number;
   readonly cacheWriteReported: boolean;
 }) {
   const { totals } = props;
@@ -438,6 +448,19 @@ function TokenTypes(props: {
       value: totals.outputTokens,
       color: colors.output,
     },
+    ...(props.otherTokens > 0
+      ? [
+          {
+            key: "otherRequests",
+            label: gt({
+              context:
+                "token type: other requests the same agent made, such as compaction and subagents",
+            })`Other requests`,
+            value: props.otherTokens,
+            color: OTHER_REQUESTS_COLOR,
+          },
+        ]
+      : []),
   ];
   const shares = types.filter((type) => (type.value ?? 0) > 0);
   const total = shares.reduce((sum, type) => sum + (type.value ?? 0), 0);
@@ -523,7 +546,7 @@ function SourceGroup({ group }: { readonly group: BotTokenUsageGroup }) {
       <SectionTitle
         title={sourceLabel(group.source)}
         trailing={[
-          formatTokens(tokenTotal(group.totals), locale),
+          formatTokens(group.tokens, locale),
           group.costUsd === null ? null : formatUsd(group.costUsd, locale),
         ]
           .filter((part) => part !== null)
@@ -581,7 +604,7 @@ function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
             {itemTitle(item)}
           </Text>
           <Text className="shrink-0 text-sm tabular-nums text-foreground">
-            {formatTokens(tokenTotal(item.totals), locale)}
+            {formatTokens(itemTokenTotal(item), locale)}
           </Text>
           <View style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}>
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
@@ -599,7 +622,11 @@ function UsageItemRow({ item }: { readonly item: BotTokenUsageItem }) {
         </View>
         {expanded ? (
           <View className="pt-1.5">
-            <TokenTypes totals={item.totals} cacheWriteReported={item.cacheWriteReported} />
+            <TokenTypes
+              totals={item.totals}
+              otherTokens={otherRequestTokens(item)}
+              cacheWriteReported={item.cacheWriteReported}
+            />
           </View>
         ) : null}
       </View>
@@ -661,17 +688,13 @@ function Footnotes(props: {
   const { summary } = props;
   const gt = useGT();
   const locale = useFormattingLocale();
-  const otherTokens =
-    summary.otherTokens === null
-      ? 0
-      : summary.otherTokens.inputTokens + summary.otherTokens.outputTokens;
   const unmeasured = summary.unmeasuredTurns;
   const unpriced = summary.unpricedTurns;
   const remote = props.usage.remoteDelegations.length;
   const notes = [
-    otherTokens === 0
+    summary.otherTokens === 0
       ? null
-      : gt`Not in the totals: ${{ tokens: formatTokens(otherTokens, locale) }} tokens for compaction and built-in subagents.`,
+      : gt`${{ tokens: formatTokens(summary.otherTokens, locale) }} tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out.`,
     unmeasured === 0
       ? null
       : gt`${plural(

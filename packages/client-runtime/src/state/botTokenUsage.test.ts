@@ -41,11 +41,17 @@ const usage = (overrides: Partial<BotTokenUsage>): BotTokenUsage => ({
 });
 
 describe("summarizeBotTokenUsage", () => {
-  it("splits what the user asked for from the bot's own work, running counts included", () => {
+  it("splits what the user asked for from the bot's own work, running counts and other requests included", () => {
     const summary = summarizeBotTokenUsage(
       usage({
         items: [
-          item({ key: "main", source: "main", totals: totals(10, 100, 5, 20), costUsd: 1.5 }),
+          item({
+            key: "main",
+            source: "main",
+            totals: totals(10, 100, 5, 20),
+            costUsd: 1.5,
+            otherTokens: { inputTokens: 7, outputTokens: 3 },
+          }),
           item({ key: "routine:a", source: "routine", totals: totals(1, 10, 0, 2), costUsd: null }),
           item({
             key: "delegation:b",
@@ -65,7 +71,9 @@ describe("summarizeBotTokenUsage", () => {
         ],
       }),
     );
-    expect(summary.live).toEqual({ asked: 135, own: 13 + 70 + 10, costUsd: 2.25 });
+    expect(summary.live).toEqual({ asked: 135 + 10, own: 13 + 70 + 10, costUsd: 2.25 });
+    expect(summary.tokens).toBe(135 + 10 + 13 + 70);
+    expect(summary.otherTokens).toBe(10);
     expect(summary.costUsd).toBe(2);
     expect(summary.groups.map((group) => [group.source, group.costUsd])).toEqual([
       ["main", 1.5],

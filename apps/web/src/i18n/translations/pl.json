@@ -25891,13 +25891,6 @@
   "311e5d0b7f459a5f": ["kontekst ", ["tokens"]],
   "a11fa822d8a1c7f4": "liczone po zakończeniu tury",
   "fc934bd22f76b206": [["tokens"], " do tej pory"],
-  "5e386a786e68737b": [
-    "Kompakcja i wbudowane subagenty: ",
-    ["input"],
-    " na wejściu, ",
-    ["output"],
-    " na wyjściu. Nie wliczono do sum."
-  ],
   "bee99468b8256bd6": "Szacunek według cennika API. Plan subskrypcyjny jest rozliczany inaczej.",
   "0e01074cc43f8d7d": "Szacowany koszt",
   "8a7787e36d302109": "Nieznany",
@@ -25962,14 +25955,14 @@
       }
     ]
   ],
-  "0e03c68fcddc00fc": [
-    "Poza sumami: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokenów na kompaktowanie i wbudowane subagenty."
+    " tokenów pochodzi z innych żądań tego samego agenta, takich jak kompaktowanie i subagenci. Nie mają podziału na cache, więc koszt ich nie uwzględnia."
   ],
   "0d7bc4a6b90d1832": "Wątki uruchomione przez bota nie są liczone.",
   "dd47d3df97fd884f": "Nie udało się odczytać użycia tokenów.",
   "fc54abde6d3c42ba": "Brak użycia tokenów w tym okresie.",
+  "197fd42be3cfb3d1": "Inne żądania",
   "6382e57e6c65d60a": "Główna",
   "58f90f8d734c4452": "Rutyny",
   "59d87b787ed2f50c": "Zadania oddelegowane",

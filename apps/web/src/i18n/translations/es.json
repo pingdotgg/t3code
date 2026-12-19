@@ -24196,13 +24196,6 @@
   "311e5d0b7f459a5f": ["contexto ", ["tokens"]],
   "a11fa822d8a1c7f4": "se cuenta al terminar el turno",
   "fc934bd22f76b206": [["tokens"], " hasta ahora"],
-  "5e386a786e68737b": [
-    "Compactación y subagentes integrados: ",
-    ["input"],
-    " de entrada, ",
-    ["output"],
-    " de salida. No se incluye en los totales."
-  ],
   "bee99468b8256bd6": "Estimación según los precios de lista de la API. Un plan de suscripción se factura de otra forma.",
   "0e01074cc43f8d7d": "Coste estimado",
   "8a7787e36d302109": "Desconocido",
@@ -24252,14 +24245,14 @@
       }
     ]
   ],
-  "0e03c68fcddc00fc": [
-    "Fuera de los totales: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokens de compactación y subagentes integrados."
+    " tokens provienen de otras solicitudes del mismo agente, como la compactación y los subagentes. No tienen desglose de caché, así que el coste no los incluye."
   ],
   "0d7bc4a6b90d1832": "No se cuentan los hilos que inició el bot.",
   "dd47d3df97fd884f": "No se pudo leer el uso de tokens.",
   "fc54abde6d3c42ba": "No hay uso de tokens en este periodo.",
+  "197fd42be3cfb3d1": "Otras solicitudes",
   "6382e57e6c65d60a": "Principal",
   "58f90f8d734c4452": "Rutinas",
   "59d87b787ed2f50c": "Delegaciones",

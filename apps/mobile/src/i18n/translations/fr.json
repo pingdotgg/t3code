@@ -14726,6 +14726,7 @@
   "341fb96f3b34be88": [["hour"], " aujourd’hui"],
   "5f147898039c1cbb": [["hour"], " hier"],
   "5b1bfab58992edac": "Utilisation dans le temps",
+  "197fd42be3cfb3d1": "Autres requêtes",
   "0f80253bfc75844a": "Détail",
   "78026a1190107d3a": "Par source",
   "afa080e52a3fa77e": "Par élément",
@@ -14741,10 +14742,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " de contexte"],
-  "0e03c68fcddc00fc": [
-    "Hors totaux : ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " tokens pour le compactage et les sous-agents intégrés."
+    " tokens proviennent d’autres requêtes du même agent, comme le compactage et les sous-agents. Ils n’ont pas de répartition du cache, donc le coût ne les inclut pas."
   ],
   "43152c9559d7130e": [
     [

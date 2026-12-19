@@ -253,6 +253,20 @@ const seed = Effect.gen(function* () {
       turnTokenUsage: usage({ inputTokens: 100, outputTokens: 10, models: ["claude-x"] }),
     },
   });
+  // Only other requests of the same process: its hour still gets a bucket.
+  yield* turn({
+    threadId: ROOT,
+    runId: "run-routine",
+    completedAt: "2026-12-19T08:10:00.000Z",
+    payload: {
+      turnTokenUsage: usage({
+        inputTokens: 0,
+        outputTokens: 0,
+        models: ["claude-x"],
+        otherUsage: { inputTokens: 7, outputTokens: 1 },
+      }),
+    },
+  });
   yield* run(ROOT, "run-deleted-task", [
     { at: "2026-12-19T11:15:00.000Z", scheduledTaskId: "task-gone" },
   ]);
@@ -459,6 +473,20 @@ it.effect("attributes a bot thread's turns to main, routines, and delegations", 
 
     assert.strictEqual(item("routine:task-daily").title, "Daily digest");
     assert.strictEqual(item("routine:task-daily").costUsd, 120);
+    assert.deepStrictEqual(item("routine:task-daily").otherTokens, {
+      inputTokens: 7,
+      outputTokens: 1,
+    });
+    assert.isTrue(
+      pricedTurns.every(
+        (turn) =>
+          turn.totals.uncachedInputTokens +
+            turn.totals.cachedInputTokens +
+            turn.totals.cacheCreationTokens +
+            turn.totals.outputTokens >
+          0,
+      ),
+    );
     assert.strictEqual(item("routine:task-gone").title, null);
     assert.strictEqual(item("routine:task-gone").costUsd, null);
     assert.strictEqual(item("routine:task-gone").unpricedTurns, 1);
@@ -475,7 +503,8 @@ it.effect("attributes a bot thread's turns to main, routines, and delegations", 
 
     assert.deepStrictEqual(usageRead.hours, [
       { hourStart: "2026-12-18T12:00:00.000Z", main: 10, routine: 0, delegation: 0 },
-      { hourStart: "2026-12-19T10:00:00.000Z", main: 1100, routine: 0, delegation: 0 },
+      { hourStart: "2026-12-19T08:00:00.000Z", main: 0, routine: 7 + 1, delegation: 0 },
+      { hourStart: "2026-12-19T10:00:00.000Z", main: 1100 + 55, routine: 0, delegation: 0 },
       { hourStart: "2026-12-19T11:00:00.000Z", main: 33, routine: 116, delegation: 1330 },
     ]);
     assert.deepStrictEqual(usageRead.remoteDelegations, [

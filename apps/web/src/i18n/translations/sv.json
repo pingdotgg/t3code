@@ -24029,13 +24029,6 @@
   "311e5d0b7f459a5f": ["kontext ", ["tokens"]],
   "a11fa822d8a1c7f4": "räknas när omgången är slut",
   "fc934bd22f76b206": [["tokens"], " hittills"],
-  "5e386a786e68737b": [
-    "Komprimering och inbyggda subagenter: ",
-    ["input"],
-    " indata, ",
-    ["output"],
-    " utdata. Ingår inte i totalerna."
-  ],
   "bee99468b8256bd6": "En uppskattning enligt API:ets listpriser. Ett abonnemang faktureras på ett annat sätt.",
   "0e01074cc43f8d7d": "Uppskattad kostnad",
   "8a7787e36d302109": "Okänd",
@@ -24088,14 +24081,14 @@
       }
     ]
   ],
-  "0e03c68fcddc00fc": [
-    "Inte med i summorna: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " token för komprimering och inbyggda subagenter."
+    " token kom från övriga förfrågningar från samma agent, till exempel komprimering och subagenter. De saknar cacheuppdelning, så kostnaden räknar inte med dem."
   ],
   "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
   "dd47d3df97fd884f": "Det gick inte att läsa tokenanvändningen.",
   "fc54abde6d3c42ba": "Ingen tokenanvändning under den här perioden.",
+  "197fd42be3cfb3d1": "Övriga förfrågningar",
   "6382e57e6c65d60a": "Konversation",
   "58f90f8d734c4452": "Rutiner",
   "59d87b787ed2f50c": "Delegeringar",

@@ -14718,6 +14718,7 @@
   "341fb96f3b34be88": ["heute ", ["hour"]],
   "5f147898039c1cbb": ["gestern ", ["hour"]],
   "5b1bfab58992edac": "Nutzung im Zeitverlauf",
+  "197fd42be3cfb3d1": "Sonstige Anfragen",
   "0f80253bfc75844a": "Aufschlüsselung",
   "78026a1190107d3a": "Nach Quelle",
   "afa080e52a3fa77e": "Nach Eintrag",
@@ -14733,10 +14734,9 @@
     ]
   ],
   "ede4e6ca8e8a4810": [["tokens"], " Kontext"],
-  "0e03c68fcddc00fc": [
-    "Nicht in den Summen: ",
+  "483cde36f5260aae": [
     ["tokens"],
-    " Tokens für Komprimierung und integrierte Subagenten."
+    " Tokens stammen aus sonstigen Anfragen desselben Agenten, etwa Komprimierung und Subagenten. Sie haben keine Cache-Aufteilung, daher bleiben sie bei den Kosten unberücksichtigt."
   ],
   "43152c9559d7130e": [
     [
