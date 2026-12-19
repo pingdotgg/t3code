@@ -116,6 +116,7 @@ function antigravitySecurityWarning(option: EffectAcpSchema.PermissionOption): s
 
 export function antigravityApprovalOptions(
   request: EffectAcpSchema.RequestPermissionRequest,
+  canRememberTool = false,
 ): ReadonlyArray<ProviderApprovalOption> {
   if (isAntigravityUserInputRequest(request)) return [];
   const options: ProviderApprovalOption[] = [];
@@ -126,8 +127,8 @@ export function antigravityApprovalOptions(
     options.push({ decision: "accept", label: "Allow once" });
   }
   const always = optionWithKind("allow_always");
-  if (always) {
-    const warning = antigravitySecurityWarning(always);
+  if (always || (once && canRememberTool)) {
+    const warning = always && antigravitySecurityWarning(always);
     options.push({
       decision: "acceptForSession",
       label: "Allow for this thread",
@@ -1079,6 +1080,7 @@ export function antigravityApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
   tracked?: AcpToolCallState,
+  sessionTool?: string,
 ): AcpApprovalPresentation | undefined {
   if (
     request.subject?.type === "command" &&
@@ -1101,6 +1103,14 @@ export function antigravityApprovalPresentation(
       : requestCommand;
   if (command !== undefined) {
     return { prompt: command };
+  }
+  if (sessionTool !== undefined) {
+    const reason = request.description?.trim();
+    return {
+      requestKind: "permission",
+      prompt: sessionTool,
+      ...(reason ? { reason: boundQuestionText(reason, QUESTION_LABEL_LIMIT) } : {}),
+    };
   }
   if (
     (parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&

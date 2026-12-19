@@ -691,6 +691,7 @@ describe("readAntigravityProfileMcpNames", () => {
           ["t3-code", "other"],
           ["t3-code", "other"],
         ]);
+        expect(runtime.profileMcpNames).toEqual(new Set(["echoes"]));
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
