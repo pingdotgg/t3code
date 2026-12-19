@@ -515,6 +515,41 @@ describe("tailscale", () => {
     }),
   );
 
+  // regression: #60506 - a tailnet without HTTPS certificates fails every attempt the same way
+  // until an admin changes it, so the repair loop must not retry it every 30 seconds.
+  it.effect("manageTailscaleServe does not retry a tailnet without HTTPS every 30 seconds", () =>
+    Effect.gen(function* () {
+      let configureAttempts = 0;
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") {
+            configureAttempts += 1;
+            return {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{}}}',
+            };
+          }
+          if (args[1] === "status") return { stdout: "{}" };
+          return { stdout: "" };
+        }),
+        Layer.mock(NetService.NetService, {
+          hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+        }),
+      );
+      const scope = yield* Scope.make("sequential");
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      assert.isFalse(published);
+      assert.equal(configureAttempts, 1);
+
+      yield* TestClock.adjust(Duration.minutes(10));
+      assert.isAtMost(configureAttempts, 5, "attempts in 10 minutes with HTTPS off");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   // regression: #55136 - setting the route again can fail (no Tailscale operator, Tailscale
   // still connecting) although the route a previous run left already reaches this server.
   it.effect("manageTailscaleServe counts a route already reaching this server as published", () =>
