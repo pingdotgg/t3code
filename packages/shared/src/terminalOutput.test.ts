@@ -276,6 +276,9 @@ describe("appendTerminalOutput under adversarial output", () => {
   it("redraws a status after advancing with a literal tab", () => {
     expect(feed(["lint:   FAIL", "\r\tPASS"]).text).toBe("lint:   PASS");
     expect(feed(["a\tFAIL\n", "\u001b[A\r\tPASS"]).text).toBe("a       PASS\n");
+    expect(feed(["lint:   FAIL\u001b[12D", "\tPASS\n进\tx\n"]).text).toBe(
+      "lint:   PASS\n进      x\n",
+    );
   });
 });
 

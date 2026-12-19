@@ -911,13 +911,20 @@ class Terminal {
   }
 
   private feedPlainLines(input: string): boolean {
-    const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
+    const lines = input
+      .split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES)
+      .map((line, index) => (index > 0 && line.includes("\t") ? expandTabs(line) : line));
     if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
       return false;
     }
 
-    // Only the first line can overwrite existing cells.
-    if (lines[0]) this.write(lines[0]);
+    // Only the first line can overwrite existing cells, and its tabs move over them.
+    if (lines[0]) {
+      for (const [index, part] of lines[0].split("\t").entries()) {
+        if (index > 0) this.control(0x09);
+        if (part) this.write(part);
+      }
+    }
     const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
     for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
     for (let i = 1; i < lines.length; i += 1) {
@@ -938,7 +945,7 @@ class Terminal {
       this.row === this.lines.length - 1 &&
       input.includes("\n") &&
       // CR before LF is redundant. Leave lone CR and a pending high surrogate to the parser.
-      !/[^\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
+      !/[^\t\n\r -~\xa0-\u{10ffff}]|\r(?!\n)|[\ud800-\udbff]$/u.test(input) &&
       this.feedPlainLines(input)
     ) {
       return "";
@@ -1425,6 +1432,20 @@ const PLAIN_TEXT_ESCAPES = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|[ -/]+[0-~]
 
 export function terminalOutputPlainText(text: string): string {
   return text.replace(PLAIN_TEXT_ESCAPES, "");
+}
+
+/** Pads each tab to the next stop, for a line that starts at column 0. */
+function expandTabs(line: string): string {
+  const ascii = ASCII.test(line);
+  let col = 0;
+  let last = 0;
+  return line.replace(/\t/g, (_tab, offset: number) => {
+    col += ascii ? offset - last : textWidth(line.slice(last, offset));
+    last = offset + 1;
+    const pad = SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH);
+    col += pad;
+    return " ".repeat(pad);
+  });
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
