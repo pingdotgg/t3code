@@ -446,6 +446,7 @@ export function applyServerSettingsPatch(
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
     settingsSyncLocalOverrides: _settingsSyncLocalOverrides,
+    settingsSyncSharedItems: _settingsSyncSharedItems,
     mergeSyncedSettings: _mergeSyncedSettings,
     ...patchForMerge
   } = patch;

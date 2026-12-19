@@ -70,6 +70,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SyncedItemShareControl } from "./SyncedItemShareControl";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -1335,6 +1336,14 @@ export function ProviderInstanceCard({
         className={cn("inline-flex items-center gap-1 empty:hidden", readOnly && "opacity-50")}
       >
         {titleTailNode}
+        {environmentId !== undefined ? (
+          <SyncedItemShareControl
+            environmentId={environmentId}
+            collection="providerInstances"
+            itemId={instanceId}
+            disabled={readOnly}
+          />
+        ) : null}
         {onDelete ? (
           <Button
             type="button"

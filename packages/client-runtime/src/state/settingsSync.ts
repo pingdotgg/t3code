@@ -1,4 +1,9 @@
-import { type EnvironmentId, type SettingsSyncEntries, WS_METHODS } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type SettingsSyncEntries,
+  syncedItemCollectionForEntryKey,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { mergeSettingsSyncEntries, sameSettingsSyncEntries } from "@t3tools/shared/settingsSync";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -18,6 +23,29 @@ import { runEnvironmentRpcCommand } from "./runtime.ts";
 const SYNC_RPC_TIMEOUT = Duration.seconds(15);
 const PUSH_RETRY = { schedule: Schedule.spaced(Duration.seconds(2)), times: 1 } as const;
 
+function filterEntriesForScopes(
+  entries: SettingsSyncEntries,
+  canManageProviders: boolean,
+  canOperateScripts: boolean,
+): SettingsSyncEntries {
+  if (canManageProviders && canOperateScripts) return entries;
+  const filtered: Record<string, SettingsSyncEntries[string]> = {};
+  for (const [key, entry] of Object.entries(entries)) {
+    const collection = syncedItemCollectionForEntryKey(key);
+    if (
+      !canManageProviders &&
+      (collection === "mcpServers" ||
+        collection === "providerInstances" ||
+        collection === "usageLimitSources")
+    ) {
+      continue;
+    }
+    if (!canOperateScripts && collection === "defaultProjectScripts") continue;
+    filtered[key] = entry;
+  }
+  return filtered;
+}
+
 /**
  * Reconciles `settings.syncedSettings` across connected, writable environments in 1 RTT without a leader.
  * Merges live maps already carried on `ServerConfig` and pushes `mergeSyncedSettings` to stale peers.
@@ -27,6 +55,13 @@ const make = Effect.fn("SettingsSync.make")(function* () {
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const sessions = yield* EnvironmentSessions.EnvironmentSessions;
 
+  const canAuthorize = (environmentId: EnvironmentId, input?: unknown) =>
+    sessions.authorize(environmentId, WS_METHODS.serverUpdateSettings, input).pipe(
+      Effect.timeoutOption(SYNC_RPC_TIMEOUT),
+      Effect.map(Option.isSome),
+      Effect.orElseSucceed(() => false),
+    );
+
   const reconcile = Effect.fn("SettingsSync.reconcile")(function* (
     liveMaps: ReadonlyMap<EnvironmentId, SettingsSyncEntries>,
   ) {
@@ -35,29 +70,55 @@ const make = Effect.fn("SettingsSync.make")(function* () {
       environmentId,
       entries,
     }));
-    const authorized = yield* Effect.forEach(
+    const checked = yield* Effect.forEach(
       candidates,
       (candidate) =>
-        sessions.authorize(candidate.environmentId, WS_METHODS.serverUpdateSettings).pipe(
-          Effect.timeoutOption(SYNC_RPC_TIMEOUT),
-          Effect.map((ok) => (Option.isSome(ok) ? Option.some(candidate) : Option.none())),
-          Effect.orElseSucceed(() => Option.none<typeof candidate>()),
-        ),
+        Effect.gen(function* () {
+          if (!(yield* canAuthorize(candidate.environmentId))) return Option.none();
+          const [canManageProviders, canOperateScripts] = yield* Effect.all(
+            [
+              canAuthorize(candidate.environmentId, { patch: { mcpServers: {} } }),
+              canAuthorize(candidate.environmentId, { patch: { defaultProjectScripts: [] } }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          return Option.some({ ...candidate, canManageProviders, canOperateScripts });
+        }),
       { concurrency: "unbounded" },
     );
-    const writable = authorized.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []));
+    const writable = checked.flatMap((entry) => (Option.isSome(entry) ? [entry.value] : []));
     if (writable.length < 2) return;
 
     let merged: SettingsSyncEntries = {};
-    for (const { entries } of writable) merged = mergeSettingsSyncEntries(merged, entries);
-    const stale = writable.filter((entry) => !sameSettingsSyncEntries(entry.entries, merged));
-    if (stale.length === 0) return;
+    for (const entry of writable) {
+      merged = mergeSettingsSyncEntries(
+        merged,
+        filterEntriesForScopes(entry.entries, entry.canManageProviders, entry.canOperateScripts),
+      );
+    }
+
+    const pushes = writable.flatMap((entry) => {
+      const targetEntries = filterEntriesForScopes(
+        merged,
+        entry.canManageProviders,
+        entry.canOperateScripts,
+      );
+      const currentEntries = filterEntriesForScopes(
+        entry.entries,
+        entry.canManageProviders,
+        entry.canOperateScripts,
+      );
+      return sameSettingsSyncEntries(currentEntries, targetEntries)
+        ? []
+        : [{ environmentId: entry.environmentId, entries: targetEntries }];
+    });
+    if (pushes.length === 0) return;
 
     yield* Effect.forEach(
-      stale,
-      ({ environmentId }) =>
+      pushes,
+      ({ environmentId, entries }) =>
         runEnvironmentRpcCommand(environmentId, WS_METHODS.serverUpdateSettings, {
-          patch: { mergeSyncedSettings: merged },
+          patch: { mergeSyncedSettings: entries },
         }).pipe(
           Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
           Effect.provideService(EnvironmentSessions.EnvironmentSessions, sessions),

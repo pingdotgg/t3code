@@ -15,6 +15,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { SyncedItemShareControl } from "./SyncedItemShareControl";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
@@ -889,6 +890,14 @@ function McpGatewayServerRow({
             >
               <T context="lets agents load an MCP server again">Turn on</T>
             </Button>
+          )}
+          {project === undefined && (
+            <SyncedItemShareControl
+              environmentId={environmentId}
+              collection="mcpServers"
+              itemId={server.name}
+              disabled={!canEdit || lockedReason !== undefined}
+            />
           )}
           {onEdit && (
             <Button
