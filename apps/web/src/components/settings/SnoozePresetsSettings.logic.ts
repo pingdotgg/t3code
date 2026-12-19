@@ -41,7 +41,8 @@ export function sortSnoozeRows<K>(
 
 /**
  * Keys rows for a list that changed elsewhere: each option equal to one already shown keeps
- * that row's key, so its in-progress field state survives. The rest get fresh keys.
+ * that row's key, so its in-progress field state survives. The rest get fresh keys, as do
+ * duplicates that lost a copy, since which row was removed (and whose draft) is unknown.
  */
 export function carrySnoozeRowKeys<K>(
   current: {
@@ -51,8 +52,11 @@ export function carrySnoozeRowKeys<K>(
   next: ReadonlyArray<SnoozePresetSetting>,
   freshKeys: (count: number) => ReadonlyArray<K>,
 ): ReadonlyArray<K> {
+  const count = (list: ReadonlyArray<SnoozePresetSetting>, preset: SnoozePresetSetting) =>
+    list.filter((candidate) => Equal.equals(candidate, preset)).length;
   const claimed = new Set<number>();
   const matches = next.map((preset) => {
+    if (count(current.presets, preset) > count(next, preset)) return -1;
     const index = current.presets.findIndex(
       (candidate, at) => !claimed.has(at) && Equal.equals(candidate, preset),
     );
