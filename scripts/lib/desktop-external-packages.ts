@@ -5,6 +5,7 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
   "@clerk/electron-passkeys",
   "electron-webauthn",
   "ffi-rs",
+  "objc-js",
   "koffi",
   "@koromix/",
   "@yuuang/",

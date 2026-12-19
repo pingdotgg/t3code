@@ -74,6 +74,7 @@ function makeFakeBrowserWindow() {
   let zoomLevel = 0;
   const webContents = {
     id: 1,
+    ipc: { on: vi.fn(), handle: vi.fn() },
     session: {
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
@@ -954,6 +955,10 @@ describe("DesktopWindow", () => {
         assert.deepEqual(
           [options?.width, options?.height, options?.titleBarStyle],
           [1024, 800, "hiddenInset"],
+        );
+        assert.strictEqual(
+          options?.webPreferences?.preload,
+          "/repo/apps/desktop/dist-electron/thread-popout-preload.cjs",
         );
         assert.deepEqual(openHandler(popout), { action: "deny" });
 

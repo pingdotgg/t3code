@@ -31,6 +31,7 @@ import {
 import {
   createPendingUserInputVoicePersistentDraft,
   hasActiveVoiceInputForQuestionRequest,
+  holdQuestionAttachmentPreparation,
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
   trackPendingUserInputRequest,
@@ -3798,6 +3799,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
+  const onMailDrop = (event: React.DragEvent<HTMLElement>) => {
+    const delivery = view.desktopBridge?.takeDroppedMail?.();
+    if (!delivery) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (speechInput.freezesEditor) return true;
+    const draftKey = attachmentTargetKeyRef.current;
+    const questionPreparation = questionAttachmentTarget
+      ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
+      : null;
+    void pendingDraftWork
+      .stageAttachment(draftKey, async () => {
+        const mail = await delivery;
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
+          return false;
+        if (questionPreparation && !questionPreparation.owns()) return false;
+        if (!mail) {
+          toastManager.add({ type: "error", title: gt`Unable to add to chat` });
+          return false;
+        }
+        const { staged } = await stageComposerAttachments([
+          new File([mail.bytes], mail.name, { type: "message/rfc822" }),
+        ]);
+        return staged > 0;
+      })
+      .finally(() => questionPreparation?.release());
+    return true;
+  };
+
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
@@ -4888,7 +4918,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }}
       onDropCapture={(event) => {
         if (isInsideRestingComposerControlScope(event.target)) return;
-        composerMentionDragHandlers.onDrop(event);
+        if (!onMailDrop(event)) composerMentionDragHandlers.onDrop(event);
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
       data-chat-composer-form="true"
