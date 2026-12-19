@@ -54,6 +54,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { turnTokenCounts } from "../usage/turnTokenCounts.ts";
 import { createOverrideRateTable, priceUsage, type RateTable } from "../usage/usagePricing.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import {
   CONTINUITY_POLICY_VERSION,
   buildCausalKey,
@@ -549,6 +550,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const settings = yield* ServerSettings.ServerSettingsService;
   const workspaceIsolation = yield* WorkspaceIsolation.make;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const attentionOpt = yield* Effect.serviceOption(
     AttentionProjectionService.AttentionProjectionService,
   );
@@ -1209,7 +1211,17 @@ const make = Effect.gen(function* () {
             activeLeases,
             ...(contract?.baseHeadSha === undefined ? {} : { baseHeadSha: contract.baseHeadSha }),
           });
-          workspace = inspected.info;
+          // The agent may also write to these folders, but leases and scope checks cover only the cwd.
+          const reachesOtherFolders = yield* workspaceFolders
+            .forThread({ projectId: shell.projectId, worktreePath: shell.worktreePath })
+            .pipe(
+              Effect.map((reachable) => reachable.extraRoots.length > 0),
+              Effect.orElseSucceed(() => true),
+            );
+          workspace = {
+            ...inspected.info,
+            isIsolatedWorktree: inspected.info.isIsolatedWorktree && !reachesOtherFolders,
+          };
           workspaceCapped = inspected.capped;
           hasEscapingSymlink = inspected.hasEscapingSymlink;
           hasOutOfScopeDirtyPaths =
@@ -2491,7 +2503,7 @@ const make = Effect.gen(function* () {
 
   const detectContractScopeViolation = Effect.fn(
     "ThreadContinuityService.detectContractScopeViolation",
-  )(function* (contract: ContinuityContract, effectiveCwd: string | null, leaseKey?: string) {
+  )(function* (contract: ContinuityContract, effectiveCwd: string | null, leaseKey: string) {
     const wt = yield* workspaceIsolation.inspectWorkingTreePaths(effectiveCwd, {
       baseHeadSha: contract.baseHeadSha,
     });
@@ -2522,28 +2534,13 @@ const make = Effect.gen(function* () {
       if (outOfScope !== undefined) {
         return "Continuity pilot run modified files outside contract allowedPaths.";
       }
-      const baseline = leaseKey === undefined ? undefined : admissionIgnoredBaselines.get(leaseKey);
-      if (baseline !== undefined) {
-        for (const [ignoredPath, tag] of wt.ignoredSnapshot) {
-          if (baseline.get(ignoredPath) === tag) continue;
-          const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
-          if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
-            return "Continuity pilot run modified gitignored files outside contract allowedPaths.";
-          }
-        }
-        for (const ignoredPath of baseline.keys()) {
-          if (wt.ignoredSnapshot.has(ignoredPath)) continue;
-          const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
-          if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
-            return "Continuity pilot run deleted gitignored files outside contract allowedPaths.";
-          }
-        }
-      } else {
-        for (const ignoredPath of wt.ignoredSnapshot.keys()) {
-          if (ignoredPath.endsWith("/")) continue;
-          if (!isGitPathWithinAllowedPaths(ignoredPath, contract.allowedPaths)) {
-            return "Continuity pilot run has unverified gitignored files outside contract allowedPaths.";
-          }
+      // A restart loses the baseline; every ignored path then counts as changed.
+      const baseline = admissionIgnoredBaselines.get(leaseKey) ?? new Map<string, string>();
+      for (const ignoredPath of new Set([...baseline.keys(), ...wt.ignoredSnapshot.keys()])) {
+        if (baseline.get(ignoredPath) === wt.ignoredSnapshot.get(ignoredPath)) continue;
+        const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
+        if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
+          return "Continuity pilot run changed gitignored files outside contract allowedPaths.";
         }
       }
     }
@@ -2567,12 +2564,12 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${threadId}
           AND admitted_run_id = ${runId}
           AND released_at IS NULL
-      `.pipe(Effect.orElseSucceed(() => []));
+      `.pipe(Effect.mapError(mapSqlError("finalizeTerminalLeaseRun.lease")));
       const lease = boundLeases[0];
       if (lease !== undefined) {
         const contractRows = yield* sql<ContractRow>`
           SELECT * FROM thread_continuity_contracts WHERE contract_id = ${lease.contract_id}
-        `.pipe(Effect.orElseSucceed(() => []));
+        `.pipe(Effect.mapError(mapSqlError("finalizeTerminalLeaseRun.contract")));
         const contract = contractRows[0] === undefined ? null : toContract(contractRows[0]);
         if (contract !== null) {
           const shell = yield* threads

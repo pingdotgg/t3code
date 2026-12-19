@@ -3,7 +3,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_THREAD_CONTINUITY_CONFIG,
@@ -23,13 +25,19 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import {
   makeRun,
   makeThread,
@@ -158,6 +166,20 @@ function makeHarness(options: { readonly name: string; readonly config?: ThreadC
     }),
   } as unknown as ProjectService.ProjectService["Service"]);
 
+  const layerWorkspaceFolders = WorkspaceFolders.layer.pipe(
+    Layer.provideMerge(TaskFolderStore.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectStore.layer,
+        GitVcsDriver.layer.pipe(
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "continuity-" })),
+        ),
+      ),
+    ),
+    Layer.provide(Layer.mergeAll(databaseLayer, NodeServices.layer, NodeCrypto.layer)),
+  );
+
   const serviceDeps = Layer.mergeAll(
     baseRuntime,
     databaseLayer,
@@ -165,6 +187,7 @@ function makeHarness(options: { readonly name: string; readonly config?: ThreadC
     recordingThreads,
     stubGit,
     stubProjects,
+    layerWorkspaceFolders,
     NodeFileSystem.layer,
   );
 
@@ -1637,65 +1660,104 @@ describe("ThreadContinuityService", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, Path.layer))),
   );
 
-  it.effect(
-    "pauses contract when a pilot run deletes a gitignored file outside allowedPaths",
-    () => {
-      const harness = makeHarness({
-        name: "continuity-r4-deleted-ignored",
-        config: {
-          ...DEFAULT_THREAD_CONTINUITY_CONFIG,
-          mode: "pilot",
-          maxCostUsdPerObjective: 10,
-          allowIsolatedWorktreeEdits: true,
-        },
-      });
-      return Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-continuity-r4-del-" });
-        const git = (args: ReadonlyArray<string>) =>
-          NodeChildProcess.execFileSync("git", [...args], {
-            cwd: dir,
-            encoding: "utf8",
-          });
-        git(["init"]);
-        git(["config", "user.email", "test@example.com"]);
-        git(["config", "user.name", "Test"]);
-        NodeFS.mkdirSync(NodePath.join(dir, "src"), { recursive: true });
-        NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), ".env\n");
-        NodeFS.writeFileSync(NodePath.join(dir, "src", "ok.ts"), "export const x = 1;\n");
-        git(["add", ".gitignore", "src/ok.ts"]);
-        git(["commit", "-m", "init"]);
-        NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=1\n");
+  it.effect.each([
+    { change: "deletes a gitignored file", ignored: ".env", restarted: false },
+    { change: "edits a gitignored folder before a restart", ignored: "cache", restarted: true },
+  ])("pauses contract when a pilot run $change outside allowedPaths", ({ ignored, restarted }) => {
+    const harness = makeHarness({
+      name: `continuity-r4-ignored-${restarted}`,
+      config: {
+        ...DEFAULT_THREAD_CONTINUITY_CONFIG,
+        mode: "pilot",
+        maxCostUsdPerObjective: 10,
+        allowIsolatedWorktreeEdits: true,
+      },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-continuity-r4-ignored-" });
+      const dir = NodePath.join(root, "api");
+      NodeFS.mkdirSync(dir);
+      const git = (args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", [...args], {
+          cwd: dir,
+          encoding: "utf8",
+        });
+      git(["init"]);
+      git(["config", "user.email", "test@example.com"]);
+      git(["config", "user.name", "Test"]);
+      NodeFS.mkdirSync(NodePath.join(dir, "src"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), `${ignored}\n`);
+      NodeFS.writeFileSync(NodePath.join(dir, "src", "ok.ts"), "export const x = 1;\n");
+      git(["add", ".gitignore", "src/ok.ts"]);
+      git(["commit", "-m", "init"]);
+      const ignoredPath = NodePath.join(dir, ignored);
+      if (restarted) {
+        NodeFS.mkdirSync(ignoredPath);
+        NodeFS.writeFileSync(NodePath.join(ignoredPath, "state.json"), "1");
+      } else {
+        NodeFS.writeFileSync(ignoredPath, "SECRET=1\n");
+      }
 
-        yield* seedThreadWithCompletedRun("t-r4-del", {
-          runtimeMode: "auto-accept-edits",
-          worktreePath: dir,
-        });
-        const continuity = yield* ThreadContinuityService.ThreadContinuityService;
-        yield* continuity.upsertContract({
-          threadId: ThreadId.make("t-r4-del"),
-          objective: "Edit src",
-          exitCriteria: "Done",
-          nextStep: "Update src/ok.ts",
-          allowedAction: "edit_and_verify",
-          allowedPaths: ["src"],
-        });
-        const admitted = yield* continuity.admitOnce({
-          threadId: ThreadId.make("t-r4-del"),
-          expectedRunId: RunId.make("run-t-r4-del-1"),
-          dryRun: false,
-        });
-        expect(admitted.accepted).toBe(true);
-        NodeFS.unlinkSync(NodePath.join(dir, ".env"));
-        yield* continuity.handleRunTerminal(
-          ThreadId.make("t-r4-del"),
-          admitted.admittedRunId!,
-          "completed",
-        );
-        const snap = yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r4-del") });
-        expect(snap.items[0]?.contract?.status).toBe("paused");
-        expect(snap.items[0]?.lastDecisionOutcome).toBe("pilot_budget_exceeded");
-      }).pipe(Effect.provide(harness.layer));
-    },
-  );
+      const threadId = ThreadId.make("t-r4-ignored");
+      yield* seedThreadWithCompletedRun(threadId, {
+        runtimeMode: "auto-accept-edits",
+        worktreePath: dir,
+      });
+      const continuity = yield* ThreadContinuityService.ThreadContinuityService;
+      yield* continuity.upsertContract({
+        threadId,
+        objective: "Edit src",
+        exitCriteria: "Done",
+        nextStep: "Update src/ok.ts",
+        allowedAction: "edit_and_verify",
+        allowedPaths: ["src"],
+      });
+      const admit = continuity.admitOnce({
+        threadId,
+        expectedRunId: RunId.make(`run-${threadId}-1`),
+        dryRun: false,
+      });
+      // The Codex sandbox may also write to a task folder's sibling worktrees, which have no lease.
+      const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+      yield* taskFolders.put({
+        root,
+        projectId: PROJECT_ID,
+        projectRoot: "/work/main",
+        anchor: "/work",
+        projectPath: dir,
+        projectIsWorktree: true,
+        repositories: [
+          { repositoryPath: "/work/web", worktreePath: NodePath.join(root, "web"), name: "web" },
+        ],
+      });
+      expect(yield* admit).toMatchObject({
+        accepted: false,
+        reason: "shared_or_unisolated_checkout",
+      });
+      yield* taskFolders.remove(root);
+      const admitted = yield* admit;
+      expect(admitted.accepted).toBe(true);
+
+      if (restarted) NodeFS.writeFileSync(NodePath.join(ignoredPath, "state.json"), "2");
+      else NodeFS.unlinkSync(ignoredPath);
+      const current = restarted
+        ? yield* ThreadContinuityService.ThreadContinuityService.pipe(
+            Effect.provide(Layer.fresh(ThreadContinuityService.layer)),
+          )
+        : continuity;
+      const finish = current.handleRunTerminal(threadId, admitted.admittedRunId!, "completed");
+
+      // An unreadable contract must keep the lease, so the next sweep checks the scope again.
+      yield* sql`ALTER TABLE thread_continuity_contracts RENAME TO unreadable_contracts`;
+      expect((yield* Effect.exit(finish))._tag).toBe("Failure");
+      yield* sql`ALTER TABLE unreadable_contracts RENAME TO thread_continuity_contracts`;
+
+      yield* finish;
+      const snap = yield* continuity.getSnapshot({ threadId });
+      expect(snap.items[0]?.contract?.status).toBe("paused");
+      expect(snap.items[0]?.lastDecisionOutcome).toBe("pilot_budget_exceeded");
+    }).pipe(Effect.provide(harness.layer));
+  });
 });

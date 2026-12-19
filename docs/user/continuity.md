@@ -13,7 +13,7 @@ Open **Continuity** from the sidebar or the command palette. Threads are grouped
 A thread can resume only if you describe the finish line. Select the thread and choose **Define completion**, then enter the objective, the next authorized step and the exit criteria.
 
 - **Verify only** lets the agent check work without editing files.
-- **Edit and verify** needs a thread in its own Git worktree. Add allowed paths to limit which files it may change.
+- **Edit and verify** needs a thread in its own Git worktree. A thread that works across several repository folders does not qualify. Add allowed paths to limit which files it may change.
 
 Saving needs a readable Git repository with at most 256 changed files. In a sparse checkout, the files left out count as changed.
 
@@ -34,7 +34,7 @@ Continuity does not resume a thread when:
 - Another thread uses the same checkout, or files changed since you saved the contract.
 - A cost cap is set and a finished turn did not report its usage.
 
-Continuity checks the changed files when a resumed turn completes. If any are outside the allowed paths, it pauses the contract and leaves the files for you to review. A turn that fails may end without this check, so review its changes yourself.
+Continuity checks the changed files when a resumed turn completes. If any are outside the allowed paths, it pauses the contract and leaves the files for you to review. It also pauses the contract if the server restarted before the check and it can no longer tell whether ignored files changed. A turn that fails may end without this check, so review its changes yourself.
 
 ## Usage limits
 
