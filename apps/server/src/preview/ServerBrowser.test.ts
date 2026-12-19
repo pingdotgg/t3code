@@ -1274,6 +1274,64 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps ambient animation at full resolution with fewer frames until the page idles", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const screencastCalls = () =>
+        session.send.mock.calls
+          .filter(([method]) => method === "Page.startScreencast")
+          .map(([, params]) => params);
+
+      // An animated background repaints continuously while nobody scrolls.
+      for (let sessionId = 1; sessionId <= 40; sessionId += 1) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from(`ambient-${sessionId}`).toString("base64"),
+          sessionId,
+          metadata: {},
+        });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+      }
+
+      expect(screencastCalls()).toContainEqual({
+        format: "jpeg",
+        quality: 50,
+        maxWidth: 640,
+        maxHeight: 400,
+      });
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+        everyNthFrame: 6,
+      });
+
+      // The animation stops: the stream returns to every frame and sends a crisp still.
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+      });
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        true,
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("pushes a crisp still when motion exits on slowdown and the page goes idle", () =>
   Effect.scoped(
     Effect.gen(function* () {

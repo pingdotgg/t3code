@@ -137,6 +137,10 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+// Motion that outlasts this without a viewer scroll is ambient animation (an animated background,
+// a spinner): it keeps full resolution at a reduced frame rate instead of staying downscaled.
+const SCREENCAST_MOTION_MAX_MS = 1000;
+const SCREENCAST_AMBIENT_FRAME_STRIDE = 6;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -3851,6 +3855,8 @@ const make = Effect.gen(function* () {
       data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    let ambient = false;
+    let motionStartedAt = 0;
     let streamPaused = input.paused === true;
     let streamGeneration = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3870,6 +3876,7 @@ const make = Effect.gen(function* () {
             quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
             maxWidth: Math.max(1, Math.round(maxWidth * screencastScale)),
             maxHeight: Math.max(1, Math.round(maxHeight * screencastScale)),
+            ...(ambient ? { everyNthFrame: SCREENCAST_AMBIENT_FRAME_STRIDE } : {}),
           })
           .catch(constVoid);
       });
@@ -3892,10 +3899,11 @@ const make = Effect.gen(function* () {
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (viewerClosed || streamPaused || (!motion && !ambient && !mayHaveDropped)) return;
         mayHaveDropped = false;
-        if (motion) {
+        if (motion || ambient) {
           motion = false;
+          ambient = false;
           recentFrames.length = 0;
           void startScreencast(1);
         }
@@ -4069,9 +4077,26 @@ const make = Effect.gen(function* () {
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
+      if (ambient && arrivedAt - viewer.scrolledAt <= SCREENCAST_SETTLE_MS) {
+        // A scroll during ambient animation gets the responsive motion path back.
+        ambient = false;
+        recentFrames.length = 0;
+        void startScreencast(1);
+      } else if (!motion && !ambient && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
+        motionStartedAt = arrivedAt;
         void startScreencast(0.5);
+      } else if (
+        motion &&
+        arrivedAt - motionStartedAt >= SCREENCAST_MOTION_MAX_MS &&
+        arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS
+      ) {
+        motion = false;
+        ambient = true;
+        // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
+        mayHaveDropped = true;
+        recentFrames.length = 0;
+        void startScreencast(1);
       } else if (
         motion &&
         recentFrames.length <= 2 &&
@@ -4113,6 +4138,7 @@ const make = Effect.gen(function* () {
             mayHaveDropped = false;
             recentFrames.length = 0;
             screencastScale = 1;
+            ambient = false;
             lastFrameData = null;
             const stopping = viewer.pause();
             const releasing =
