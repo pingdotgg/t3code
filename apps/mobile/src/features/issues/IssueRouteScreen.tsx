@@ -33,6 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
@@ -831,6 +832,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onHeightChange={setComposerHeight}
                   onFocusChange={setComposerFocused}
                 />
+                <ScrawlMask />
               </View>
             </KeyboardStickyView>
           ) : null}

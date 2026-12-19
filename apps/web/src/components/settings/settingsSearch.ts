@@ -772,10 +772,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("voice speech vad silero pauses noise")],
   },
   {
-    id: "remove-filler-words",
-    title: msg("Remove filler words"),
+    id: "speech-cleanup-style",
+    title: msg("Cleanup style"),
     to: "/settings/voice",
-    searchTerms: [msg("voice speech transcription hesitation um uh cleanup")],
+    searchTerms: [
+      msg("Remove filler words"),
+      msg("Casual"),
+      msg("Clean"),
+      msg("voice speech transcription hesitation um uh cleanup"),
+    ],
   },
   {
     id: "speech-post-processing",

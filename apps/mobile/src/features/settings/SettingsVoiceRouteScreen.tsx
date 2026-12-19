@@ -1,3 +1,5 @@
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { uuidv4 } from "../../lib/uuid";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -241,6 +243,8 @@ export function SettingsVoiceRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const { grant, environments, isReady, grantEnvironment } = useGrantEnvironment();
+  const prefs = AsyncResult.getOrElse(preferences, () => null);
+  const style = prefs?.speechCleanupStyle ?? "clean";
   // An environment whose cloud sheet is open; it may not hold the grant yet.
   const [cloudSheet, setCloudSheet] = useState<EnvironmentId | null>(null);
   // A sheet whose environment lost cloud transcription is gone, so its pending choice is too.
@@ -290,6 +294,37 @@ export function SettingsVoiceRouteScreen() {
             }
             disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
+          />
+        </SettingsSection>
+        <SettingsSection
+          title={gt`Cleanup style`}
+          footer={
+            style === "off"
+              ? gt`Keep the original transcript and skip model cleanup.`
+              : style === "casual"
+                ? gt`Remove fillers and keep short prompts conversational.`
+                : gt`Remove fillers and use standard punctuation and capitalization.`
+          }
+        >
+          <SegmentedControl
+            size="large"
+            className="mx-3 mt-3"
+            options={[
+              { value: "off", label: gt`Off` },
+              { value: "casual", label: gt`Casual` },
+              { value: "clean", label: gt`Clean` },
+            ]}
+            selected={style}
+            onSelect={(speechCleanupStyle) => void savePreferences({ speechCleanupStyle })}
+          />
+          <SettingsSwitchRow
+            label={gt`Clean up transcripts`}
+            subtitle={gt`Send only dictated text to the cleanup model on the draft’s environment.`}
+            value={style !== "off" && Boolean(prefs?.speechCleanupGrant)}
+            disabled={!prefs || preferences.waiting || style === "off"}
+            onValueChange={(enabled) =>
+              void savePreferences({ speechCleanupGrant: enabled ? uuidv4() : null })
+            }
           />
         </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>

@@ -31,7 +31,7 @@ import {
   speechRecognitionWords,
 } from "./customWords.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
-import { removeSpeechFillerWords } from "./fillerWords.ts";
+import { cleanSpeechTranscript, speechCleanupStyle } from "@t3tools/shared/speechCleanup";
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
@@ -642,19 +642,21 @@ const make = Effect.gen(function* () {
     modelId: string,
     terms: ReadonlyArray<string>,
   ) {
-    if (!options.speechRemoveFillerWords) return text.trim();
+    const style = speechCleanupStyle(options);
+    if (style === "off") return text.trim();
     const cue = options.speechCorrectionWord?.trim() ?? "";
     if (language?.split(/[-_]/, 1)[0]?.toLowerCase() === "en") {
       const cleaned = yield* cleanupTagger.clean({
         text,
+        style: style === "casual" ? "casual" : "prose",
         asr: /parakeet/i.test(modelId) ? "parakeet" : "qwen3",
         terms: [...(options.speechHints ?? []), ...terms, cue],
       });
       // The correction cue is kept for the separately consented cleanup pass.
       if (cleaned !== undefined && countCue(cleaned, cue) === countCue(text, cue))
-        return cleaned.trim();
+        return cleanSpeechTranscript(cleaned, options.speechCleanupStyle, language, cue);
     }
-    return removeSpeechFillerWords(text, language, options.speechCorrectionWord).trim();
+    return cleanSpeechTranscript(text, options.speechCleanupStyle, language, cue);
   });
 
   // Prewarm: loads the selected model and Silero when installed. It holds no busy slot, so a
@@ -814,7 +816,7 @@ const make = Effect.gen(function* () {
               dictionary,
             );
             return yield* finalizeTranscript(
-              correct(result.text),
+              options.speechCleanupStyle === "off" ? result.text : correct(result.text),
               options,
               translateToEnglish ? "en" : language === "auto" ? undefined : language,
               definition.id,
@@ -1055,7 +1057,7 @@ const make = Effect.gen(function* () {
             );
         }
         finished = true;
-        return correct(text);
+        return options.speechCleanupStyle === "off" ? text : correct(text);
       }).pipe(
         Effect.flatMap((text) =>
           finalizeTranscript(

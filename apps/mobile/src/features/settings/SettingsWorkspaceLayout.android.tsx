@@ -5,6 +5,7 @@ import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { PaneContext } from "../../components/ui/Pane";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "../layout/workspace/AndroidWorkspaceTabsProvider";
 import { SettingsListScreen } from "./SettingsRouteScreen";
@@ -30,6 +31,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
             <PaneContext value="sidebar">
               <NavigationRouteContext value={route}>
                 <SettingsListScreen sidebar selected={root?.settingsPage ?? null} />
+                <ScrawlMask />
               </NavigationRouteContext>
             </PaneContext>
           </View>

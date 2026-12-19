@@ -1,3 +1,5 @@
+import type { SpeechCleanupStyle } from "@t3tools/contracts";
+import { cleanSpeechTranscript } from "@t3tools/shared/speechCleanup";
 import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
 import { getNativeLocales, msg } from "gt-react-native";
@@ -9,12 +11,17 @@ import {
   type PreparedVoiceTranscription,
   type VoiceTranscriber,
   type VoiceTranscriptionOptions,
+  type VoiceTranscriptSegment,
 } from "@t3tools/client-runtime/voice-input";
 
 interface AppleSpeechModule {
   isAppleSpeechAvailable?: () => boolean;
   prepareAppleSpeech: (locale: string) => Promise<string | null>;
   transcribeWithAppleSpeech: (uri: string, locale: string) => Promise<string>;
+  transcribeAppleSpeechSegments?: (
+    uri: string,
+    locale: string,
+  ) => Promise<ReadonlyArray<VoiceTranscriptSegment>>;
 }
 
 const native = requireOptionalNativeModule<AppleSpeechModule>("T3VoiceTranscription");
@@ -44,7 +51,7 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
 async function prepareVoiceTranscription(
   native: AppleSpeechModule,
   locales: readonly string[],
-  { signal }: VoiceTranscriptionOptions,
+  { signal, onSegments, cleanupStyle = "clean" }: VoiceTranscriptionOptions,
 ): Promise<PreparedVoiceTranscription> {
   throwIfVoiceTranscriptionAborted(signal);
   if (!native?.isAppleSpeechAvailable?.()) {
@@ -85,7 +92,14 @@ async function prepareVoiceTranscription(
       return null;
     },
     transcribe: async (uri, options) =>
-      transcribeVoiceRecording(native, uri, await ready(options.signal), options),
+      transcribeVoiceRecording(
+        native,
+        uri,
+        await ready(options.signal),
+        options.signal,
+        onSegments,
+        cleanupStyle,
+      ),
   };
 }
 
@@ -137,13 +151,36 @@ async function transcribeVoiceRecording(
   native: AppleSpeechModule,
   uri: string,
   locale: string,
-  { signal }: VoiceTranscriptionOptions,
+  signal: AbortSignal,
+  onSegments: VoiceTranscriptionOptions["onSegments"],
+  style: SpeechCleanupStyle,
 ): Promise<string> {
   try {
     throwIfVoiceTranscriptionAborted(signal);
+    if (onSegments && native.transcribeAppleSpeechSegments) {
+      const raw = await native.transcribeAppleSpeechSegments(uri, locale);
+      throwIfVoiceTranscriptionAborted(signal);
+      const segments =
+        style === "off"
+          ? raw
+          : raw
+              .map((segment) => ({
+                ...segment,
+                text: cleanSpeechTranscript(segment.text, style, locale),
+              }))
+              .filter((segment) => segment.text.length > 0);
+      if (
+        segments.every(
+          ({ startMs, endMs }) =>
+            Number.isFinite(startMs) && startMs >= 0 && Number.isFinite(endMs) && endMs > startMs,
+        )
+      )
+        onSegments(segments);
+      return cleanSpeechTranscript(raw.map(({ text }) => text).join(" "), style, locale);
+    }
     const text = await native.transcribeWithAppleSpeech(uri, locale);
     throwIfVoiceTranscriptionAborted(signal);
-    return text;
+    return cleanSpeechTranscript(text, style, locale);
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
     throw wrapError("transcription-failed", msg("Voice transcription failed."), error);

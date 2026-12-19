@@ -42,7 +42,7 @@ import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./s
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
-import { removeSpeechFillerWords } from "./fillerWords.ts";
+import { cleanSpeechTranscript, speechCleanupStyle } from "@t3tools/shared/speechCleanup";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
@@ -258,7 +258,7 @@ function audioBody(
     if (language !== "auto") form.set("format", "true");
     form.set(
       "filler_words",
-      String(!options.speechRemoveFillerWords || Boolean(options.speechCorrectionWord)),
+      String(speechCleanupStyle(options) === "off" || Boolean(options.speechCorrectionWord)),
     );
     if (!options.speechSilenceFiltering) form.set("vad_threshold", "0");
   }
@@ -860,11 +860,16 @@ export const layer = Layer.effect(
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
-        const corrected = applySpeechAliases(text, options.speechCustomWords);
-        return (
-          options.speechRemoveFillerWords
-            ? removeSpeechFillerWords(corrected, language, options.speechCorrectionWord)
-            : corrected
+        const corrected =
+          options.speechCleanupStyle === "off"
+            ? text
+            : applySpeechAliases(text, options.speechCustomWords);
+        if (speechCleanupStyle(options) === "off") return corrected.trim();
+        return cleanSpeechTranscript(
+          corrected,
+          options.speechCleanupStyle,
+          language,
+          options.speechCorrectionWord,
         ).trim();
       },
       (effect, provider) =>

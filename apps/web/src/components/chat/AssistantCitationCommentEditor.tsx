@@ -230,7 +230,7 @@ export function AssistantCitationCommentEditor({
         (speech.state.phase === "recording" || speech.state.phase === "transcribing") ? (
           <ComposerDictationLevel
             ownerKey={speech.ownerKey}
-            live={speech.state.phase === "recording"}
+            phase={speech.state.phase}
             size="compact"
           />
         ) : null}

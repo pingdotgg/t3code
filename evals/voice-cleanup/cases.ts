@@ -1,5 +1,19 @@
+import { CASUAL_SPEECH_POST_PROCESSING_PROMPT } from "@t3tools/contracts";
+
 // Synthetic examples of the correction and draft insertion workflows in the voice input guide.
 export const cases = [
+  {
+    id: "casual-prompt",
+    source: "Casual dictation style for short coding prompts",
+    instructions: CASUAL_SPEECH_POST_PROCESSING_PROMPT,
+    transcript: "Can you check the iOS API? I like C, I really really do.",
+    before: "",
+    selection: "",
+    after: "",
+    cue: "",
+    rubric:
+      "Keep the question, iOS, API, I like C and repeated emphasis. Do not answer or formalize the prompt.",
+  },
   {
     id: "json-reply",
     source: "#32049: prompt-only providers returned plain text instead of the decoded JSON object",

@@ -53,6 +53,7 @@ import {
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
+import { ScrawlWorkspace } from "./features/files/scrawl/ScrawlWorkspace";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
@@ -137,6 +138,7 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import { SettingsMarkupRouteScreen } from "./features/settings/SettingsMarkupRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import {
@@ -207,6 +209,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
+  SettingsMarkup: msg({ context: "drawing annotations, settings page title" })`Markup`,
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
@@ -384,6 +387,11 @@ const SETTINGS_SCREENS = {
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
     options: settingsPage(),
   }),
+  SettingsMarkup: createNativeStackScreen({
+    screen: SettingsMarkupRouteScreen,
+    linking: "settings/markup",
+    options: settingsPage(),
+  }),
   SettingsVoiceAdvanced: createNativeStackScreen({
     screen: SettingsVoiceAdvancedRouteScreen,
     linking: "settings/voice/advanced",
@@ -533,8 +541,10 @@ function RootStackLayout(props: {
                 workspaceRouteKey={workspaceLocation.routeKey}
                 workspaceRouteName={workspaceLocation.routeName}
               >
-                {props.children}
-                <HardwareKeyboardCommandOverlay />
+                <ScrawlWorkspace state={props.state}>
+                  {props.children}
+                  <HardwareKeyboardCommandOverlay />
+                </ScrawlWorkspace>
               </AdaptiveWorkspaceLayout>
             </AndroidWorkspaceTabsProvider>
           </WorkspaceConnectionStatusProvider>

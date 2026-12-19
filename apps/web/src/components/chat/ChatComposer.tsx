@@ -2467,20 +2467,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
-  const dictationLevelFloats =
-    speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
   useLayoutEffect(() => {
     setDictationPillHost(
-      dictationLevelFloats
+      voiceInputActive
         ? (composerFormRef.current?.closest<HTMLElement>('[data-chat-composer-stack="true"]') ??
             null)
         : null,
     );
-  }, [dictationLevelFloats]);
-  const dictationPill = dictationLevelFloats ? (
+  }, [voiceInputActive]);
+  const dictationPill = voiceInputActive ? (
     <div
       data-chat-composer-dictation-pill="true"
       className={cn(
@@ -2491,7 +2489,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerDictationLevelPill
         ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live={speechInput.state.phase === "recording"}
+        state={speechInput.state}
+        rawAudio={speechInput.rawAudio}
+        onCancel={speechInput.cancel}
+        onSkipPostProcessing={speechInput.skipPostProcessing}
       />
     </div>
   ) : null;
@@ -2511,7 +2512,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onStart={() => void speechInput.start()}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
         {showMic ? (
           <ComposerSpeechControls

@@ -1,4 +1,6 @@
 import {
+  advanceVoiceScope,
+  INITIAL_VOICE_SCOPE_LEVEL,
   postProcessEnvironmentTranscript,
   VoiceInputController,
   resolveVoiceInputState,
@@ -22,11 +24,13 @@ import type {
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
+import { speechCleanupStyle, speechCleanupPrompt } from "@t3tools/shared/speechCleanup";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { getClientSettings } from "../hooks/useSettings";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -141,6 +145,8 @@ export class VoiceInputSession {
     sendPending: false,
   };
   private activity = SILENT_ACTIVITY;
+  private scopeLevel = INITIAL_VOICE_SCOPE_LEVEL;
+  private elapsedSeconds: number | null = null;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
@@ -170,7 +176,8 @@ export class VoiceInputSession {
         const context = this.target?.readContext();
         if (!context) throw translatableError(msg("Voice input has no draft to record into."));
         const settings = context.clientSettings;
-        const cleanupGrant = context.cleanup ? readCleanupGrant() : null;
+        const style = context.cleanup ? speechCleanupStyle(settings) : "off";
+        const cleanupGrant = style === "off" ? null : readCleanupGrant();
         const cleanupEnabled = cleanupGrant !== null;
         const cue = cleanupEnabled && context.cleanupPrepared ? settings.speechCorrectionWord : "";
         const { speechCustomWords, speechHints } = resolveSpeechVocabulary({
@@ -184,7 +191,10 @@ export class VoiceInputSession {
           cleanup: cleanupEnabled
             ? {
                 speechCustomWords,
-                speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
+                speechPostProcessingPrompt: speechCleanupPrompt(
+                  style,
+                  settings.speechPostProcessingPrompt,
+                ),
                 ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
               }
             : null,
@@ -194,15 +204,22 @@ export class VoiceInputSession {
           speechTranslateToEnglish: settings.speechTranslateToEnglish,
           speechCustomWords,
           ...(speechHints.length > 0 ? { speechHints } : {}),
-          speechRemoveFillerWords: settings.speechRemoveFillerWords,
+          speechCleanupStyle: style,
+          speechRemoveFillerWords: style !== "off",
           ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
           speechSilenceFiltering: settings.speechSilenceFiltering,
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
       onLevel: (level: number) => {
+        const { recordingStartedAt } = this.snapshot;
+        // Capture teardown emits a synthetic zero after Stop.
+        if (this.disposed || recordingStartedAt === null) return;
+        const db = level > 0 ? 20 * Math.log10(level / 4) : -120;
+        this.scopeLevel = advanceVoiceScope(this.scopeLevel, db, 50);
+        this.elapsedSeconds = Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1000));
         this.levelHistory.copyWithin(0, 1);
-        this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
+        this.levelHistory[VOICE_LEVEL_HISTORY - 1] = this.scopeLevel.energy;
         for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
@@ -226,12 +243,11 @@ export class VoiceInputSession {
       options,
     ) => {
       const preferences = recordingPreferences;
-      if (
-        !preferences?.cleanup ||
-        !hasAudioConsent() ||
-        preferences.cleanupGrant !== readCleanupGrant() ||
-        this.target?.ownerKey !== options.draft.ownerKey
-      )
+      const canSend = () =>
+        hasAudioConsent() &&
+        preferences?.cleanupGrant === readCleanupGrant() &&
+        speechCleanupStyle(getClientSettings()) !== "off";
+      if (!preferences?.cleanup || !canSend() || this.target?.ownerKey !== options.draft.ownerKey)
         return null;
       if (!preferences.cleanupPrepared)
         return Promise.reject(
@@ -243,7 +259,7 @@ export class VoiceInputSession {
           transcript,
           cleanupContext(options.draft),
           preferences.cleanup,
-          () => hasAudioConsent() && preferences.cleanupGrant === readCleanupGrant(),
+          canSend,
         ),
         options,
       ).then((result) => result.text);
@@ -304,8 +320,23 @@ export class VoiceInputSession {
       },
       onStateChange: (state) => {
         if (this.disposed) return;
-        const recordingStartedAt =
-          state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
+        const previousPhase = this.snapshot.state.phase;
+        if (
+          state.phase === "preparing" ||
+          (state.phase === "recording" &&
+            previousPhase !== "preparing" &&
+            previousPhase !== "recording")
+        ) {
+          this.scopeLevel = INITIAL_VOICE_SCOPE_LEVEL;
+          this.elapsedSeconds = null;
+          this.levelHistory.fill(0);
+          for (const listener of this.levelListeners) listener();
+        }
+        const startedAt = this.snapshot.recordingStartedAt;
+        if (startedAt !== null && state.phase !== "recording") {
+          this.elapsedSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        }
+        const recordingStartedAt = state.phase === "recording" ? (startedAt ?? Date.now()) : null;
         this.publish({
           ...this.snapshot,
           state,
@@ -356,6 +387,9 @@ export class VoiceInputSession {
     return () => this.levelListeners.delete(listener);
   };
 
+  /** Null until capture delivers its first sample, including a silent one. */
+  readonly getElapsedSeconds = () => this.elapsedSeconds;
+
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
   /** The recording's levels so far, mutated in place as each one arrives. */
@@ -374,8 +408,6 @@ export class VoiceInputSession {
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
-    this.levelHistory.fill(0);
-    for (const listener of this.levelListeners) listener();
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
@@ -433,6 +465,7 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
+    this.levelListeners.clear();
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {

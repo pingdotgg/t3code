@@ -3,12 +3,13 @@ import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/c
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { use, useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAppForeground } from "../../lib/appState";
+import { ScrawlMask, ScrawlMaskContext } from "../files/scrawl/ScrawlPrivacy";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { browserTabTitle } from "./browserTabs";
 import { PreviewStreamWebView } from "./PreviewStreamWebView";
@@ -101,6 +102,7 @@ function FloatingBrowserPlayer(props: {
     <Animated.View
       entering={PLAYER_ENTERING}
       exiting={PLAYER_EXITING}
+      needsOffscreenAlphaCompositing={use(ScrawlMaskContext)}
       className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
       style={{ top: props.top, width, height, backgroundColor: background }}
     >
@@ -139,6 +141,7 @@ function FloatingBrowserPlayer(props: {
       >
         <SymbolView name="xmark" size={11} tintColor="#ffffff" type="monochrome" />
       </Pressable>
+      <ScrawlMask />
     </Animated.View>
   );
 }

@@ -171,6 +171,7 @@ import { editPendingThreadMessage } from "../../state/edit-pending-thread-messag
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -2361,11 +2362,13 @@ function ThreadDetailBody(
                     </>
                   )}
                 </View>
+                <ScrawlMask />
               </Animated.View>
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
       ) : null}
+      {props.draftMode ? <ScrawlMask /> : null}
       {goalSheetOpen ? (
         <ThreadGoalSheet
           presentation={goalPresentation}

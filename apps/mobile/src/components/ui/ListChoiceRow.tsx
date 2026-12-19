@@ -12,6 +12,7 @@ export function ListChoiceRow(props: {
   readonly label: string;
   readonly leading?: ReactNode;
   readonly description?: string;
+  readonly detail?: string;
   readonly meta?: ReactNode;
   readonly selected: boolean;
   readonly separated?: boolean;
@@ -22,7 +23,7 @@ export function ListChoiceRow(props: {
   return (
     <RowPressable
       accessibilityRole="radio"
-      accessibilityLabel={props.label}
+      accessibilityLabel={[props.label, props.detail].filter(Boolean).join(", ")}
       accessibilityHint={props.description}
       accessibilityState={{ checked: props.selected, disabled: Boolean(props.disabled) }}
       disabled={props.disabled}
@@ -36,6 +37,7 @@ export function ListChoiceRow(props: {
         label={props.label}
         leading={props.leading}
         description={props.description}
+        detail={props.detail}
         meta={props.meta}
         disabled={props.disabled}
         accessory={

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { View } from "react-native";
 
 import { useComposerPopoverHost } from "./ComposerPopoverHost";
+import { ScrawlMask } from "../files/scrawl/ScrawlPrivacy";
 
 export function ComposerPopoverAnchor(props: {
   readonly children: ReactNode;
@@ -19,13 +20,14 @@ export function ComposerPopoverAnchor(props: {
   );
   return (
     <View
-      pointerEvents={props.passthrough ? "none" : undefined}
+      pointerEvents={props.passthrough ? "none" : "box-none"}
       className="absolute inset-x-0 bottom-full z-10 mb-2"
       onLayout={(event) => {
         popoverHeight?.set(event.nativeEvent.layout.height);
       }}
     >
       {props.children}
+      <ScrawlMask />
     </View>
   );
 }

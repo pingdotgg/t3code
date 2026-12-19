@@ -246,6 +246,17 @@ describe("prepareTurnAttachments", () => {
     }),
   );
 
+  it.effect("keeps transient screenshots in the foreground without changing outbox transfers", () =>
+    Effect.gen(function* () {
+      yield* uploadComposerAttachment(environmentId, fileBackedImage, undefined, "foreground");
+      yield* uploadComposerAttachment(environmentId, fileBackedImage);
+      expect(mocks.upload.mock.calls.map(([, , options]) => options.sessionType)).toEqual([
+        "foreground",
+        undefined,
+      ]);
+    }),
+  );
+
   it.effect("inlines a file-backed image lazily when the server lacks image uploads", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare({

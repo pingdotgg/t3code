@@ -34,6 +34,7 @@ export function resolveComposerSendPresentation(
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
+    readonly preferSteer?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
@@ -57,13 +58,20 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const action: ActiveTurnComposerAction = input.canSteer
+    ? input.preferSteer
+      ? "steer"
+      : input.followUpBehavior
+    : input.preferSteer
+      ? "steer"
+      : "queue";
   const alternate = alternateComposerDispatchAction(action);
+  const offersChoice = input.canSteer || input.preferSteer === true;
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: offersChoice ? alternate : null,
+    offersFollowUpChoice: offersChoice,
   };
 }

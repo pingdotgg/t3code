@@ -67,6 +67,7 @@ import {
   CloudSpeechModelId,
   SpeechAcceleration,
   SpeechCorrectionCue,
+  SpeechCleanupStyle,
   SpeechCustomWords,
   SpeechLanguage,
   SpeechModelUnloadTimeout,
@@ -635,6 +636,7 @@ export const ClientSettingsSchema = Schema.Struct({
   speechCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   speechSilenceFiltering: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   speechStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  speechCleanupStyle: Schema.optionalKey(SpeechCleanupStyle),
   speechRemoveFillerWords: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   speechPostProcessingPrompt: SpeechPostProcessingPromptSettings.pipe(
     Schema.withDecodingDefault(

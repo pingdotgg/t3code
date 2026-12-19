@@ -20897,8 +20897,6 @@
   "faa84e2e7a110a61": "OpenAI hanterar tystnad själv.",
   "3483526c02430954": "Hoppa över tystnad och bakgrundsljud före transkriberingen.",
   "668fb6a958fc31ba": "Ta bort utfyllnadsord",
-  "0d6a19b554e8592c": "Inte tillgängligt med Apple Speech.",
-  "a72926e04273ad08": "Ta bort ”öh” och ”ehm” från transkriptioner.",
   "d1ea42d0cb13accf": "Ordlista",
   "855880dd1df18bb9": "Din ordlista",
   "4aff6a945816a99f": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
@@ -23561,6 +23559,12 @@
   "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
+  "0cfec447d8938ab1": "Rensningsstil",
+  "08ff848523f99a52": "Behåll den ursprungliga transkriberingen och hoppa över modellens rensning.",
+  "c393263537af974d": "Ta bort utfyllnadsord och behåll en ledig ton i korta uppmaningar.",
+  "bfe85ac704cf98f8": "Ta bort utfyllnadsord och följ vanliga regler för skiljetecken och stor bokstav.",
+  "acf099363253a6a5": "Ledig",
+  "d86d6a01b44b3584": "Standard",
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }

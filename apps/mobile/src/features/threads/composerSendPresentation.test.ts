@@ -24,4 +24,30 @@ describe("resolveComposerSendPresentation", () => {
     expect(presentation.alternate).toBeNull();
     expect(presentation.offersFollowUpChoice).toBe(false);
   });
+
+  it("defaults markup drafts to steering while offering queue as an explicit alternate", () => {
+    const steerable = resolveComposerSendPresentation({
+      ...idle,
+      running: true,
+      canSteer: true,
+      followUpBehavior: "queue",
+      preferSteer: true,
+    });
+    expect(steerable.label).toBe("Steer");
+    expect(steerable.action).toBe("steer");
+    expect(steerable.alternate).toBe("queue");
+    expect(steerable.offersFollowUpChoice).toBe(true);
+
+    const blocked = resolveComposerSendPresentation({
+      ...idle,
+      running: true,
+      canSteer: false,
+      followUpBehavior: "queue",
+      preferSteer: true,
+    });
+    expect(blocked.label).toBe("Steer");
+    expect(blocked.action).toBe("steer");
+    expect(blocked.alternate).toBe("queue");
+    expect(blocked.offersFollowUpChoice).toBe(true);
+  });
 });

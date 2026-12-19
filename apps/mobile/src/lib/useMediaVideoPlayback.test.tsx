@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios" },
   StyleSheet: { absoluteFill: {} },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Pressable: ({
@@ -121,6 +121,7 @@ import {
   PullRequestMediaVisibleContext,
 } from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
+import { ScrawlMaskContext } from "../features/files/scrawl/ScrawlPrivacy";
 
 function createPlayer() {
   let playing = false;
@@ -167,7 +168,10 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test");
   return {
-    render(visible = true) {
+    get videoSurface() {
+      return container.querySelector('[aria-label="Video"]');
+    },
+    render(visible = true, masking = false) {
       if (kind === "files") mocks.focused = visible;
       act(() =>
         root.render(
@@ -183,19 +187,21 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
               />
             ) : kind === "thread" ? (
               <ThreadMediaVisibleContext value={visible}>
-                <ThreadMarkdownVideo
-                  source={{
-                    type: "media",
-                    name: "clip.mp4",
-                    mimeType: "video/mp4",
-                    environmentId,
-                    resource: {
-                      _tag: "github-media",
-                      cwd: "/project",
-                      url: "https://github.com/user-attachments/assets/video",
-                    },
-                  }}
-                />
+                <ScrawlMaskContext value={masking}>
+                  <ThreadMarkdownVideo
+                    source={{
+                      type: "media",
+                      name: "clip.mp4",
+                      mimeType: "video/mp4",
+                      environmentId,
+                      resource: {
+                        _tag: "github-media",
+                        cwd: "/project",
+                        url: "https://github.com/user-attachments/assets/video",
+                      },
+                    }}
+                  />
+                </ScrawlMaskContext>
               </ThreadMediaVisibleContext>
             ) : (
               <PullRequestMediaContext value={{ environmentId, cwd: "/project" }}>
@@ -256,6 +262,21 @@ it.each(["thread"] as const)(
     expect(player.playing).toBe(false);
   },
 );
+
+it("detaches only Android video surfaces during a masked capture without reloading playback", async () => {
+  using screen = setup("thread");
+  screen.render();
+  const player = await screen.open();
+  player.currentTime = 37;
+  expect(screen.videoSurface).not.toBeNull();
+  screen.render(true, true);
+  expect(screen.videoSurface === null).toBe(process.env.T3_MOBILE_TEST_PLATFORM === "android");
+  screen.render();
+  expect(screen.videoSurface).not.toBeNull();
+  expect(mocks.players).toEqual([player]);
+  expect(player.replaceAsync).toHaveBeenCalledTimes(1);
+  expect(player.currentTime).toBe(37);
+});
 
 it("pauses on screen blur and app inactivity without resuming on return", async () => {
   using screen = setup("thread");

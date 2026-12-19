@@ -22549,8 +22549,6 @@
   "faa84e2e7a110a61": "OpenAI samo obsługuje ciszę.",
   "3483526c02430954": "Pomijaj ciszę i szum tła przed transkrypcją.",
   "668fb6a958fc31ba": "Usuwanie słów wypełniaczy",
-  "0d6a19b554e8592c": "Niedostępne z Apple Speech.",
-  "a72926e04273ad08": "Usuwa z transkrypcji „yyy” i „eee”.",
   "d1ea42d0cb13accf": "Słownik",
   "855880dd1df18bb9": "Twój słownik",
   "4aff6a945816a99f": "Nazwy i terminy zapisywane po Twojemu, zapisane na tym urządzeniu.",
@@ -25431,6 +25429,12 @@
   "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
+  "0cfec447d8938ab1": "Styl korekty",
+  "08ff848523f99a52": "Zachowaj oryginalną transkrypcję i pomiń korektę przez model.",
+  "c393263537af974d": "Usuń wtrącenia i zachowaj swobodny ton krótkich poleceń.",
+  "bfe85ac704cf98f8": "Usuń wtrącenia i stosuj standardowe zasady interpunkcji i wielkich liter.",
+  "acf099363253a6a5": "Swobodny",
+  "d86d6a01b44b3584": "Standardowy",
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }

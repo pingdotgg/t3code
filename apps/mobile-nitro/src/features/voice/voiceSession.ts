@@ -1,5 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import { cleanSpeechTranscript } from "@t3tools/shared/speechCleanup";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  prepareMobileSpeechCleanup,
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
@@ -25,7 +28,14 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  voiceConnectionAtom,
+  cloudVoiceConnectionAtom,
+  runSpeech,
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -81,7 +91,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
 }
 
 const appleTranscriber: VoiceTranscriber = {
-  async prepare({ signal }): Promise<PreparedVoiceTranscription> {
+  async prepare({ signal, cleanupStyle = "clean" }): Promise<PreparedVoiceTranscription> {
     throwIfVoiceTranscriptionAborted(signal);
     const voice = getNativeVoice();
     if (!voice.isAppleSpeechAvailable()) {
@@ -109,7 +119,7 @@ const appleTranscriber: VoiceTranscriber = {
         try {
           const text = await voice.transcribeWithAppleSpeech(path, resolved);
           throwIfVoiceTranscriptionAborted(transcribeSignal);
-          return text;
+          return cleanSpeechTranscript(text, cleanupStyle, resolved);
         } catch (cause) {
           throwIfVoiceTranscriptionAborted(transcribeSignal);
           if (isVoiceTranscriptionError(cause)) throw cause;
@@ -125,6 +135,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly environmentId: EnvironmentId;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -303,15 +314,32 @@ class GlobalVoiceSession {
         void this.controller?.appMovedToBackground();
       }
     });
+    let cleanup: ReturnType<typeof prepareMobileSpeechCleanup> | undefined;
     this.controller = new VoiceInputController({
       recorder: this.recorder,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber;
-        return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
+        const transcriber = route
+          ? route.transcriber
+          : isLocalAppleSpeechAvailable()
+            ? appleTranscriber
+            : null;
+        if (!transcriber || !this.target) return null;
+        const id = this.target.environmentId;
+        cleanup = prepareMobileSpeechCleanup(
+          readPreferences,
+          () =>
+            appAtomRegistry.get(voiceConnectionAtom(id)) ??
+            appAtomRegistry.get(cloudVoiceConnectionAtom(id)),
+          runSpeech,
+        );
+        const cleanupStyle = cleanup.style;
+        return { prepare: (options) => transcriber.prepare({ ...options, cleanupStyle }) };
       },
+      postProcess: (text, { signal }) =>
+        cleanup?.postProcess(text, signal)?.then((result) => result.text) ?? null,
       requestPermission: async () => {
         const voice = getNativeVoice();
         const current = voice.microphonePermission();

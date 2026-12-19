@@ -1,3 +1,5 @@
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { randomUUID } from "../../platform/native.ts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -649,6 +651,8 @@ function useGrantEnvironment() {
 
 export function VoiceScreen() {
   const m = useMessages();
+  const style = useAtomValue(preferencesAtom, (prefs) => prefs.speechCleanupStyle);
+  const cleanupGrant = useAtomValue(preferencesAtom, (prefs) => prefs.speechCleanupGrant);
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
@@ -682,6 +686,37 @@ export function VoiceScreen() {
           value={dictationEnabled}
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
+        />
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Cleanup style"))}
+        footer={
+          style === "off"
+            ? m(msg("Keep the original transcript and skip model cleanup."))
+            : style === "casual"
+              ? m(msg("Remove fillers and keep short prompts conversational."))
+              : m(msg("Remove fillers and use standard punctuation and capitalization."))
+        }
+      >
+        <SegmentedControl
+          options={[
+            { value: "off", label: m(msg("Off")) },
+            { value: "casual", label: m(msg("Casual")) },
+            { value: "clean", label: m(msg("Clean")) },
+          ]}
+          selected={style}
+          onSelect={(speechCleanupStyle) => void savePreferences({ speechCleanupStyle })}
+        />
+        <ToggleRow
+          title={m(msg("Clean up transcripts"))}
+          description={m(
+            msg("Send only dictated text to the cleanup model on the draft’s environment."),
+          )}
+          value={style !== "off" && Boolean(cleanupGrant)}
+          disabled={!preferencesLoaded || style === "off"}
+          onChange={(enabled) =>
+            void savePreferences({ speechCleanupGrant: enabled ? randomUUID() : null })
+          }
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>

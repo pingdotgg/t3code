@@ -14,7 +14,7 @@ import {
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
-import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import type { WebView, WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -22,6 +22,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import type { ScrawlCanvasProps } from "../files/scrawl/ScrawlCanvas";
+import { ScrawlWebView } from "../files/scrawl/ScrawlWebView";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -99,6 +101,7 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly nested: boolean;
   readonly onLoadError?: () => void;
+  readonly scrawl?: ScrawlCanvasProps;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -141,8 +144,10 @@ export function HtmlRenderWebView(props: {
             }
       }
     >
-      <WebView<object>
+      <ScrawlWebView
         key={generation}
+        scrawl={props.nested ? undefined : props.scrawl}
+        backgroundColor={theme.variables["--background"]}
         ref={webView}
         source={source}
         accessibilityLabel={props.title}

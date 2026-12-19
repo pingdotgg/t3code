@@ -25,6 +25,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+import { ScrawlDocument } from "./scrawl/ScrawlDocument";
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -257,26 +258,51 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     );
   }
 
+  const header = (
+    <AppBar
+      title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+      subtitle={subtitle}
+      onBack={handleBack}
+      guardBack={false}
+      menus={[fileMenu]}
+    />
+  );
+  const scopedHtml = document.activeMode === "html" && !document.error && !draftKey;
   return (
     <View className="flex-1 bg-sheet">
-      <AppBar
-        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
-        subtitle={subtitle}
-        onBack={handleBack}
-        menus={[fileMenu]}
-      />
-      <AttachmentDocumentBody
-        document={document}
-        name={params.name}
-        environmentId={environmentId}
-        htmlRender={params.htmlRender === "1"}
-        nativeViewer={nativeViewer}
-        nativeError={nativeError}
-        onOpenNative={() => {
-          setNativeViewer((current) => (current === null ? null : "open"));
-          setNativeOpen(true);
-        }}
-      />
+      {scopedHtml && environmentId && params.threadId && uri ? (
+        <ScrawlDocument
+          key={JSON.stringify([
+            environmentId,
+            params.threadId,
+            params.attachmentId,
+            document.revision,
+          ])}
+          thread={{ environmentId, threadId: ThreadId.make(params.threadId) }}
+          name={params.name}
+          uri={uri}
+          htmlRender={params.htmlRender === "1"}
+          header={header}
+          onBack={handleBack}
+          onRetry={document.retry}
+        />
+      ) : (
+        <>
+          {header}
+          <AttachmentDocumentBody
+            document={document}
+            name={params.name}
+            environmentId={environmentId}
+            htmlRender={params.htmlRender === "1"}
+            nativeViewer={nativeViewer}
+            nativeError={nativeError}
+            onOpenNative={() => {
+              setNativeViewer((current) => (current === null ? null : "open"));
+              setNativeOpen(true);
+            }}
+          />
+        </>
+      )}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}

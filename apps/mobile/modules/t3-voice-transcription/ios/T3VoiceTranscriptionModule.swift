@@ -25,6 +25,12 @@ public class T3VoiceTranscriptionModule: Module {
       return try await AppleSpeechEngine.transcribe(locale, file: uri)
     }
 
+    AsyncFunction("transcribeAppleSpeechSegments") { (uri: URL, locale: String) async throws -> [[String: Any]] in
+      guard #available(iOS 26, *) else { throw CocoaError(.featureUnsupported) }
+      let segments = try await AppleSpeechEngine.transcribeSegments(locale, file: uri)
+      return segments.map { ["text": $0.text, "startMs": $0.startMs, "endMs": $0.endMs] }
+    }
+
     AsyncFunction("decodeRecording") { (uri: URL) throws -> Data in
       guard uri.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
       var opened: ExtAudioFileRef?

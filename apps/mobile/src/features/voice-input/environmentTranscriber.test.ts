@@ -48,3 +48,57 @@ it("uploads the decoded 16-bit samples only after the recording is finished", as
   expect(upload).not.toHaveBeenCalled();
   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
 });
+
+it("preserves every sample and the gap between narrated views when cutting at a pause", async () => {
+  const decoded = new Uint8Array(27_000 * 32 + 1).subarray(1).fill(1);
+  decoded.fill(0, 11_450 * 32, 11_550 * 32);
+  const windows: number[][] = [];
+  const words = ["Move this up.", "", "Remove this."];
+  const onSegments = vi.fn();
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => "en",
+    decode: async () => decoded,
+    upload: async (pcm) => {
+      if (!("s16le" in pcm)) throw new Error("Expected PCM16");
+      windows.push([pcm.s16le.byteOffset - decoded.byteOffset, pcm.s16le.byteLength]);
+      return words.shift() ?? "";
+    },
+  });
+  const signal = new AbortController().signal;
+  const recording = await transcriber.prepare({ signal, onSegments });
+  await expect(recording.transcribe("file:///walk.m4a", { signal })).resolves.toBe(
+    "Move this up. Remove this.",
+  );
+  expect(windows).toEqual([
+    [0, 11_500 * 32],
+    [11_500 * 32, 12_000 * 32],
+    [23_500 * 32, 3_500 * 32],
+  ]);
+  expect(onSegments).toHaveBeenCalledWith([
+    { startMs: 0, endMs: 11_500, text: "Move this up." },
+    { startMs: 23_500, endMs: 27_000, text: "Remove this." },
+  ]);
+});
+
+it("stops uploading later windows and withholds partial text when the grant is revoked", async () => {
+  let allowed = true;
+  const onSegments = vi.fn();
+  const upload = vi.fn(async () => {
+    allowed = false;
+    return "partial";
+  });
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => allowed,
+    prepare: async () => "en",
+    decode: async () => new Uint8Array(30_000 * 32),
+    upload,
+  });
+  const signal = new AbortController().signal;
+  const recording = await transcriber.prepare({ signal, onSegments });
+  await expect(recording.transcribe("file:///walk.m4a", { signal })).rejects.toMatchObject({
+    code: "cancelled",
+  });
+  expect(upload).toHaveBeenCalledOnce();
+  expect(onSegments).not.toHaveBeenCalled();
+});

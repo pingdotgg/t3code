@@ -1,3 +1,4 @@
+import { cleanSpeechTranscript } from "@t3tools/shared/speechCleanup";
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
 import { msg, type Msg } from "gt-react-native";
@@ -52,10 +53,11 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
   if (!native || !(await native.checkAvailability())) return null;
   const module = native;
   return {
-    prepare: async ({ signal }) => {
+    prepare: async ({ signal, cleanupStyle = "clean" }) => {
       const prepared = await runOperation(module, signal, "preparation-failed", (id) =>
         module.prepare(id),
       );
+      const clean = (text: string) => cleanSpeechTranscript(text, cleanupStyle, prepared.locale);
       const startLive = module.startLive?.bind(module);
       return {
         locale: prepared.locale,
@@ -64,13 +66,13 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
               start: (uri: string, { signal }: { signal: AbortSignal }) =>
                 runOperation(module, signal, "transcription-failed", (id) =>
                   startLive(id, uri, prepared.locale, prepared.mode),
-                ),
+                ).then(clean),
             }
           : {}),
         transcribe: (uri, { signal }) =>
           runOperation(module, signal, "transcription-failed", (id) =>
             module.transcribe(id, uri, prepared.locale, prepared.mode),
-          ),
+          ).then(clean),
       };
     },
   };

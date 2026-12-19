@@ -85,6 +85,7 @@ export function IssueCommentComposer(props: {
     Math.min(bodyText.lineHeight * 4, draft.length === 0 ? 0 : contentHeight),
   );
   const voiceInput = useVoiceInputController({
+    environmentId: props.environmentId,
     ownerKey: props.ownerKey,
     label: props.label,
     readDraftMessage: () => registry.get(draftAtom).body,
@@ -95,7 +96,7 @@ export function IssueCommentComposer(props: {
     onChangeSelection: setSelection,
   });
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, m);
-  // The bars cover the draft from the start of recording until the transcript lands.
+  // The scope covers the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
     !voiceInput.draftHadText &&
     (voiceInput.state.phase === "recording" ||
@@ -213,7 +214,7 @@ export function IssueCommentComposer(props: {
       onCancel={voiceInput.cancel}
     />
   );
-  // Keep the editor mounted at opacity 0 under the bars so its draft, height, and focus stay intact.
+  // Keep the editor mounted at opacity 0 under the scope so its draft, height, and focus stay intact.
   const coverableEditor = (
     <>
       <View
@@ -243,7 +244,7 @@ export function IssueCommentComposer(props: {
               : { bottom: 0 }
           }
         >
-          <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
+          <VoiceWaveform audioLevels={voiceInput.audioLevels} phase={voiceInput.state.phase} />
         </View>
       ) : null}
     </>
@@ -266,7 +267,12 @@ export function IssueCommentComposer(props: {
       <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
         {dictationLevelFloats ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-2">
-            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
+            <ComposerDictationLevelPill
+              audioLevels={voiceInput.audioLevels}
+              phase={voiceInput.state.phase}
+              captureConfirmed={voiceInput.captureConfirmed}
+              statusLabel={voicePresentation.statusLabel}
+            />
           </View>
         ) : null}
         <ComposerSurface
