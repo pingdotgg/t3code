@@ -34,6 +34,13 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
+  it("applies C1 next line to live and resumed output", () => {
+    const first = feed(["web: FAIL\u0085"]);
+    const expected = "web: FAIL\napi: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
@@ -81,6 +88,19 @@ describe("appendTerminalOutput", () => {
     expect(feed(["old output\nmore\u001b[31m\u001bcfresh\n"]).text).toBe("fresh\n");
   });
 
+  it("keeps earlier output when cursor positioning reaches a blank row", () => {
+    const source = feed(["web: FAIL\u001b[2;1H"]);
+    const resumed = feed([terminalOutputResumeText(source), "api: PASS"]);
+    expect(appendTerminalOutput(source, "api: PASS").text).toBe("web: FAIL\napi: PASS");
+    expect(resumed.text).toBe("web: FAIL\napi: PASS");
+  });
+
+  it("bounds cursor positioning while keeping earlier rows", () => {
+    const source = feed(["first\u001b[999999;1H"]);
+    expect(source.screen.lines).toHaveLength(64);
+    expect(appendTerminalOutput(source, "last").text).toBe("first" + "\n".repeat(63) + "last");
+  });
+
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
@@ -102,6 +122,34 @@ describe("appendTerminalOutput", () => {
   it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
     expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
+  });
+
+  it("scrolls command output without moving the cursor on a redraw", () => {
+    const rows = "compile: FAIL\nunit: PASS\nlint: PASS\u001b[2;1H";
+    const down = feed([rows, "\u001b[", "T"]);
+    expect(feed([rows, "\u001b[0S"]).text).toBe("unit: PASS\nlint: PASS");
+    expect(feed([terminalOutputResumeText(down), "all: PASS\u001b[K"]).text).toBe(
+      "\nall: PASS\nunit: PASS\nlint: PASS",
+    );
+  });
+
+  it("reverse-index at the top scrolls output down without moving the cursor column", () => {
+    const lines = "first line\r\nsecond line";
+    const start = `${lines}\u001b[1;3H`;
+    expect(feed([start + "\u001bMX"]).text).toBe("  X\nfirst line\nsecond line");
+
+    const scrolled = feed([start + "\u001bM"]);
+    const resumed = feed([terminalOutputResumeText(scrolled), "X"]);
+    expect(resumed.text).toBe("  X\nfirst line\nsecond line");
+    expect(feed([lines + "\u001b[2;3H\u001bMX"]).text).toBe("fiXst line\nsecond line");
+  });
+
+  it("keeps reverse-index bounded to the live window and leaves a blank screen blank", () => {
+    const rows = Array.from({ length: 64 }, (_, index) => `row ${index}`);
+    const scrolled = feed([rows.join("\n"), "\u001b[H\u001bMX"]);
+    expect(scrolled.screen.lines).toHaveLength(64);
+    expect(scrolled.text).toBe(["X", ...rows.slice(0, -1)].join("\n"));
+    expect(feed(["\u001bM"]).text).toBe("");
   });
 
   it("moves to the next line on ESC E, keeping the column on ESC D", () => {
@@ -211,6 +259,18 @@ describe("appendTerminalOutput under adversarial output", () => {
     const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
     expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
     expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
+  });
+
+  it("moves forward one tab stop per forward tab count, as saved output does", () => {
+    // `tput -T ansi ht` writes CSI I instead of a literal tab.
+    expect(feed(["lint:   FAIL\r\u001b[", "IPASS"]).text).toBe("lint:   PASS");
+    for (const [line, expected] of [
+      ["0123456789abcdefghij\r\u001b[2IX", "0123456789abcdefXhij"],
+      ["12345678\u009bIX", "12345678        X"],
+    ] as const) {
+      expect(feed([line]).text).toBe(expected);
+      expect(terminalOutputReplayLineEdits(line)).toBe(expected);
+    }
   });
 });
 

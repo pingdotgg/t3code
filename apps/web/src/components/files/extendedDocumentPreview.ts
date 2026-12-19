@@ -1,9 +1,12 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import {
+  notebookOutputGroups,
+  notebookPlainText,
+  notebookStreamText,
+} from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { base64Bytes } from "../../lib/base64";
 import { type OfficeWorkerResult, type NotebookCell } from "./officePreviewProtocol";
@@ -17,17 +20,13 @@ import {
   imageFits,
   parseXml,
   repeat,
+  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText leaves OSC.
-const NOTEBOOK_OSC_PATTERN =
-  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
-const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 function base64ImageFits(base64: string) {
   if (
@@ -498,10 +497,32 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
   }
   return children ? { ...node, children } : node;
 }
-function odsCellText(cell: XmlNode): string {
+// Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
+// A nested span's own position, including baseline "0%", overrides its parent's.
+function withOdsScriptNumbers(
+  node: XmlNode,
+  styles: Map<string, XmlNode>,
+  script: "sup" | "sub" | null = null,
+): XmlNode {
+  if (node.name === "#text") {
+    const value = script && scriptNumber(script, node.text);
+    return value ? { ...node, text: value } : node;
+  }
+  const own =
+    node.name === "text:span"
+      ? odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script
+      : undefined;
+  const childScript = own === undefined ? script : own;
+  const children = node.children.map((child) => withOdsScriptNumbers(child, styles, childScript));
+  return children.some((child, index) => child !== node.children[index])
+    ? { ...node, children }
+    : node;
+}
+function odsCellText(cell: XmlNode, styles: Map<string, XmlNode>): string {
   const paragraphs = cell.children
     .filter((child) => child.name !== "office:annotation")
     .map(withoutOdsDrawings)
+    .map((child) => child && withOdsScriptNumbers(child, styles))
     .flatMap((child) => (!child ? [] : child.name === "text:p" ? [child] : find(child, "text:p")))
     .map(text);
   return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
@@ -533,10 +554,17 @@ export async function openDocument(
     const tables = find(root, "table:table");
     if (!tables.length || tables.length > 100) throw new PreviewError({ code: "ods-sheet-count" });
     const hidden = new Set<string>();
-    for (const style of find(root, "style:style", "office:body"))
-      if (style.attrs["style:family"] === "table" && style.attrs["style:name"])
-        if (find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false")
-          hidden.add(style.attrs["style:name"]);
+    const textStyles = new Map<string, XmlNode>();
+    for (const style of find(root, "style:style", "office:body")) {
+      const name = style.attrs["style:name"];
+      if (!name) continue;
+      if (style.attrs["style:family"] === "text") textStyles.set(`auto\ntext\n${name}`, style);
+      if (
+        style.attrs["style:family"] === "table" &&
+        find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false"
+      )
+        hidden.add(name);
+    }
     const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
     if (!visible.length) throw new PreviewError({ code: "ods-sheet-count" });
     let cellBytes = 0;
@@ -584,7 +612,7 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
-            const display = odsCellText(cell);
+            const display = odsCellText(cell, textStyles);
             const value =
               cell.name === "table:covered-table-cell" ||
               // An empty display paragraph is how Calc stores a value its number format hides.
@@ -770,7 +798,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text, notebookPlainText),
+            text: notebookStreamText(group.text),
           };
         }
         const output = record(group.output);
@@ -797,9 +825,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             tracebackLines(output.traceback),
         );
         const text =
-          output.output_type === "stream"
-            ? notebookStreamText(raw, notebookPlainText)
-            : notebookPlainText(raw);
+          output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
@@ -845,6 +871,27 @@ const RTF_LIST_BULLETS = new Map([
   [0xf0a7, "\u25aa"],
 ]);
 
+// It writes other characters in the Symbol font as U+F020 to U+F0FF too, with the font named but
+// not always marked \fcharset2. The printable Adobe Symbol encoding, 16 to a row, matching the
+// server's Word mapping; blank entries are glyph pieces.
+// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
+const RTF_SYMBOL_ROWS = [
+  " !∀#∃%&∋()∗+,−./",
+  "0123456789:;<=>?",
+  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+  " αβχδεφγηιϕκλμνο",
+  "πθρστυϖωξψζ{|}∼",
+  "",
+  "",
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+  "°±″≥×∝∂•÷≠≡≈…  ↵",
+  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+  "◊〈®©™∑",
+  " 〉∫⌠ ⌡",
+];
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -882,6 +929,34 @@ const rtfCodePageLabel = (codePage: number) =>
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
 
+type RtfDecoder = { readonly encoding: string; decode(input: Uint8Array): string };
+
+// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
+// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+const dosRtfDecoder = (encoding: string, high: string): RtfDecoder => ({
+  encoding,
+  decode: (input) => {
+    let text = "";
+    for (const byte of input)
+      text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+    return text;
+  },
+});
+const RTF_DOS_DECODERS: Record<number, RtfDecoder> = {
+  437: dosRtfDecoder(
+    "ibm437",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+      "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0",
+  ),
+  850: dosRtfDecoder(
+    "ibm850",
+    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
+      "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0",
+  ),
+};
+const rtfCodePageDecoder = (codePage: number): RtfDecoder =>
+  RTF_DOS_DECODERS[codePage] ?? new TextDecoder(rtfCodePageLabel(codePage), { ignoreBOM: true });
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -906,14 +981,22 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontTable: false,
     fontFile: false,
     listText: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: new TextDecoder("windows-1252") as RtfDecoder,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fontCharsets = new Map<number, TextDecoder>();
-  const fontCodePages = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, RtfDecoder>();
+  const fontCodePages = new Map<number, RtfDecoder>();
   // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
   const symbolFonts = new Set<number>();
+  const symbolNamedFonts = new Set<number>();
+  // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
+  let fontName: { depth: number; text: string } | undefined;
+  const symbolCharacter = (code: number) => {
+    if (code < 0xf020 || code > 0xf0ff || !symbolNamedFonts.has(state.font)) return;
+    const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
+    return glyph === " " && code !== 0xf020 ? undefined : glyph;
+  };
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -992,6 +1075,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
+    if (state.fontTable && fontName?.depth === stack.length) {
+      if (value !== 0x3b) fontName.text += String.fromCharCode(value);
+      else {
+        if (fontName.text.trim().toLowerCase() === "symbol") symbolNamedFonts.add(state.font);
+        fontName = undefined;
+      }
+    }
     const bullet =
       state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
     if (bullet) emit(bullet);
@@ -1108,6 +1198,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
           symbolFonts.delete(arg);
+          symbolNamedFonts.delete(arg);
+          fontName = { depth: stack.length, text: "" };
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1144,10 +1236,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fontCodePages.set(
-            state.font,
-            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
-          );
+          fontCodePages.set(state.font, rtfCodePageDecoder(arg));
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
@@ -1188,9 +1277,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       )
         state.skip = true;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
+      else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
+      else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
       else if (word === "ansicpg") {
         try {
-          state.decoder = new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true });
+          state.decoder = rtfCodePageDecoder(arg);
         } catch {
           throw new PreviewError({ code: "rtf-code-page" });
         }
@@ -1231,7 +1322,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
-          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
+          emit(
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+              symbolCharacter(code) ||
+              String.fromCharCode(code),
+          );
         else if (!hidden()) {
           flush();
           startParagraph();
