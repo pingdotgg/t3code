@@ -244,7 +244,11 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+  queuedTextRevision,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -405,6 +409,15 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+export class OrchestratorQueuedMessageChangedError extends Schema.TaggedError<OrchestratorQueuedMessageChangedError>()(
+  "OrchestratorQueuedMessageChangedError",
+  { commandId: CommandId, threadId: ThreadId, runId: RunId },
+) {
+  override get message(): string {
+    return `Queued run ${this.runId} changed after it was read and was not cancelled. Read it again before you cancel it.`;
+  }
+}
+
 /** An agent's steer into a turn that waits on a live question, which the message never reaches. */
 export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<OrchestratorSteerBlockedByQuestionError>()(
   "OrchestratorSteerBlockedByQuestionError",
@@ -482,6 +495,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorQueuedMessageChangedError,
   OrchestratorSteerBlockedByQuestionError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
@@ -14204,6 +14218,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    if (
+      command.expectedRevision !== undefined &&
+      (queuedMessage === undefined ||
+        queuedTextRevision(queuedMessage.text) !== command.expectedRevision)
+    ) {
+      return yield* new OrchestratorQueuedMessageChangedError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        runId: command.runId,
+      });
+    }
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({

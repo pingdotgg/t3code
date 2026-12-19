@@ -43,6 +43,7 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
+  OrchestratorQueuedMessageChangedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -266,6 +267,15 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     threadId,
   });
   expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  const changed = new OrchestratorQueuedMessageChangedError({
+    commandId: command.commandId,
+    threadId,
+    runId: RunId.make("mcp-core-queued-run"),
+  });
+  expect(dispatchFailure(changed)).toMatchObject({
+    code: "queued_message_changed",
+    message: changed.message,
+  });
   for (const cause of [
     undefined,
     "",

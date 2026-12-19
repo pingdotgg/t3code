@@ -5,6 +5,13 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Queue reads and cancels need the same synchronous digest.
+import * as NodeCrypto from "node:crypto";
+
+/** Identifies a queued message's full text, which bounded queue reads cannot return. */
+export function queuedTextRevision(text: string): string {
+  return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.

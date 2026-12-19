@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
 
+import { queuedTextRevision } from "../src/orchestration-v2/QueuedRunOrder.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -283,7 +284,10 @@ describe("Spec: Queue and Holds", () => {
           modelSelection: editedSelection,
         }),
       ),
-      Story.when(Thread.cancelQueued(t1, 1)),
+      // A cancel that names the text it read refuses once that text has changed.
+      Story.when(Thread.cancelQueued(t1, 0, { expectedRevision: queuedTextRevision("original") })),
+      Story.rejected("OrchestratorQueuedMessageChangedError"),
+      Story.when(Thread.cancelQueued(t1, 1, { expectedRevision: queuedTextRevision("to-remove") })),
       Story.projection(t1, (p) => {
         const edited = p.runs[1]!;
         const cancelled = p.runs[2]!;

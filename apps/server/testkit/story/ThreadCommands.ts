@@ -402,7 +402,11 @@ export const Thread = {
     }),
   }),
 
-  cancelQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  cancelQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    input: { readonly expectedRevision?: string } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.cancel (${String(indexOrRunId)})`,
     threadId,
@@ -416,6 +420,9 @@ export const Thread = {
         commandId: ctx.nextCommandId("cancel-queued"),
         threadId: tid,
         runId,
+        ...(input.expectedRevision === undefined
+          ? {}
+          : { expectedRevision: input.expectedRevision }),
       };
     }),
   }),
