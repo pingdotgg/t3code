@@ -157,11 +157,17 @@ export function materializeReplayTranscriptRuntimeInstructions(
           frame?.method === "session/update" && isRecord(frame.params)
             ? frame.params.update
             : undefined;
+        // Like the runtime, a setup or config response without options leaves the session none.
         const configOptions =
-          isRecord(frame?.result) && Array.isArray(frame.result.configOptions)
+          frame?.kind === "response" &&
+          isRecord(frame.result) &&
+          typeof frame.method === "string" &&
+          CONFIG_RESPONSE_METHODS.has(frame.method)
             ? {
                 sessionId: frame.result.sessionId ?? lastRequestSessionId,
-                options: frame.result.configOptions,
+                options: Array.isArray(frame.result.configOptions)
+                  ? frame.result.configOptions
+                  : [],
               }
             : isRecord(update) &&
                 update.sessionUpdate === "config_option_update" &&
@@ -365,6 +371,14 @@ export function materializeReplayTranscriptRuntimeInstructions(
     }),
   };
 }
+
+const CONFIG_RESPONSE_METHODS = new Set([
+  "session/new",
+  "session/load",
+  "session/resume",
+  "session/fork",
+  "session/set_config_option",
+]);
 
 function promptPartText(part: unknown): string | undefined {
   return typeof part === "object" &&
