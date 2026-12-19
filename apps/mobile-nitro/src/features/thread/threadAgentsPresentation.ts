@@ -17,7 +17,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import { resolveReportedModel } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -189,7 +189,7 @@ export function workflowMemberMetadata(
     ? resolveSubagentMetadata({ model: member.model, provider }, resolve).modelLabel
     : null;
   const slug = provider
-    ? resolveSelectableModel(provider.driver, member.model, provider.models)
+    ? resolveReportedModel(provider.driver, member.model, provider.models)
     : null;
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)

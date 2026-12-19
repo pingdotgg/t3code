@@ -91,7 +91,7 @@ import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import { formatModelSlugName, resolveReportedModel } from "@t3tools/shared/model";
 import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
@@ -1488,7 +1488,7 @@ function ThreadDetailBody(
     (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
   );
   const providerSubagentModelSlug = providerSubagentProvider
-    ? resolveSelectableModel(
+    ? resolveReportedModel(
         providerSubagentProvider.driver,
         props.selectedThread.modelSelection.model,
         providerSubagentProvider.models,

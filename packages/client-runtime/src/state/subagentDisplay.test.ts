@@ -73,13 +73,18 @@ describe("resolveSubagentMetadata", () => {
         { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
       ],
     };
+    const catalog = resolveSubagentMetadata({ model: "gemini-4-neon", provider });
+    expect(catalog.modelSlug).toBe("gemini-4-neon");
     for (const model of ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high"]) {
       const metadata = resolveSubagentMetadata({
         model,
         modelSelection: { model },
         provider,
       });
-      expect([metadata.modelSlug, metadata.modelLabel]).toEqual(["gemini-4-neon", "Gemini 4 Neon"]);
+      expect([metadata.modelSlug, metadata.modelLabel]).toEqual([
+        catalog.modelSlug,
+        catalog.modelLabel,
+      ]);
     }
   });
 });

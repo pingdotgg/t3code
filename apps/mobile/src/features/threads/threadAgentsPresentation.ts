@@ -16,7 +16,7 @@ import {
   type OrchestrationV2Subagent,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import { resolveReportedModel } from "@t3tools/shared/model";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -179,7 +179,7 @@ export function workflowMemberMetadata(
     ? resolveSubagentMetadata({ model: member.model, provider }, resolve).modelLabel
     : null;
   const slug = provider
-    ? resolveSelectableModel(provider.driver, member.model, provider.models)
+    ? resolveReportedModel(provider.driver, member.model, provider.models)
     : null;
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)
