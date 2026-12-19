@@ -36,6 +36,7 @@ import {
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -277,21 +278,21 @@ export const destinationNotEmpty = () =>
  * remotes on one transport must also share a port. Across transports the ports always differ and
  * the key decides. A remote that names no host, such as a local path, never matches.
  */
-function isSameRepositoryRemote(left: string, right: string): boolean {
-  if (parseGitRemoteRepository(left) === null || parseGitRemoteRepository(right) === null) {
+function isSameRepository(
+  checkout: { readonly canonicalKey: string; readonly remoteUrl?: string },
+  remoteUrl: string,
+): boolean {
+  if (checkout.remoteUrl === undefined || parseGitRemoteRepository(remoteUrl) === null) {
     return false;
   }
-  if (
-    sourceControlDefinitions.repositoryKeyFromRemote(left) !==
-    sourceControlDefinitions.repositoryKeyFromRemote(right)
-  ) {
+  if (checkout.canonicalKey !== sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl)) {
     return false;
   }
-  const leftEndpoint = remoteUrlEndpoint(left);
-  const rightEndpoint = remoteUrlEndpoint(right);
-  if (leftEndpoint === null || rightEndpoint === null) return false;
+  const checkoutEndpoint = remoteUrlEndpoint(checkout.remoteUrl);
+  const endpoint = remoteUrlEndpoint(remoteUrl);
+  if (checkoutEndpoint === null || endpoint === null) return false;
   return (
-    leftEndpoint.transport !== rightEndpoint.transport || leftEndpoint.port === rightEndpoint.port
+    checkoutEndpoint.transport !== endpoint.transport || checkoutEndpoint.port === endpoint.port
   );
 }
 
@@ -301,6 +302,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
 
   const ensureConcreteProvider = (input: {
@@ -391,30 +393,22 @@ export const make = Effect.gen(function* () {
 
   const isCheckoutOf = Effect.fn("SourceControlRepositoryService.isCheckoutOf")(
     function* (destinationPath: string, remoteUrl: string) {
-      const run = (args: ReadonlyArray<string>) =>
-        git.execute({
-          operation: "SourceControlRepositoryService.isCheckoutOf",
-          cwd: destinationPath,
-          args,
-          allowNonZeroExit: true,
-          timeoutMs: 10_000,
-        });
-      const topLevel = yield* run(["rev-parse", "--show-toplevel"]);
-      if (topLevel.exitCode !== 0) return false;
+      // A bare repository has no `.git` entry and no files to open a project on.
+      if (!(yield* fileSystem.exists(path.join(destinationPath, ".git")))) return false;
+      const identity = yield* repositoryIdentities.resolve(destinationPath, { refresh: true });
+      if (identity?.rootPath === undefined) return false;
       // A folder below another checkout's root is not that checkout.
       const [root, destination] = yield* Effect.all([
-        fileSystem.realPath(topLevel.stdout.trim()),
+        fileSystem.realPath(identity.rootPath),
         fileSystem.realPath(destinationPath),
       ]);
       if (root !== destination) return false;
-      // The URLs git fetches from, after any `insteadOf` rewrite.
-      const remotes = yield* run(["remote", "-v"]);
-      if (remotes.exitCode !== 0) return false;
-      return remotes.stdout.split(/\r?\n/).some((line) => {
-        // Partial clones append the promisor filter after the direction.
-        const fetchUrl = /^[^\t]+\t(.+) \(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line)?.[1];
-        return fetchUrl !== undefined && isSameRepositoryRemote(fetchUrl, remoteUrl);
-      });
+      // Only the repository the checkout is of, or the fork it is pushed to: a remote added to
+      // review someone's branch does not make the checkout theirs.
+      return [
+        { canonicalKey: identity.canonicalKey, remoteUrl: identity.locator.remoteUrl },
+        ...(identity.origin ? [identity.origin] : []),
+      ].some((checkout) => isSameRepository(checkout, remoteUrl));
     },
     Effect.orElseSucceed(() => false),
   );

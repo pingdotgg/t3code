@@ -121,6 +121,9 @@ describe("addProjectToMachine", () => {
     vi.mocked(executeAtomQuery).mockResolvedValueOnce(
       AsyncResult.success({ contents: "TOKEN=1\n", byteLength: 8, truncated: false }) as never,
     );
+    const handled = new Promise<void>((resolve) => {
+      startHandled.resolve = resolve;
+    });
     const added = addProjectToMachine(
       {
         source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo/apps/web" },
@@ -134,7 +137,7 @@ describe("addProjectToMachine", () => {
       },
       { waitUntilReady: true },
     );
-    await vi.waitFor(() => expect(vi.mocked(runAtomCommand)).toHaveBeenCalled());
+    await handled;
     appAtomRegistry.set(clonesAtom.current!, [
       {
         projectId: nestedId,

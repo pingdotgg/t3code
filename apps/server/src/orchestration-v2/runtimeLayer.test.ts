@@ -13,6 +13,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
@@ -213,6 +214,7 @@ const layerPlatformTest = Layer.mergeAll(
   ProjectCloneTracker.layer.pipe(
     Layer.provide(
       SourceControlRepositoryService.layer.pipe(
+        Layer.provide(RepositoryIdentityResolver.layer),
         Layer.provide(layerGitVcsDriverTest),
         Layer.provide(layerSourceControlProviderRegistryTest),
         Layer.provide(NodeServices.layer),

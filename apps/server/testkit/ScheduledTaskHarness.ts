@@ -321,6 +321,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         ProjectCloneTracker.layer.pipe(
           Layer.provide(
             SourceControlRepositoryService.layer.pipe(
+              Layer.provide(layerIdentityResolver),
               Layer.provide(
                 Layer.effect(
                   SourceControlProviderRegistry.SourceControlProviderRegistry,
