@@ -11,6 +11,7 @@ describe("threadQueueControlPresentation", () => {
     ({ busy, isEditing, expected }) => {
       const controls = resolveThreadQueueRowControls({
         busy,
+        canOperate: true,
         isEditing,
         canPromoteToSteer: false,
         canSendNow: true,
@@ -24,6 +25,7 @@ describe("threadQueueControlPresentation", () => {
   it("keeps the row already open in the composer from being reopened or steered", () => {
     const editing = resolveThreadQueueRowControls({
       busy: false,
+      canOperate: true,
       canPromoteToSteer: true,
       canSendNow: false,
       isEditing: true,
@@ -39,6 +41,7 @@ describe("threadQueueControlPresentation", () => {
   it("lets the owner cancel a guest's queued message but not rewrite it", () => {
     const guest = resolveThreadQueueRowControls({
       busy: false,
+      canOperate: true,
       canPromoteToSteer: true,
       canSendNow: false,
       isGuestMessage: true,
@@ -47,5 +50,19 @@ describe("threadQueueControlPresentation", () => {
 
     expect(guest.canEdit).toBe(false);
     expect(guest.canDismiss).toBe(true);
+  });
+
+  it("offers a read-only viewer no way to send, edit or remove a queued message", () => {
+    const readOnly = resolveThreadQueueRowControls({
+      busy: false,
+      canOperate: false,
+      canPromoteToSteer: true,
+      canSendNow: true,
+      text: "Queued message",
+    });
+
+    expect(readOnly.canSend).toBe(false);
+    expect(readOnly.canEdit).toBe(false);
+    expect(readOnly.canDismiss).toBe(false);
   });
 });

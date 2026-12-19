@@ -147,6 +147,7 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
+    props.canOperateThread &&
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
@@ -252,6 +253,7 @@ export function QueuedRunsControl({
     editLatest(repeat) {
       const latest = queued.at(-1);
       if (
+        !props.canOperateThread ||
         !latest ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
@@ -464,7 +466,7 @@ export function QueuedRunsControl({
                       <T>Cancel</T>
                     </Button>
                   </>
-                ) : (
+                ) : props.canOperateThread ? (
                   <>
                     {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                     <SharedTooltipTrigger
@@ -521,7 +523,7 @@ export function QueuedRunsControl({
                       <XIcon />
                     </SharedTooltipTrigger>
                   </>
-                )}
+                ) : null}
               </QueuedMessage>
             </li>
           );

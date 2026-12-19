@@ -164,7 +164,7 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("keeps the send shortcut without sending while editing the first queued message", async () => {
+it("keeps the send shortcut without sending while editing the first queued message or viewing read-only", async () => {
   setup();
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
@@ -200,8 +200,16 @@ it("keeps the send shortcut without sending while editing the first queued messa
   expect(state.commandCalls).toBe(1);
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
-  await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} canOperateThread={false} />);
+  await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   await expect.element(moveDown).not.toBeInTheDocument();
+  const actions = page.getByRole("button", {
+    name: /Send now|Edit queued message|Remove queued message/,
+  });
+  expect(actions.elements()).toHaveLength(0);
+  expect(ref.current?.editLatest(false)).toBe(false);
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(1);
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
