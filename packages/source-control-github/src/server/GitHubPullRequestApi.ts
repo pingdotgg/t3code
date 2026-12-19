@@ -2814,11 +2814,6 @@ export const make = Effect.gen(function* () {
         return readableFirstPage();
       }
       return fullDiff(DIFF_MAX_OUTPUT_BYTES).pipe(
-        Effect.flatMap((response) =>
-          response.truncated
-            ? readableFirstPage()
-            : Effect.succeed({ patch: response.body, truncated: false, nextCursor: null }),
-        ),
         // Above 300 changed files (or about 20,000 lines), GitHub returns 406, and to a
         // write-only collaborator on a private repository it returns 404; use the paged files
         // API. That refusal also covers a single file's read, so none is offered.
@@ -2826,6 +2821,13 @@ export const make = Effect.gen(function* () {
           GitHubApiResponseError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
           GitHubApiNotFoundError: (error) => filesPage(1).pipe(Effect.mapError(() => error)),
         }),
+        Effect.flatMap((read) =>
+          "patch" in read
+            ? Effect.succeed(read)
+            : read.truncated
+              ? readableFirstPage()
+              : Effect.succeed({ patch: read.body, truncated: false, nextCursor: null }),
+        ),
       );
     }),
 
