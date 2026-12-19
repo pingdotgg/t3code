@@ -1,4 +1,5 @@
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
+import { isAssistantFieldBlock } from "./markdownFieldBlock.ts";
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
 import {
   matchInlineSkills,
@@ -39,6 +40,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import {
   remarkAssistantInsights,
+  remarkAssistantFieldLines,
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
@@ -55,6 +57,7 @@ function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
     .use(remarkParse)
     .use(renderInsights ? [remarkAssistantInsights] : [])
     .use(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(renderInsights && !lineBreaks ? [remarkAssistantFieldLines] : [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
@@ -121,7 +124,11 @@ interface TextTree {
 const PLAIN_TEXT_DISQUALIFIER =
   /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
-function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+function plainTextThreadFindSegments(
+  markdown: string,
+  preserveBreaks: boolean,
+  preserveFieldLines: boolean,
+): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
   let start = 0;
   let end = markdown.length;
@@ -131,7 +138,9 @@ function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean):
   const trimmed = markdown.slice(start, end);
   const segments: string[] = [];
   for (const paragraph of trimmed.split(/\n{2,}/)) {
-    if (!preserveBreaks) {
+    const fieldBlock =
+      preserveFieldLines && paragraph.includes(":") && isAssistantFieldBlock(paragraph);
+    if (!preserveBreaks && !fieldBlock) {
       const normalized = paragraph.replace(/\n/g, " ");
       if (normalized.trim()) segments.push(normalized);
       continue;
@@ -168,7 +177,7 @@ function markdownThreadFindText(
     homeDirectory: string | undefined;
   },
 ): string[] {
-  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks, renderInsights);
   if (fast !== null) return fast;
   const renderer = renderInsights
     ? lineBreaks

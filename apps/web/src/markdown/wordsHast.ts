@@ -15,6 +15,7 @@ import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-reque
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { isAssistantFieldBlock } from "@t3tools/shared/markdownFieldBlock";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -69,6 +70,7 @@ export interface WordsHastOptions {
   readonly math: boolean;
   /** Soft line breaks render as `<br>`, as remark-breaks does. */
   readonly breaks: boolean;
+  readonly fieldLines?: boolean;
   /** Raw HTML shows as the text it was written as. */
   readonly escapeHtml: boolean;
   /** `★ Insight ───` blocks render as insight callouts. */
@@ -682,12 +684,12 @@ function utf16Offsets(source: string): (byte: number) => number {
 const sourceOf = (node: Element, source: string) =>
   node.position ? source.slice(node.position.start.offset, node.position.end.offset) : "";
 
-const textOf = (node: ElementContent): string =>
-  node.type === "text"
-    ? node.value
-    : node.type === "element"
-      ? node.children.map(textOf).join("")
-      : "";
+function textOf(node: ElementContent, imageText = ""): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element") return "";
+  if (imageText && isMarkdownImage(node)) return imageText;
+  return node.children.map((child) => textOf(child, imageText)).join("");
+}
 
 /** A directive's attributes, as strings; anything else Words would never write reads as none. */
 function directiveAttributes(node: Element): Record<string, string> {
@@ -727,7 +729,7 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
     };
   }
   if (name === "codex-followup") {
-    if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return asText();
+    if (!attributes.prompt?.trim() || !textOf(node).trim()) return asText();
     return { type: "element", tagName: "span", properties: {}, children: node.children };
   }
   const template = resolveCodexArtifactTemplate(attributes);
@@ -1022,7 +1024,13 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "p" && Object.keys(child.properties).length === 0) {
       // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
       // lines as written, as remark-breaks never touched raw HTML.
-      breakLines(child, walk.options.breaks);
+      breakLines(
+        child,
+        walk.options.breaks ||
+          (walk.options.fieldLines === true &&
+            node.type === "root" &&
+            isAssistantFieldBlock(textOf(child, "![image]"))),
+      );
     } else if ((tagName === "h1" || tagName === "h2") && walk.breakHeadings) {
       // An underlined heading can span lines; a raw HTML one keeps its lines as written.
       breakLines(child, true);

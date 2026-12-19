@@ -317,6 +317,40 @@ it("matches plain-text paragraph and line-break splitting across user and assist
   ).toEqual(["First", "Second", "Item"]);
 });
 
+it("preserves unformatted assistant field lines on the plain-text fast path", () => {
+  expect(assistantSegments("Name: Acme\nBank: Example\n\nWrapped prose: still\nwraps")).toEqual([
+    "Name: Acme",
+    " Bank: Example",
+    "Wrapped prose: still wraps",
+  ]);
+});
+
+it("keeps label/value lines apart in assistant text while prose still wraps", () => {
+  const text = [
+    "Name: **Acme Ltd**",
+    "IBAN: GB00 TEST 0000 0000 0000 00",
+    "",
+    "**Bank:** Example Bank",
+    "*Reference*: INV-001",
+    "",
+    "Wrapped prose: split by",
+    "a newline in the source.",
+    "",
+    "```text",
+    "Name: Acme Ltd",
+    "Bank: Example Bank",
+    "```",
+  ].join("\n");
+  expect(assistantSegments(text)).toEqual([
+    "Name: Acme Ltd",
+    " IBAN: GB00 TEST 0000 0000 0000 00",
+    "Bank: Example Bank",
+    " Reference: INV-001",
+    "Wrapped prose: split by a newline in the source.",
+    "Name: Acme Ltd\nBank: Example Bank\n",
+  ]);
+});
+
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
