@@ -1,6 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { unescapeShellPath } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -703,9 +704,8 @@ function collectMatches(
     };
 
     if (rawMatch.groups?.escaped) {
-      candidate.text = candidate.text.replaceAll("\\ ", " ");
-      if (candidate.fallback)
-        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+      candidate.text = unescapeShellPath(candidate.text);
+      if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
     const from = firstOverlapping(candidate);
