@@ -13,7 +13,7 @@ import {
   type ComposerContextReference,
   collectInlineContextIds,
   stripInlineContextReferences,
-} from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -26,7 +26,7 @@ import {
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {

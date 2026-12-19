@@ -3187,6 +3187,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
   "faf9a54c3da0cfa0": "Geräte-Hub",
@@ -7424,6 +7425,7 @@
   "f1f3d81d2a97f0ed": "Wird initialisiert...",
   "463a465f7da99e88": "Git initialisieren",
   "f138b297bd462725": "Optionen für Git-Aktionen",
+  "2f138fe15b316411": "Summen werden geladen",
   "52a49c91029053f0": "Ordner",
   "49ab62abc64e7594": "Standard-Branch",
   "105f99a4e5b6c362": "Dateien",
@@ -8010,6 +8012,7 @@
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
   "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
@@ -10130,7 +10133,6 @@
   "1b701d046029f013": "Datei kann nicht im Browser geöffnet werden",
   "e302f2ff8b95e12b": "Relativer Pfad konnte nicht kopiert werden",
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
-  "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "c0da2587fc795ced": "Medienvorschau",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
@@ -11632,6 +11634,7 @@
   "9b9e4718603d7ee4": "Antwortmodell für diesen Thread wechseln",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
+  "18617c48ad63b6fb": "Ab der letzten Antwort forken",
   "cdba0f49a3696806": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
   "5b64e8bec77304dd": "Anbieterbefehl ausführen",
   "e9be2b28ba668425": [["scope"], "-Skill"],
@@ -12880,6 +12883,7 @@
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",
   "b9c414af6d2a3ed0": "Der Besitzer hat die Freigabe dieses Threads beendet.",
   "f6edcb17e2af24fe": "Dein Name",
+  "04251538afa1eaf4": "Besitzer",
   "f5506b73a24c8877": "Du",
   "9133aab202ae40be": ["Modell: ", ["model"]],
   "d850daf1b6b2ef12": "Angehängte Dateien",
@@ -17634,6 +17638,7 @@
   "7654e172ff3b2511": "Tastenkürzel konnte nicht entfernt werden",
   "f8c163a469780599": "Das Tastenkürzel wurde nicht entfernt.",
   "0d1271defa812dae": "keybindings.json öffnen",
+  "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "ba861fd9cbf4595e": "Verbinde eine Umgebung, um Tastenkürzel zu ändern.",
   "d2579ef5c9a5da83": "Diese Verbindung kann Tastenkürzel anzeigen, aber nicht ändern.",
   "64b7e0256ef5677d": "T3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
@@ -19052,7 +19057,7 @@
     ", um seine Geheimnisanbieter zu verwalten."
   ],
   "13d4f258e93f1dc1": "Verbinde eine Umgebung, um die Geheimnisanbieter zu verwalten, aus denen ihre Anbietervariablen lesen.",
-  "88466f5a03be2419": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
+  "613ad09677b05c45": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "086f5a6d6476d383": [
     {
       "i": 1,
@@ -21253,7 +21258,6 @@
   "e84e6c201ab89df1": "Auf übernommenen Wert zurücksetzen",
   "ee3a7b625ec7399d": "Dieser Verbindung fehlt die Berechtigung, Einstellungen in der primären Umgebung zu ändern.",
   "68449937bfdab97c": "Verbinde die ausgewählte Umgebung erneut, um diese Einstellung zu ändern.",
-  "2e31de228d8d4aa6": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
   "ef28651b439c7ef2": "Auf diesem Gerät gespeichert. Wähle „Alle Projekte“, um sie zu ändern.",
   "4bec371d2bc40155": "Unterschiedlich in den ausgewählten Umgebungen",
   "3e5dfaef8d5cc08a": "Für dieses Projekt überschrieben",
@@ -22390,6 +22394,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Umgebungen filtern",
   "05df841368f3c7ec": "Einige Umgebungen konnten keine Nutzung melden",
   "d66fb5526257009b": "Wird gescannt…",
   "9e0cde6ba449c59f": "Bereit",
@@ -23805,5 +23810,39 @@
   "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
   "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
   "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
-  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden"
+  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
+  "ecc1823f3b7b99dc": [["label"], " Konto für ", ["owner"], " auf ", ["host"]],
+  "371d90deafc56de4": [["label"], " Konto für ", ["repository"], " auf ", ["host"]],
+  "54603e12d94d2b7d": [["label"], " Konto · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], " Konto"],
+  "639231705b9eebf8": "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird das Standardkonto verwendet.",
+  "cdea84304882e4b6": [
+    "Die Anmeldung, mit der Pull Requests in ",
+    ["repository"],
+    " gelesen und geschrieben werden. Standard folgt dem Besitzer ",
+    ["owner"],
+    " in den Versionskontrolle-Einstellungen."
+  ],
+  "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
+  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "affaa9baf4210546": "Standard",
+  "9074ac3bf0bf490a": [
+    "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
+    { "i": 1, "v": "v" },
+    " das Standardkonto."
+  ],
+  "4e1b110c75783939": "Überschreibung entfernen",
+  "8c55d525001ecbb6": "Repository-Besitzer",
+  "4e15e440ba9dc3f5": "Repositorys",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " ist auf dem Server gesetzt und überschreibt diese Auswahl, bis es entfernt wird."
+  ],
+  "aaa9c9ba42349d8f": ["Überschreibung entfernen für ", ["name"]],
+  "a53fb5c2c4ea1862": "Standardkonto",
+  "db7510b9fd01d062": "Überschreibungen",
+  "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
+  "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "8077d6efcae6cf94": "Issues werden geladen"
 }
