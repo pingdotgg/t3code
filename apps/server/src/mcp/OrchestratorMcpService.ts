@@ -608,6 +608,7 @@ function orderCapabilityProvidersByPreference<
     { readonly indices: Array<number>; readonly items: Array<T> }
   >();
   for (const [index, entry] of entries.entries()) {
+    if (!entry.canRunChildTask) continue;
     const group = groupsByDriver.get(entry.driverKind);
     if (group === undefined) {
       groupsByDriver.set(entry.driverKind, { indices: [index], items: [entry] });
@@ -619,15 +620,11 @@ function orderCapabilityProvidersByPreference<
   const result = [...entries];
   for (const { indices, items } of groupsByDriver.values()) {
     if (items.length <= 1) continue;
-    const sorted = items.toSorted((left, right) => {
-      const leftRank = left.canRunChildTask
-        ? providerPreferenceRank(left.providerInstanceId, preferences)
-        : 2;
-      const rightRank = right.canRunChildTask
-        ? providerPreferenceRank(right.providerInstanceId, preferences)
-        : 2;
-      return leftRank - rightRank;
-    });
+    const sorted = items.toSorted(
+      (left, right) =>
+        providerPreferenceRank(left.providerInstanceId, preferences) -
+        providerPreferenceRank(right.providerInstanceId, preferences),
+    );
     for (const [offset, entry] of sorted.entries()) {
       const slotIndex = indices[offset];
       if (slotIndex !== undefined) {
@@ -2095,7 +2092,7 @@ const make = Effect.gen(function* () {
         (candidate) => candidate !== inheritedCandidate,
       );
       let preferredRemaining = remainingCandidates;
-      if (input.skipProjectEnablementFilter !== true && remainingCandidates.length > 1) {
+      if (remainingCandidates.length > 1) {
         const settings = yield* serverSettings.getSettings.pipe(
           Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
         );
