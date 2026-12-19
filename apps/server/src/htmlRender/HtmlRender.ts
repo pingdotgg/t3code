@@ -328,7 +328,8 @@ const findLocalImages = (html: string) => {
       continue;
     }
     scan(token.index, blankPlainTextAttrs(source), true);
-    const selfClosing = source.endsWith("/>");
+    // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
+    const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
     if (FOREIGN_ELEMENT.test(name)) {
       if (!selfClosing) foreignDepth += 1;
       continue;

@@ -121,7 +121,7 @@ describe("HtmlRender", () => {
           `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">${quotedInTextareaBody}</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><title>Also '/t3-missing/second-title.png'</title><img alt="after svg" src="${png}">`,
           `<svg><title>Icon</svg><img alt="after unclosed svg title" src="${png}">`,
-          `<svg><script/></svg><svg><style>.s{background:url(${png})}</style></svg><img alt="after svg script and style" src="${png}">`,
+          `<svg><script/></svg><svg><style data-base=/assets/>.s{background:url(${png})}</style></svg><img alt="after svg script and style" src="${png}">`,
           `<svg><script><![CDATA[const icon = "<svg></svg>"; new Image().src = "${png}";]]></script></svg>`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
@@ -154,7 +154,7 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
       expect(prepared).toContain(`<img alt="after unclosed svg title" src="${pngUri}">`);
       expect(prepared).toContain(
-        `<svg><script/></svg><svg><style>.s{background:url(${pngUri})}</style></svg><img alt="after svg script and style" src="${pngUri}">`,
+        `<svg><script/></svg><svg><style data-base=/assets/>.s{background:url(${pngUri})}</style></svg><img alt="after svg script and style" src="${pngUri}">`,
       );
       expect(prepared).toContain(`new Image().src = "${pngUri}";]]>`);
       expect(
