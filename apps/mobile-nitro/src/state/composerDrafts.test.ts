@@ -1,9 +1,16 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
-import { AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
@@ -127,3 +134,61 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });
+
+vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
+vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../i18n/messages.ts", () => ({}));
+vi.mock("./environments.ts", () => ({}));
+vi.mock("./composerAttachments.ts", () => ({
+  clearDraftAttachments: vi.fn(),
+  moveDraftAttachments: vi.fn(),
+  readDraftAttachments: () => [],
+}));
+vi.mock("./threads.ts", () => ({
+  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  environmentThreadDetails: {
+    statusAtom: () => Atom.make("live"),
+    quietThreadAtom: () => detail,
+  },
+}));
+
+const runId = RunId.make("queued");
+const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
+  Atom.keepAlive,
+);
+
+async function recoverMention(source: "original" | "added") {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+  const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
+  const text = `Read ${formatComposerContextReference(record)}`;
+  const originalText = source === "original" ? text : "Read ";
+  const target = { ...ref, threadId: ThreadId.make(source) };
+  const threadKey = composerDraftKey(target);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText,
+    existingAttachments: [],
+    context: source === "original" ? { version: 1, records: [record] } : undefined,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const editKey = composerDraftKey(target);
+  expect(readComposerDraft(editKey).text).toBe(originalText);
+  if (source === "added") addComposerDraftRecord(editKey, record);
+  const revised = text + " and summarize";
+  setComposerDraftText(editKey, revised);
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+
+  expect(composerDraftKey(target)).toBe(threadKey);
+  expect(readComposerDraft(threadKey).text).toBe(revised);
+  expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+}
+
+it("recovers a thread mention inserted during the edit when the queued run starts", () =>
+  recoverMention("added"));
+
+it("recovers a thread mention already in the message when the queued run starts", () =>
+  recoverMention("original"));
