@@ -54,7 +54,10 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
     snoozedUntil: Schema.optional(IsoDateTime),
   }),
   success: Schema.Union([
-    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      ...OrchestrationV2DispatchCommandResult.fields,
+      subagentUpdatesPending: Schema.optionalKey(Schema.Literal(true)),
+    }),
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
   ]),
   failure: OrchestratorMcpFailure,

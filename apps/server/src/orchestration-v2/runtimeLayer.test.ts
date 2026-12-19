@@ -24,7 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
@@ -32,6 +32,7 @@ import {
   CheckpointRef,
   CommandId,
   ComposerContextId,
+  ContextTransferId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -79,6 +80,7 @@ import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -94,10 +96,12 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -396,13 +400,14 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
+const runtimeTest = Layer.mergeAll(
   RuntimeLayer.layer,
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
   ProjectionStore.layer,
   EffectOutbox.layer,
+  CommandReceiptStore.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
   Layer.provide(layerGitWorkflowTest),
@@ -412,10 +417,11 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );
+
+const layerTest = runtimeTest.pipe(Layer.provideMerge(ServerSettings.layerTest()));
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(layerGitWorkflowTest),
@@ -5949,3 +5955,1081 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+describe("subagent lifecycle cascade", () => {
+  const parent = ThreadId.make("parent");
+  const app = ThreadId.make("app");
+  const native = ThreadId.make("native");
+  const grandchild = ThreadId.make("grandchild:retry:31");
+  const fixture = Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:parent"),
+      threadId: parent,
+      projectId: ProjectId.make("project"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const base = yield* store.getThread(parent);
+    const set = Effect.fn("test.seed")(function* (id: ThreadId, p: Partial<typeof base>) {
+      const thread = (yield* store.findThread(id)) ?? base;
+      const event = { id: EventId.make(`seed:${id}`), threadId: id, occurredAt: now };
+      yield* store.apply({ ...event, type: "thread.created", payload: { ...thread, id, ...p } });
+    });
+    for (const [id, parentThreadId, relationshipToParent, projectId] of [
+      [app, parent, "subagent", base.projectId],
+      [native, parent, "subagent", base.projectId],
+      [grandchild, app, "subagent", base.projectId],
+      [ThreadId.make("fork"), parent, "fork", base.projectId],
+      [ThreadId.make("fork-child"), ThreadId.make("fork"), "subagent", base.projectId],
+      [ThreadId.make("foreign"), parent, "subagent", ProjectId.make("foreign")],
+    ] as const) {
+      const lineage = { rootThreadId: parent, parentThreadId, relationshipToParent };
+      yield* set(id, { lineage, projectId, creationSource: id === native ? "provider" : "mcp" });
+    }
+    const command = (
+      operation: "archive" | "unarchive" | "delete",
+      threadId: ThreadId,
+      id?: string,
+    ) =>
+      ({
+        type: `thread.${operation}`,
+        commandId: CommandId.make(id ?? `${operation}:${threadId}`),
+        threadId,
+      }) as const;
+    const run = (operation: "archive" | "unarchive" | "delete", threadId = parent, id?: string) =>
+      threads.dispatch(command(operation, threadId, id));
+    // Committed by a process that stopped before its reply, leaving the cascade to the worker.
+    const commit = (
+      operation: "archive" | "unarchive" | "delete",
+      threadId = parent,
+      id?: string,
+    ) => orchestrator.dispatch(command(operation, threadId, id));
+    const state = (field: "archivedAt" | "deletedAt", ...ids: ReadonlyArray<string>) =>
+      Effect.forEach(ids, (id) => store.getThread(ThreadId.make(id))).pipe(
+        Effect.map((all) => all.map((thread) => (thread[field] === null ? 0 : 1)).join("")),
+      );
+    const archived = (...ids: ReadonlyArray<ThreadId>) => state("archivedAt", ...ids);
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const cascade = Effect.map(
+      outbox.get("effect:archive:parent:subagent-threads.cascade"),
+      Option.getOrThrow,
+    );
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const sideChat = Effect.fn("test.seedSideChat")(function* (source: ThreadId, id: ThreadId) {
+      yield* set(id, {
+        lineage: {
+          rootThreadId: parent,
+          parentThreadId: source,
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`fork:${id}`),
+        type: "context-transfer.created",
+        threadId: source,
+        occurredAt: now,
+        payload: {
+          id: ContextTransferId.make(`fork:${id}`),
+          type: "fork",
+          sourceThreadId: source,
+          targetThreadId: id,
+          sourcePoint: { threadId: source },
+          basePoint: null,
+          sourceProviderInstanceId: null,
+          targetProviderInstanceId: null,
+          targetRunId: null,
+          status: "consumed",
+          resolution: null,
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: now,
+        },
+      });
+    });
+    const markUsed = (threadId: ThreadId) =>
+      store.apply({
+        id: EventId.make(`use:${threadId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make(`use:${threadId}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: "This thread has a message.",
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    const rename = (threadId: ThreadId, lifecycle: string) =>
+      threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`rename:${lifecycle}:${threadId}`),
+        threadId,
+        title: `Renamed after ${lifecycle}`,
+      });
+    const renameAndKeep = Effect.fn("test.renameAndKeep")(function* (
+      threadId: ThreadId,
+      lifecycle: string,
+    ) {
+      yield* rename(threadId, lifecycle);
+      using _discovery = vi
+        .spyOn(store, "listNestedThreadIds")
+        .mockReturnValue(Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId })));
+      const close = {
+        type: "thread.delete",
+        commandId: CommandId.make(`unused-only:${lifecycle}:${threadId}`),
+        threadId,
+        onlyIfUnused: true,
+      } as const;
+      const kept = yield* threads.dispatch(close);
+      assert.isEmpty(kept.storedEvents);
+      using _usage = vi
+        .spyOn(store, "getThreadRecords")
+        .mockReturnValueOnce(
+          Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId })),
+        );
+      const replay = yield* threads.dispatch(close);
+      assert.isTrue(replay.replayed);
+      assert.equal(replay.sequence, kept.sequence);
+    });
+    const nodeId = NodeId.make("delegation");
+    const setTask = (
+      threadId: ThreadId,
+      childThreadId: ThreadId,
+      status: "running" | "completed",
+    ) =>
+      store.apply({
+        id: EventId.make(`delegation:${status}`),
+        type: "subagent.updated",
+        threadId,
+        nodeId,
+        driver,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId: null,
+          parentNodeId: NodeId.make("root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Review",
+          title: null,
+          model: null,
+          status,
+          result: null,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+          updatedAt: now,
+        },
+      });
+    const sideChatWithChild = Effect.fn("test.sideChatWithChild")(function* (
+      source = parent,
+      name = "side",
+    ) {
+      const side = ThreadId.make(name);
+      const child = ThreadId.make(`${name}-child`);
+      yield* sideChat(source, side);
+      yield* set(child, {
+        lineage: { rootThreadId: parent, parentThreadId: side, relationshipToParent: "subagent" },
+      });
+      return { side, child };
+    });
+    return {
+      threads,
+      now,
+      set,
+      sideChat,
+      run,
+      commit,
+      state,
+      archived,
+      outbox,
+      cascade,
+      drain: worker.drain(),
+      runOnce: worker.runOnce(),
+      markUsed,
+      rename,
+      renameAndKeep,
+      sideChatWithChild,
+      setTask,
+    };
+  });
+  const receipt = (id: string) =>
+    Effect.flatMap(CommandReceiptStore.CommandReceiptStoreV2, (r) =>
+      r.getByCommandId(CommandId.make(id)),
+    );
+  it.effect("archives, restores and deletes subagents recursively, but not forks or projects", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      // "foreign" moved to another project, with its own subagent, after the walk found it.
+      const { projectId } = yield* store.getThread(parent);
+      const foreign = ThreadId.make("foreign");
+      yield* f.set(ThreadId.make("foreign-child"), {
+        lineage: {
+          rootThreadId: parent,
+          parentThreadId: foreign,
+          relationshipToParent: "subagent",
+        },
+        projectId: ProjectId.make("foreign"),
+      });
+      const children = orchestrator.getSubagentChildThreads;
+      const stale = store.getThread(foreign).pipe(
+        Effect.orDie,
+        Effect.map((thread) => ({ ...thread, projectId })),
+      );
+      using _stale = vi
+        .spyOn(orchestrator, "getSubagentChildThreads")
+        .mockImplementation((id) =>
+          id === parent ? Effect.zipWith(children(id), stale, (c, t) => [...c, t]) : children(id),
+        );
+      const side = ThreadId.make("side");
+      const sideChild = ThreadId.make("side-child");
+      yield* f.sideChat(native, side);
+      yield* f.set(sideChild, {
+        lineage: { rootThreadId: parent, parentThreadId: side, relationshipToParent: "subagent" },
+      });
+      const all = [
+        native,
+        app,
+        grandchild,
+        "fork",
+        "fork-child",
+        "foreign",
+        "foreign-child",
+        side,
+        sideChild,
+      ];
+      for (const operation of ["archive", "unarchive", "delete"] as const) {
+        // A deleted intermediate must not hide surviving descendants from deletion.
+        if (operation === "delete") {
+          yield* f.set(app, { deletedAt: f.now });
+          yield* f.markUsed(grandchild);
+          yield* f.markUsed(ThreadId.make("fork"));
+          assert.isNotEmpty((yield* store.getThreadRecords(grandchild, ["messages"])).messages);
+        }
+        // Settled before the reply, without the effect worker, so a client refresh sees it.
+        const result = yield* f.run(operation);
+        if (operation === "delete") {
+          const deleted = result.storedEvents
+            .filter(({ event }) => event.type === "thread.deleted")
+            .map(({ event }) => event.threadId);
+          assert.sameMembers(deleted, [parent, native, grandchild, side, sideChild]);
+          assert.isTrue(
+            Option.isNone(
+              yield* f.outbox.get("effect:delete:parent:cascade:app:thread-content.purge"),
+            ),
+          );
+        }
+        const field = operation === "delete" ? "deletedAt" : "archivedAt";
+        assert.equal(
+          yield* f.state(field, ...all),
+          operation === "unarchive" ? "000000000" : "111000011",
+        );
+        const effects = yield* f.outbox.listByCommandId(
+          CommandId.make(
+            operation === "delete"
+              ? "delete:parent:cascade:native"
+              : `${operation}:parent:subagent:native`,
+          ),
+        );
+        if (operation !== "unarchive")
+          assert.isTrue(effects.some((e) => e.request.type === "terminal.cleanup"));
+        if (operation === "delete") {
+          yield* f.drain;
+          assert.isEmpty((yield* store.getThreadRecords(grandchild, ["messages"])).messages);
+          assert.isNotEmpty(
+            (yield* store.getThreadRecords(ThreadId.make("fork"), ["messages"])).messages,
+          );
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("drops native child offers that lost the parent lock to deletion", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const template = yield* store.getThread(native);
+      const refused: ThreadId[] = [];
+      const offer = (id: ThreadId) =>
+        ingestor.ingestNormalized({
+          threadId: parent,
+          providerInstanceId: modelSelection.instanceId,
+          providerSessionId: ProviderSessionId.make("provider"),
+          event: { type: "app_thread.created", driver, appThread: { ...template, id } },
+          onChildRefused: Effect.sync(() => {
+            refused.push(id);
+          }),
+        });
+      const first = ThreadId.make("before-delete");
+      const last = ThreadId.make("after-delete");
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const { withLock } = executor;
+      const discovered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const waiting = yield* Deferred.make<void>();
+      let offering = false;
+      let createdBeforeUnlock: boolean | undefined;
+      const lock: typeof withLock = (id, effect) => {
+        if (id === parent && createdBeforeUnlock === undefined)
+          return withLock(
+            id,
+            Effect.tap(effect, () =>
+              Effect.gen(function* () {
+                createdBeforeUnlock = (yield* store.findThread(first).pipe(Effect.orDie)) !== null;
+              }),
+            ),
+          );
+        if (id === app)
+          return Deferred.succeed(discovered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(withLock(id, effect)),
+          );
+        if (offering && id === parent)
+          return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(withLock(id, effect)));
+        return withLock(id, effect);
+      };
+      using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      yield* offer(first);
+      assert.isTrue(createdBeforeUnlock, "the native child must commit before the parent unlocks");
+      yield* offer(first);
+      const deletion = yield* Effect.forkChild(f.run("delete"));
+      yield* Deferred.await(discovered);
+      offering = true;
+      const offered = yield* Effect.forkChild(offer(last));
+      yield* Effect.raceFirst(
+        Deferred.await(waiting),
+        Fiber.join(offered).pipe(Effect.andThen(Effect.die("Offer bypassed the parent lock"))),
+      );
+      assert.isNull(yield* store.findThread(last));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(deletion);
+      yield* Fiber.join(offered);
+      assert.deepEqual(refused, [last]);
+      assert.isNotNull((yield* store.getThread(first)).deletedAt);
+      assert.isNull(yield* store.findThread(last));
+    }).pipe(
+      Effect.provide(
+        ProviderEventIngestor.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerGitVcsDriverTest,
+              IdAllocator.layer,
+              layerTestProviderInstanceRegistry,
+            ),
+          ),
+          Layer.provideMerge(layerTest),
+          Layer.provide(layerServerConfig),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
+    ),
+  );
+  it.effect("holds the deletion lock before every cascade thread lock", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const side = ThreadId.make("side");
+      const sideChild = ThreadId.make("side-child");
+      yield* f.sideChat(app, side);
+      yield* f.set(sideChild, {
+        lineage: { rootThreadId: parent, parentThreadId: side, relationshipToParent: "subagent" },
+      });
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const { withLock, withDeletionLock } = executor;
+      const held = new Set<ThreadId>();
+      const late = ThreadId.make("late");
+      const expected = [parent, app, native, grandchild, side, sideChild, late];
+      const moved = ThreadId.make("moved");
+      const nested = ThreadId.make("nested");
+      yield* f.set(moved, {
+        lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+      });
+      yield* f.set(nested, {
+        lineage: { rootThreadId: parent, parentThreadId: moved, relationshipToParent: "subagent" },
+      });
+      // These commits win the race with deletion for the intermediate locks.
+      const concurrent = Effect.gen(function* () {
+        yield* f.set(late, {
+          lineage: { rootThreadId: parent, parentThreadId: app, relationshipToParent: "subagent" },
+        });
+        yield* f.set(moved, { projectId: ProjectId.make("other") });
+      }).pipe(Effect.orDie);
+      let deleting = false;
+      const lock: typeof withLock = (id, effect) =>
+        (id === app ? concurrent : Effect.void).pipe(
+          Effect.andThen(
+            withLock(
+              id,
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  assert.isTrue(deleting, "a cascade thread lock requires the deletion lock");
+                  held.add(id);
+                }),
+                () => effect,
+                () => Effect.sync(() => held.delete(id)),
+              ),
+            ),
+          ),
+        );
+      const deletion: typeof withDeletionLock = (effect) =>
+        Effect.suspend(() => {
+          assert.equal(held.size, 0, "the deletion lock precedes all ancestor thread locks");
+          assert.isFalse(deleting, "the deletion lock must not be acquired recursively");
+          return withDeletionLock(
+            Effect.acquireUseRelease(
+              Effect.sync(() => {
+                deleting = true;
+              }),
+              () => effect,
+              () =>
+                Effect.sync(() => {
+                  deleting = false;
+                }),
+            ),
+          );
+        });
+      using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      using _deletion = vi.spyOn(executor, "withDeletionLock").mockImplementation(deletion);
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { listNestedThreadIds } = store;
+      using _discovery = vi.spyOn(store, "listNestedThreadIds").mockImplementation((id) =>
+        Effect.suspend(() => {
+          assert.isTrue(held.has(id), `discovery requires the lock on ${id}`);
+          return listNestedThreadIds(id);
+        }),
+      );
+      const sink = yield* EventSink.EventSinkV2;
+      const { commitCommand } = sink;
+      let committed = false;
+      const checkLocks = () => {
+        assert.isTrue(deleting);
+        assert.includeMembers([...held], expected);
+        assert.isFalse(held.has(nested), "a moved child excludes its descendants");
+      };
+      using _commit = vi.spyOn(sink, "commitCommand").mockImplementation((input) =>
+        Effect.gen(function* () {
+          if (input.commandType !== "thread.delete") return yield* commitCommand(input);
+          checkLocks();
+          const result = yield* commitCommand(input);
+          checkLocks();
+          committed = result.committed;
+          return result;
+        }),
+      );
+      yield* f.run("delete");
+      assert.isTrue(committed);
+      yield* f.drain;
+      assert.equal(yield* f.state("deletedAt", late, moved, nested), "100");
+      assert.equal(
+        yield* f.state("deletedAt", parent, app, native, grandchild, side, sideChild),
+        "111111",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect(
+    "keeps the lifecycle ID retryable before commit and the accepted sequence on replay",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const { side, child } = yield* f.sideChatWithChild();
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const { getSubagentChildThreads } = store;
+        const commandId = CommandId.make("archive:parent");
+        const embedded = CommandReceiptStore.sideChatLifecycleCommandId(commandId, side);
+        {
+          using _children = vi
+            .spyOn(store, "getSubagentChildThreads")
+            .mockImplementation((id) =>
+              id === side
+                ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: id }))
+                : getSubagentChildThreads(id),
+            );
+          const failed = yield* f.run("archive").pipe(Effect.flip);
+          assert.equal(failed._tag, "OrchestratorProjectionError");
+          assert.equal(yield* f.archived(parent, side, child), "000");
+          assert.isTrue(Option.isNone(yield* receipt(commandId)));
+          assert.isTrue(Option.isNone(yield* receipt(embedded)));
+        }
+        {
+          using _initial = vi
+            .spyOn(receipts, "getByCommandId")
+            .mockReturnValueOnce(
+              Effect.fail(new CommandReceiptStore.CommandReceiptStoreReadError({ commandId })),
+            );
+          assert.equal(
+            (yield* f.run("archive").pipe(Effect.flip))._tag,
+            "OrchestratorDispatchError",
+          );
+        }
+        const { sequence } = yield* f.commit("archive");
+        const replay = Effect.fn("test.replayArchive")(function* (
+          threadId = parent,
+          expected = sequence,
+        ) {
+          const error = yield* f.run("archive", threadId).pipe(Effect.flip);
+          if (error._tag !== "OrchestratorCascadePendingError") return assert.fail(error.message);
+          assert.equal(error.commandId, CommandId.make(`archive:${threadId}`));
+          assert.equal(error.sequence, expected);
+          assert.isTrue(error.replayed);
+          assert.isTrue(error.unverified);
+        });
+        {
+          using _sideChats = vi
+            .spyOn(store, "findThread")
+            .mockReturnValueOnce(
+              Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: side })),
+            );
+          yield* replay();
+        }
+        {
+          const sink = yield* EventSink.EventSinkV2;
+          const childless = yield* f.run("archive", grandchild);
+          using _events = vi
+            .spyOn(sink, "readByCommandId")
+            .mockReturnValueOnce(Stream.fail(new EventSink.EventSinkStreamError({})));
+          yield* replay(grandchild, childless.sequence);
+        }
+        {
+          using _job = vi
+            .spyOn(f.outbox, "get")
+            .mockReturnValueOnce(
+              Effect.fail(new EffectOutbox.EffectOutboxError({ operation: "get" })),
+            );
+          yield* replay();
+        }
+        {
+          const { getByCommandId } = receipts;
+          using _receipt = vi
+            .spyOn(receipts, "getByCommandId")
+            .mockImplementation((id) =>
+              id === embedded
+                ? Effect.fail(
+                    new CommandReceiptStore.CommandReceiptStoreReadError({ commandId: id }),
+                  )
+                : getByCommandId(id),
+            );
+          yield* replay();
+        }
+        assert.equal((yield* f.run("archive")).sequence, sequence);
+        assert.equal(yield* f.archived(parent, side, child), "111");
+
+        const restoreId = CommandId.make("unarchive:parent");
+        const restoreSide = CommandReceiptStore.sideChatLifecycleCommandId(restoreId, side);
+        const sql = yield* SqlClient.SqlClient;
+        const archive = Option.getOrThrow(yield* receipt(embedded));
+        yield* sql`
+          UPDATE orchestration_command_receipts SET accepted_at = 'invalid'
+          WHERE command_id = ${embedded}
+        `;
+        assert.equal(
+          (yield* f.run("unarchive").pipe(Effect.flip))._tag,
+          "OrchestratorDispatchError",
+        );
+        assert.equal(yield* f.archived(parent, side, child), "111");
+        assert.isTrue(Option.isNone(yield* receipt(restoreId)));
+        assert.isTrue(Option.isNone(yield* receipt(restoreSide)));
+        yield* receipts.upsert(archive);
+        yield* f.run("unarchive");
+        yield* f.drain;
+        assert.equal(yield* f.archived(parent, side, child), "000");
+      }).pipe(Effect.provide(Layer.merge(layerTest, SqlitePersistence.layerMemory))),
+  );
+
+  it.effect("recovers an embedded side-chat cascade and restores only its own archives", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const side = ThreadId.make("side");
+      const child = ThreadId.make("side-child");
+      const independent = ThreadId.make("side-independent");
+      const restored = ThreadId.make("side-restored");
+      yield* f.sideChat(app, side);
+      for (const id of [child, independent, restored]) {
+        yield* f.set(id, {
+          lineage: { rootThreadId: parent, parentThreadId: side, relationshipToParent: "subagent" },
+        });
+      }
+      yield* f.run("archive", independent);
+      const latestSide = ThreadId.make("side-restored-later");
+      const latestChild = ThreadId.make("side-restored-later-child");
+      yield* f.sideChat(app, latestSide);
+      yield* f.set(latestChild, {
+        lineage: {
+          rootThreadId: parent,
+          parentThreadId: latestSide,
+          relationshipToParent: "subagent",
+        },
+      });
+      yield* f.run("archive", latestSide);
+      yield* f.run("unarchive", latestChild);
+      yield* f.run("archive", restored);
+      yield* f.commit("archive");
+      yield* f.run("unarchive", restored);
+      yield* f.run("unarchive", latestSide);
+      yield* f.drain;
+      assert.equal(
+        yield* f.archived(side, child, independent, restored, latestChild, latestSide),
+        "111000",
+      );
+      yield* TestClock.adjust("8 days");
+      assert.isAbove(yield* f.outbox.pruneSettled, 0);
+      const generatedId = "archive:parent:subagent:app:side-chat:side";
+      const generated = Option.getOrThrow(yield* receipt(generatedId));
+      assert.isTrue(
+        Option.isNone(yield* f.outbox.get(`effect:${generatedId}:subagent-threads.cascade`)),
+      );
+      const replay = yield* f.commit("archive", side, generatedId);
+      assert.isTrue(replay.replayed);
+      assert.equal(replay.sequence, generated.resultSequence);
+      const refused = yield* f.commit("delete", side, generatedId).pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorCommandIdConflictError");
+      assert.deepEqual(Option.getOrThrow(yield* receipt(generatedId)), generated);
+      assert.equal(yield* f.state("deletedAt", side, child), "00");
+      yield* f.commit("unarchive");
+      yield* f.markUsed(app);
+      yield* f.renameAndKeep(app, "before-delivery");
+      yield* f.drain;
+      assert.equal(yield* f.archived(app, side, child, independent, restored), "00010");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps the descendant archived during a delayed restore after a newer side-chat archive",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const { side, child } = yield* f.sideChatWithChild(app);
+        const busy = yield* f.sideChatWithChild(app, "busy");
+        yield* f.setTask(busy.side, busy.child, "running");
+        yield* f.run("archive");
+        yield* f.drain;
+        assert.equal(yield* f.archived(parent, app, side, child), "1111");
+        assert.equal(yield* f.archived(busy.side, busy.child), "00");
+        yield* f.commit("unarchive");
+        yield* f.commit("unarchive", side);
+        yield* TestClock.adjust("1 second");
+        yield* f.commit("archive", side);
+        yield* f.drain;
+        assert.equal(yield* f.archived(parent, app, side, child), "0011");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["restart", "manual retry", "restore"] as const)(
+    "reports incomplete child delivery and handles an exhausted cascade on %s",
+    (recovery) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const { side, child } = yield* f.sideChatWithChild();
+        yield* f.setTask(app, grandchild, "running");
+        const incomplete = yield* f.run("archive").pipe(Effect.flip);
+        if (incomplete._tag !== "OrchestratorCascadePendingError")
+          return assert.fail(incomplete.message);
+        assert.isFalse(incomplete.replayed);
+        assert.isNotTrue(incomplete.unverified);
+        assert.equal(Option.getOrThrow(yield* receipt("archive:parent")).status, "accepted");
+        assert.equal(yield* f.archived(parent, app, native, side, child), "10111");
+        yield* f.drain;
+        const cleanup = Option.getOrThrow(
+          yield* f.outbox.get("effect:archive:parent:terminal.cleanup"),
+        );
+        assert.equal(cleanup.status, "succeeded");
+        assert.equal((yield* f.cascade).status, "pending");
+        for (const delay of [100, 200, 400, 800]) {
+          yield* TestClock.adjust(delay);
+          yield* f.drain;
+        }
+        assert.equal((yield* f.cascade).status, "failed");
+        const childReceipt = receipt("archive:parent:subagent:app");
+        assert.isTrue(Option.isNone(yield* childReceipt));
+        const healthy = yield* receipt("archive:parent:subagent:native");
+        if (recovery === "restart") {
+          assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 1);
+          yield* f.drain;
+          assert.equal((yield* f.cascade).status, "pending");
+        }
+        yield* f.setTask(app, grandchild, "completed");
+        if (recovery === "restore") {
+          yield* f.commit("unarchive");
+          assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
+          assert.equal((yield* f.cascade).status, "cancelled");
+          yield* f.drain;
+        } else {
+          if (recovery === "restart") {
+            yield* TestClock.adjust(100);
+            yield* f.drain;
+          } else {
+            assert.isTrue((yield* f.run("archive")).replayed);
+            assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
+          }
+          assert.equal((yield* f.cascade).status, "succeeded");
+          assert.equal(Option.getOrThrow(yield* childReceipt).status, "accepted");
+          assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
+          assert.deepEqual(yield* receipt("archive:parent:subagent:native"), healthy);
+          yield* f.commit("unarchive");
+          assert.isTrue((yield* f.run("unarchive")).replayed);
+        }
+        assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "000000");
+      }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect.each(["side chat moves", "parent moves away and back"] as const)(
+    "stops stale side-chat work when the %s before delivery",
+    (move) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const { side, child } = yield* f.sideChatWithChild();
+        const projectId = ProjectId.make("foreign");
+        yield* f.commit("archive");
+        if (move === "side chat moves") {
+          yield* f.set(side, { projectId });
+          yield* f.set(child, { projectId });
+        } else {
+          yield* f.drain;
+          yield* f.commit("unarchive");
+          // The side chat follows both commands across projects without new child jobs.
+          yield* f.set(parent, { projectId });
+          yield* f.commit("archive", parent, "archive-away");
+          yield* f.commit("unarchive", parent, "restore-away");
+          yield* f.set(parent, { projectId: ProjectId.make("project") });
+        }
+        yield* f.drain;
+        assert.equal(
+          yield* f.archived(parent, side, child),
+          move === "side chat moves" ? "110" : "001",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("restores only what a parent archive cascaded, through independent archives", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const { side, child } = yield* f.sideChatWithChild();
+      const childless = ThreadId.make("childless");
+      yield* f.sideChat(parent, childless);
+      yield* f.run("archive", childless);
+      yield* f.run("unarchive", childless);
+      yield* f.run("archive", app);
+      yield* f.run("unarchive", grandchild);
+      yield* f.run("archive");
+      yield* f.drain;
+      const threads = [parent, app, grandchild, native, side, child];
+      assert.equal(yield* f.archived(...threads, childless), "1111111");
+      // Pruning keeps the newest event in each stream.
+      for (const id of threads) yield* f.rename(id, "after-archive");
+      yield* f.markUsed(childless);
+      yield* f.renameAndKeep(childless, "after-archive");
+      const sql = yield* SqlClient.SqlClient;
+      const archiveStreams = sql<{ stream_id: string }>`
+        SELECT DISTINCT stream_id FROM orchestration_events WHERE event_type = 'thread.archived'
+      `.pipe(Effect.map((rows) => rows.map((row) => row.stream_id)));
+      assert.sameMembers(yield* archiveStreams, [...threads, childless]);
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
+      yield* TestClock.adjust("8 days");
+      yield* maintenance.pruneEventStore();
+      assert.isEmpty(yield* archiveStreams);
+      assert.isAbove(yield* f.outbox.pruneSettled, 0);
+      // Rearchive before either the direct or embedded restore reaches its children.
+      yield* f.commit("unarchive");
+      assert.equal(yield* f.archived(childless), "0");
+      yield* f.commit("archive", parent, "archive-again");
+      yield* f.drain;
+      yield* f.run("unarchive", parent, "restore-again");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "010000");
+
+      // This time the child still belongs to an archive initiated on the side chat itself.
+      yield* f.run("archive", side);
+      yield* f.drain;
+      yield* f.commit("unarchive", side);
+      yield* f.commit("archive", parent, "archive-after-side");
+      yield* f.drain;
+      yield* f.run("unarchive", parent, "restore-after-side");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child), "001");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerTest,
+          ProjectionMaintenance.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+        ),
+      ),
+    ),
+  );
+  const delayedArchive = Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.commit("archive");
+    yield* f.runOnce;
+    const claimed = Option.getOrThrow(yield* f.outbox.claimNext({ workerId: "delayed" }));
+    assert.equal(claimed.request.type, "subagent-threads.cascade");
+    yield* f.outbox.retry({
+      effectId: claimed.id,
+      workerId: "delayed",
+      error: "busy",
+      delayMs: 800,
+    });
+    return f;
+  });
+  it.effect("deleting an archived parent lets purge run during cascade backoff", () =>
+    Effect.gen(function* () {
+      const f = yield* delayedArchive;
+      yield* f.commit("delete");
+      assert.equal((yield* f.cascade).status, "cancelled");
+      yield* f.drain;
+      const purge = yield* f.outbox.get("effect:delete:parent:thread-content.purge");
+      assert.equal(Option.getOrThrow(purge).status, "succeeded");
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("skips a superseded parent action and keeps descendant choices made after it", () =>
+    Effect.gen(function* () {
+      const f = yield* delayedArchive;
+      // Newer choices whose IDs only look like this cascade's still win.
+      yield* f.commit("unarchive", parent, "archive:parent:subagent:parent");
+      assert.equal((yield* f.cascade).status, "cancelled");
+      yield* f.drain;
+      assert.isTrue(Option.isNone(yield* receipt("archive:parent:subagent:app")));
+      yield* f.commit("archive", app);
+      yield* f.drain;
+      yield* f.commit("unarchive", grandchild);
+      yield* f.commit("archive", parent, "archive-later");
+      yield* f.commit("unarchive", app, "archive-later:subagent:app:retry:31");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, native, app, grandchild), "1100");
+      yield* f.commit("unarchive", parent, "unarchive-later");
+      yield* f.commit("archive", app, "archive-app-later");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, native, app, grandchild), "0011");
+      yield* f.set(app, { deletedAt: f.now });
+      for (const operation of ["archive", "unarchive"] as const) {
+        yield* f.set(grandchild, { archivedAt: operation === "archive" ? null : f.now });
+        yield* f.commit(operation, parent, `${operation}-tombstone`).pipe(Effect.andThen(f.drain));
+        assert.equal(yield* f.archived(grandchild), operation === "archive" ? "0" : "1");
+      }
+      // A root tombstoned without its own receipt, like a side chat deleted with its parent.
+      yield* f.commit("archive", parent, "archive-deleted");
+      yield* f.set(parent, { deletedAt: f.now }).pipe(Effect.andThen(f.drain));
+      assert.isTrue(Option.isNone(yield* receipt("archive-deleted:subagent:native")));
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("stops both child paths when the parent exceeds the limit before delivery", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const { side, child } = yield* f.sideChatWithChild();
+      const limit = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
+      for (const id of [parent, native, side, child]) yield* f.set(id, limit);
+      yield* f.commit("archive").pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.set(parent, { interactionMode: "default" });
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, native, child), "1100");
+      yield* f.run("unarchive");
+      yield* f.set(parent, limit);
+      yield* f
+        .commit("archive", parent, "eligible")
+        .pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, native, child), "1111");
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("stops lifecycle changes at an intermediate above the caller's mode limit", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const limit = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
+      for (const id of [parent, native, grandchild]) yield* f.set(id, limit);
+      const { side, child } = yield* f.sideChatWithChild();
+      const caller = { ...limit, runtimeMode: "full-access" } as const;
+      for (const id of [side, app]) yield* f.set(id, caller);
+      const allowed = ThreadId.make("allowed");
+      const owned = ThreadId.make("allowed-child");
+      yield* f.sideChat(parent, allowed);
+      yield* f.set(allowed, limit);
+      yield* f.set(owned, {
+        ...limit,
+        lineage: {
+          rootThreadId: parent,
+          parentThreadId: allowed,
+          relationshipToParent: "subagent",
+        },
+      });
+      yield* f.run("archive").pipe(Effect.provideService(DispatchModeLimit, caller));
+      yield* f.set(app, limit);
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed, app, grandchild), "100100");
+      yield* f.set(app, { runtimeMode: "full-access" });
+      yield* f.set(allowed, { interactionMode: "default" });
+      yield* f.run("unarchive").pipe(Effect.provideService(DispatchModeLimit, caller));
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed, owned), "00011");
+      yield* f.run("archive", side);
+      yield* TestClock.adjust(1);
+      yield* f.run("archive", parent, "archive-again");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed, owned), "11111");
+      yield* f.run("unarchive", parent, "restore-again");
+      yield* f.drain;
+      assert.equal(yield* f.archived(parent, side, child, allowed, owned), "01100");
+      yield* f.run("delete").pipe(Effect.provideService(DispatchModeLimit, caller));
+      assert.equal(
+        yield* f.state("deletedAt", parent, native, app, grandchild, side, child),
+        "110000",
+      );
+    }).pipe(
+      Effect.provide(
+        runtimeTest.pipe(
+          Layer.provideMerge(
+            ServerSettings.layerTest(
+              {},
+              {
+                organization: "Acme",
+                lockedSettings: [],
+                limits: { maxRuntimeMode: "approval-required" },
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("retries a child restore when an earlier restore holds its derived ID", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const id = "unarchive:parent:subagent:native";
+      yield* f.run("archive", native);
+      yield* f.run("unarchive", native, id);
+      const original = yield* receipt(id);
+      yield* f.run("archive");
+      yield* f.run("unarchive");
+      assert.equal(yield* f.archived(parent, native), "00");
+      assert.equal(Option.getOrThrow(yield* receipt(`${id}:retry:1`)).threadId, native);
+      assert.isTrue((yield* f.run("unarchive", native, id)).replayed);
+      const conflict = yield* f.run("delete", native, `${id}:retry:1`).pipe(Effect.flip);
+      assert.equal(conflict._tag, "OrchestratorCommandIdConflictError");
+      assert.deepEqual(yield* receipt(id), original);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("holds the original caller limit when an accepted child receives a mode raise", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const limited = ThreadId.make("limited");
+      const limit = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
+      for (const id of [parent, app, native, grandchild]) yield* f.set(id, limit);
+      yield* f.set(limited, {
+        ...limit,
+        lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+      });
+      const { sequence: cutoff } = yield* f
+        .commit("archive")
+        .pipe(Effect.provideService(DispatchModeLimit, limit));
+      yield* f.runOnce;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const archiveId = CommandId.make("archive:parent");
+      yield* orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive:parent:subagent:app"),
+          threadId: app,
+        })
+        .pipe(
+          Effect.provideService(EffectOutbox.SubagentCascade, {
+            source: { threadId: parent, cutoff },
+            path: [app],
+            parentArchiveCommandId: archiveId,
+          }),
+        );
+      assert.equal(yield* f.archived(native, app, grandchild, limited), "0100");
+      const claimed = yield* f.outbox.claimNext({ workerId: "lost-caller" });
+      assert.equal(Option.getOrThrow(claimed).request.type, "subagent-threads.cascade");
+      assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 1);
+      // Raise the fresh child before dispatch and the archived child after replay.
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const { withLock } = executor;
+      const raised = Effect.orDie(
+        f.threads.dispatch({
+          type: "thread.interaction-mode.set",
+          interactionMode: "default",
+          commandId: CommandId.make("raise:archived"),
+          threadId: app,
+        }),
+      );
+      const raiseFresh = Effect.orDie(
+        f.threads.dispatch({
+          type: "thread.runtime-mode.set",
+          runtimeMode: "full-access",
+          commandId: CommandId.make("raise:fresh"),
+          threadId: limited,
+        }),
+      );
+      let requests = 0;
+      let raisePending = true;
+      const lock: typeof withLock = (id, effect) =>
+        Effect.suspend(() => {
+          if (id === limited && raisePending) {
+            raisePending = false;
+            return raiseFresh.pipe(Effect.andThen(withLock(id, effect)));
+          }
+          return id === app && ++requests === 2
+            ? raised.pipe(Effect.andThen(withLock(id, effect)))
+            : withLock(id, effect);
+        });
+      using _lock = vi.spyOn(executor, "withLock").mockImplementation(lock);
+      const claimedAgain = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const { cascadeSubagentLifecycle } = f.threads;
+      using _worker = vi
+        .spyOn(f.threads, "cascadeSubagentLifecycle")
+        .mockImplementation((job) =>
+          Deferred.succeed(claimedAgain, undefined).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.andThen(cascadeSubagentLifecycle(job)),
+          ),
+        );
+      const worker = yield* Effect.forkChild(f.drain);
+      yield* Deferred.await(claimedAgain);
+      assert.isTrue((yield* f.run("archive")).replayed);
+      assert.equal((yield* f.cascade).status, "succeeded");
+      assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
+      assert.equal(
+        (yield* orchestrator.getThreadRecords(limited, [])).thread.runtimeMode,
+        "full-access",
+      );
+      yield* f.set(limited, limit);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(worker);
+      assert.equal(yield* f.archived(native, app, grandchild, limited), "1100");
+      assert.equal((yield* f.cascade).status, "succeeded");
+      assert.equal(
+        (yield* orchestrator.getThreadRecords(app, [])).thread.interactionMode,
+        "default",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+});

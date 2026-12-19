@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -23,12 +22,15 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
-import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations, environmentShell } from "../../state/environments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  archivedSnapshotAtom,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -38,13 +40,6 @@ import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
-
-const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
-  shellState: environmentShell.stateValueAtom,
-});
-
-const archivedSnapshotAtom = (environmentId: EnvironmentId) =>
-  orchestration.archivedShellSnapshot({ environmentId, input: {} });
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.
 const NO_HIDDEN_TAGS = Atom.make<ReadonlyArray<string> | null>(null);

@@ -75,6 +75,10 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
 export interface ProviderEventRoutingState {
+  readonly refused?: {
+    readonly threads: ReadonlySet<ThreadId>;
+    readonly providers: ReadonlySet<ProviderThreadId>;
+  };
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
@@ -462,7 +466,111 @@ export function makeProviderSnapshotFilter(
   };
 }
 
+export function refuseChild(
+  state: ProviderEventRoutingState,
+  child: { readonly id: ThreadId; readonly activeProviderThreadId: ProviderThreadId | null },
+) {
+  const ownedThreadIds = new Set(state.ownedThreadIds);
+  ownedThreadIds.delete(child.id);
+  const threads = new Set(state.refused?.threads).add(child.id);
+  const providers = new Set(state.refused?.providers);
+  if (child.activeProviderThreadId !== null) providers.add(child.activeProviderThreadId);
+  return { ...state, ownedThreadIds, refused: { threads, providers } };
+}
+
+// A provider can announce a task on its parent before attaching a child. The parent
+// still needs its terminal snapshots, but the refused child must never gain ownership.
+function withoutRefusedChild(
+  event: ProviderAdapter.ProviderAdapterEvent,
+  { threads, providers }: NonNullable<ProviderEventRoutingState["refused"]>,
+): ProviderAdapter.ProviderAdapterEvent | null {
+  switch (event.type) {
+    case "app_thread.created":
+      return threads.has(event.appThread.id) ? null : event;
+    case "provider_thread.updated": {
+      const { providerThread } = event;
+      if (
+        providers.has(providerThread.id) ||
+        (providerThread.appThreadId !== null && threads.has(providerThread.appThreadId))
+      )
+        return null;
+      if (!providerThread.pendingBackgroundTasks?.length) return event;
+      const pendingBackgroundTasks = providerThread.pendingBackgroundTasks.map((task) => {
+        if (task.kind !== "subagent" || !task.childThreadId || !threads.has(task.childThreadId))
+          return task;
+        const { childThreadId: _, ...unlinked } = task;
+        return unlinked;
+      });
+      return { ...event, providerThread: { ...providerThread, pendingBackgroundTasks } };
+    }
+    case "provider_turn.updated":
+      return providers.has(event.providerTurn.providerThreadId) ||
+        (event.threadId !== undefined && threads.has(event.threadId))
+        ? null
+        : event;
+    case "node.updated": {
+      const { node } = event;
+      if (threads.has(node.threadId)) return null;
+      if (node.providerThreadId === null || !providers.has(node.providerThreadId)) return event;
+      return node.kind === "subagent"
+        ? { ...event, node: { ...node, providerThreadId: null } }
+        : null;
+    }
+    case "subagent.updated": {
+      let { subagent } = event;
+      if (threads.has(subagent.threadId)) return null;
+      if (subagent.childThreadId !== null && threads.has(subagent.childThreadId)) {
+        subagent = { ...subagent, childThreadId: null, providerThreadId: null };
+      }
+      const { workflow } = subagent;
+      if (
+        workflow?.agents.some((agent) => agent.childThreadId && threads.has(agent.childThreadId))
+      ) {
+        const agents = workflow.agents.map((agent) => {
+          if (!agent.childThreadId || !threads.has(agent.childThreadId)) return agent;
+          const { childThreadId: _, ...unlinked } = agent;
+          return unlinked;
+        });
+        subagent = { ...subagent, workflow: { ...workflow, agents } };
+      }
+      return subagent === event.subagent ? event : { ...event, subagent };
+    }
+    case "message.updated":
+      return threads.has(event.message.threadId) ? null : event;
+    case "turn_item.updated": {
+      const { turnItem } = event;
+      if (
+        threads.has(turnItem.threadId) ||
+        (turnItem.providerThreadId != null && providers.has(turnItem.providerThreadId))
+      )
+        return null;
+      return turnItem.type === "subagent" &&
+        turnItem.childThreadId !== null &&
+        threads.has(turnItem.childThreadId)
+        ? { ...event, turnItem: { ...turnItem, childThreadId: null } }
+        : event;
+    }
+    case "plan.updated":
+      return threads.has(event.plan.threadId) ? null : event;
+    default:
+      return "threadId" in event && event.threadId !== undefined && threads.has(event.threadId)
+        ? null
+        : event;
+  }
+}
+
 export function routeProviderEvent(
+  offered: ProviderAdapter.ProviderAdapterEvent,
+  input: ProviderEventRouteIdentity,
+  state: ProviderEventRoutingState,
+) {
+  const event = state.refused ? withoutRefusedChild(offered, state.refused) : offered;
+  if (!event) return { accepted: false, routing: state, event: offered };
+  const [accepted, routing] = routeOwnedProviderEvent(event, input, state);
+  return { accepted, routing, event };
+}
+
+function routeOwnedProviderEvent(
   event: ProviderAdapter.ProviderAdapterEvent,
   input: ProviderEventRouteIdentity,
   state: ProviderEventRoutingState,
@@ -1890,10 +1998,11 @@ export const layer: Layer.Layer<
           return event;
         });
         const routeEvent = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterEvent,
+          offered: ProviderAdapter.ProviderAdapterEvent,
         ) {
           const previous = yield* Ref.get(eventRouting);
-          const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
+          const result = routeProviderEvent(offered, routeIdentity, previous);
+          const { event, routing } = result;
           yield* Ref.set(eventRouting, routing);
           if (
             event.type === "subagent.updated" &&
@@ -1966,7 +2075,7 @@ export const layer: Layer.Layer<
               (current) => new Set([...current].filter((id) => !detached.itemIds.has(id))),
             );
           }
-          return { event, accepted };
+          return result;
         });
         const timedRetries = new Map<string, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
@@ -2010,6 +2119,13 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(event.type === "app_thread.created"
+              ? {
+                  onChildRefused: Ref.update(eventRouting, (state) =>
+                    refuseChild(state, event.appThread),
+                  ),
+                }
+              : {}),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {
@@ -2150,7 +2266,7 @@ export const layer: Layer.Layer<
             // Settling the root run closed its messages; only children may still stream.
             if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
             // The held text's child may have been handed to another run since it arrived.
-            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0])
+            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting)).accepted)
               continue;
             // A failed write fails ingestion like any provider write.
             yield* ingestDelivered(event, event);
