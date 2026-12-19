@@ -135,6 +135,7 @@ function ownersOf(file, roots) {
   // Leaf manifests with no workspace/test/build dependents cannot affect other packages
   // when pnpm-lock.yaml did not change; other manifests still trigger everything.
   if (path.posix.basename(file) === "package.json") {
+    const packages = Array.from(roots.values());
     const owner = packages
       .filter((pkg) => file.startsWith(`${pkg.dir}/`))
       .sort((a, b) => b.dir.length - a.dir.length)[0];
