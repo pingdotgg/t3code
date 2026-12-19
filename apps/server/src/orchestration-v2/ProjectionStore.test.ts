@@ -52,6 +52,9 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
+import { makeThreadAttachmentAccess } from "../provider/threadAttachmentAccess.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -17665,5 +17668,109 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         // Deleting 100 runs (600 items) should barely change vmStep (only 1-2 fewer coarse bucket rows).
         assert.isAtMost(fullSteps, trimmedSteps * 1.25);
       }),
+  );
+
+  it.effect("resolves thread and fork attachment ownership including extracted sidecars", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+      const access = makeThreadAttachmentAccess({ sql, fileSystem, attachmentsDir: dir });
+
+      // Fails closed when SQL queries fail (e.g. before schema exists).
+      const preMigrationFile = path.join(dir, `${createAttachmentId("parent", "txt")!}.txt`);
+      yield* fileSystem.writeFileString(preMigrationFile, "pre");
+      assert.isFalse(
+        yield* Effect.flatMap(SqlClient.SqlClient, (emptySql) =>
+          makeThreadAttachmentAccess({
+            sql: emptySql,
+            fileSystem,
+            attachmentsDir: dir,
+          })(ThreadId.make("parent"), preMigrationFile),
+        ).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      );
+
+      const attach = Effect.fnUntraced(function* (
+        thread: string,
+        run: string | null,
+        extension = "docx",
+      ) {
+        const id = createAttachmentId(thread, extension)!;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+          VALUES (${id}, ${thread}, ${run}, 'user', 0, '2025-03-01', '2025-03-01', ${JSON.stringify({ attachments: [{ id }] })})`;
+        const file = path.join(dir, `${id}.${extension}${extension === "docx" ? ".txt" : ""}`);
+        yield* fileSystem.writeFileString(file, "content");
+        return file;
+      });
+
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json) VALUES
+        ('rolled-before', 'parent', 1, 'test', 'rolled_back', '2025-01-01', '2025-02-01', '{}'),
+        ('held', 'parent', 2, 'test', 'queued', '2025-01-01', NULL, '{}'),
+        ('cancelled-held', 'parent', 3, 'test', 'cancelled', '2025-01-01', '2025-01-02', '{}'),
+        ('boundary', 'parent', 4, 'test', 'completed', '2025-01-01', NULL, '{"startedAt":"2025-01-01T00:00:00Z"}'),
+        ('later', 'parent', 5, 'test', 'completed', '2025-04-01', NULL, '{"startedAt":"2025-04-01T00:00:00Z"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+        VALUES ('attempt-cancelled-held', 'parent', 'cancelled-held', 1, 'node-1', 'test', 'pt-1', 'cancelled', '{}')`;
+      const [included, rolledBefore, later, held, cancelledHeld, childOwn] = yield* Effect.all([
+        attach("parent", "boundary"),
+        attach("parent", "rolled-before"),
+        attach("parent", "later"),
+        attach("parent", "held"),
+        attach("parent", "cancelled-held"),
+        attach("child", null, "png"),
+      ]);
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, fork_run_ids_json)
+        VALUES
+        ('child', 'p', 'child', 'test', 'auto', 'default', '2025-03-01', '2025-03-01',
+          '{"forkedFrom":{"type":"run","threadId":"parent","runId":"boundary"}}', '["boundary","held","cancelled-held"]'),
+        ('side', 'p', 'side', 'test', 'auto', 'default', '2025-03-01', '2025-03-01',
+          '{"forkedFrom":{"type":"run","threadId":"parent","runId":"boundary"},"lineage":{"sideChat":true}}', '["boundary"]')`;
+
+      const check = (thread: string, file: string) => access(ThreadId.make(thread), file);
+      assert.isTrue(yield* check("parent", included));
+      assert.isTrue(yield* check("parent", later));
+      assert.isFalse(yield* check("parent", rolledBefore));
+      assert.isTrue(yield* check("child", included));
+      assert.isTrue(yield* check("child", childOwn));
+      for (const denied of [
+        ["child", later],
+        ["child", held],
+        ["child", cancelledHeld],
+        ["side", included],
+        ["unrelated", included],
+      ] as const) {
+        assert.isFalse(yield* check(denied[0], denied[1]));
+      }
+
+      // Draining a held run past the boundary and rolling back an undelivered run stay hidden,
+      // while a delivered run rolled back after the fork remains readable to the fork.
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET ordinal = 6, status = 'starting', payload_json = '{"startedAt":"2025-05-01T00:00:00Z"}'
+        WHERE run_id = 'held'`;
+      assert.isFalse(yield* check("child", held));
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET status = 'rolled_back', completed_at = '2025-05-02'
+        WHERE run_id IN ('cancelled-held', 'boundary')`;
+      assert.isFalse(yield* check("child", cancelledHeld));
+      assert.isTrue(yield* check("child", included));
+
+      const htmlId = createAttachmentId("parent", "html")!;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${htmlId}, 'parent', 'boundary', 1, 'dynamic_tool', 'completed', '2025-03-01',
+          ${JSON.stringify({ toolName: "html_render", output: { htmlRender: { attachmentId: htmlId, title: "Page", height: 300 } } })})`;
+      const htmlFile = path.join(dir, `${htmlId}.html`);
+      yield* fileSystem.writeFileString(htmlFile, "<html/>");
+      assert.isTrue(yield* check("child", htmlFile));
+
+      const pendingFile = path.join(dir, `${createPendingAttachmentId("txt")}.txt`);
+      yield* fileSystem.writeFileString(pendingFile, "pending");
+      assert.isFalse(yield* check("parent", pendingFile));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
