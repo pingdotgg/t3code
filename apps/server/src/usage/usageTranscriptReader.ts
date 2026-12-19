@@ -574,12 +574,15 @@ export async function readTranscriptRecords<State>(
       scanOffset += chunk.length;
     }
 
-    // Parse unfinished tails against copied state so the next scan can replay from resumeOffset.
     const encodedState = encodeState === undefined ? null : encodeState(state);
     const tailRecords: UsageRecord[] = [];
-    const tailState =
-      decodeState === undefined ? state : (Option.getOrThrow(decodeState(encodedState)) as State);
-    finish(tailState, tailRecords);
+    let tailState = state;
+    if (streaming !== undefined || pendingBytes > 0) {
+      // Parse unfinished tails against copied state so the next scan can replay from resumeOffset.
+      tailState =
+        decodeState === undefined ? state : (Option.getOrThrow(decodeState(encodedState)) as State);
+      finish(tailState, tailRecords);
+    }
 
     const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
     let guardHash = 0;
