@@ -55,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
+import * as Struct from "effect/Struct";
 import * as Effect from "effect/Effect";
 import { DeepMutable } from "effect/Types";
 import {
@@ -179,18 +180,60 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
+  mergeChanged?: (
+    key: string,
+    value: V | undefined,
+    previous: V | undefined,
+    stored: V | undefined,
+  ) => V | undefined,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
-    const value = local[key];
+    const value =
+      mergeChanged && !Equal.equals(baseline[key], stored?.[key])
+        ? mergeChanged(key, local[key], baseline[key], stored?.[key])
+        : local[key];
     if (value === undefined) delete merged[key];
-    else if (mergeChanged && baseline[key] !== undefined)
-      merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
     else merged[key] = value;
   }
   return merged;
+}
+
+function mergeChangedThreadDraft(
+  draft: PersistedComposerThreadDraftState | undefined,
+  previous: PersistedComposerThreadDraftState | undefined,
+  saved: PersistedComposerThreadDraftState | undefined,
+  cleared: boolean,
+): PersistedComposerThreadDraftState | undefined {
+  const empty: PersistedComposerThreadDraftState = { prompt: "", attachments: [] };
+  const local = draft ?? empty;
+  const baseline = previous ?? empty;
+  // A follow-up after a send must not inherit another tab's images, even if the text repeats.
+  const hasContent = persistedComposerDraftHasUserContent(local);
+  if (cleared && hasContent && local.attachments.length === 0) return draft;
+  // Changing settings alone must not overwrite newer content or revive a cleared draft.
+  if (Equal.equals(composerDraftContent(local), composerDraftContent(baseline))) {
+    const pick = <K extends keyof PersistedComposerThreadDraftState>(keys: readonly K[]) => {
+      const selection = Struct.pick(local, keys);
+      return Equal.equals(selection, Struct.pick(baseline, keys))
+        ? Struct.pick(saved ?? empty, keys)
+        : selection;
+    };
+    const merged = {
+      ...composerDraftContent(saved ?? empty),
+      ...pick(draftModelKeys),
+      ...pick(["runtimeMode"]),
+      ...pick(["interactionMode"]),
+    };
+    return Equal.equals(merged, empty) ? undefined : merged;
+  }
+  // A prompt edit keeps images another tab added, replaced or removed.
+  return hasContent &&
+    persistedComposerDraftHasUserContent(baseline) &&
+    Equal.equals(local.attachments, baseline.attachments)
+    ? { ...local, attachments: saved?.attachments ?? [] }
+    : draft;
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
@@ -209,15 +252,17 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+      (key, draft, previous, saved) => {
+        // Resetting the last override also drops the composer record, but keeps the session.
+        if (
+          !draft &&
+          baseline.draftThreadsByThreadKey[key] &&
+          !local.draftThreadsByThreadKey[key]
+        ) {
+          return undefined;
+        }
+        return mergeChangedThreadDraft(draft, previous, saved, cleared.has(key));
+      },
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -1033,16 +1078,16 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
   };
 }
 
-/** Keep these content fields aligned with composerDraftHasUserContent. */
-function composerDraftContent({
-  modelSelectionByProvider: _modelSelectionByProvider,
-  activeProvider: _activeProvider,
-  modelSelectionExplicit: _modelSelectionExplicit,
-  runtimeMode: _runtimeMode,
-  interactionMode: _interactionMode,
-  ...content
-}: ComposerThreadDraftState) {
-  return content;
+const draftModelKeys = [
+  "modelSelectionByProvider",
+  "activeProvider",
+  "modelSelectionExplicit",
+] as const;
+
+function composerDraftContent<
+  T extends ComposerThreadDraftState | PersistedComposerThreadDraftState,
+>(draft: T) {
+  return Struct.omit(draft, [...draftModelKeys, "runtimeMode", "interactionMode"]);
 }
 
 export function composerFileDedupKey(
