@@ -9498,6 +9498,61 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("settles background subagents after a later parent turn hits a usage limit", () =>
+    Effect.gen(function* () {
+      const SUMMARY = "Agent stopped after reaching the session limit.";
+      const h = yield* makeClaudeHarness();
+
+      yield* h.startTurn("Continue the background work.");
+      for (const taskId of ["agent-a", "agent-b"]) {
+        yield* h.claude.emitAndWait(subagentStarted({ taskId, toolUseId: `toolu-${taskId}` }));
+        yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.nativeTaskRef?.nativeId === taskId && e.subagent.status === "running",
+        );
+      }
+      const launched = yield* h.finishTurn("Both agents are working.");
+      assert.equal(launched.status, "completed");
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Continue the background work.");
+      yield* h.claude.emitAndWait(F.assistantError("rate_limit"));
+      yield* h.claude.emitAndWait(
+        F.result({ result: "Session limit reached.", isError: true, terminalReason: "api_error" }),
+      );
+      const failed = yield* h.awaitTerminal(2);
+      assert.equal(failed.status, "failed");
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      for (const taskId of ["agent-a", "agent-b"]) {
+        yield* h.claude.emitAndWait(
+          F.taskNotification({
+            taskId,
+            toolUseId: `toolu-${taskId}`,
+            status: "failed",
+            summary: SUMMARY,
+          }),
+        );
+        assert.equal(yield* h.hasPendingBackgroundWork, taskId === "agent-a");
+      }
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+      for (const taskId of ["agent-a", "agent-b"]) {
+        const { subagent: ended } = yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.nativeTaskRef?.nativeId === taskId && e.subagent.status !== "running",
+        );
+        assert.equal(ended.status, "failed");
+        assert.isDefined(ended.completedAt);
+        assert.isNotNull(ended.completedAt);
+        assert.equal(ended.result, SUMMARY);
+      }
+      assert.deepEqual(
+        h.harness.terminals().map((terminal) => terminal.status),
+        ["completed", "failed"],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["exit", "Stop"] as const)(
     "settles a plain background subagent and its open call on %s after the root turn completes",
     (reason) =>

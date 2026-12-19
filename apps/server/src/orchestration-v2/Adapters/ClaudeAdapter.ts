@@ -11584,7 +11584,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* reportCliGone;
           yield* clearUnansweredRequestWatch(input.context);
-          if (input.status === "completed") {
+          // Late child outcomes need a context while the failed parent's query is still alive.
+          if (
+            input.status === "completed" ||
+            (input.status === "failed" &&
+              liveQuery?.nativeThreadId === input.context.nativeThreadId &&
+              !liveQuery.stopping)
+          ) {
             settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
