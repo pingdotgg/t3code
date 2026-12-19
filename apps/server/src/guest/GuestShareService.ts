@@ -32,6 +32,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -74,7 +75,12 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { guestShareView, guestThreadModel } from "./guestView.ts";
+import {
+  guestShareView,
+  guestThreadModel,
+  projectDomainEventForGuest,
+  projectThreadProjectionForGuest,
+} from "./guestView.ts";
 import {
   classifyGuestUploads,
   GUEST_UPLOAD_HEADER_BYTES,
@@ -241,8 +247,12 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** A guest sees that a file changed, never the text of the change, whatever its status. */
+/**
+ * A guest sees that a file changed, never the text of the change, whatever its status. The page
+ * never shows a checkpoint's row, so its list of changed files goes too.
+ */
 const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "checkpoint") return { ...item, files: [] };
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
@@ -583,7 +593,8 @@ const make = Effect.gen(function* () {
 
   /**
    * The thread as the owner's thread subscription sends it: a bounded snapshot, then the same
-   * wire events, batched the same way. Only the share's own state is added.
+   * wire events, batched the same way, minus what only the owner's client reads (guestView.ts).
+   * Only the share's own state is added.
    */
   const stream = Effect.fn("GuestShareService.stream")(function* (
     session: string,
@@ -637,12 +648,16 @@ const make = Effect.gen(function* () {
           (item): item is Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }> =>
             item.kind === "event",
         ),
-        Stream.map((item) => {
-          if (endsShare(item.event)) return item;
-          if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
-          return item.event.type === "turn-item.updated"
-            ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
-            : item;
+        // Drops events without splitting a batch: text deltas are fused per batch below.
+        Stream.filterMap((item) => {
+          if (endsShare(item.event)) return Result.succeed(item);
+          if (item.event.type === "turn-item.updated") {
+            rememberSent(share.id, [item.event.payload]);
+            const payload = withoutFileText(item.event.payload);
+            return Result.succeed({ ...item, event: { ...item.event, payload } });
+          }
+          const event = projectDomainEventForGuest(item.event);
+          return event === null ? Result.failVoid : Result.succeed({ ...item, event });
         }),
         // A failed read closes the response without `ended`: the browser reconnects, and
         // `authorize` decides whether the link still works.
@@ -654,7 +669,7 @@ const make = Effect.gen(function* () {
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
-        ...snapshot.projection,
+        ...projectThreadProjectionForGuest(snapshot.projection),
         turnItems: snapshot.projection.turnItems.map(withoutFileText),
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
       }),
@@ -805,7 +820,8 @@ const make = Effect.gen(function* () {
       page.items.map((row) => row.item),
     );
     observe?.("guestHistory", page.items);
-    const stripped = { ...page, items: page.items.map(rowWithoutFileText) };
+    const { subagents: _subagents, ...shown } = page;
+    const stripped = { ...shown, items: page.items.map(rowWithoutFileText) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 

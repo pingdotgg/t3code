@@ -3,18 +3,27 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   CommandId,
   EventId,
   GUEST_SHARE_TTL_MS,
   type GuestStreamEvent,
   MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
+  type ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -537,6 +546,22 @@ const writeItem = (
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "subagent" }>,
+        | "type"
+        | "status"
+        | "subagentId"
+        | "origin"
+        | "driver"
+        | "providerInstanceId"
+        | "childThreadId"
+        | "prompt"
+        | "result"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "checkpoint" }>,
+        "type" | "status" | "checkpointId" | "scopeId" | "files"
       >,
 ) =>
   Effect.gen(function* () {
@@ -673,6 +698,352 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+const ownerEvent = Effect.fnUntraced(function* (
+  id: string,
+  event: Pick<OrchestrationV2DomainEvent, "type" | "payload">,
+) {
+  return {
+    id: EventId.make(`event:${id}`),
+    threadId,
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: instanceId,
+    occurredAt: yield* DateTime.now,
+    ...event,
+  } as OrchestrationV2DomainEvent;
+});
+/** A subagent's record, whose run handles name paths on the owner's disk. */
+const subagentRecord = Effect.fnUntraced(function* (
+  id: string,
+  fields: { readonly runId: RunId; readonly prompt: string; readonly directory: string },
+) {
+  const now = yield* DateTime.now;
+  return yield* ownerEvent(id, {
+    type: "subagent.updated",
+    payload: {
+      id: NodeId.make(id),
+      threadId,
+      runId: fields.runId,
+      parentNodeId: NodeId.make("node:owner"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: instanceId,
+      providerThreadId: null,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: fields.prompt,
+      title: "Review",
+      model: null,
+      status: "running",
+      workflow: {
+        runHandles: {
+          runId: "workflow-run",
+          transcriptDir: `${fields.directory}/transcripts`,
+          scriptPath: `${fields.directory}/review.js`,
+        },
+        phases: [],
+        agents: [],
+      },
+      result: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    },
+  });
+});
+
+// The options are what the guest page asks for: they blank timeline text a record repeats.
+it.effect.each([{}, { dedupeBodies: true, compactItemBodies: true, textDeltas: true }])(
+  "sends the guest no owner paths, branches or changed files (%j)",
+  (options) =>
+    Effect.gen(function* () {
+      const worktreePath = "/Users/owner/code/secret-worktree";
+      const branch = "owner/secret-branch";
+      const changedFile = "src/secret-changed-file.ts";
+      const sessionFile = "/Users/owner/.pi/sessions/secret-session.jsonl";
+      const repository = "acme/secret-repository";
+      const pullRequestTitle = "Secret pull request";
+      const checkName = "secret-check";
+      const ownerProject = "project:owner-secret";
+      const parentThread = "thread:owner-parent";
+      const rootThread = "thread:owner-root";
+      const parentNode = "node:owner-parent";
+      const { orchestrator, guestShares, credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const runId = yield* ownerRun;
+      const now = yield* DateTime.now;
+      const { thread, runs, attempts } = yield* orchestrator.getThreadRecords(threadId, [
+        "runs",
+        "attempts",
+      ]);
+      const piSession = {
+        driver: ProviderDriverKind.make("pi"),
+        nativeId: sessionFile,
+        strength: "strong",
+      } as const;
+      const files = [{ path: changedFile, kind: "modified", additions: 1, deletions: 0 }] as const;
+      const pullRequest = (state: "open" | "merged"): ThreadPullRequestLink => ({
+        host: "github.com",
+        repository,
+        number: 7,
+        url: `https://github.com/${repository}/pull/7`,
+        source: "created",
+        linkedAt: DateTime.formatIso(now),
+        snapshot: {
+          state,
+          title: pullRequestTitle,
+          headBranch: branch,
+          baseBranch: branch,
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: DateTime.formatIso(now),
+        },
+        stack: {
+          kind: "native",
+          id: "stack:owner",
+          number: 7,
+          url: `https://github.com/${repository}/pull/7`,
+          base: branch,
+          layers: [{ number: 7, headBranch: branch, state: "open" }],
+        },
+        watch: {
+          startedAt: DateTime.formatIso(now),
+          headSha: null,
+          failedChecks: [checkName],
+          passed: false,
+          passedChecks: [checkName],
+          remarksThrough: DateTime.formatIso(now),
+          remarkIds: [],
+          conflicting: false,
+          checksPending: true,
+          wakes: 0,
+        },
+      });
+      // Every record that names the worktree, the branch, a changed file or the native session.
+      const ownerRecords = (phase: "before" | "live") =>
+        Effect.all([
+          ownerEvent(`thread:${phase}`, {
+            type: "thread.metadata-updated",
+            payload: {
+              ...thread,
+              title: `Renamed ${phase}`,
+              branch,
+              worktreePath,
+              movedSubagentBranches: [branch],
+              pullRequests: [pullRequest("open")],
+              projectId: ProjectId.make(ownerProject),
+              lineage: {
+                parentThreadId: ThreadId.make(parentThread),
+                relationshipToParent: "fork",
+                rootThreadId: ThreadId.make(rootThread),
+              },
+              forkedFrom: { type: "node", nodeId: NodeId.make(parentNode) },
+            },
+          }),
+          ownerEvent(`session:${phase}`, {
+            type: phase === "before" ? "provider-session.attached" : "provider-session.updated",
+            payload: {
+              id: ProviderSessionId.make("session:owner"),
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              // Live, so the windowed snapshot includes it.
+              status: "running",
+              cwd: worktreePath,
+              model: null,
+              capabilities: CodexProviderCapabilities,
+              extensionStatuses: [{ key: "git", text: branch }],
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          }),
+          ownerEvent(`provider-thread:${phase}`, {
+            type: "provider-thread.updated",
+            payload: {
+              id: ProviderThreadId.make("provider-thread:owner"),
+              driver: ProviderDriverKind.make("cursor"),
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: piSession,
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [],
+              contextUsage: null,
+              nativeMetadata: { cursorStoreCwd: worktreePath },
+              goal: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }),
+          ownerEvent(`provider-turn:${phase}`, {
+            type: "provider-turn.updated",
+            payload: {
+              id: ProviderTurnId.make("provider-turn:owner"),
+              providerThreadId: ProviderThreadId.make("provider-thread:owner"),
+              nodeId: attempts[0]!.rootNodeId,
+              runAttemptId: attempts[0]!.id,
+              nativeTurnRef: null,
+              nativeThreadRef: piSession,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          }),
+          ownerEvent(`attempt:${phase}`, {
+            type: "run-attempt.updated",
+            payload: { ...attempts[0]!, nativeThreadId: sessionFile },
+          }),
+          ownerEvent(`run:${phase}`, {
+            type: "run.updated",
+            payload: {
+              ...runs[0]!,
+              workspacePreparation:
+                phase === "before"
+                  ? { type: "existing_worktree", worktreePath, branch }
+                  : { type: "worktree", baseRef: branch, branch },
+            },
+          }),
+          ownerEvent(`pull-request:${phase}`, {
+            type: "thread.pull-request-link-updated",
+            payload: pullRequest(phase === "before" ? "open" : "merged"),
+          }),
+          subagentRecord(`subagent:${phase}`, {
+            runId,
+            prompt: `Review the fix ${phase}`,
+            directory: worktreePath,
+          }),
+          ownerEvent(`scope:${phase}`, {
+            type: "checkpoint-scope.created",
+            payload: {
+              id: CheckpointScopeId.make(`scope:${phase}`),
+              threadId,
+              runId,
+              nodeId: NodeId.make("node:owner"),
+              parentScopeId: null,
+              providerThreadId: null,
+              kind: "manual",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: false,
+              cwd: worktreePath,
+              createdAt: now,
+            },
+          }),
+          ownerEvent(`checkpoint:${phase}`, {
+            type: "checkpoint.captured",
+            payload: {
+              id: CheckpointId.make(`checkpoint:${phase}`),
+              threadId,
+              scopeId: CheckpointScopeId.make(`scope:${phase}`),
+              runId,
+              nodeId: NodeId.make("node:owner"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref: CheckpointRef.make(`refs/t3/${phase}`),
+              status: "ready",
+              files: [...files],
+              capturedAt: now,
+            },
+          }),
+        ]).pipe(
+          Effect.flatMap((events) => eventSink.write({ events })),
+          Effect.andThen(
+            writeItem(`item:subagent:${phase}`, {
+              type: "subagent",
+              status: "running",
+              subagentId: NodeId.make(`subagent:${phase}`),
+              origin: "provider_native",
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              childThreadId: null,
+              prompt: `Review the fix ${phase}`,
+              result: null,
+            }),
+          ),
+          Effect.andThen(
+            writeItem(`item:checkpoint:${phase}`, {
+              type: "checkpoint",
+              status: "completed",
+              checkpointId: CheckpointId.make(`checkpoint:${phase}`),
+              scopeId: CheckpointScopeId.make(`scope:${phase}`),
+              files: [...files],
+            }),
+          ),
+        );
+
+      const checkpointItem = yield* ownerRecords("before");
+      const events = yield* guestShares.stream(session, options);
+      yield* ownerRecords("live");
+      const checkpointDetail = yield* guestShares.item(session, checkpointItem);
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("close-after-owner-records"),
+        threadId,
+      });
+      const received = Array.from(yield* Stream.runCollect(events));
+      const wire = JSON.stringify([received, checkpointDetail]);
+      for (const hidden of [
+        worktreePath,
+        branch,
+        changedFile,
+        sessionFile,
+        repository,
+        pullRequestTitle,
+        checkName,
+        ownerProject,
+        parentThread,
+        rootThread,
+        parentNode,
+      ]) {
+        assert.notInclude(wire, hidden);
+      }
+
+      // What the page shows still arrives: the rename, the indicator's records, and the subagent
+      // rows with their own text.
+      const items = received.flatMap((event) => (event.type === "thread" ? [event.item] : []));
+      const snapshot = items.find((item) => item.kind === "snapshot");
+      if (snapshot?.kind !== "snapshot") return assert.fail("Expected a thread snapshot.");
+      const { projection } = snapshot;
+      assert.equal(projection.thread.title, "Renamed before");
+      const link = projection.thread.pullRequests?.[0];
+      assert.equal(link?.snapshot?.state, "open");
+      assert.equal(link?.watch?.checksPending, true);
+      assert.equal(projection.providerSessions[0]?.status, "running");
+      assert.isTrue(projection.providerThreads.some((row) => row.nativeThreadRef?.driver === "pi"));
+      assert.equal(projection.providerTurns[0]?.status, "running");
+      assert.equal(projection.attempts[0]?.id, attempts[0]!.id);
+      const live = items.flatMap((item) => (item.kind === "event" ? [item.event] : []));
+      assert.includeMembers(
+        live.map((event) => event.type),
+        [
+          "thread.metadata-updated",
+          "provider-session.updated",
+          "provider-thread.updated",
+          "provider-turn.updated",
+          "run-attempt.updated",
+          "run.updated",
+        ],
+      );
+      // It names the same link, so the page replaces the one it has.
+      const linkUpdate = live.find((event) => event.type === "thread.pull-request-link-updated");
+      assert.equal(linkUpdate?.payload.snapshot?.state, "merged");
+      assert.equal(linkUpdate?.payload.repository, link?.repository);
+      const subagentPrompts = [
+        ...projection.visibleTurnItems.map((row) => row.item),
+        ...live.flatMap((event) => (event.type === "turn-item.updated" ? [event.payload] : [])),
+      ].flatMap((item) => (item.type === "subagent" ? [item.prompt] : []));
+      assert.deepEqual(subagentPrompts, ["Review the fix before", "Review the fix live"]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("pages the guest back through turns older than the stream's snapshot", () =>
   Effect.gen(function* () {
     const { guestShares, credential } = yield* shareThread;
@@ -720,8 +1091,19 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
           text: `![Old](${shot})`,
           streaming: false,
         }),
+        yield* subagentRecord("subagent:old", { runId, prompt: "Review it", directory }),
+        turnItem("item:old-subagent", 3, {
+          type: "subagent",
+          subagentId: NodeId.make("subagent:old"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceId,
+          childThreadId: null,
+          prompt: "Review it",
+          result: null,
+        }),
         ...Array.from({ length: 30 }, (_, index) =>
-          turnItem(`item:ask-${index}`, index + 3, {
+          turnItem(`item:ask-${index}`, index + 4, {
             type: "user_message",
             text: `Ask ${index}`,
             createdBy: "user",
@@ -754,9 +1136,10 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
       const page: OrchestrationV2ThreadHistoryPage = yield* guestShares.history(session, cursor);
       older.push(...ids(page.items));
       for (const { item } of page.items) assert.notProperty(item, "diffStr");
+      assert.notProperty(page, "subagents");
       cursor = page.hasMoreHistory ? page.nextCursor : null;
     }
-    assert.includeMembers(older, ["item:old-image", "item:old-edit"]);
+    assert.includeMembers(older, ["item:old-image", "item:old-edit", "item:old-subagent"]);
     assert.deepStrictEqual(yield* guestShares.media(session, shot), {
       path: shot,
       mimeType: "image/png",
