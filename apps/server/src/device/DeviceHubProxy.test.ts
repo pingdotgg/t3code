@@ -10,6 +10,7 @@ import {
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -170,6 +171,9 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
     Layer.provide(NodeCrypto.layer),
   );
+  const devices = yield* Layer.build(layerDevices).pipe(
+    Effect.map((context) => Context.get(context, DeviceService.DeviceService)),
+  );
 
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() =>
@@ -178,7 +182,7 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
           Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
           Layer.provideMerge(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
           Layer.provideMerge(Layer.succeed(SessionStore.SessionStore, sessions)),
-          Layer.provideMerge(layerDevices),
+          Layer.provideMerge(Layer.succeed(DeviceService.DeviceService, devices)),
           Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, client)),
         ),
         { disableLogger: true },
@@ -193,6 +197,7 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   return {
     handler,
     auth,
+    devices,
     sessions,
     issueBearer,
     requests,
@@ -448,6 +453,50 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
       );
       expect(requests).toEqual([]);
       expect(screenshots).toEqual([{ hostId: "pool", deviceId: "udid-1" }]);
+    }),
+  );
+
+  it.effect("refuses the viewport stream for a device that is not known", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/t3/display-viewport?device=missing", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(response.status).toBe(404);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("streams the display viewport itself instead of asking the hub", () =>
+    Effect.gen(function* () {
+      const { handler, devices, issueBearer, requests } = yield* makeProxyFixture();
+      yield* devices.list;
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/t3/display-viewport?device=udid-1", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/event-stream");
+      const reader = response.body!.getReader();
+      let text = "";
+      while (!text.includes("data: ")) {
+        const chunk = yield* Effect.promise(() => reader.read());
+        if (chunk.done) throw new Error("The stream ended before its first viewport.");
+        text += new TextDecoder().decode(chunk.value);
+      }
+      yield* Effect.promise(() => reader.cancel());
+      // An iOS simulator streams its display edge to edge, so there is no crop to report.
+      expect(JSON.parse(/data: (.*)\n/.exec(text)![1]!)).toEqual({ viewport: null });
+      expect(requests).toEqual([]);
     }),
   );
 

@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
+import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
@@ -66,6 +67,13 @@ const HubDeviceList = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
+const HubStreamApi = Schema.Struct({
+  streamMode: Schema.optional(Schema.String),
+  inputSource: Schema.optional(Schema.String),
+});
+// expo-device-hub 0.26.1 scales scrcpy touches beside gRPC screenshots by the native framebuffer
+// size, and Android reads them as display pixels. It shows only under a `wm size` override.
+const SCRCPY_DISPLAY_TOUCH_HUBS: ReadonlySet<string> = new Set(["0.26.1"]);
 const HubActionResult = Schema.Struct({
   ok: Schema.Boolean,
   id: Schema.optional(Schema.String),
@@ -679,5 +687,28 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  const androidStream: NonNullable<DeviceOperations["androidStream"]> = Effect.fn(
+    "DeviceHubOperations.androidStream",
+  )(function* (serial) {
+    const api = yield* hubJson(
+      HttpClientRequest.get(
+        `${origin}${vendorPrefix("android")}/api?device=${encodeURIComponent(serial)}`,
+      ),
+      HubStreamApi,
+      "stream mode",
+      Duration.seconds(5),
+    );
+    return {
+      // scrcpy video captures the display itself, at its own size.
+      framebuffer: api.streamMode !== "scrcpy",
+      touchSpace:
+        api.streamMode === "grpc-screenshot" &&
+        api.inputSource === "scrcpy" &&
+        SCRCPY_DISPLAY_TOUCH_HUBS.has(DEVICE_HUB_VERSION)
+          ? ("display" as const)
+          : ("framebuffer" as const),
+    };
+  });
+
+  return { list, boot, attach, shutdown, screenshot, androidStream };
 };

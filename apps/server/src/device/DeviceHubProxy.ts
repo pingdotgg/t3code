@@ -1,11 +1,16 @@
 import { requestUrl } from "../requestUrl.ts";
 // Loopback-only hubs expose shell execution or unauthenticated actions.
 // Proxy with environment read scope for streams and operate scope for input and tuning.
-import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  DeviceDisplayViewport,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
 import {
   HttpClient,
   HttpClientRequest,
@@ -19,9 +24,14 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
+import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as DeviceService from "./DeviceService.ts";
 import { repeatStillFrame } from "./mjpegStillFrame.ts";
+
+const encodeViewportEvent = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ viewport: Schema.NullOr(DeviceDisplayViewport) })),
+);
 
 const ALLOWED_PATHS: ReadonlyArray<RegExp> = [
   /^\/api\/devices$/,
@@ -35,6 +45,8 @@ const ALLOWED_PATHS: ReadonlyArray<RegExp> = [
   /^\/vendor\/serve-emu\/api$/,
   /^\/vendor\/serve-emu\/api\/(devices|screenshot|stream-mode|stream-settings|accessibility|fold)$/,
   /^\/vendor\/serve-emu\/health$/,
+  // Answered by T3: serve-emu streams the framebuffer but does not report where the display sits.
+  /^\/t3\/display-viewport$/,
 ];
 
 // Paths that take methods besides GET; one missing from ALLOWED_PATHS takes no GET.
@@ -233,16 +245,27 @@ const handler = Effect.gen(function* () {
   upstreamSearch.delete("wsTicket");
   upstreamSearch.delete("hostId");
   const search = upstreamSearch.size > 0 ? `?${upstreamSearch.toString()}` : "";
-  const screenshotDevice = upstreamSearch.get("device");
+  const requestedDevice = upstreamSearch.get("device");
   if (
-    screenshotDevice &&
+    requestedDevice &&
     ["/vendor/serve-sim/api/screenshot", "/vendor/serve-emu/api/screenshot"].includes(hubPath)
   ) {
-    const { png } = yield* devices.screenshot({ hostId: ready.hostId, deviceId: screenshotDevice });
+    const { png } = yield* devices.screenshot({ hostId: ready.hostId, deviceId: requestedDevice });
     return HttpServerResponse.uint8Array(png, {
       contentType: "image/png",
       headers: { "cache-control": "no-store, no-transform" },
     });
+  }
+  if (hubPath === "/t3/display-viewport") {
+    if (!requestedDevice) return HttpServerResponse.text("Bad Request", { status: 400 });
+    const viewports = yield* devices
+      .displayViewportUpdates({ hostId: ready.hostId, deviceId: requestedDevice })
+      .pipe(Effect.catchTags({ DeviceNotFoundError: () => Effect.succeed(null) }));
+    if (viewports === null) return HttpServerResponse.text("Not Found", { status: 404 });
+    // Pushing the viewport keeps working after the media ticket expires, like the video socket.
+    return eventStreamResponse(viewports.pipe(Stream.interruptWhen(invalidated)), (viewport) =>
+      encodeViewportEvent({ viewport }),
+    );
   }
   // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
   const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
