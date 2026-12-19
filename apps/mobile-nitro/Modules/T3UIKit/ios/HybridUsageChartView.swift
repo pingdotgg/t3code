@@ -80,6 +80,9 @@ final class UsageChartHostView: UIView {
       self.onSelectIndex?.callAndForget(Double(index))
     }
     let hosting = UIHostingController(rootView: rootView)
+    // SwiftUI pushes a fixed-height chart down by any safe area the host overlaps, so the bars
+    // leave their card while it scrolls under the navigation bar.
+    hosting.safeAreaRegions = []
     hosting.view.backgroundColor = .clear
     hostingController = hosting
     addSubview(hosting.view)

@@ -26,7 +26,18 @@ import {
   readOpenCodeUsage,
 } from "./usage.ts";
 
-const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
+const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false, mainReadOnlyOpens: 0 }));
+
+vi.mock("node:sqlite", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeSqlite>();
+  class DatabaseSync extends actual.DatabaseSync {
+    constructor(...args: ConstructorParameters<typeof actual.DatabaseSync>) {
+      if (args[1]?.readOnly) readerWorkers.mainReadOnlyOpens++;
+      super(...args);
+    }
+  }
+  return { ...actual, DatabaseSync };
+});
 
 // Statement spies only see the main thread, so reader workers fail to start unless a test enables them.
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -132,6 +143,7 @@ describe("readOpenCodeUsage", () => {
         Effect.sync(() => {
           readerWorkers.enabled = true;
           readerWorkers.started = 0;
+          readerWorkers.mainReadOnlyOpens = 0;
         }),
         () => Effect.sync(() => (readerWorkers.enabled = false)),
       );
@@ -176,6 +188,7 @@ describe("readOpenCodeUsage", () => {
       // A large database must not be read on the server's event loop.
       assert.isAbove(readerWorkers.started, 0);
       assert.strictEqual(mainThreadBodyReads, 0);
+      assert.strictEqual(readerWorkers.mainReadOnlyOpens, 0);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -286,6 +299,49 @@ describe("readOpenCodeUsage", () => {
         outputTokens: 1_500,
         reasoningTokens: 0,
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("gives NVIDIA-provider models a rate model LiteLLM prices", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+      );
+      const created = 1780000000000;
+      const models = [
+        "z-ai/glm-5.3-flash",
+        "minimaxai/minimax-m3.1-flash",
+        "moonshotai/kimi-k3.1-pro",
+      ];
+      for (const [seq, id] of models.entries()) {
+        yield* db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+          `assistant-${seq}`,
+          "session-1",
+          "assistant",
+          seq,
+          created + seq,
+          JSON.stringify({
+            time: { created: created + seq },
+            agent: "build",
+            model: { id, providerID: "nvidia", variant: "default" },
+            content: [],
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      }
+
+      const result = yield* readOpenCodeUsage(dir, 0);
+      // LiteLLM's nvidia_nim entries carry no prices and bare names are ambiguous across resellers.
+      assert.deepStrictEqual(
+        result.files.flatMap((file) => file.records).map((record) => record.rateModel),
+        ["zai/glm-5.3-flash", "minimax/minimax-m3.1-flash", "moonshot/kimi-k3.1-pro"],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

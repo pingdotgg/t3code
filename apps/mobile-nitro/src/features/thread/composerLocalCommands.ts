@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -10,6 +11,7 @@ import {
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
   submitCodexFeedback,
 } from "@t3tools/client-runtime/state/threads";
 import {
@@ -17,6 +19,7 @@ import {
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   CommandId,
   MessageId,
@@ -30,12 +33,17 @@ import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCont
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
+import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
+import { showAlert } from "../../ui/uikit.ts";
+import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { isCurrentQueuedRunEdit, useQueuedRunEdit } from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -47,11 +55,14 @@ const SHELL_WAIT_MS = 2_000;
 
 /**
  * The composer's own commands for a thread, as apps/mobile's composer state offers them: `/side`,
- * `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
+ * `/fork`, `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
  */
-export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: boolean) {
+export function useComposerLocalCommands(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
   const m = useMessages();
-  const picks = useThreadPicks(threadRef);
   const shell = useAtomValue(
     hasThread ? environmentThreadShells.threadShellAtom(threadRef) : NO_SHELL,
   );
@@ -65,6 +76,36 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
           )
         : false,
   );
+  // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.
+  const editingQueuedMessage = useQueuedRunEdit(hasThread ? threadRef : null) !== null;
+  const pendingAtom = hasThread
+    ? environmentThreadDetails.pendingRequestsAtom(threadRef)
+    : NO_SHELL;
+  const pending = useAtomValue(pendingAtom);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const handlesFork =
+    canOperate &&
+    !editingQueuedMessage &&
+    !pending?.approvals.length &&
+    !pending?.userInputs.length;
+  const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
+    hasThread && handlesFork ? threadRef : null,
+  );
+  const forkTarget = useAtomValue(forkTargetAtom);
+  const navigation = useNavigation();
+  const { fork, busy } = useForkFromRun(threadRef);
+  const forkLatest = async (consumeCommand: () => boolean) => {
+    const target = await resolveLatestForkTarget(
+      appAtomRegistry,
+      forkTargetAtom,
+      threadEnvironment.loadEarlierHistory,
+    );
+    if (!navigation.isFocused() || !isCurrentQueuedRunEdit(threadRef, null)) return;
+    const current = appAtomRegistry.get(pendingAtom);
+    if (current?.approvals.length || current?.userInputs.length) return;
+    if (!target) void showAlert(m(FORK_UNAVAILABLE), "");
+    else if (consumeCommand()) await fork(target);
+  };
   const config = picks.config;
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
@@ -88,11 +129,15 @@ export function useComposerLocalCommands(threadRef: ScopedThreadRef, hasThread: 
     modelSelection: picks.selection,
     runtimeMode: picks.runtimeMode,
     sideChatUnavailableReason,
+    handlesFork,
+    forkLatest: forkTarget && !busy ? forkLatest : undefined,
     offersFreshSession:
       hasThread &&
+      !editingQueuedMessage &&
       shell?.latestRun != null &&
       config?.environment.capabilities.freshContext === true,
     offersUsageLimits:
+      !editingQueuedMessage &&
       provider !== null &&
       hasProviderUsageLimits(
         provider.driver,
@@ -258,10 +303,7 @@ export async function startSideChat(
         titleSeed: deriveThreadTitleSeed(
           {
             text: stripAttachmentOnlyBootstrapPrompt(input.prompt),
-            attachments: input.attachments.map((attachment) => ({
-              type: attachment.type,
-              name: attachment.name,
-            })),
+            attachments: input.attachments,
           },
           mNow,
         ),
@@ -306,28 +348,31 @@ export function sendCodexFeedback(input: {
   readonly reason: { readonly reason?: string };
   readonly clearDraft: () => void;
 }) {
-  return submitCodexFeedback({
-    submission: {
-      id: MessageId.make(randomUUID()),
-      command: input.command,
-      createdAt: new Date().toISOString(),
+  return submitCodexFeedback(
+    {
+      submission: {
+        id: MessageId.make(randomUUID()),
+        command: input.command,
+        createdAt: new Date().toISOString(),
+      },
+      clearDraft: input.clearDraft,
+      onUpdate: (submission) =>
+        appAtomRegistry.update(feedbackFamily(input.key), (current) =>
+          current.some((entry) => entry.id === submission.id)
+            ? current.map((entry) => (entry.id === submission.id ? submission : entry))
+            : [...current, submission],
+        ),
+      upload: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.uploadFeedback,
+          {
+            environmentId: input.threadRef.environmentId,
+            input: { threadId: input.threadRef.threadId, ...input.reason },
+          },
+          { reportFailure: false },
+        ),
     },
-    clearDraft: input.clearDraft,
-    onUpdate: (submission) =>
-      appAtomRegistry.update(feedbackFamily(input.key), (current) =>
-        current.some((entry) => entry.id === submission.id)
-          ? current.map((entry) => (entry.id === submission.id ? submission : entry))
-          : [...current, submission],
-      ),
-    upload: () =>
-      runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.uploadFeedback,
-        {
-          environmentId: input.threadRef.environmentId,
-          input: { threadId: input.threadRef.threadId, ...input.reason },
-        },
-        { reportFailure: false },
-      ),
-  });
+    mNow,
+  );
 }
