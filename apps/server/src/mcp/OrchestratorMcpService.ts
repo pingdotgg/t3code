@@ -3483,26 +3483,30 @@ const make = Effect.gen(function* () {
             .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
             .pipe(Effect.mapError(threadManagementFailure))
         : null;
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target:
-          committedChild === null
-            ? input.target
-            : { ...input.target, providerInstanceId: committedChild.modelSelection.instanceId },
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-        skipAgentModeRefusal: isRetryOfAcceptedDelegation,
-      });
-      const runtimeMode = yield* resolveRuntimeMode(
-        parent.thread.runtimeMode,
-        input.runtimeMode,
-        target,
-      );
-      const interactionMode = yield* resolveInteractionMode(
-        parent.thread.interactionMode,
-        input.interactionMode,
-      );
+      const { modelSelection, runtimeMode, interactionMode } =
+        committedChild ??
+        (yield* parentWorkspaceCwd(parent).pipe(
+          Effect.flatMap((cwd) =>
+            resolveTargetRechecking({
+              parent,
+              target: input.target,
+              providers,
+              cwd,
+              skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+              skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+            }),
+          ),
+          Effect.flatMap((target) =>
+            Effect.all({
+              modelSelection: Effect.succeed(target.modelSelection),
+              runtimeMode: resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode, target),
+              interactionMode: resolveInteractionMode(
+                parent.thread.interactionMode,
+                input.interactionMode,
+              ),
+            }),
+          ),
+        ));
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -3604,7 +3608,7 @@ const make = Effect.gen(function* () {
               parentNodeId,
               task: taskPrompt(input),
               ...(title === undefined ? {} : { title }),
-              modelSelection: target.modelSelection,
+              modelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),

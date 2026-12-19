@@ -3898,17 +3898,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }),
     );
 
-    it.effect("replays an accepted retry on its committed instance after the default changes", () =>
-      Effect.gen(function* () {
-        const { selectedInstanceId } = yield* delegateDriver({
-          settings: {
-            defaultModelSelection: { instanceId: antigravityBeta, model: antigravityModel },
-          },
-          committedInstanceId: antigravityGamma,
-          clientRequestId: "delegate-driver-committed-retry",
-        });
-        assert.equal(selectedInstanceId, antigravityGamma);
-      }),
+    it.effect(
+      "replays an accepted retry on its committed instance after it turns unhealthy and the default changes",
+      () =>
+        Effect.gen(function* () {
+          const { selectedInstanceId } = yield* delegateDriver({
+            providers: alphabeticalProviders({
+              status: "error",
+              message: "Antigravity quota exhausted.",
+            }),
+            settings: {
+              defaultModelSelection: { instanceId: antigravityGamma, model: antigravityModel },
+            },
+            committedInstanceId: antigravityBeta,
+            clientRequestId: "delegate-driver-committed-retry",
+          });
+          assert.equal(selectedInstanceId, antigravityBeta);
+        }),
     );
 
     it.effect("keeps same-driver parent inheritance ahead of defaultModelSelection", () =>
