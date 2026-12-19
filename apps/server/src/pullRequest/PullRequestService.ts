@@ -2251,11 +2251,7 @@ const make = Effect.gen(function* () {
     }
     const result = yield* api
       .withVerifiedCredential(
-        {
-          cwd: project.project.workspaceRoot,
-          host: project.host,
-          repository: project.repository,
-        },
+        { cwd: project.project.workspaceRoot, host: project.host, repository: project.repository },
         (identity) =>
           identity.accountId === input.expectedAccountId
             ? operation.pipe(Effect.provideService(routingCredential, identity), Effect.result)

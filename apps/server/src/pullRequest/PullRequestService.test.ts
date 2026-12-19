@@ -1484,8 +1484,7 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(summary.number, 7);
     assert.deepStrictEqual(seen, [{ cwd: "/web", repository: "acme/api", host: "github.com" }]);
 
-    // One standalone cross-repo read resolves the selected project and host projects once each
-    // (no redundant reads inside canonicalRef / credentialCached / persistedRead / summaryUncached).
+    // A standalone cross-repo read reads the selected project and the host's projects once each.
     const readsPerReference = projectReads;
     const read = (number: number) =>
       service.summary(
@@ -1499,8 +1498,7 @@ it.effect("routes a hosted reference to another repository through a project on 
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
 
-    // A same-project read with verified routing credential performs a single project read across
-    // withRoutingCredential, resolveCanonicalRef, and the underlying cache lookup.
+    // A routed read verifies the credential and reads through one project read.
     const readsBeforeOwnDetail = projectReads;
     const ownRef = {
       projectId: "frontend" as ProjectId,
@@ -1567,7 +1565,7 @@ it.effect("routes Azure reads and writes through the requested organization's ch
       number: 7,
     };
     yield* service.summary(reference, { recoverTransientFailure: false });
-    // One read of org-a and one workspace scan to resolve org-b; no extra read after canonicalRef.
+    // One read of org-a and one workspace scan to resolve org-b.
     assert.strictEqual(projectReads, 2);
     yield* service.runAction({ ...reference, action: "merge" });
     assert.deepStrictEqual(seen, ["read /org-b web", "write /org-b web", "read /org-b web"]);
