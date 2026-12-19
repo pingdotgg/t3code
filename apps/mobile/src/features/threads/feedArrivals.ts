@@ -3,6 +3,17 @@ const ARRIVAL_WINDOW_MS = 3_000;
 interface FeedRow {
   readonly id: string;
   readonly type: string;
+  readonly agentsOnly?: boolean;
+}
+
+/** Rows the feed keeps last while a run goes on or a message waits; new rows join above them. */
+function staysLast(row: FeedRow): boolean {
+  return (
+    row.type === "thinking" ||
+    row.type === "pending-fold" ||
+    row.type === "guest-pending" ||
+    (row.type === "run-fold" && row.agentsOnly === true)
+  );
 }
 
 export type FeedArrivals = (rowId: string) => boolean;
@@ -30,11 +41,10 @@ export function createFeedArrivalObserver(now: () => number = Date.now) {
       if (time - at >= ARRIVAL_WINDOW_MS) arrivedAt.delete(rowId);
     }
     if (known !== null) {
-      // The working row stays last while a run goes on, and the run's rows join above it.
       let lastSettled = rows.length - 1;
       while (
         lastSettled >= 0 &&
-        (rows[lastSettled]!.type === "thinking" || !known.has(rows[lastSettled]!.id))
+        (staysLast(rows[lastSettled]!) || !known.has(rows[lastSettled]!.id))
       ) {
         lastSettled -= 1;
       }
