@@ -673,6 +673,11 @@ const make = Effect.gen(function* () {
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
           for (const [key, reports] of latest) {
+            // A gateway's allowance report cannot speak for one route, but its login can.
+            if (!key.startsWith("opencode:"))
+              for (const [pool, routed] of accounts)
+                if (pool.startsWith(`${key}\0`))
+                  for (const report of reports) updateLogin(routed, report);
             const account = accounts.get(key);
             if (!account) continue;
             for (const report of reports) updateLogin(account, report);
@@ -964,7 +969,7 @@ const make = Effect.gen(function* () {
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
-      for (const report of current ?? []) updateLogin(account, report);
+      for (const report of current ?? latest.get(source.key) ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);
