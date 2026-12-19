@@ -484,7 +484,7 @@ export function ReadAloudSection() {
         </ListSection>
       )}
       {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}
         </Text>
       )}
@@ -504,6 +504,7 @@ export function ReadAloudSection() {
           {/* Starts below the sheet's translucent header, which otherwise covers the first row. */}
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-3 px-5 pt-2 pb-8"
           >
             {sheet === "source" ? (
