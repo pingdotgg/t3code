@@ -759,6 +759,11 @@ class Terminal {
       case "G":
       case "`":
         return this.moveTo(this.row, count - 1);
+      case "I":
+        return this.moveTo(
+          this.row,
+          (Math.floor(this.col / SAVED_TAB_WIDTH) + count) * SAVED_TAB_WIDTH,
+        );
       case "Z":
         // Backtab from an exact stop moves to the preceding stop.
         return this.moveTo(
@@ -1457,6 +1462,8 @@ const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
 const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
 const SAVED_TAB_WIDTH = 8;
+// One CSI I can ask for any number of stops. Bounding what each may open keeps replay linear.
+const SAVED_TAB_REACH = 32 * SAVED_TAB_WIDTH;
 
 function savedStringTerminator(text: string, start: number, osc: boolean) {
   const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
@@ -1507,12 +1514,18 @@ export function stripSavedOsc(text: string): string {
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
-  return replaySavedLine(line, "edits");
+  // Erasing the columns a forward tab skipped can exhaust the budget. The erases still apply
+  // without the tabs, and giving up on them would bring erased text back.
+  return replaySavedLine(line, "edits") ?? replaySavedLine(line, "edits", false);
 }
 
-function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
+function replaySavedLine(
+  line: string,
+  mode: "edits" | "redraw",
+  forwardTabs = true,
+): string | undefined {
   const replayEdits = mode === "edits";
-  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
+  let columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1689,7 +1702,20 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if (command === "Z") {
+        else if (command === "I") {
+          if (!forwardTabs) continue;
+          const next = Math.min(
+            (Math.floor(col / SAVED_TAB_WIDTH) + distance) * SAVED_TAB_WIDTH,
+            Math.max(length, columnLimit, col + SAVED_TAB_REACH),
+          );
+          // Count the columns it skips as literal tabs would, so later moves can reach them and
+          // redraws that erase them cost no more of the budget than the tabs they stand for.
+          const skipped = Math.min(next - col, SAVED_TAB_REACH);
+          columnLimit += skipped;
+          eraseBudget += 4 * skipped;
+          plainParts = undefined;
+          moveTo(next);
+        } else if (command === "Z") {
           // Backtab from an exact stop moves to the preceding stop.
           const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
           if (next !== col) {
