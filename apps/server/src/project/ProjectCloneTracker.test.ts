@@ -428,22 +428,39 @@ describe("ProjectCloneTracker", () => {
       }).pipe(Effect.provide(harness.layer));
     });
 
-    it.effect("refuses a folder whose earlier clone did not finish", () => {
+    it.effect("refuses a folder or project whose earlier clone did not finish", () => {
       let isCheckout = false;
       const harness = withCheckout(() => isCheckout);
       return Effect.gen(function* () {
-        const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
-        yield* tracker.start(adoptInput, harness.hooks);
-        yield* awaitPhase(tracker, projectId, "failed");
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clone-unfinished-" });
+        yield* fs.makeDirectory(`${root}/work/repo`, { recursive: true });
+        yield* fs.symlink(`${root}/work`, `${root}/alias`);
+        yield* Effect.gen(function* () {
+          const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+          yield* tracker.start(
+            { ...adoptInput, destinationPath: `${root}/work/repo` },
+            harness.hooks,
+          );
+          yield* awaitPhase(tracker, projectId, "failed");
 
-        isCheckout = true;
-        const error = yield* Effect.flip(
-          tracker.start({ ...adoptInput, projectId: ProjectId.make("project-2") }, harness.hooks),
-        );
-        expect(error.message).toContain("not empty");
-        expect(harness.created).toEqual([{ projectId, workspaceRoot: "/workspace/t3code" }]);
-        expect((yield* tracker.get(projectId))?.phase).toBe("failed");
-      }).pipe(Effect.provide(harness.layer));
+          isCheckout = true;
+          const refused = (input: Partial<typeof adoptInput>) =>
+            tracker.start({ ...adoptInput, ...input }, harness.hooks).pipe(
+              Effect.flip,
+              Effect.map((error) => error.message),
+            );
+          expect(
+            yield* refused({
+              projectId: ProjectId.make("project-2"),
+              destinationPath: `${root}/alias/repo`,
+            }),
+          ).toContain("not empty");
+          expect(yield* refused({ destinationPath: `${root}/elsewhere` })).toContain("not empty");
+          expect(harness.created).toEqual([{ projectId, workspaceRoot: `${root}/work/repo` }]);
+          expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer));
     });
   });
 

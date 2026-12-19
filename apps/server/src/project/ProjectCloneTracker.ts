@@ -324,8 +324,20 @@ export const make = Effect.gen(function* () {
         ? alreadyInProgress(input)
         : SourceControlRepositoryService.destinationNotEmpty();
     });
+    // Two spellings of one folder, such as a symlinked parent, are the same destination.
+    const realPath = (folder: string) =>
+      fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+    const destination = yield* realPath(prepared.destinationPath);
+    const sameFolder = new Set<ProjectId>();
+    for (const tracked of (yield* Ref.get(clones)).values()) {
+      if ((yield* realPath(tracked.input.destinationPath)) === destination) {
+        sameFolder.add(tracked.snapshot.projectId);
+      }
+    }
     yield* refuseUnfinished(
-      (tracked) => tracked.input.destinationPath === prepared.destinationPath,
+      (tracked) =>
+        tracked.snapshot.projectId === input.projectId ||
+        sameFolder.has(tracked.snapshot.projectId),
     );
     const workspaceRoot = yield* clonedProjectRoot(
       prepared.destinationPath,

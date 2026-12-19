@@ -285,7 +285,13 @@ function isSameRepository(
   if (checkout.remoteUrl === undefined || parseGitRemoteRepository(remoteUrl) === null) {
     return false;
   }
-  if (checkout.canonicalKey !== sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl)) {
+  // The canonical key has an SSH config alias resolved; a request that spells the same alias
+  // matches the remote as written.
+  const key = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+  if (
+    key !== checkout.canonicalKey &&
+    key !== sourceControlDefinitions.repositoryKeyFromRemote(checkout.remoteUrl)
+  ) {
     return false;
   }
   const checkoutEndpoint = remoteUrlEndpoint(checkout.remoteUrl);
