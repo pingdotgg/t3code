@@ -109,7 +109,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 
 const DOCK_CONTROL_SELECTOR =
   "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
-const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], summary, ${DOCK_CONTROL_SELECTOR}`;
+const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], video, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 // Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
 const BOX_OUTLINE_INSET_PX = 6;
