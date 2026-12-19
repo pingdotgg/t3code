@@ -50,6 +50,68 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("omits a signed-out OAuth HTTP server unless it carries a static Authorization header", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("fx"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("pending"),
+              transport: {
+                type: "http",
+                url: "https://mcp.example.com/mcp",
+                headers: [],
+                oauth: { clientId: "client" },
+              },
+            },
+            {
+              name: McpServerName.make("signed-in"),
+              transport: {
+                type: "http",
+                url: `${endpoint}/up/signed-in`,
+                headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
+              },
+            },
+            {
+              name: McpServerName.make("static"),
+              transport: {
+                type: "http",
+                url: "https://static.example.com/mcp",
+                headers: [{ name: "authorization", value: "Bearer static", sensitive: true }],
+                oauth: { clientId: "client" },
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    // Routed servers bridge last.
+    expect(context.httpServers.map((server) => server.name)).toEqual([
+      "t3-code",
+      "signed-in",
+      "static",
+    ]);
+    expect(context.servers.map((server) => server.name)).toEqual([
+      "t3-code",
+      "static",
+      "signed-in",
+    ]);
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
