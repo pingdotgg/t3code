@@ -46,12 +46,19 @@ export function compileClaudeModelSelection(
   const fastMode = supportsBoolean("fastMode")
     ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
     : undefined;
-  const inCatalog = resolveClaudeCatalogModel(catalog, selection.model) !== undefined;
+  const catalogModel = resolveClaudeCatalogModel(catalog, selection.model);
+  const inCatalog = catalogModel !== undefined;
   const thinking =
     !inCatalog || supportsBoolean("thinking")
       ? getModelSelectionBooleanOptionValue(selection, "thinking")
       : undefined;
-  const ultracode = descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue;
+  // Outside the catalog, and for custom entries, the toggle can come from Claude Code's model list,
+  // so the selection only holds it where it was offered.
+  const ultracode =
+    descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue ??
+    (!catalogModel || catalogModel.model.isCustom
+      ? getModelSelectionBooleanOptionValue(selection, "ultracode")
+      : undefined);
   const settings = {
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
     ...(typeof fastMode === "boolean" ? { fastMode } : {}),
