@@ -1121,7 +1121,7 @@ const FLEET_THREAD_END = [
 ] as const;
 
 function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
-  const { w, m, portrait, hy, top, hero, statement } = vp;
+  const { w, h, m, portrait, hy, top, hero, statement } = vp;
   const [active, setActive] = useState<number | null>(null);
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
   const peakThreads = Math.max(1, model.peakConcurrentThreads);
@@ -1132,6 +1132,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const peakFrac = portrait ? 0.56 : 0.62;
   const peakX = Math.round(rw * peakFrac);
   const fleetHero = portrait ? hero : Math.round(hero * 0.86);
+  const statNum = clamp(40, Math.min(w * 0.048, h * 0.082), 82);
   const statementLines = peakSubagents > 0 ? 2 : 1;
   const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statementLines * statement * 1.2;
   const lanesTop = Math.round(copyBottom + (portrait ? 34 : 36));
@@ -1188,20 +1189,63 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
           {peakSubagents > 0 ? (
             <>
               <br />
-              <T>
-                <b>
-                  <Var>{peakThreads}</Var>
-                </b>{" "}
-                threads ·{" "}
-                <b style={{ color: SKY }}>
-                  <Var>{peakSubagents}</Var>
-                </b>{" "}
-                subagents in parallel.
-              </T>
+              <b>{copy.threads(peakThreads)}</b> ·{" "}
+              <b style={{ color: SKY }}>{copy.subagents(peakSubagents)}</b>.
             </>
           ) : null}
         </p>
       </div>
+
+      {!portrait && model.subagentsSpawned > 0 ? (
+        <div
+          className="hz-abs hz-fade"
+          style={{
+            right: m,
+            top: Math.round(top + fleetHero * 0.06),
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: 18,
+            ...d(420),
+          }}
+        >
+          <div style={{ textAlign: "right" }}>
+            <div
+              className="hg-num"
+              style={{
+                fontSize: statNum,
+                fontWeight: 700,
+                letterSpacing: "-0.055em",
+                lineHeight: 0.94,
+              }}
+            >
+              <Count to={model.subagentsSpawned} ms={320} dur={800} />
+            </div>
+            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
+              <T>SUBAGENTS SPAWNED</T>
+            </div>
+          </div>
+          {model.maxSubagentFanOut >= 2 ? (
+            <div style={{ textAlign: "right" }}>
+              <div
+                className="hg-num"
+                style={{
+                  fontSize: statNum,
+                  fontWeight: 700,
+                  letterSpacing: "-0.055em",
+                  lineHeight: 0.94,
+                  color: SKY,
+                }}
+              >
+                <Count to={model.maxSubagentFanOut} ms={420} dur={700} />×
+              </div>
+              <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
+                <T>MOST FROM ONE PROMPT</T>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <svg
         className="hz-abs"
@@ -1298,13 +1342,13 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
         <span className="hz-mono" style={{ fontSize: labelSize, color: SKY }}>
           {peakAxis.pillLabel}
         </span>
-        {model.subagentsSpawned > 0 ? (
+        {portrait && model.subagentsSpawned > 0 ? (
           <span
             className="hz-mono"
             style={{
               fontSize: labelSize,
               color: "rgba(255,255,255,0.78)",
-              textAlign: portrait ? "left" : "right",
+              textAlign: "left",
             }}
           >
             {model.maxSubagentFanOut >= 2 ? (

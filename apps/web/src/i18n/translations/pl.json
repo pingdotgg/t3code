@@ -24835,29 +24835,8 @@
     " ",
     "served from prompt cache"
   ],
-  "675a93222d6d5596": [
-    {
-      "t": "b",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    " ",
-    "threads ·",
-    " ",
-    {
-      "t": "b",
-      "i": 3,
-      "c": {
-        "i": 4,
-        "v": "v"
-      }
-    },
-    " ",
-    "subagents in parallel."
-  ],
+  "6d236078d45bf7a4": "URUCHOMIONE SUBAGENTY",
+  "10454701ef1a9e0a": "NAJWIĘCEJ Z JEDNEGO PROMPTU",
   "327aab42a8316858": [
     {
       "t": "b",
