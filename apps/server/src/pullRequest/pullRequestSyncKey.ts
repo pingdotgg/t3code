@@ -63,6 +63,8 @@ export function pullRequestSyncKey(
 /**
  * The repositories whose pull requests are the project's own, each with the remote to fetch it
  * from: its primary one, then the fork its `origin` remote names when that is on the same host.
+ * A host that selects repositories by bare name (Azure DevOps) reads pull requests only through
+ * the checkout's own repository, so its forks are not offered.
  */
 export function ownPullRequestRepositories(
   identity: RepositoryIdentity | null | undefined,
@@ -73,15 +75,12 @@ export function ownPullRequestRepositories(
   if (!identity) return [];
   const candidates: Array<RepositoryIdentity> = [identity];
   const origin = identity.origin;
-  const [, ...path] = origin?.canonicalKey.split("/") ?? [];
-  // Compare canonical keys so Azure DevOps cloud host aliases count as one host and one repository.
-  const originKey = origin && canonicalKey(origin.canonicalKey);
-  const projectKey = canonicalKey(identity.canonicalKey);
+  const [host, ...path] = origin?.canonicalKey.split("/") ?? [];
   if (
     origin?.remoteUrl !== undefined &&
     path.length > 0 &&
-    originKey !== projectKey &&
-    originKey?.split("/")[0] === projectKey.split("/")[0]
+    host === identity.canonicalKey.split("/")[0] &&
+    !(identity.provider && sourceControlDefinitions.find(identity.provider)?.repositorySelector)
   ) {
     const { owner: _owner, name: _name, ...primary } = identity;
     candidates.push({
