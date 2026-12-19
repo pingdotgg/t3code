@@ -174,10 +174,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
 
-  const routeVisitTarget = (
-    params: Partial<Record<"environmentId" | "threadId" | "draftId", string | undefined>>,
-  ): ThreadRouteTarget | null => {
-    const target = resolveThreadRouteTarget(params);
+  const withPromotedDraft = (target: ThreadRouteTarget | null): ThreadRouteTarget | null => {
     if (target?.kind !== "draft") return target;
     const draftStore = useComposerDraftStore.getState();
     const promoted =
@@ -185,6 +182,20 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       draftStore.getPromotedDraftRedirect(target.draftId);
     return promoted ? { kind: "server", threadRef: promoted } : target;
   };
+
+  const routeVisitTarget = (
+    params: Partial<Record<"environmentId" | "threadId" | "draftId", string | undefined>>,
+  ) => withPromotedDraft(resolveThreadRouteTarget(params));
+
+  // A draft left before its send finished keeps its visit; its thread takes that slot.
+  const visitsWithPromotedDrafts = () => [
+    ...new Set(
+      readThreadVisits().map((key) => {
+        const target = withPromotedDraft(parseVisitKey(key));
+        return target === null ? key : visitKeyOf(target);
+      }),
+    ),
+  ];
 
   const navigateTo = (key: string) => {
     const target = parseVisitKey(key);
@@ -224,7 +235,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const readList = (backwards: boolean) => {
     const drafts = openableDraftSessions();
     const { keys, ownCount } = recentThreadList(
-      readThreadVisits(),
+      visitsWithPromotedDrafts(),
       openableThreadKeys(drafts),
       () => [
         ...registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({

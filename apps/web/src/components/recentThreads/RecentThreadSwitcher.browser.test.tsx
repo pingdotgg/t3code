@@ -386,7 +386,7 @@ it("returns to the starting thread on two taps before the first switch resolves"
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
 });
 
-it("round-trips back to an unsent draft with its text intact and skips empty or promoted drafts", async () => {
+it("round-trips back to an unsent draft with its text intact, skips empty drafts, and hands a sent draft's slot to its thread", async () => {
   const { router, app } = await renderAfterVisitingThreeThreads();
   await using _app = app;
   const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
@@ -441,7 +441,7 @@ it("round-trips back to an unsent draft with its text intact and skips empty or 
   await userEvent.keyboard("{Control>}{Tab}{/Control}");
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(`/draft/${draftId}`));
 
-  // Once the draft is promoted, it leaves the switcher instead of duplicating the promoted thread.
+  // A draft sent after it was left gives its recent slot to the thread it became, listed once.
   await act(() =>
     useComposerDraftStore
       .getState()
@@ -454,5 +454,5 @@ it("round-trips back to an unsent draft with its text intact and skips empty or 
     }),
   );
   await userEvent.keyboard("{Control>}{Tab}{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadC)));
 });
