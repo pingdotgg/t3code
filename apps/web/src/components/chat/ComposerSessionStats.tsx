@@ -122,6 +122,32 @@ function calcCacheMetrics(
   };
 }
 
+function modelMatchScore(bucketModel: string, hint: string): number {
+  const bm = bucketModel.toLowerCase().trim();
+  const hm = hint.toLowerCase().trim();
+  if (!bm || !hm) return 0;
+  if (bm === hm) return 3;
+  if (bm.includes(hm) || hm.includes(bm)) return 2;
+  // Match semantic model tokens across versioned IDs (e.g. "gemini-helium" <-> "gemini-4-helium").
+  const hTokens = hm.split(/[-_\s/]+/).filter((t) => t.length >= 2 && !/^\d+(\.\d+)*$/.test(t));
+  const bTokens = new Set(bm.split(/[-_\s/]+/).filter(Boolean));
+  if (hTokens.length >= 2 && hTokens.every((t) => bTokens.has(t))) return 1;
+  return 0;
+}
+
+function filterBestModelBuckets(
+  list: ReadonlyArray<UsageBucket>,
+  mod: string,
+): ReadonlyArray<UsageBucket> {
+  let bestScore = 0;
+  for (const bucket of list) {
+    const score = modelMatchScore(bucket.model, mod);
+    if (score > bestScore) bestScore = score;
+  }
+  if (bestScore === 0) return [];
+  return list.filter((bucket) => modelMatchScore(bucket.model, mod) === bestScore);
+}
+
 function aggregateSummaryCache(
   buckets: ReadonlyArray<UsageBucket>,
   day: string,
@@ -131,29 +157,25 @@ function aggregateSummaryCache(
   if (buckets.length === 0) return null;
   const prov = providerHint?.toLowerCase() ?? "";
   const mod = modelHint?.toLowerCase() ?? "";
-  const provKey = prov.split("-")[0] ?? "";
+  const provKey = prov ? (prov.split(/[-_:.]/)[0] ?? "") : "";
   const hasFilter = Boolean(provKey || mod);
 
   let pool: ReadonlyArray<UsageBucket> = [];
   let scope: "model" | "provider" | "all" = "all";
+  const provPool = provKey
+    ? buckets.filter((b) => b.provider.toLowerCase().includes(provKey))
+    : [];
 
-  if (provKey && mod) {
-    pool = buckets.filter((b) => {
-      const bp = b.provider.toLowerCase();
-      const bm = b.model.toLowerCase();
-      return bp.includes(provKey) && (bm === mod || bm.includes(mod) || mod.includes(bm));
-    });
+  if (provPool.length > 0 && mod) {
+    pool = filterBestModelBuckets(provPool, mod);
     if (pool.length > 0) scope = "model";
   }
-  if (pool.length === 0 && provKey) {
-    pool = buckets.filter((b) => b.provider.toLowerCase().includes(provKey));
-    if (pool.length > 0) scope = "provider";
+  if (pool.length === 0 && provPool.length > 0) {
+    pool = provPool;
+    scope = "provider";
   }
   if (pool.length === 0 && mod) {
-    pool = buckets.filter((b) => {
-      const bm = b.model.toLowerCase();
-      return bm === mod || bm.includes(mod) || mod.includes(bm);
-    });
+    pool = filterBestModelBuckets(buckets, mod);
     if (pool.length > 0) scope = "model";
   }
   if (pool.length === 0) {
