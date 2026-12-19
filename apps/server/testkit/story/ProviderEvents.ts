@@ -344,7 +344,15 @@ export const ProviderEvents = {
 
   userInputRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+    input: {
+      readonly id: string;
+      readonly responseMode?: "live" | "message";
+      /** Message mode only; an answer by message needs a question to answer. */
+      readonly questions?: Extract<
+        OrchestrationV2TurnItem,
+        { readonly type: "user_input_request" }
+      >["questions"];
+    },
   ) =>
     builder(
       threadId,
@@ -380,7 +388,7 @@ export const ProviderEvents = {
                 status: "waiting",
                 title: null,
                 requestId,
-                questions: [],
+                questions: input.questions ?? [],
                 responseMode: "message",
                 startedAt: now,
                 completedAt: null,
