@@ -94,7 +94,10 @@ const makeA = (
   );
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = {
+  ...descriptorOf("environment-box", "Box"),
+  platform: { os: "darwin", arch: "arm64", machine: "mac-studio" },
+} satisfies ExecutionEnvironmentDescriptor;
 const probe = (
   a: Effect.Success<ReturnType<typeof makeA>>,
   limits: PeerMcpClient.PeerCallLimits = { runtimeMode: "full-access", interactionMode: "default" },
@@ -148,8 +151,12 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         "T3 Code · Laptop",
       ]);
       expect(
-        (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
-      ).toEqual([[box.environmentId, "reachable"]]);
+        (yield* a.links.list).map(({ environmentId, status, platform }) => [
+          environmentId,
+          status,
+          platform,
+        ]),
+      ).toEqual([[box.environmentId, "reachable", box.platform]]);
 
       // The caller's limits narrow the link's access; they never widen it.
       expect(
@@ -282,7 +289,9 @@ it.effect("never sends a link's token to an address that stops answering as that
       const failed = yield* probe(a).pipe(Effect.flip);
       expect(failed.message).toContain("Box did not answer");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      expect((yield* a.links.list).map((link) => link.status)).toEqual(["unreachable"]);
+      const listed = yield* a.links.list;
+      expect(listed.map((link) => link.status)).toEqual(["unreachable"]);
+      expect(listed[0]).not.toHaveProperty("platform");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
