@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
+import { stubGlobal } from "../../test/render";
 
 it("records from the chosen microphone, cancels an unanswered prompt, and stops a late stream", async () => {
   let grantPermission!: (media: MediaStream) => void;
@@ -49,4 +50,70 @@ it("falls back to the system default when the saved microphone is gone, and repo
   microphone.mockRejectedValueOnce(denied);
   await expect(requestMicrophone("blue-yeti")).rejects.toBe(denied);
   expect(microphone).toHaveBeenCalledTimes(3);
+});
+
+async function recordingMicrophone() {
+  const resources = new DisposableStack();
+  const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+  let context: (EventTarget & { state: AudioContextState }) | undefined;
+  resources.use(
+    stubGlobal(
+      "AudioContext",
+      class extends EventTarget {
+        state: AudioContextState = "suspended";
+        audioWorklet = { addModule: async () => {} };
+        constructor() {
+          super();
+          context = this;
+        }
+        createMediaStreamSource() {
+          return { connect() {} };
+        }
+        resume = async () => {
+          this.state = "running";
+          this.dispatchEvent(new Event("statechange"));
+        };
+        close = async () => {};
+      },
+    ),
+  );
+  resources.use(
+    stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port = { postMessage() {}, close() {} };
+        connect() {}
+        disconnect() {}
+      },
+    ),
+  );
+  resources.use(
+    vi
+      .spyOn(navigator.mediaDevices, "getUserMedia")
+      .mockResolvedValue({ getTracks: () => [track] } as unknown as MediaStream),
+  );
+  const onError = vi.fn();
+  const capture = createBrowserPcmCapture(
+    { getMicrophoneId: async () => "default", onLevel: vi.fn(), onError },
+    async () => ({ locale: "en", transcribe: async () => "" }),
+  );
+  const abort = new AbortController();
+  await capture.transcriber.prepare({ signal: abort.signal });
+  await capture.recorder.prepareToRecordAsync(abort.signal);
+  capture.recorder.record();
+  resources.defer(() => capture.cancelRecording());
+  return { track, context: context!, onError, [Symbol.dispose]: () => resources.dispose() };
+}
+
+it("reports a failure when the microphone track mutes mid-recording", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.track.dispatchEvent(new Event("mute"));
+  await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
+});
+
+it("reports a failure when the audio context stops running mid-recording", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.context.state = "suspended";
+  microphone.context.dispatchEvent(new Event("statechange"));
+  await vi.waitFor(() => expect(microphone.onError).toHaveBeenCalled());
 });
