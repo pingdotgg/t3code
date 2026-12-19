@@ -131,12 +131,17 @@ type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-// Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
-try {
-  initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+let wordsInitAttempted = false;
 
 function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
+  // Compiled on the first render, not at startup. Browsers can disable WebAssembly (JIT off by
+  // policy, CSP); the render below then throws and falls back.
+  if (!wordsInitAttempted) {
+    wordsInitAttempted = true;
+    try {
+      initWords(new WebAssembly.Module(wordsWasm));
+    } catch {}
+  }
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {
