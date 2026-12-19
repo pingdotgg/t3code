@@ -24,7 +24,9 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   computeFloatingBotFeedFade,
   floatingBotFeedMaskProperties,
+  stepSpring,
   type FloatingBotFeedFade,
+  type SpringState,
 } from "../../lib/floatingBotSpring";
 import { observeResize } from "../../lib/observeResize";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -90,6 +92,20 @@ function findBubbleElement(scroller: HTMLDivElement, bubbleId: string): HTMLElem
   return null;
 }
 
+/** The last bubble, and how far the feed reaches below its top. An arrival makes that longer. */
+interface FeedTail {
+  readonly bubbleId: string;
+  readonly reach: number;
+}
+
+function captureFeedTail(content: HTMLDivElement): FeedTail | null {
+  const nodes = content.querySelectorAll<HTMLElement>("[data-floating-bubble-id]");
+  const last = nodes[nodes.length - 1];
+  const bubbleId = last?.getAttribute("data-floating-bubble-id");
+  if (last === undefined || !bubbleId) return null;
+  return { bubbleId, reach: content.offsetHeight - last.offsetTop };
+}
+
 export function FloatingBotFeed({
   threadRef,
   open,
@@ -99,6 +115,7 @@ export function FloatingBotFeed({
   onPruneOptimisticMessages,
   fadeRef,
   onGeometryChange,
+  onGeometryFrame,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly open: boolean;
@@ -110,6 +127,8 @@ export function FloatingBotFeed({
   /** The fade the feed currently shows, for the host to mirror onto the native glass. */
   readonly fadeRef: RefObject<FloatingBotFeedFade>;
   readonly onGeometryChange: () => void;
+  /** The feed moved its bubbles in a frame it drives itself; the host mirrors them in that frame. */
+  readonly onGeometryFrame: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -137,6 +156,10 @@ export function FloatingBotFeed({
   const fillLoadsRef = useRef(0);
   const appliedFadeKeyRef = useRef("");
   const appliedScrollbarWidthRef = useRef(0);
+  const tailRef = useRef<FeedTail | null>(null);
+  // How far below their place the bubbles are drawn while an arrival glides in.
+  const glideRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
+  const glideRafIdRef = useRef<number | null>(null);
 
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
@@ -158,7 +181,7 @@ export function FloatingBotFeed({
     lastBubble?.kind === "user"
       ? working || lastBubble.pending
       : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
-  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${threadHistory.loading ? "1" : "0"}`;
+  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${threadHistory.loading ? "1" : "0"}|${showWorking ? "1" : "0"}`;
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
   const hasAnyEarlier = hasMoreHistory || historyGaps.length > 0;
@@ -223,7 +246,12 @@ export function FloatingBotFeed({
     const nextScrolled = scroller.scrollTop > 4;
     setScrolledFromTop((current) => (current === nextScrolled ? current : nextScrolled));
 
-    const fade = computeFloatingBotFeedFade({ scrollTop: scroller.scrollTop, distanceFromBottom });
+    // Gliding bubbles are drawn that far from their place, so the edges fade as if scrolled there.
+    const glide = glideRef.current.x;
+    const fade = computeFloatingBotFeedFade({
+      scrollTop: scroller.scrollTop - glide,
+      distanceFromBottom: distanceFromBottom + glide,
+    });
     const fadeKey = `${fade.top}:${fade.bottom}:${viewportHeight}`;
     if (appliedFadeKeyRef.current !== fadeKey) {
       appliedFadeKeyRef.current = fadeKey;
@@ -232,6 +260,72 @@ export function FloatingBotFeed({
         scroller.style.setProperty(name, value);
       }
     }
+  });
+
+  const drawGlide = useStableCallback(() => {
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (scroller === null || content === null) return;
+    const offset = glideRef.current.x;
+    content.style.translate = offset === 0 ? "" : `0 ${offset.toFixed(2)}px`;
+    updateScrollFlags(scroller);
+    onGeometryFrame();
+  });
+
+  const endGlide = useStableCallback(() => {
+    if (glideRafIdRef.current !== null) {
+      ownerWindow.cancelAnimationFrame(glideRafIdRef.current);
+      glideRafIdRef.current = null;
+    }
+    if (glideRef.current.x === 0) return;
+    glideRef.current.x = 0;
+    glideRef.current.v = 0;
+    drawGlide();
+  });
+
+  /**
+   * Records the feed's tail. On an arrival, the bubbles first stay where they were and then glide
+   * up to their new place on the spring the window opens with, so a second arrival joins the first.
+   */
+  const followTail = useStableCallback((arrival: boolean) => {
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (scroller === null || content === null) return;
+    const previous = tailRef.current;
+    tailRef.current = captureFeedTail(content);
+    if (!arrival || previous === null) return;
+    const anchor = findBubbleElement(scroller, previous.bubbleId);
+    if (anchor === null) return;
+    const rise = content.offsetHeight - anchor.offsetTop - previous.reach;
+    // Offsets are whole pixels of a layout that is not, so one pixel is rounding.
+    if (Math.abs(rise) < 2) return;
+    if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return;
+
+    const glide = glideRef.current;
+    // Farther than the feed is tall, the bubbles would only cross it faster.
+    const limit = scroller.clientHeight;
+    glide.x = Math.max(-limit, Math.min(limit, glide.x + rise));
+    content.style.translate = `0 ${glide.x.toFixed(2)}px`;
+    if (glideRafIdRef.current !== null) return;
+
+    let previousTime: number | null = null;
+    const step = (timestamp: number) => {
+      const dt = previousTime === null ? 1 / 120 : (timestamp - previousTime) / 1000;
+      previousTime = timestamp;
+      // The spring settles to a thousandth of its unit, which here is a pixel nobody sees.
+      if (
+        stepSpring(glide, dt, 1.0, 0.22) ||
+        (Math.abs(glide.x) < 0.25 && Math.abs(glide.v) < 10)
+      ) {
+        glide.x = 0;
+        glide.v = 0;
+        glideRafIdRef.current = null;
+      } else {
+        glideRafIdRef.current = ownerWindow.requestAnimationFrame(step);
+      }
+      drawGlide();
+    };
+    glideRafIdRef.current = ownerWindow.requestAnimationFrame(step);
   });
 
   const triggerLoadEarlier = useStableCallback(
@@ -271,6 +365,8 @@ export function FloatingBotFeed({
           jumpingToLatestRef.current = false;
         }
         prependActiveRef.current = true;
+        // The anchor is measured on screen, where a glide would still be moving it.
+        endGlide();
         prependAnchorRef.current = captureTopVisibleBubbleAnchor(scroller);
       }
       lastLoadItemCountRef.current = visibleTurnItems.length;
@@ -300,6 +396,7 @@ export function FloatingBotFeed({
   const reconcileFeedScroll = useStableCallback((isLoadingHistory: boolean) => {
     const scroller = scrollRef.current;
     if (scroller === null) return;
+    followTail(open && stickToBottomRef.current && !prependActiveRef.current);
 
     if (prependActiveRef.current) {
       const anchor = prependAnchorRef.current;
@@ -397,6 +494,9 @@ export function FloatingBotFeed({
     const scroller = scrollRef.current;
     if (content === null || scroller === null) return;
     const stopContent = observeResize(content, () => {
+      // A bubble that grows, as streamed text does, is followed at once: a glide would keep its
+      // newest line under the fold.
+      followTail(false);
       if (stickToBottomRef.current && !prependActiveRef.current) {
         scroller.scrollTop = scroller.scrollHeight;
       }
@@ -413,8 +513,9 @@ export function FloatingBotFeed({
     return () => {
       stopContent();
       stopScroller();
+      endGlide();
     };
-  }, [scrollRef, updateScrollFlags, onGeometryChange]);
+  }, [scrollRef, updateScrollFlags, onGeometryChange, followTail, endGlide]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers upward infinite scroll automatically whenever the top sentinel enters the pre-fetch band
   useEffect(() => {
@@ -501,59 +602,61 @@ export function FloatingBotFeed({
             : "pointer-events-none",
         )}
       >
-        <div
-          ref={contentRef}
-          className="pointer-events-auto mt-auto flex shrink-0 flex-col gap-1.5 pt-2"
-        >
-          <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
+        <div className="floating-bot-feed-glide-clip flex shrink-0 grow flex-col">
+          <div
+            ref={contentRef}
+            className="pointer-events-auto relative mt-auto flex shrink-0 flex-col gap-1.5 pt-2"
+          >
+            <div ref={topSentinelRef} className="h-px w-full shrink-0" aria-hidden />
 
-          {threadHistory.loading ? (
-            <div className="flex justify-center py-1">
-              <span
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="999"
-                className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
-              >
-                <Spinner size="xs" tone="muted" />
-                {gt`Loading earlier…`}
-              </span>
-            </div>
-          ) : threadHistory.error !== null && hasAnyEarlier ? (
-            <div className="flex justify-center py-1">
-              <button
-                type="button"
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="999"
-                onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
-                className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
-              >
-                <RotateCwIcon aria-hidden className="size-3" />
-                {gt`Retry loading earlier`}
-              </button>
-            </div>
-          ) : null}
-
-          {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
-            <div className="flex justify-center py-3">
-              <div
-                data-floating-glass-rect="bubble"
-                data-floating-glass-radius="16"
-                className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
-              >
-                {gt`Ask Bot anything…`}
+            {threadHistory.loading ? (
+              <div className="flex justify-center py-1">
+                <span
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="999"
+                  className="floating-bot-glass-island inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-3xs text-muted-foreground"
+                >
+                  <Spinner size="xs" tone="muted" />
+                  {gt`Loading earlier…`}
+                </span>
               </div>
-            </div>
-          ) : (
-            bubbles.map((bubble) => (
-              <FloatingBotBubbleRow
-                key={bubble.id}
-                bubble={bubble}
-                threadRef={threadRef}
-                workspaceRoot={workspaceRoot}
-              />
-            ))
-          )}
-          {showWorking ? <FloatingBotWorkingBubble /> : null}
+            ) : threadHistory.error !== null && hasAnyEarlier ? (
+              <div className="flex justify-center py-1">
+                <button
+                  type="button"
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="999"
+                  onClick={() => triggerLoadEarlier({ ignoreError: true, allowAtBottom: true })}
+                  className="floating-bot-glass-island inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-3xs text-error-foreground transition-opacity hover:opacity-90"
+                >
+                  <RotateCwIcon aria-hidden className="size-3" />
+                  {gt`Retry loading earlier`}
+                </button>
+              </div>
+            ) : null}
+
+            {bubbles.length === 0 && !showWorking && !hasAnyEarlier && !threadHistory.loading ? (
+              <div className="flex justify-center py-3">
+                <div
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="16"
+                  className="floating-bot-glass-island rounded-2xl px-3 py-2 text-xs text-muted-foreground"
+                >
+                  {gt`Ask Bot anything…`}
+                </div>
+              </div>
+            ) : (
+              bubbles.map((bubble) => (
+                <FloatingBotBubbleRow
+                  key={bubble.id}
+                  bubble={bubble}
+                  threadRef={threadRef}
+                  workspaceRoot={workspaceRoot}
+                />
+              ))
+            )}
+            {showWorking ? <FloatingBotWorkingBubble /> : null}
+          </div>
         </div>
       </div>
 
