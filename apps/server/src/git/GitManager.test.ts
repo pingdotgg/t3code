@@ -3434,7 +3434,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     readonly runs: ReadonlyArray<{
       readonly modelSelection: ModelSelection;
       readonly text: string;
-      readonly status?: "rolled_back";
+      readonly status?: "rolled_back" | "queued";
+      readonly edits?: boolean;
     }>;
   }) {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3493,8 +3494,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           activeAttemptId: null,
           status: spec.status ?? "completed",
           requestedAt: createdAt,
-          startedAt: createdAt,
-          completedAt: createdAt,
+          startedAt: spec.status === "queued" ? null : createdAt,
+          completedAt: spec.status === "queued" ? null : createdAt,
           checkpointId: null,
           contextHandoffId: null,
         },
@@ -3527,6 +3528,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           inputIntent: "turn_start",
           text: spec.text,
           attachments: [],
+        },
+      });
+      if (!spec.edits) continue;
+      yield* store.apply({
+        id: EventId.make(`event:${threadId}:edit:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: createdAt,
+        payload: {
+          id: TurnItemId.make(`item:${threadId}:${ordinal}:edit`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: input.runs.length + ordinal,
+          status: "completed",
+          title: null,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          updatedAt: createdAt,
+          type: "file_change",
+          fileName: "commit-model.txt",
         },
       });
     }
@@ -3612,6 +3639,190 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(prompt).not.toContain("Work account");
       expect(prompt).not.toContain("claude_removed");
       expect(prompt).not.toContain("claude-haiku-5-5");
+    }),
+  );
+
+  const commitPrompt = Effect.fnUntraced(function* (input: {
+    readonly action: "commit" | "commit_push_pr";
+    readonly threadId: ThreadId;
+    readonly customInstructions?: string;
+    readonly seed: (
+      worktreePath: string,
+    ) => Effect.Effect<
+      void,
+      ProjectionStore.ProjectionStoreV2Error,
+      ProjectionStore.ProjectionStoreV2
+    >;
+  }) {
+    const repoDir = yield* makeTempDir("t3code-git-manager-");
+    yield* initRepo(repoDir);
+    yield* runGit(repoDir, ["checkout", "-b", "feature/commit-thread-model"]);
+    const remoteDir = yield* createBareRemote();
+    yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+    NodeFS.writeFileSync(NodePath.join(repoDir, "commit-model.txt"), "model\n");
+    const prompts = { commit: "", pr: "" };
+    const writer = fromRunner("test", (request) => {
+      if (request.operation === "generateCommitMessage") prompts.commit = request.prompt;
+      else prompts.pr = request.prompt;
+      return decodeJsonReply(
+        request,
+        "test",
+        request.operation === "generateCommitMessage"
+          ? '{"subject":"Add commit model file","body":""}'
+          : '{"title":"Add commit model file","body":"Body"}',
+      );
+    });
+    const { manager } = yield* makeManager({
+      ...(input.customInstructions
+        ? {
+            serverSettings: {
+              sourceControlWritingStyle: {
+                mode: "custom" as const,
+                customInstructions: input.customInstructions,
+              },
+            },
+          }
+        : {}),
+      textGeneration: {
+        generateCommitMessage: writer.generateCommitMessage,
+        generatePrContent: writer.generatePrContent,
+      },
+      providers: [claudeWorkProvider],
+      seed: input.seed(repoDir),
+      providerScenario: {
+        prListSequence: [
+          [],
+          [
+            {
+              number: 89,
+              title: "Add commit model file",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/89",
+              baseRefName: "main",
+              headRefName: "feature/commit-thread-model",
+            },
+          ],
+        ],
+      },
+    });
+    yield* manager.runStackedAction({
+      actionId: "test-action-id",
+      cwd: repoDir,
+      action: input.action,
+      threadId: input.threadId,
+    });
+    const message = (yield* runGit(repoDir, ["log", "-1", "--pretty=%B"])).stdout.trim();
+    return { ...prompts, message };
+  });
+
+  it.effect("Create PR credits the agents that made the change in the commit", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-thread-model");
+      const instanceId = claudeWorkProvider.instanceId;
+      const prompts = yield* commitPrompt({
+        action: "commit_push_pr",
+        threadId,
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2" },
+                text: "Explain the file",
+              },
+              {
+                modelSelection: { instanceId, model: "claude-opus-5-5" },
+                text: "Add the file",
+                edits: true,
+              },
+              {
+                modelSelection: { instanceId, model: "claude-haiku-5-5" },
+                text: "Undo that",
+                status: "rolled_back",
+                edits: true,
+              },
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("claude_removed"),
+                  model: "claude-sonnet-5-5",
+                },
+                text: "Polish the file",
+                edits: true,
+              },
+            ],
+          }),
+      });
+
+      for (const prompt of [prompts.commit, prompts.pr]) {
+        expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
+        expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
+        expect(prompt).not.toContain("claude-haiku-5-5");
+      }
+      // The commit prompt carries the producers, not the thread's history.
+      expect(prompts.commit).not.toContain("Add the file");
+      // The writer returned an empty body and nothing prohibits credit, so T3 credits the run that
+      // edited files itself; the Codex run only answered a question.
+      expect(prompts.message).toBe(
+        "Add commit model file\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+      );
+    }),
+  );
+
+  it.effect("commit leaves credit to the writer when instructions could prohibit it", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-credit-prohibited");
+      const { commit, message } = yield* commitPrompt({
+        action: "commit",
+        threadId,
+        customInstructions: "Do not add any Co-authored-by trailers.",
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the file",
+                edits: true,
+              },
+            ],
+          }),
+      });
+
+      expect(commit).toContain("  Co-authored-by: Claude <noreply@anthropic.com>");
+      expect(message).toBe("Add commit model file");
+    }),
+  );
+
+  it.effect("commit does not credit the selected model when no run has started", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-no-started-run");
+      const { commit, message } = yield* commitPrompt({
+        action: "commit",
+        threadId,
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the file",
+                status: "queued",
+              },
+            ],
+          }),
+      });
+
+      expect(commit).not.toContain("Implementation metadata");
+      expect(commit).not.toContain("claude-opus-5-5");
+      expect(message).toBe("Add commit model file");
     }),
   );
 

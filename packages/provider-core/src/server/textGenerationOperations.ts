@@ -143,6 +143,8 @@ export function fromRunner(
         stagedSummary: input.stagedSummary,
         stagedPatch: input.stagedPatch,
         includeBranch: input.includeBranch === true,
+        producedBy: input.producedBy,
+        coAuthors: input.coAuthors,
         policy: input.policy,
       }),
     });
