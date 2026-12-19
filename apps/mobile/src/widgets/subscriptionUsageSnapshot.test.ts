@@ -179,4 +179,111 @@ describe("subscription widget snapshots", () => {
       tenMinutesLaterMs + 15 * 60_000,
     ]);
   });
+  it("includes Antigravity and other limit-reporting providers without adding non-limit drivers", () => {
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 0,
+            resetsAt: "2026-09-05T17:00:00.000Z",
+          },
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 18,
+            resetsAt: "2026-09-05T16:39:00.000Z",
+          },
+        ],
+      },
+    });
+    const kiroWithoutLimits = provider({
+      instanceId: ProviderInstanceId.make("kiro"),
+      driver: ProviderDriverKind.make("kiro"),
+      usageLimits: undefined,
+    });
+    const unsupportedCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations([antigravity, kiroWithoutLimits, unsupportedCursor]),
+      deepLink,
+      Infinity,
+    );
+
+    expect(snapshot.checkedAt).toBe(now);
+    expect(snapshot.providers.map((entry) => entry.name)).toEqual(["Antigravity"]);
+    expect(snapshot.providers[0]).toMatchObject({
+      name: "Antigravity",
+      colors: { light: "#8c7bd1", dark: "#8c7bd1" },
+      totalWindows: 2,
+      windows: [
+        { label: "Gemini Models · 5-hour", remaining: 82 },
+        { label: "Claude and GPT models · 5-hour", remaining: 100 },
+      ],
+    });
+  });
+  it("deduplicates Cursor total window when auto and api windows are present", () => {
+    const cursor = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "totalPercentUsed", kind: "monthly", label: "Total", usedPercent: 50 },
+          { id: "autoPercentUsed", kind: "monthly", label: "Auto", usedPercent: 20 },
+          { id: "apiPercentUsed", kind: "monthly", label: "API", usedPercent: 80 },
+        ],
+      },
+    });
+
+    const snapshot = buildSubscriptionUsageSnapshot(presentations([cursor]), deepLink, Infinity);
+    expect(snapshot.providers).toHaveLength(1);
+    expect(snapshot.providers[0]?.windows.map((entry) => entry.label)).toEqual(["API", "Auto"]);
+  });
+  it("retains Cursor Total window when a pooled account only reports Total", () => {
+    const splitCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-split"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "split@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "totalPercentUsed", kind: "monthly", label: "Total", usedPercent: 50 },
+          { id: "autoPercentUsed", kind: "monthly", label: "Auto", usedPercent: 20 },
+          { id: "apiPercentUsed", kind: "monthly", label: "API", usedPercent: 80 },
+        ],
+      },
+    });
+    const totalOnlyCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-total"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "total@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "totalPercentUsed", kind: "monthly", label: "Total", usedPercent: 30 }],
+      },
+    });
+
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations([splitCursor, totalOnlyCursor]),
+      deepLink,
+      Infinity,
+    );
+    expect(snapshot.providers).toHaveLength(1);
+    expect(snapshot.providers[0]?.windows.map((entry) => entry.label)).toEqual([
+      "API",
+      "Total",
+      "Auto",
+    ]);
+  });
 });

@@ -192,8 +192,14 @@ struct SubscriptionUsageWindow: Codable, Hashable, Sendable, Identifiable {
   var id: String { "\(kind ?? ""):\(label)" }
 }
 
+struct WidgetProviderColors: Codable, Hashable, Sendable {
+  var light: String
+  var dark: String
+}
+
 struct SubscriptionUsageProvider: Codable, Hashable, Sendable, Identifiable {
   var name: String
+  var colors: WidgetProviderColors?
   var detail: String
   var windows: [SubscriptionUsageWindow]
   var expiresAt: Double
