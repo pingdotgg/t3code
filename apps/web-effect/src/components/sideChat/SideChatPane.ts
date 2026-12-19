@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { readableReplies } from "../thread/ReadAloud.ts";
+import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
@@ -242,6 +243,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
   PressedAttachment: { attachment: AttachmentTarget },
+  PressedFileLink: { path: Schema.String, line: Schema.Number, directory: Schema.Boolean },
   /** A pull request, issue or commit link pressed in a message. */
   PressedChangeRequestLink: { url: Schema.String },
   ResolvedChangeRequestLink: { resolution: LinkResolution },
@@ -808,6 +810,20 @@ const SideChatPaneBase = Html.component({
         }),
       );
     },
+    // The parent's panel reads relative paths from its own folder; a side chat's can be another.
+    PressedFileLink: ($, { path, line, directory }) => {
+      const cwd = snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd;
+      return $.emit(
+        SideChatPaneEvents.RequestedPanelAsk({
+          ask: PanelAsk.OpenFile({
+            path:
+              cwd.length > 0 && cwd !== $.props.cwd ? resolveWorkspaceFilePath(path, cwd) : path,
+            line,
+            ...(directory ? { directory } : {}),
+          }),
+        }),
+      );
+    },
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
     // A workflow run's embedded side chat has no parent panel to open into.
@@ -1325,6 +1341,12 @@ const SideChatPaneBase = Html.component({
                               case "RequestedOpenAttachment":
                                 return SideChatPaneMessage.PressedAttachment({
                                   attachment: event.attachment,
+                                });
+                              case "RequestedOpenFile":
+                                return SideChatPaneMessage.PressedFileLink({
+                                  path: event.path,
+                                  line: event.line ?? 1,
+                                  directory: event.isDirectory,
                                 });
                               case "RequestedOpenChangeRequest":
                                 return SideChatPaneMessage.PressedChangeRequestLink({
