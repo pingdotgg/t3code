@@ -159,7 +159,7 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
-// The last answer or error is the current prompt's own; queued task notices after it do not clear it.
+// The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
   (index: number, turnStartIndex: number, steered: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {

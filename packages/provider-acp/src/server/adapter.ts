@@ -10592,7 +10592,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (!stillCurrent()) return;
               if (outcome && outcome !== "completed" && outcome.failure.class === "usage_limit") {
+                yield* requireRuntimeRestart;
                 yield* terminalizeOpenForegroundTools(context, "failed");
+                if (!context.promptSettled || context.finalized || context.interrupted) return;
                 yield* finalizeTurn(context, "failed", outcome.failure, {
                   childTurnsContinue: hasSurvivingBackgroundWork(context),
                   threadDisposition: outcome.threadDisposition,
