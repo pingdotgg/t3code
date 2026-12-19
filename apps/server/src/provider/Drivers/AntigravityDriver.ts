@@ -83,6 +83,12 @@ import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
+import {
+  clearAntigravityRuntimeSlotAuthFiles,
+  prepareAntigravityRuntimeSlot,
+  removeAntigravityRuntimeSlot,
+  retireAntigravityRuntimeSlots,
+} from "../acp/AntigravitySessionSlots.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
@@ -489,6 +495,10 @@ export const AntigravityDriver: ProviderDriver<
       );
       yield* Effect.forkScoped(removeRetired);
     }
+    const removeRetiredSlots = yield* retireAntigravityRuntimeSlots(profileDirectory).pipe(
+      Effect.provideService(Path.Path, path),
+    );
+    yield* Effect.forkScoped(removeRetiredSlots);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER,
       instanceId,
@@ -626,6 +636,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      appDataMode: "isolated" | "shared" = "isolated",
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -674,6 +685,26 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      let appDataDir: string | undefined;
+      if (appDataMode === "isolated") {
+        const slotId = yield* random.uuidV4();
+        const prepared = yield* prepareAntigravityRuntimeSlot({
+          profileDirectory: profile.geminiHome,
+          slotId,
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, hostPlatform),
+          Effect.provideService(Path.Path, path),
+        );
+        yield* Effect.addFinalizer(() =>
+          removeAntigravityRuntimeSlot(prepared.slotDir, prepared.canonicalDir).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.catch(() =>
+              Effect.logWarning("Could not remove an Antigravity runtime slot directory."),
+            ),
+          ),
+        );
+        appDataDir = prepared.appDataDir;
+      }
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -699,6 +730,7 @@ export const AntigravityDriver: ProviderDriver<
           cwd,
           baseEnv,
           auth,
+          ...(appDataDir === undefined ? {} : { appDataDir }),
           logFile,
         }),
       };
@@ -757,6 +789,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
+      appDataMode: "isolated" | "shared" = "isolated",
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -771,6 +804,7 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        appDataMode,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -821,6 +855,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
+      appDataMode: "isolated" | "shared" = "isolated",
     ) {
       const cwd = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
@@ -846,11 +881,14 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
+      const runtime = yield* makeRuntime(
+        {
+          cwd,
+          mcpServers: [],
+          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        },
+        appDataMode,
+      );
       return {
         ...runtime,
         start: () =>
@@ -883,7 +921,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, "shared");
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
@@ -979,13 +1017,25 @@ export const AntigravityDriver: ProviderDriver<
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
-      makeRuntime: makeDisposableRuntime,
+      makeRuntime: (input) => makeDisposableRuntime(input, "shared"),
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
         Effect.suspend(() => provider.onSignedIn).pipe(
           Effect.andThen(publishCatalog(started, runtime)),
         ),
-      onSignedOut: Effect.suspend(() => provider.onSignedOut),
+      onSignedOut: clearAntigravityRuntimeSlotAuthFiles(profileDirectory).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.mapError(
+          (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: cause.detail ?? cause.message,
+              cause,
+            }),
+        ),
+        Effect.ensuring(Effect.suspend(() => provider.onSignedOut)),
+      ),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });

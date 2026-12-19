@@ -191,7 +191,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
         ...(options.loginRequired
-          ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
+          ? [
+              `for arg in "$@"; do if [ "$arg" = "--login" ]; then printf '%s\\n' ${shellQuote("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture-state")}; read _; exit 0; fi; done`,
+              `printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`,
+            ]
           : []),
         ...(options.newSessionErrorData === undefined
           ? []
@@ -459,13 +462,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           h.second.executablePath,
         ]);
         for (const launch of agentLaunches) {
-          expect(launch.args).toEqual([
+          expect(launch.args.slice(0, 4)).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
-            "antigravity-acp",
           ]);
+          expect(launch.args[4]).toMatch(/^runtime-slots[/\\][0-9a-f-]+$/);
           expect(launch.profileDirectory).toBe(h.profileDirectory);
           expect(launch.forceFileStorage).toBe("1");
           expect(launch.extendEnv).toBe(false);
@@ -611,12 +614,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               ),
             ),
           ).not.toHaveProperty("permissions");
-          expect(h.launches.at(-1)?.args).toEqual([
+          const launchArgs = h.launches.at(-1)?.args ?? [];
+          expect(launchArgs).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
-            "antigravity-acp",
+            expect.stringMatching(/^runtime-slots[/\\][0-9a-f-]+$/),
             "--log-file",
             expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/),
           ]);
@@ -631,6 +635,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               .map((request) => request.params?.value),
           ).toEqual(["default"]);
         }
+        const allAgentSlots = h.launches
+          .filter((launch) => launch.agent)
+          .map((launch) => launch.args[4]);
+        expect(new Set(allAgentSlots).size).toBe(allAgentSlots.length);
       }),
   );
 
@@ -767,6 +775,24 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(h.acquisitions).toHaveLength(2);
         expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
         yield* h.assertClosed;
+
+        // Google sign-in runs `--login` against canonical `antigravity-acp` so the new token is kept.
+        const loginState = yield* h.instance.auth!.start("owner-login");
+        const waiting = yield* h.instance.auth!.subscribe("owner-login").pipe(
+          Stream.filter((state) => state.phase === "waiting" || state.phase === "failed"),
+          Stream.runHead,
+        );
+        expect(waiting._tag === "Some" ? waiting.value.phase : undefined).toBe("waiting");
+        const loginLaunch = h.launches.at(-1);
+        expect(loginLaunch?.args.slice(0, 6)).toEqual([
+          "acp",
+          "--gemini-dir",
+          h.profileDirectory,
+          "--app-data-dir",
+          "antigravity-acp",
+          "--login",
+        ]);
+        yield* h.instance.auth!.cancel("owner-login", loginState.flowId!);
       }),
   );
 
