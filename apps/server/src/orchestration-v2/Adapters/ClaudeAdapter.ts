@@ -12146,7 +12146,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             yield* clearOpaqueBackgroundTaskReplayTombstone(nativeThreadId, taskId);
           }
-          yield* releaseHeldTurnNotifications(nativeThreadId, undefined, yield* Ref.get(activeTurn));
+          yield* releaseHeldTurnNotifications(
+            nativeThreadId,
+            undefined,
+            yield* Ref.get(activeTurn),
+          );
           yield* endClaudeMonitorTasks((taskId) => retiredTaskIds.has(taskId));
           const providerThread = (yield* Ref.get(lastProviderThreadByNativeThread)).get(
             nativeThreadId,
