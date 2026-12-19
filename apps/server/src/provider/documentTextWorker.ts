@@ -596,11 +596,39 @@ function formatOfficeMathNary(node: XmlNode) {
   }
 }
 
-// A derivative's primes already read correctly inline, even when split across runs.
+// Keep prime marks inline, even when split across runs.
 function isPrimeScript(node: XmlNode) {
   return text(node).every(
     (part) => isMathBoundary(part) || (typeof part === "string" && /^[\s′″‴⁗']*$/u.test(part)),
   );
+}
+
+// Only skip extra parentheses when one pair encloses the whole operand: (a)+(b) is not fenced.
+function hasOuterMathFence(base: XmlNode) {
+  let open: string | undefined;
+  let close: string | undefined;
+  let depth = 0;
+  for (const part of text(base)) {
+    if (typeof part !== "string") continue;
+    for (const char of part.trim()) {
+      if (open === undefined) {
+        const index = "([{|‖".indexOf(char);
+        if (index === -1) return false;
+        open = char;
+        close = ")]}|‖"[index];
+        depth = 1;
+      } else if (!depth) return false;
+      else if (char === close) depth--;
+      else if (char === open) depth++;
+    }
+  }
+  return open !== undefined && depth === 0;
+}
+
+function formatPrime(node: XmlNode, base: XmlNode, script: XmlNode, grouped: (XmlNode | string)[]) {
+  if (grouped.length === 1 || hasOuterMathFence(base)) return;
+  node.mathExpression = true;
+  node.children = [...grouped, script];
 }
 
 function formatOfficeMathAccent(node: XmlNode) {
@@ -696,7 +724,8 @@ function formatOfficeMathScript(node: XmlNode) {
   if (!showSub && !showSup) return;
   const leading = node.name === "sPre";
   const prime = !leading && showSup && isPrimeScript(sup);
-  if (prime && !showSub) return;
+  if (prime && !showSub)
+    return formatPrime(node, base, sup, groupOfficeMathOperand(base, "scriptBase"));
   node.mathExpression = true;
   // An empty base before the scripts marks them as belonging to the following operand.
   node.children = leading ? ["{}"] : groupOfficeMathOperand(base, "scriptBase");
@@ -940,9 +969,8 @@ function formatMathmlExpression(
 
   const fraction = node.name === "mfrac";
   const superscript = node.name === "msup" || node.name === "mover";
-  if (superscript && isPrimeScript(right)) return;
-  node.mathExpression = true;
   if (fraction && /^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+    node.mathExpression = true;
     node.children = [left, ", ", right];
   } else {
     const group = (operand: XmlNode) => {
@@ -959,6 +987,11 @@ function formatMathmlExpression(
         token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
       );
     };
+    if (superscript && isPrimeScript(right)) {
+      if (!limitOperator) formatPrime(node, left, right, group(left));
+      return;
+    }
+    node.mathExpression = true;
     const operator = fraction ? "/" : superscript ? "^" : "_";
     if (limitOperator) node.mathmlScriptBase = left;
     node.children = limitOperator ? [limitOperator] : group(left);
