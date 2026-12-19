@@ -98,9 +98,16 @@ export function usePullRequestScope(
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
+  const scopedProjectId = search.projectScopes?.length
+    ? undefined
+    : resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const scopedProjects = pullRequestFilterProjects(
+    projects,
+    environmentLabels,
+    scopedProject,
+    search.projectScopes?.map(({ projectId, environmentId }) => ({ id: projectId, environmentId })),
+  );
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it
@@ -144,6 +151,18 @@ export function usePullRequestScope(
     readonly environmentId: EnvironmentId;
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
+    if (search.projectScopes?.length) {
+      return queryEnvironmentIds.flatMap((environmentId) => {
+        const projectIds = [
+          ...new Set(
+            search.projectScopes
+              ?.filter((scope) => scope.environmentId === environmentId)
+              .map((scope) => scope.projectId),
+          ),
+        ];
+        return projectIds.length ? [{ environmentId, projectIds }] : [];
+      });
+    }
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
     if (!projectsKnown || scopedProjectId !== undefined) return plain;
     return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
@@ -178,6 +197,14 @@ export function usePullRequestScope(
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
     for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
+      if (
+        search.projectScopes?.length &&
+        !search.projectScopes.some(
+          (scope) =>
+            scope.environmentId === project.environmentId && scope.projectId === project.id,
+        )
+      )
+        continue;
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);

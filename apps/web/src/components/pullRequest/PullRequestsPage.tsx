@@ -293,6 +293,7 @@ export function PullRequestsPage() {
           ...(next.repository ? { repository: next.repository } : {}),
           ...(next.number ? { number: next.number } : {}),
           ...(next.projectId ? { projectId: next.projectId } : {}),
+          ...(next.projectScopes?.length ? { projectScopes: next.projectScopes } : {}),
           ...(next.environmentId ? { environmentId: next.environmentId } : {}),
           ...(next.host ? { host: next.host } : {}),
           ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
@@ -626,6 +627,7 @@ export function PullRequestsPage() {
     if (loaded === null || loaded.environmentKey !== environmentKey || loaded.scope === scopeKey) {
       return null;
     }
+    if (search.projectScopes?.length) return null;
     const entries = narrowPullRequestsToFilters(loaded.data.entries, {
       state: search.state,
       projectId: scopedProjectId,
@@ -1051,7 +1053,7 @@ export function PullRequestsPage() {
     allHostsAnswered:
       !sentCursors && !activeQuery.isPending && !activeQuery.error && activeQuery.data !== null,
     host: search.host,
-    hostScopeKey: `${environmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`,
+    hostScopeKey: `${environmentKey}:${assignmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`,
     expectedHosts,
     groups,
     statsByRow,
@@ -1395,6 +1397,7 @@ export function PullRequestsPage() {
             search.state !== "open" ||
             search.involvement !== "all" ||
             scopedProjectId !== undefined ||
+            Boolean(search.projectScopes?.length) ||
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
@@ -1533,14 +1536,15 @@ export function PullRequestsPage() {
       onHost={(host) => updateListScope({ host })}
       server={scopedEnvironmentId ?? undefined}
       serverOptions={serverMenuOptions}
-      onServer={(server) => updateListScope({ environmentId: server, projectId: undefined })}
+      onServer={(server) =>
+        updateListScope({ environmentId: server, projectId: undefined, projectScopes: undefined })
+      }
       projects={scopedProjects}
       projectId={scopedProjectId}
       projectEnvironmentId={scopedProject?.environmentId}
       unavailable={unavailableProjects}
-      onProject={(projectId, environmentId) =>
-        updateListScope(environmentId === undefined ? { projectId } : { projectId, environmentId })
-      }
+      projectScopes={search.projectScopes}
+      onProjects={(projectScopes) => updateListScope({ projectScopes, projectId: undefined })}
     />
   );
   const columnProps = {

@@ -19,6 +19,9 @@ function pullRequestViewMatches(
     return JSON.stringify({
       ...normalized,
       labels: normalized.labels?.toSorted(),
+      projectScopes: normalized.projectScopes?.toSorted((a, b) =>
+        JSON.stringify(a).localeCompare(JSON.stringify(b)),
+      ),
     });
   };
   return key(pullRequestListPreferences(view.preferences)) === key(preferences);
@@ -51,6 +54,7 @@ export function pullRequestSavedViewPatch(
     state: preferences.state,
     environmentId: preferences.environmentId,
     projectId: preferences.projectId,
+    projectScopes: preferences.projectScopes,
     host: preferences.host,
     q: preferences.q,
     draft: preferences.draft,

@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import {
   boundPullRequestFilterText,
+  PullRequestProjectScopes,
   type PullRequestListSort,
 } from "../components/pullRequest/pullRequestListPreferences";
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
@@ -14,6 +15,7 @@ import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
+const decodeProjectScopes = Schema.decodeUnknownOption(PullRequestProjectScopes);
 
 function searchString(value: unknown, maxLength: number) {
   if (typeof value !== "string") return undefined;
@@ -58,6 +60,7 @@ export const Route = createFileRoute("/_chat/pull-requests")({
         ? raw.number
         : undefined,
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    projectScopes: Option.getOrUndefined(decodeProjectScopes(raw.projectScopes)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
     host:
       typeof raw.host === "string"
