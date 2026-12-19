@@ -211,6 +211,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
       sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
     ),
+  machineLaunchers: {
+    list: () => ipcRenderer.invoke(IpcChannels.LIST_MACHINE_LAUNCHERS),
+    save: (launcher) => ipcRenderer.invoke(IpcChannels.SAVE_MACHINE_LAUNCHER, launcher),
+    remove: (name) => ipcRenderer.invoke(IpcChannels.REMOVE_MACHINE_LAUNCHER, name),
+    launch: (request) => ipcRenderer.invoke(IpcChannels.LAUNCH_MACHINE, request),
+    cancel: (requestId) => ipcRenderer.invoke(IpcChannels.CANCEL_MACHINE_LAUNCH, requestId),
+  },
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>

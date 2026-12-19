@@ -56,6 +56,7 @@ import {
 } from "./ChatView.logic";
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+import { useMachineLaunchers } from "../state/machineLaunchers";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -1565,6 +1566,13 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
+  const { data: launchers } = useMachineLaunchers();
+  const canLaunchMachine =
+    !!launchers?.length &&
+    !!activeProject?.repositoryIdentity &&
+    draftId !== null &&
+    !draftThread?.promotedTo &&
+    !activeProjectIsScratch;
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
   const activeEnvironmentOption =
@@ -1573,7 +1581,7 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasMultipleEnvironments || canLaunchMachine,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -1662,7 +1670,10 @@ export default function ChatView(props: ChatViewProps) {
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
   const canChangeEnvironment =
-    hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
+    (hasMultipleEnvironments || canLaunchMachine) &&
+    !machineLocked &&
+    draftId !== null &&
+    !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
@@ -2284,6 +2295,7 @@ export default function ChatView(props: ChatViewProps) {
     autoEnvironmentLabel,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
+    launchMachine,
     onEnvironmentChangeStable,
   } = useDraftEnvironmentRouting({
     draftId,
@@ -2304,6 +2316,10 @@ export default function ChatView(props: ChatViewProps) {
     sendInFlightRef,
   });
 
+  const machineLaunchers =
+    canChangeEnvironment && canLaunchMachine && launchers
+      ? { names: launchers.map(({ name }) => name), launch: launchMachine }
+      : undefined;
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
   const canInterruptRunningThread =
@@ -4696,6 +4712,7 @@ export default function ChatView(props: ChatViewProps) {
                                   {...(canCheckoutPullRequestIntoThread
                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                     : {})}
+                                  machineLaunchers={machineLaunchers}
                                   {...(canChangeEnvironment
                                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                                     : {})}
@@ -4815,6 +4832,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? onAutoEnvironmentStable
                       : undefined
                   }
+                  machineLaunchers={machineLaunchers}
                   {...(canChangeEnvironment
                     ? { onEnvironmentChange: onEnvironmentChangeStable }
                     : {})}

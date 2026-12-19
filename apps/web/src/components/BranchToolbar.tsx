@@ -49,6 +49,7 @@ import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
   type EnvironmentOption,
+  type MachineLaunchActions,
   type PreviousWorktreeSeed,
   resolveContextStripLabelsCompact,
   resolveCurrentWorkspaceLabel,
@@ -169,6 +170,7 @@ interface BranchToolbarProps {
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
+  machineLaunchers?: MachineLaunchActions | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
 }
 
@@ -221,6 +223,7 @@ interface RunContextSelectorProps {
   availableEnvironments: readonly EnvironmentOption[] | undefined;
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
+  machineLaunchers: MachineLaunchActions | undefined;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
@@ -246,6 +249,7 @@ const RunContextSelector = memo(function RunContextSelector({
   availableEnvironments,
   showEnvironmentPicker,
   showEnvironmentIndicator: showToolbarMachine,
+  machineLaunchers,
   onEnvironmentChange,
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
@@ -489,6 +493,14 @@ const RunContextSelector = memo(function RunContextSelector({
                   );
                 })}
               </MenuRadioGroup>
+              {machineLaunchers?.names.map((name) => (
+                <MenuItem key={name} onClick={() => machineLaunchers.launch(name)}>
+                  <span className={ADD_TO_MACHINE_LABEL_CLASS}>
+                    <PlusIcon className="size-3" />
+                    {gt`New ${{ name }}`}
+                  </span>
+                </MenuItem>
+              ))}
               {addTargets.length > 0 ? (
                 <MenuSub>
                   <MenuSubTrigger>
@@ -758,6 +770,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   onComposerFocusRequest,
   composerTarget,
   availableEnvironments,
+  machineLaunchers,
   onEnvironmentChange,
   trailing,
 }: BranchToolbarProps) {
@@ -817,7 +830,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
-  const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
+  const hasMultipleEnvironments =
+    (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0 || !!machineLaunchers;
   const showEnvironmentPicker =
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
@@ -853,6 +867,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     availableEnvironments,
     showEnvironmentPicker,
     showEnvironmentIndicator,
+    machineLaunchers,
     onEnvironmentChange,
     effectiveEnvMode,
     activeWorktreePath,
@@ -937,6 +952,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
+                machineLaunchers={machineLaunchers}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />

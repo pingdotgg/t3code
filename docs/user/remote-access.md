@@ -62,6 +62,29 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
+## Create a machine from a new thread
+
+On desktop, open **Settings → Environments → Machine launchers → Add launcher**. Give the launcher a name, enter the absolute path to a trusted executable (or a path starting with `~/`), and put each argument on its own line. Leave the field empty for no arguments. A blank line passes an empty string. Review the command before you trust it. It's saved on this computer and runs with your permissions. Keep credentials out of the arguments.
+
+In a new thread for a Git project with a recognized remote, choose **Run on → New** followed by the launcher name. Keep typing while the machine starts. Once the machine name appears, send your message to run the thread in the checkout the launcher prepared.
+
+The executable runs from your home directory without a shell. It receives one JSON object on stdin. The branch is `null` if the draft has no selected branch.
+
+```json
+{ "repository": "github.com/example/site", "branch": "main" }
+```
+
+Have your command prepare the same repository, start `t3 serve`, register the checkout with `t3 project add`, and generate a one-time link with `t3 pair`. Write only this JSON object to stdout, using an address reachable from your desktop and the absolute project path on the new machine.
+
+```json
+{
+  "pairingUrl": "https://box.example.com/pair#token=ONE_TIME_TOKEN",
+  "workspaceRoot": "/home/dev/site"
+}
+```
+
+Exit with a nonzero status on failure. The command has ten minutes to finish. Cancel stops the local command and leaves the draft in place. Your infrastructure manages the machine's lifetime, even if setup fails or you remove the launcher. A paired machine stays in **Environments**.
+
 ## Desktop-managed SSH
 
 In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.

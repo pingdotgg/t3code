@@ -9,6 +9,8 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as launchers from "../ipc/methods/machineLaunchers.ts";
 import * as DesktopAppSettings from "./DesktopAppSettings.ts";
 
 const DesktopSettingsPatch = Schema.Struct({
@@ -96,6 +98,29 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
+  it.effect("rejecting a replacement preserves the trusted launcher across restarts", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const command = { name: "VM", executable: "~/bin/start", args: ["--json"] };
+        const save = (response: number, executable: string) =>
+          launchers.save.handler({ ...command, executable }).pipe(
+            Effect.provideService(ElectronDialog.ElectronDialog, {
+              ...ElectronDialog.make,
+              showMessageBox: () => Effect.succeed({ response, checkboxChecked: false }),
+            }),
+          );
+        assert.isTrue(yield* save(1, command.executable));
+        assert.isFalse(yield* save(0, "~/bin/untrusted"));
+        const persisted = yield* (yield* DesktopAppSettings.DesktopAppSettings).load;
+        assert.deepEqual(persisted.machineLaunchers, [
+          { ...command, executable: environment.path.join(environment.homeDirectory, "bin/start") },
+        ]);
+        yield* launchers.remove.handler(command.name);
+        assert.deepEqual(yield* launchers.list.handler(undefined), []);
+      }),
+    ),
+  );
   it.effect(
     "persists disabling and re-enabling local execution without clearing backend settings",
     () =>
@@ -250,6 +275,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          machineLaunchers: [],
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
@@ -280,6 +306,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          machineLaunchers: [],
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
