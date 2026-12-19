@@ -227,6 +227,7 @@ export async function captureHyprlandWindow(
       void effects.closed.then(cleanup).catch(() => undefined);
     }
     const activation = new AbortController();
+    const verification = new AbortController();
     let targetTitle = "";
     const capturedIdentity =
       result.window && result.identity ? JSON.stringify(result.identity) : undefined;
@@ -236,7 +237,12 @@ export async function captureHyprlandWindow(
       ...(capturedIdentity
         ? {
             verifyWindow: async () =>
-              decodeVerify(await run(executable, ["verify"], { stdin: capturedIdentity })).valid,
+              decodeVerify(
+                await run(executable, ["verify"], {
+                  signal: verification.signal,
+                  stdin: capturedIdentity,
+                }),
+              ).valid,
           }
         : {}),
       feedback: {
@@ -258,6 +264,7 @@ export async function captureHyprlandWindow(
         close: () => {
           effects?.close();
           activation.abort();
+          verification.abort();
         },
       },
     };

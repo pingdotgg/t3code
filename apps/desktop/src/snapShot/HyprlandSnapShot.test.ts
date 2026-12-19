@@ -157,7 +157,16 @@ it("captures exact-window metadata for accessibility and focuses only through th
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await result.verifyWindow?.()).toBe(true);
   expect(stdinWrites).toEqual([JSON.stringify(windowIdentity)]);
+  const verifySignal = (
+    execute.mock.calls.find(([, args]) => args[0] === "verify")?.[2] as
+      | { signal?: AbortSignal }
+      | undefined
+  )?.signal;
+  expect(verifySignal?.aborted).toBe(false);
+  await result.feedback?.complete();
+  expect(verifySignal?.aborted).toBe(false);
   verifyReply = '{"valid":false}';
   expect(await result.verifyWindow?.()).toBe(false);
   result.feedback?.close();
+  expect(verifySignal?.aborted).toBe(true);
 });
