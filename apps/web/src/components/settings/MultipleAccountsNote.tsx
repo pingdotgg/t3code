@@ -1,13 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { T, Var } from "gt-react";
 import { InfoIcon } from "lucide-react";
 
-import { serverEnvironment } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "../../state/server";
 import { Alert, AlertDescription } from "../ui/alert";
 
 const MULTIPLE_ACCOUNTS_FAQ_URL =
   "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
+
+const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS);
 
 const PROVIDER_NAMES = new Map<string, string>([
   ["codex", "Codex"],
@@ -22,13 +25,17 @@ export function MultipleAccountsNote({
   readonly environmentId: EnvironmentId;
   readonly driver: ProviderDriverKind;
 }) {
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const providerName = PROVIDER_NAMES.get(driver);
-  const hasSignedInAccount =
-    providerName !== undefined &&
-    providers?.some(
-      (provider) => provider.driver === driver && provider.auth.status === "authenticated",
-    );
+  const hasSignedInAccount = useAtomValue(
+    providerName !== undefined
+      ? providersIgnoringCheckedAtAtom(environmentId)
+      : EMPTY_PROVIDERS_ATOM,
+    (providers) =>
+      providerName !== undefined &&
+      providers.some(
+        (provider) => provider.driver === driver && provider.auth.status === "authenticated",
+      ),
+  );
   if (!hasSignedInAccount) return null;
   return (
     <Alert variant="info" role="note">
