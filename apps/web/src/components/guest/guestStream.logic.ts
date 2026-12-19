@@ -119,6 +119,7 @@ export function applyGuestStreamEvent(
       return {
         ...state,
         ...next,
+        partial: event.page.hasMoreHistory ? next.partial : null,
         awaitingRowIds: withoutPlaced(
           state.awaitingRowIds,
           event.page.items.map((row) => row.item),
