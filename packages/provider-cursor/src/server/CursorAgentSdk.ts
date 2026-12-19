@@ -70,17 +70,34 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
  * with an InlineMcpServersBlockedError, which it wraps in an UnknownAgentError.
  */
 export function blockedInlineMcpServers(cause: unknown): ReadonlyArray<string> {
+  return inlineMcpServersNamedBy(cause, "InlineMcpServersBlockedError");
+}
+
+/**
+ * The inline MCP server a Cursor team requires a sandbox for, on a machine that has none. The SDK
+ * leaves such a server out when it comes from mcp.json, but refuses the whole run for an inline
+ * one with a McpSandboxUnavailableError, naming one server at a time.
+ */
+export function unsandboxedInlineMcpServers(cause: unknown): ReadonlyArray<string> {
+  return inlineMcpServersNamedBy(cause, "McpSandboxUnavailableError");
+}
+
+function inlineMcpServersNamedBy(cause: unknown, errorName: string): ReadonlyArray<string> {
   const seen = new Set<unknown>();
   let current = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
   while (typeof current === "object" && current !== null && !seen.has(current)) {
     seen.add(current);
-    const servers = Reflect.get(current, "servers");
-    if (Reflect.get(current, "name") === "InlineMcpServersBlockedError" && Array.isArray(servers)) {
-      return servers.flatMap((server: unknown) => {
-        const name =
-          typeof server === "object" && server !== null ? Reflect.get(server, "name") : undefined;
-        return typeof name === "string" ? [name] : [];
-      });
+    if (Reflect.get(current, "name") === errorName) {
+      const servers = Reflect.get(current, "servers");
+      const serverName = Reflect.get(current, "serverName");
+      if (Array.isArray(servers)) {
+        return servers.flatMap((server: unknown) => {
+          const name =
+            typeof server === "object" && server !== null ? Reflect.get(server, "name") : undefined;
+          return typeof name === "string" ? [name] : [];
+        });
+      }
+      if (typeof serverName === "string") return [serverName];
     }
     current = Reflect.get(current, "cause");
   }

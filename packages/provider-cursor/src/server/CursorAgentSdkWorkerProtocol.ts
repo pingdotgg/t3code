@@ -41,7 +41,10 @@ export interface SerializedWorkerError {
   readonly code?: string;
   readonly status?: number;
   readonly sdkErrorKind?: CursorSdkErrorKind;
-  /** Names from the SDK's InlineMcpServersBlockedError, which lists the servers a team MCP policy rejected. */
+  /**
+   * Names from the SDK's InlineMcpServersBlockedError, which lists the servers a team MCP policy
+   * rejected, or the one server its McpSandboxUnavailableError names.
+   */
   readonly servers?: ReadonlyArray<string>;
   readonly cause?: SerializedWorkerError;
 }
@@ -236,7 +239,12 @@ export function serializeWorkerError(
     const rawStack = safeGetProperty(cause, "stack");
     const rawCode = safeGetProperty(cause, "code");
     const rawStatus = safeGetProperty(cause, "status");
-    const servers = serializeBlockedMcpServers(safeGetProperty(cause, "servers"));
+    const rawServerName = safeGetProperty(cause, "serverName");
+    const servers =
+      serializeBlockedMcpServers(safeGetProperty(cause, "servers")) ??
+      (rawName === "McpSandboxUnavailableError" && typeof rawServerName === "string"
+        ? [rawServerName]
+        : undefined);
     const rawCause = depth < MAX_ERROR_CAUSE_DEPTH ? safeGetProperty(cause, "cause") : undefined;
     let sdkErrorKind: CursorSdkErrorKind | undefined;
     try {

@@ -3143,9 +3143,38 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 compacted,
               };
             });
-            // The SDK names every blocked server at once, so one retry without them is enough.
+            // The SDK names every policy-blocked server at once, but only one server it cannot
+            // sandbox, so each retry leaves out at least one more server until the turn starts.
             let noticeServers: ReadonlyArray<string> = [];
-            const skipped = yield* Ref.get(blockedMcpServers);
+            const sendSkipping = (skipped: ReadonlySet<string>): ReturnType<typeof sendWithout> =>
+              sendWithout(skipped).pipe(
+                Effect.catch((error) => {
+                  const blockedByPolicy = CursorAgentSdk.blockedInlineMcpServers(error);
+                  // Left out without a notice, as the SDK does for the same server from mcp.json.
+                  const servers = [
+                    ...blockedByPolicy,
+                    ...CursorAgentSdk.unsandboxedInlineMcpServers(error),
+                  ].filter((server) => !skipped.has(server));
+                  if (servers.length === 0) return Effect.fail(error);
+                  const blocked = new Set([...skipped, ...servers]);
+                  return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
+                    providerSessionId: input.providerSessionId,
+                    servers,
+                  }).pipe(
+                    Effect.andThen(sendSkipping(blocked)),
+                    // Kept only once a turn starts without them, so a failed retry still warns next time.
+                    Effect.tap(() =>
+                      Ref.update(blockedMcpServers, (kept) => new Set([...kept, ...servers])).pipe(
+                        Effect.andThen(
+                          Effect.sync(() => {
+                            noticeServers = [...noticeServers, ...blockedByPolicy];
+                          }),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
             const {
               sdkRun,
               mcpServers,
@@ -3155,28 +3184,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               prompt,
               runtimeInstructions,
               compacted,
-            } = yield* sendWithout(skipped).pipe(
-              Effect.catch((error) => {
-                const servers = CursorAgentSdk.blockedInlineMcpServers(error);
-                if (servers.length === 0) return Effect.fail(error);
-                const blocked = new Set([...skipped, ...servers]);
-                return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
-                  providerSessionId: input.providerSessionId,
-                  servers,
-                }).pipe(
-                  Effect.andThen(sendWithout(blocked)),
-                  // Kept only once a turn starts without them, so a failed retry still warns next time.
-                  Effect.tap(() =>
-                    Ref.set(blockedMcpServers, blocked).pipe(
-                      Effect.andThen(
-                        Effect.sync(() => {
-                          noticeServers = servers;
-                        }),
-                      ),
-                    ),
-                  ),
-                );
-              }),
+            } = yield* sendSkipping(yield* Ref.get(blockedMcpServers)).pipe(
               Effect.ensuring(
                 Effect.suspend(() => {
                   starting = false;

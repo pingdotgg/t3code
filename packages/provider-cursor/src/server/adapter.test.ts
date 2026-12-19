@@ -37,6 +37,7 @@ import { vi } from "vite-plus/test";
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { deserializeWorkerError, serializeWorkerError } from "./CursorAgentSdkWorkerProtocol.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -721,6 +722,79 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("starts the turn without stdio MCP servers the machine cannot sandbox", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("cursor-unsandboxed-thread");
+      const stdio = (name: string) => ({
+        name,
+        transport: { type: "stdio" as const, command: name, args: [], env: [] },
+      });
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-cursor-unsandboxed"),
+        threadId,
+        providerSessionId: "session-cursor-unsandboxed",
+        providerInstanceId: CURSOR_INSTANCE,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer synthetic-cursor-token",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [stdio("alpha"), stdio("beta"), stdio("gamma")],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      });
+      const sentServers: Array<ReadonlyArray<string>> = [];
+      const { harness, thread } = yield* openCursorHarness({
+        threadId,
+        onSend: ({ input, agentId, runId }) => {
+          const names = Object.keys(input.options?.mcpServers ?? {});
+          sentServers.push(names);
+          // The SDK names one such server at a time, and the worker carries only its name.
+          const unsandboxed = ["alpha", "beta"].find((name) => names.includes(name));
+          if (unsandboxed !== undefined) {
+            const refused = Object.assign(new Error("sandbox isn't supported on this machine"), {
+              name: "McpSandboxUnavailableError",
+              serverName: unsandboxed,
+            });
+            return Effect.fail(
+              new CursorAgentSdk.CursorAgentSdkRunnerError({
+                method: "run.start",
+                cause: deserializeWorkerError(
+                  serializeWorkerError(
+                    Object.assign(new Error(refused.message, { cause: refused }), {
+                      name: "UnknownAgentError",
+                    }),
+                  ),
+                ),
+              }),
+            );
+          }
+          return Effect.succeed({
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          });
+        },
+      });
+
+      const turn = yield* thread.startTurn("Hello.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(sentServers, [
+        ["alpha", "beta", "gamma", "t3-code"],
+        ["beta", "gamma", "t3-code"],
+        ["gamma", "t3-code"],
+      ]);
+      assert.isEmpty(harness.turnItems(turn).filter((item) => item.type === "system_notice"));
+
+      yield* (yield* thread.startTurn("Again.")).awaitTerminal();
+      assert.deepEqual(sentServers.at(-1), ["gamma", "t3-code"]);
+      assert.lengthOf(sentServers, 4, "later turns leave them out without another failed start");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
