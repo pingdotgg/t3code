@@ -29,6 +29,10 @@ import { startComposerDraftOperation } from "./composerDraftOperations";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
+// Loaded on demand, outside the hook: the recorder imports Expo modules this hook's unit tests
+// cannot load, and React Compiler skips a function that holds an import expression.
+const loadScreenRecording = () => import("../features/screen-recording/screenRecording");
+
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
@@ -118,6 +122,23 @@ export function useComposerAttachmentActions(props: {
         result.error,
         await append(key, signal, result.files, insertion),
       );
+    });
+  };
+  const onRecordDraftScreen = async () => {
+    const key = props.draftKey;
+    if (!key || props.locked) return;
+    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    if (maxBytes === undefined) {
+      Dialog.alert(
+        m(msg("Could not record screen")),
+        m(msg("This server does not support file attachments.")),
+      );
+      return;
+    }
+    const { recordScreenIntoDraft } = await loadScreenRecording();
+    await recordScreenIntoDraft({
+      draftKey: key,
+      maxBytes: clampFileAttachmentUploadBytes(maxBytes),
     });
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
@@ -226,6 +247,7 @@ export function useComposerAttachmentActions(props: {
   return {
     onPickDraftMedia,
     onPickDraftFiles,
+    onRecordDraftScreen,
     onNativePasteImages,
     onNativePasteText,
     onAttachPreviewFile,

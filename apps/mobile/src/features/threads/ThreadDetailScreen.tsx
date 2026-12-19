@@ -349,6 +349,7 @@ export interface ThreadDetailScreenProps {
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
+  readonly onRecordDraftScreen: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
   readonly onAttachPreviewFile?: AttachPreviewFile;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
@@ -2350,6 +2351,7 @@ function ThreadDetailBody(
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}
                         onPickDraftFiles={props.onPickDraftFiles}
+                        onRecordDraftScreen={props.onRecordDraftScreen}
                         onNativePasteImages={props.onNativePasteImages}
                         onNativePasteText={props.onNativePasteText}
                         onRemoveDraftImage={props.onRemoveDraftImage}

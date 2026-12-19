@@ -28,6 +28,13 @@ Files upload to the environment's machine as soon as you attach them, and all up
 - **Web and desktop**: Drag, paste, or pick files. Reloading before an upload finishes requires re-attaching.
 - **Mobile**: Pick files, share into T3 Code via the system share sheet, or drag images in Android split screen.
 
+On Android, choose **Record Screen** from the attach button to record your whole screen
+with microphone audio while you keep using your phone, including other apps. Stop from the
+notification, the floating Stop button, or the composer; the video is attached to the
+thread where you started, even if you have moved on. A recording stops on its own when it
+reaches the environment's file size limit. The floating button needs permission to display
+over other apps, and it appears in the recording.
+
 In the desktop app, when the thread's environment runs on this computer, drag a
 folder onto the composer or choose **Folder…** from the attach button to add its
 path. Nothing is uploaded, so there is no size limit; the agent reads the folder

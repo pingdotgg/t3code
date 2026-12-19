@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- The floating Stop button drawn over other apps while recording. -->
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+  <application>
+    <service
+      android:name="expo.modules.t3screenrecording.ScreenRecordingService"
+      android:exported="false"
+      android:foregroundServiceType="mediaProjection|microphone" />
+  </application>
+</manifest>
