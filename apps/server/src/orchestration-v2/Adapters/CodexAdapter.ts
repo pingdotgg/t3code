@@ -10109,15 +10109,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 })
                 .pipe(
                   // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. Nobody resends an automatic notice, so that one is reported unread.
+                  // failure. One the orchestrator requeues is reported unread instead.
                   Effect.onError(() =>
                     pendingSteers.delete(clientUserMessageId)
                       ? emitProviderEvent({
                           ...pendingSteer,
-                          status:
-                            turnInput.message.creationSource === "server"
-                              ? "cancelled"
-                              : "completed",
+                          status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
                         })
                       : Effect.void,
                   ),

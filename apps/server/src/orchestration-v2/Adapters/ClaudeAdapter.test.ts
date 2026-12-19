@@ -366,7 +366,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
-      readonly automatic?: boolean;
+      readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly requeuedIfUnread?: boolean;
     } = {},
   ) =>
     harness.session.steerTurn({
@@ -377,9 +378,10 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         driver: ClaudeAdapter.CLAUDE_PROVIDER,
         nativeTurnId: `turn:${turn.attemptId}`,
       }),
+      ...(opts.requeuedIfUnread === undefined ? {} : { requeuedIfUnread: opts.requeuedIfUnread }),
       message: {
-        createdBy: opts.automatic === true ? "agent" : "user",
-        creationSource: opts.automatic === true ? "server" : "web",
+        createdBy: "user",
+        creationSource: opts.creationSource ?? "web",
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -3938,9 +3940,15 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       title: "warns that a steer Claude never read before Stop was not delivered",
     },
     {
+      // A person's answer to a retained question is sent by the server on their behalf.
       readBy: "none",
-      automatic: true,
-      title: "asks nobody to resend an automatic notice Claude never read before Stop",
+      creationSource: "server",
+      title: "warns about an unread answer the server sent for a person",
+    },
+    {
+      readBy: "none",
+      requeuedIfUnread: true,
+      title: "asks nobody to resend an unread steer the orchestrator requeues",
     },
     {
       readBy: "started",
@@ -3952,7 +3960,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     },
   ] as const)("$title", ({ readBy, ...row }) =>
     Effect.gen(function* () {
-      const automatic = "automatic" in row;
+      const requeued = "requeuedIfUnread" in row;
       const toolUseId = "toolu-unread-steer-bash";
       const moves: Array<string> = [];
       const h = yield* makeClaudeHarness({
@@ -3977,7 +3985,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       );
       yield* TestClock.adjust("2 seconds");
       yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
-        automatic,
+        ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
+        ...(requeued ? { requeuedIfUnread: true } : {}),
       });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
@@ -4028,11 +4037,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undelivered = notices.find((m) =>
         /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
       );
-      if (readBy !== "none" || automatic) {
+      if (readBy !== "none" || requeued) {
         assert.isUndefined(undelivered);
         // The orchestrator requeues the unread notice from this receipt.
-        if (automatic)
-          assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
+        if (requeued) assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
         return;
       }
       assert.isDefined(undelivered);

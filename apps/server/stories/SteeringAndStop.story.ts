@@ -42,7 +42,12 @@ describe("Spec: Steering & Completion Races", () => {
         }),
         launchNotice("completed"),
       ),
-      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
+      // The adapter learns the notice is requeued if unread from the steer, not its origin.
+      Story.call(Provider.steerTurn, {
+        threadId: caller,
+        text: "launch completed",
+        requeuedIfUnread: true,
+      }),
       Story.succeed(Provider.steerTurn),
       Story.emit(Provider.steerUpdated(caller, { status: "completed" })),
       Story.emit(Provider.turnCompleted(caller)),

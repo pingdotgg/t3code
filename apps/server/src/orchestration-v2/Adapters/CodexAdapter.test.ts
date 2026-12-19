@@ -1469,12 +1469,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
-    // Nobody resends a notice the server sent, so the orchestrator must see it as unread.
+    // The orchestrator requeues this one, so it must see it as unread.
     {
-      codex: "rejects an automatic notice",
+      codex: "rejects a requeued notice",
       recorded: false,
       rejected: true,
-      automatic: true,
+      requeuedIfUnread: true,
       end: "completed" as const,
     },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
@@ -1532,7 +1532,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const steered = yield* turn
         .steer("Use the smaller change.", {
           messageId: steerMessageId,
-          ...("automatic" in scenario ? { creationSource: "server" as const } : {}),
+          ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
         })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
@@ -1549,7 +1549,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ? [
                 {
                   messageId: steerMessageId,
-                  status: "automatic" in scenario ? "cancelled" : "completed",
+                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
                   runId: turn.runId,
                 },
               ]
