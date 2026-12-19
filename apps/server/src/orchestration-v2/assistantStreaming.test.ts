@@ -1,4 +1,4 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
@@ -199,4 +199,47 @@ it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ 
         step.shows,
       );
   }
+});
+
+const reasoningSnapshot = (text: string, streaming: boolean) =>
+  ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("pi"),
+    turnItem: {
+      id: TurnItemId.make("reasoning"),
+      type: "reasoning",
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? "running" : "completed",
+      title: null,
+      startedAt: createdAt,
+      completedAt: streaming ? null : createdAt,
+      updatedAt: createdAt,
+      text,
+      streaming,
+    },
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+
+it("paragraph streaming keeps showing live reasoning that never reaches a paragraph break", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  let text = "";
+  let lastShownAt = 0;
+  let longestGap = 0;
+  const showAt = (at: number) => {
+    longestGap = Math.max(longestGap, at - lastShownAt);
+    lastShownAt = at;
+  };
+  for (let at = 0; at <= 13_000; at += 50) {
+    if (filter.takeIdleFlushes(at).length > 0) showAt(at);
+    text += "word ";
+    if (filter.filter(reasoningSnapshot(text, true), at) !== null) showAt(at);
+  }
+  showAt(13_001);
+  assert.isBelow(longestGap, 2_000);
 });
