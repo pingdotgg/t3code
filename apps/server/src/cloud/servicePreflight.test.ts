@@ -7,7 +7,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
-import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+  migrationManifest,
+} from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
@@ -45,6 +49,55 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
   },
 );
 
+const GiB = 1024 ** 3;
+const timedOut = {
+  id: "update-1",
+  fromVersion: "0.1.16",
+  targetVersion: "0.1.17",
+  status: "rolled-back",
+  reason: "prepared-timeout",
+} as const;
+
+// regression: #38526 a launcher that allows 2 minutes rolled back every update that had to migrate
+// regression: #59919 a trial on a large database outlasted the launcher's 30 minutes, every retry
+it.each([
+  [
+    "a launcher from before 0.0.46-nightly.20261014.3105",
+    "blocked",
+    3,
+    { launcherVersion: "0.0.46-nightly.20261014.3093" },
+  ],
+  [
+    "the first launcher that allows 30 minutes",
+    "ready",
+    3,
+    { launcherVersion: "0.0.46-nightly.20261014.3105" },
+  ],
+  ["a rollback after prepared-timeout", "blocked", 4, { lastUpdate: timedOut }],
+  [
+    "a large database that does not fit in memory",
+    "blocked",
+    4,
+    { liveBytes: 40 * GiB, cacheBytes: 30 * GiB },
+  ],
+  [
+    "a large database that fits in memory",
+    "ready",
+    4,
+    { liveBytes: 40 * GiB, cacheBytes: 48 * GiB },
+  ],
+] as const)("a trial that migrates after %s is %s", (_, status, launcherProtocol, trial) => {
+  const result = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol,
+    trial: { cacheBytes: 0, ...trial },
+    version: "9.8.7",
+  });
+
+  expect(result.status).toBe(status);
+  if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
+});
+
 it.layer(NodeServices.layer)("service preflight database", (it) => {
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
@@ -63,6 +116,31 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
 
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      // Nothing to migrate, so the launcher's deadline is no risk.
+      expect(
+        runServicePreflight({
+          databasePath,
+          launcherProtocol: 3,
+          trial: { launcherVersion: "0.0.45", liveBytes: 64 * GiB, cacheBytes: 0 },
+        }).status,
+      ).toBe("ready");
+
+      // Only migration 139 is too slow on a large database; the ones after it fit the deadline.
+      const largeTrial = (latest: number) => {
+        db.prepare("DELETE FROM effect_sql_migrations WHERE migration_id > ?").run(latest);
+        return runServicePreflight({
+          databasePath,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+          trial: { liveBytes: 64 * GiB, cacheBytes: 0 },
+        }).status;
+      };
+      expect(largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID)).toBe("ready");
+      expect(largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID - 1)).toBe("blocked");
+      for (const [id, name] of migrationManifest.filter(
+        ([id]) => id >= LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+      )) {
+        insert.run(id, name);
+      }
 
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",
