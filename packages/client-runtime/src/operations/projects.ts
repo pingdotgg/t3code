@@ -12,8 +12,8 @@ import type {
 } from "@t3tools/contracts";
 import { FilesystemBrowseError, SourceControlProviderKind } from "@t3tools/contracts";
 import {
-  cloneUrlProtocol,
   cloneUrlRepositoryPath,
+  isGitRemoteHelperUrl,
   isScpLikeCloneUrl,
   withoutScpQuery,
 } from "@t3tools/shared/cloneUrl";
@@ -289,15 +289,19 @@ export function projectSubdirectory(repositoryRoot: string | undefined, workspac
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
-  const trimmed = (repositoryOrRemoteUrl ?? "").trim();
-  // Local paths keep both delimiters. SSH remotes keep a literal # in the repository path.
-  const isLocalPath =
-    !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
-  const withoutQuery = isLocalPath
+  const input = (repositoryOrRemoteUrl ?? "").trim();
+  // Git names the folder after a helper's address, so read that address on its own.
+  const isHelper = isGitRemoteHelperUrl(input);
+  const trimmed = isHelper ? input.slice(input.indexOf("::") + 2) : input;
+  // Local paths and opaque helper addresses keep both delimiters. SSH remotes keep a literal #.
+  const keepDelimiters =
+    !trimmed.includes("://") &&
+    (isHelper || isHostPath(trimmed) || isExplicitRelativePath(trimmed));
+  const withoutQuery = keepDelimiters
     ? trimmed
     : isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)
-      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!;
+      : trimmed.split(/^(?:ssh|git\+ssh|ssh\+git):\/\//.test(trimmed) ? "?" : /[?#]/, 1)[0]!;
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost =
     (schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery)) ||
