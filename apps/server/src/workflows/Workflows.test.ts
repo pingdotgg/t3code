@@ -2803,16 +2803,15 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a wait still ends on a pull request whose labels a script's read refuses", () =>
+it.effect("a wait and a script's read both get past a pull request's incomplete labels", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
     Object.assign(forge.pullRequest, { labelsIncomplete: true });
-    const refused = yield* Effect.flip(
-      pullRequests
-        .read({ project: PROJECT, url: forge.pullRequest.url })
-        .pipe(Effect.provideService(WorkflowForge, forge.service)),
-    );
-    assert.equal(refused.reason, "Could not read every label on the pull request");
+    const read = yield* pullRequests
+      .read({ project: PROJECT, url: forge.pullRequest.url })
+      .pipe(Effect.provideService(WorkflowForge, forge.service));
+    assert.isTrue(read.labelsIncomplete);
+    assert.lengthOf(read.checks, 1);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;

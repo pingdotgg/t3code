@@ -192,3 +192,23 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
+
+it("says when the applied labels could not all be read instead of showing them as the whole set", async () => {
+  setup();
+  const notice = "Some labels couldn't be loaded";
+  {
+    await using screen = await render();
+    expect(screen.visibleText()).not.toContain(notice);
+  }
+  {
+    await using screen = await render({ ...detail, labelsIncomplete: true });
+    expect(screen.visibleText()).toContain(notice);
+  }
+  await using screen = await render({
+    ...detail,
+    labels: [{ name: "bug", color: null }],
+    labelsIncomplete: true,
+  });
+  expect(screen.visibleText()).toContain("bug");
+  expect(screen.visibleText()).toContain(notice);
+});

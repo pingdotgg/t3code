@@ -1070,24 +1070,29 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               ) : null}
             </span>
           </PullRequestMetaRow>
-          {detail.labels.length > 0 || detail.capabilities.labels === true ? (
+          {detail.labels.length > 0 ||
+          detail.labelsIncomplete === true ||
+          detail.capabilities.labels === true ? (
             <PullRequestMetaRow icon={<TagIcon className="size-3.5" />} label={gt`Labels`}>
               <span className="flex min-w-0 flex-wrap items-center gap-1">
-                {detail.labels.length === 0 ? (
+                {detail.labels.map((label) => (
+                  <PullRequestLabelChip
+                    key={label.name}
+                    label={label}
+                    size="default"
+                    className="max-w-48"
+                    focusable
+                  />
+                ))}
+                {detail.labelsIncomplete === true ? (
+                  <span className="text-muted-foreground">
+                    <T>Some labels couldn't be loaded</T>
+                  </span>
+                ) : detail.labels.length === 0 ? (
                   <span className="text-muted-foreground">
                     <T context="no labels">None</T>
                   </span>
-                ) : (
-                  detail.labels.map((label) => (
-                    <PullRequestLabelChip
-                      key={label.name}
-                      label={label}
-                      size="default"
-                      className="max-w-48"
-                      focusable
-                    />
-                  ))
-                )}
+                ) : null}
                 {detail.capabilities.labels === true ? (
                   <PullRequestLabelPicker
                     environmentId={environmentId}

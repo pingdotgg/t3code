@@ -15,7 +15,6 @@ import {
   type PullRequestUntil,
   type PullRequestWatch,
   WorkflowForge,
-  WorkflowForgeError,
 } from "./WorkflowForge.ts";
 
 const forge = <A, E>(use: (forge: WorkflowForge["Service"]) => Effect.Effect<A, E>) =>
@@ -62,17 +61,7 @@ export const pullRequests = {
     checkOptions("pullRequests.list", query, ["project", "state", "query", "limit"]);
     return forge((all) => all.pullRequests.list(query));
   },
-  /** Fails when the host did not return every label, so a script never acts on a label's absence it cannot see. */
-  read: (pullRequest: PullRequestAddress) =>
-    forge((all) => all.pullRequests.read(pullRequest)).pipe(
-      Effect.filterOrFail(
-        (detail) => detail.labelsIncomplete !== true,
-        () =>
-          new WorkflowForgeError({
-            reason: "Could not read every label on the pull request",
-          }),
-      ),
-    ),
+  read: (pullRequest: PullRequestAddress) => forge((all) => all.pullRequests.read(pullRequest)),
   comment: (pullRequest: PullRequestAddress, body: string) =>
     forge((all) => all.pullRequests.comment(pullRequest, body)),
   /** `merge`, `close`, `ready`, `update-branch` and the host's other actions on a pull request. */
