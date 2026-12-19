@@ -18,8 +18,8 @@ import {
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 const MUTED_TRACK_GRACE_MS = 1_500;
-// Worklet chunks are 16 kHz. A live microphone's noise floor is never exactly zero, so this
-// many all-zero samples means the source stopped delivering audio, not that the user paused.
+// Worklet chunks are 16 kHz. A source that has sent only exact zeros since recording began is
+// dead (muted at the OS, volume 0). Zeros after real audio can be a noise gate, so they never count.
 const DIGITAL_SILENCE_SAMPLES = 16_000 * 5;
 
 type PreparedBrowserTranscription = PreparedVoiceTranscription & {
@@ -133,10 +133,12 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
-          if (data.some((sample) => sample !== 0)) silentSamples = 0;
-          else if (silentSamples < DIGITAL_SILENCE_SAMPLES) {
-            silentSamples += data.length;
-            if (silentSamples >= DIGITAL_SILENCE_SAMPLES) reportDisconnected();
+          if (silentSamples < DIGITAL_SILENCE_SAMPLES) {
+            if (data.some((sample) => sample !== 0)) silentSamples = Infinity;
+            else {
+              silentSamples += data.length;
+              if (silentSamples >= DIGITAL_SILENCE_SAMPLES) reportDisconnected();
+            }
           }
           if (feed) feed(data);
           else chunks.push(data);

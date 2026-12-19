@@ -75,7 +75,13 @@ async function startCapture({ muted = false } = {}) {
     stubGlobal(
       "AudioWorkletNode",
       class {
-        port = { onmessage: null, postMessage() {}, close() {} };
+        port = {
+          onmessage: null as ((event: { data: unknown }) => void) | null,
+          postMessage(message: string) {
+            if (message === "stop") this.onmessage?.({ data: "stopped" });
+          },
+          close() {},
+        };
         constructor() {
           port = this.port;
         }
@@ -100,6 +106,7 @@ async function startCapture({ muted = false } = {}) {
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
   return {
+    capture,
     track,
     context,
     onError,
@@ -128,10 +135,23 @@ it("reports a failure when the microphone track is already muted when capture st
 
 it("reports a failure when the microphone delivers only digital silence", async () => {
   using capture = await startCapture();
-  for (let i = 0; i < 40; i++) capture.send(new Float32Array(1_600).fill(i === 0 ? 0.001 : 0));
+  for (let i = 0; i < 49; i++) capture.send(new Float32Array(1_600));
   expect(capture.onError).not.toHaveBeenCalled();
-  for (let i = 0; i < 20; i++) capture.send(new Float32Array(1_600));
+  capture.send(new Float32Array(1_600));
   expect(capture.onError).toHaveBeenCalledOnce();
-  for (let i = 0; i < 60; i++) capture.send(new Float32Array(1_600));
-  expect(capture.onError).toHaveBeenCalledOnce();
+});
+
+it("keeps a recording whose source goes digitally silent after real audio", async () => {
+  using capture = await startCapture();
+  capture.send(new Float32Array(1_600).fill(0.1));
+  for (let i = 0; i < 100; i++) capture.send(new Float32Array(1_600));
+  capture.send(new Float32Array(1_600).fill(0.2));
+  await capture.capture.recorder.stop();
+  expect(capture.onError).not.toHaveBeenCalled();
+  const uri = capture.capture.recorder.uri;
+  expect(uri).not.toBeNull();
+  const pcm = new Float32Array(await (await fetch(uri!)).arrayBuffer());
+  expect(pcm).toHaveLength(102 * 1_600);
+  expect(pcm[0]).toBeCloseTo(0.1);
+  expect(pcm.at(-1)).toBeCloseTo(0.2);
 });
