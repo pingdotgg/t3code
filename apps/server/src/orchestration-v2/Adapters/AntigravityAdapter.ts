@@ -66,6 +66,10 @@ import {
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityPromptFailure,
+  diagnoseAntigravityExit,
+} from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
   makeAcpAdapter,
@@ -193,6 +197,15 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const prompt: typeof runtime.prompt = (...args) =>
+        runtime.prompt(...args).pipe(
+          Effect.catchTags({
+            AcpProcessExitedError: (error) =>
+              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              ),
+          }),
+        );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -238,7 +251,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
-            return yield* runtime.prompt(payload, promptOptions);
+            return yield* prompt(payload, promptOptions);
           }
           // A steer sent while the first prompt starts up must reach agy after that prompt.
           const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
@@ -273,9 +286,9 @@ export function makeAntigravityAcpAdapterFlavor(
               reads.reset();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
-              const sending = yield* runtime
-                .prompt(payload, { ...promptOptions, dispatched })
-                .pipe(Effect.forkChild({ startImmediately: true }));
+              const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
               // agy takes concurrent prompts in any order, so a steer behind the first prompt
               // waits until agy works on it. Later prompts bypass the gate entirely.
               yield* Effect.raceFirst(
@@ -454,6 +467,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    promptFailure: antigravityPromptFailure,
     modelCooldownForFailure: ({ failure, model, appliedModel }) => {
       if (failure.class !== "usage_limit" || !failure.resetAt) return undefined;
       const resolved = model === ANTIGRAVITY_DEFAULT_MODEL ? appliedModel : model;
