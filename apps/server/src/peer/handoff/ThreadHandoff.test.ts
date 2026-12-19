@@ -16,8 +16,10 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -801,6 +803,71 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a moved thread does not silently lose the agent's inline html_render visual", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const run = (yield* a.orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const at = yield* DateTime.now;
+      // The agent's reply was a visual: one completed html_render call, as the provider reports it.
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            id: EventId.make("event:laptop:html-render"),
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make("turn-item:laptop:html-render"),
+              type: "dynamic_tool",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1_000,
+              status: "completed",
+              title: null,
+              toolName: "t3-code.html_render",
+              input: { attachmentId: "thread-laptop-login-chart.html", title: "LATENCY_CHART" },
+              output: {
+                structuredContent: {
+                  attachmentId: "thread-laptop-login-chart.html",
+                  title: "LATENCY_CHART",
+                  height: 420,
+                },
+                content: [],
+              },
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            },
+          },
+        ],
+      });
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(JSON.stringify(source.turnItems)).toContain("LATENCY_CHART");
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
+      // The visual either arrives with the thread or the thread says it stayed behind.
+      expect(JSON.stringify([there.messages, there.turnItems])).toContain("LATENCY_CHART");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
