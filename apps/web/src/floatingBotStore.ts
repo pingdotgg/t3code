@@ -77,8 +77,15 @@ export function focusedFloatingBotWindow(): Window | undefined {
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
-  const box = useFloatingBotStore.getState().surface?.box;
-  if (box) box.style.top = `${headroom}px`;
+  const surface = useFloatingBotStore.getState().surface;
+  if (!surface) return;
+  surface.box.style.top = `${headroom}px`;
+  // Viewport units and innerHeight still count the headroom, so previews subtract it as a caption strip.
+  surface.window.document.documentElement.style.setProperty(
+    "--native-titlebar-height",
+    `${headroom}px`,
+  );
+  surface.window.dispatchEvent(new Event("resize"));
 });
 
 function mirrorFloatingBotStyles(child: Document): () => void {
