@@ -266,7 +266,7 @@ export function BotMissionPanel({
       aria-label={gt`Mission panel`}
       data-bot-mission-panel={activeTab}
       tabIndex={-1}
-      className="flex h-full min-h-0 min-w-0 flex-col outline-none"
+      className="flex min-w-0 flex-col outline-none"
     >
       <div className="flex h-12 shrink-0 items-center border-b border-border/60 px-4">
         <div
@@ -386,7 +386,7 @@ function MissionQueueTab({
 
   if (loading) {
     return (
-      <div className="flex min-h-0 flex-1 items-center gap-2 px-4 py-4 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 px-4 py-4 text-xs text-muted-foreground">
         <Spinner size="xs" />
         <span>{gt`Loading what needs your call…`}</span>
       </div>
@@ -395,7 +395,7 @@ function MissionQueueTab({
 
   if (failure !== null) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="p-4">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-2 text-xs"
@@ -413,7 +413,7 @@ function MissionQueueTab({
 
   if (firstTimeEmpty) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-9 text-center">
+      <div className="flex flex-col items-center justify-center px-6 py-8 text-center">
         <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
           <InboxIcon aria-hidden strokeWidth={1.5} className="size-5" />
         </div>
@@ -426,7 +426,7 @@ function MissionQueueTab({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
+    <div className="flex flex-col px-4 py-2.5">
       {needsYou.length === 0 ? (
         <div className="flex flex-col items-center px-1 py-8 text-center">
           <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-success/10 text-success">
@@ -1321,8 +1321,8 @@ function MissionFleetTab({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col px-4 py-2.5">
         <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 pb-2">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">

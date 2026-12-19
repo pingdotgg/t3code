@@ -39,21 +39,21 @@ export function BotMemoryInstructionsPanel({
       className="flex min-w-0 flex-col outline-none"
     >
       {onBack !== undefined ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2 py-1.5">
+        <div className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2 py-1.5">
           <Button size="xs" variant="ghost" onClick={onBack}>
             <ArrowLeftIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
             {gt`Back`}
           </Button>
-          <span className="min-w-0 truncate pr-1 text-2xs font-medium text-muted-foreground">
+          <span className="min-w-0 truncate pr-2 text-xs font-medium text-muted-foreground">
             {gt`Memory & instructions`}
           </span>
         </div>
       ) : null}
-      <div className="flex shrink-0 items-center border-b border-border/60 p-2">
+      <div className="flex h-12 shrink-0 items-center border-b border-border/60 px-4">
         <div
           role="tablist"
           aria-label={gt`Memory and instructions`}
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5"
+          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border/60 bg-muted/60 p-0.75"
         >
           <button
             type="button"

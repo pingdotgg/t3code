@@ -20,7 +20,6 @@ import { render } from "../../../test/render";
 import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
 import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
 import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
-import { BOT_MISSION_CHAT_COLUMN_CLASS, BOT_MISSION_SIDEBAR_CLASS } from "./botMissionLayout";
 import { BotSettingsPanel } from "./BotSettingsPanel";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { useBotInboxActions } from "./useBotInboxActions";
@@ -593,30 +592,40 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
   );
 });
 
-it("keeps the mission sidebar at its full width in a narrow 640px layout", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  await page.viewport(640, 800);
-  await using screen = await render(
-    <div data-testid="bot-mission-column" className={BOT_MISSION_CHAT_COLUMN_CLASS}>
-      <header className="col-span-2 h-[var(--workspace-topbar-height)]" />
-      <div className="relative flex min-h-0 min-w-0 flex-1" />
-      <aside data-bot-mission-sidebar className={BOT_MISSION_SIDEBAR_CLASS}>
-        <button type="button">Close mission panel</button>
-      </aside>
-    </div>,
-    { router: false },
+it("expands bot config inside the unified details card, jumps to deliveries from watchdog, and switches to memory", async () => {
+  reset();
+  localStorage.removeItem(`bot-details-config-expanded:${ENV}`);
+  state.overview = overview([approvalItem()]);
+  state.commands.updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  await using _screen = await render(<FallbackPopoverHarness />);
+
+  await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
+  const dialog = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Release candidate")).toBeVisible();
+  // Config starts collapsed so Mission tabs stay front-and-center.
+  expect(dialog.getByRole("switch", { name: "Supervision scope" }).query()).toBeNull();
+
+  await userEvent.click(dialog.getByRole("button", { name: /Bot/ }));
+  const supervisionSwitch = dialog.getByRole("switch", { name: "Supervision scope" });
+  await expect.element(supervisionSwitch).toBeVisible();
+  await userEvent.click(supervisionSwitch);
+  await vi.waitFor(() =>
+    expect(state.commands.updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { patch: { botGlobalSupervision: false } },
+    }),
   );
 
-  const aside = screen.container.querySelector<HTMLElement>("[data-bot-mission-sidebar]")!;
-  await vi.waitFor(() => {
-    const rect = aside.getBoundingClientRect();
-    expect(Math.round(rect.width)).toBe(432);
-    expect(Math.round(rect.left)).toBe(208);
-  });
-  await expect.element(page.getByRole("button", { name: "Close mission panel" })).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: /Background watchdog/i }));
+  await expect
+    .element(dialog.getByRole("tab", { name: /Active & deliveries/i }))
+    .toHaveAttribute("aria-selected", "true");
+
+  await userEvent.click(dialog.getByRole("button", { name: "Memory & instructions" }));
+  await expect.element(dialog.getByText("Remember the deploy checklist")).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await expect.element(dialog.getByRole("tab", { name: /Active & deliveries/i })).toBeVisible();
 });
 
 it("does not repeat a watchdog fingerprint as its detail when both match", async () => {
@@ -1111,8 +1120,6 @@ function FallbackPopoverHarness() {
             onOpenLedger: () => state.onOpenLedger(),
           },
           view,
-          open,
-          onOpenChange: setOpen,
           missionTab,
           memoryTab,
           onViewChange: setView,
@@ -1127,21 +1134,24 @@ function FallbackPopoverHarness() {
 it("switches between Mission and Memory inside the fallback details popover without closing on header triggers", async () => {
   reset();
   state.overview = overview([approvalItem()]);
-  await using _screen = await render(<FallbackPopoverHarness />, { router: false });
+  await using screen = await render(<FallbackPopoverHarness />);
+  const headerMemoryTrigger = screen.container.querySelector<HTMLButtonElement>(
+    'button[data-bot-details-trigger][aria-label="Memory & instructions"]',
+  )!;
 
   await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
   await expect.element(page.getByRole("dialog", { name: "Thread details" })).toBeVisible();
   await expect.element(page.getByText("Release candidate")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(headerMemoryTrigger);
   await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "Back" }));
   await expect.element(page.getByText("Release candidate")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(headerMemoryTrigger);
   await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(headerMemoryTrigger);
   await expect
     .element(page.getByRole("dialog", { name: "Thread details" }))
     .not.toBeInTheDocument();

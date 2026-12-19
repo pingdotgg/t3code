@@ -1,7 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import type { RefObject } from "react";
+import type { ComponentProps, RefObject } from "react";
 
+import { ThreadDetailsCard } from "../chat/ThreadDetailsCard";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
@@ -11,7 +12,6 @@ import {
   type BotMissionPanelRuntime,
   type BotMissionPanelTab,
 } from "./BotMissionPanel";
-
 import { BotSettingsPanel } from "./BotSettingsPanel";
 
 export type BotMissionDetailsView = "mission" | "memory" | "settings";
@@ -19,8 +19,6 @@ export type BotMissionDetailsView = "mission" | "memory" | "settings";
 export interface BotMissionDetailsState {
   readonly runtime: BotMissionPanelRuntime;
   readonly view: BotMissionDetailsView;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
   readonly missionTab: BotMissionPanelTab;
   readonly memoryTab: BotMemoryTab;
   readonly onViewChange: (view: BotMissionDetailsView) => void;
@@ -37,53 +35,85 @@ function BotMissionDetailsBody({
   readonly details: BotMissionDetailsState;
   readonly onHandoffStarted?: (() => void) | undefined;
 }) {
-  if (details.view === "settings") {
+  if (details.view === "memory") {
     return (
+      <BotMemoryInstructionsPanel
+        environmentId={environmentId}
+        activeTab={details.memoryTab}
+        onTabChange={details.onMemoryTabChange}
+        onBack={() => details.onViewChange("mission")}
+      />
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col">
       <BotSettingsPanel
         environmentId={environmentId}
         botName={details.runtime.botName}
         botIcon={details.runtime.botIcon}
         memoryTab={details.memoryTab}
         onMemoryTabChange={details.onMemoryTabChange}
+        collapsible
+        forceExpanded={details.view === "settings"}
+        onExpandedChange={(expanded) => {
+          if (!expanded && details.view === "settings") {
+            details.onViewChange("mission");
+          }
+        }}
+        onOpenMemory={() => details.onViewChange("memory")}
+        onOpenWatchdog={() => {
+          details.onViewChange("mission");
+          details.onMissionTabChange("fleet");
+        }}
       />
-    );
-  }
-  return details.view === "memory" ? (
-    <BotMemoryInstructionsPanel
-      environmentId={environmentId}
-      activeTab={details.memoryTab}
-      onTabChange={details.onMemoryTabChange}
-      onBack={() => details.onViewChange("mission")}
-    />
-  ) : (
-    <BotMissionPanel
-      environmentId={environmentId}
-      {...details.runtime}
-      activeTab={details.missionTab}
-      onTabChange={details.onMissionTabChange}
-      onHandoffStarted={onHandoffStarted}
-    />
+      <BotMissionPanel
+        environmentId={environmentId}
+        {...details.runtime}
+        activeTab={details.missionTab}
+        onTabChange={details.onMissionTabChange}
+        onHandoffStarted={onHandoffStarted}
+      />
+    </div>
   );
 }
 
-/** Fixed desktop right sidebar for the `/bot` mission panel. */
-export function BotMissionSidebar({
-  environmentId,
-  details,
-  onHandoffStarted,
-}: {
+interface BotMissionDetailsCardProps extends Pick<
+  ComponentProps<typeof ThreadDetailsCard>,
+  "anchor" | "handle"
+> {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly details: BotMissionDetailsState;
   readonly onHandoffStarted?: (() => void) | undefined;
-}) {
+}
+
+/** Unified `/bot` thread details card hosting Bot settings, Memory, and Mission tabs. */
+export function BotMissionDetailsCard({
+  environmentId,
+  threadId,
+  anchor,
+  handle,
+  details,
+  onHandoffStarted,
+}: BotMissionDetailsCardProps) {
   return (
-    <BotMissionPanel
-      environmentId={environmentId}
-      {...details.runtime}
-      activeTab={details.missionTab}
-      onTabChange={details.onMissionTabChange}
-      onHandoffStarted={onHandoffStarted}
-    />
+    <ThreadDetailsCard
+      threadRef={{ environmentId, threadId }}
+      anchor={anchor}
+      handle={handle}
+      wide
+      contentKey={`bot-mission:${details.view}:${
+        details.view === "memory" ? details.memoryTab : details.missionTab
+      }`}
+    >
+      {() => (
+        <BotMissionDetailsBody
+          environmentId={environmentId}
+          details={details}
+          onHandoffStarted={onHandoffStarted}
+        />
+      )}
+    </ThreadDetailsCard>
   );
 }
 

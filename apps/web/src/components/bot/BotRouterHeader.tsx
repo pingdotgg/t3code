@@ -142,7 +142,7 @@ export function BotRouterHeaderTrailing({
       {onToggleMissionPanel === undefined ? null : (
         <Button
           type="button"
-          variant="ghost"
+          variant={missionPanelOpen ? "secondary" : "ghost"}
           size="icon-sm"
           aria-pressed={missionPanelOpen}
           aria-expanded={missionPanelOpen}
