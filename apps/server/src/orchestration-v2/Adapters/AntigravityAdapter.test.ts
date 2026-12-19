@@ -58,6 +58,8 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -70,6 +72,7 @@ import * as ServerConfig from "../../config.ts";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import { makeThreadAttachmentAccess } from "../../provider/threadAttachmentAccess.ts";
@@ -1227,6 +1230,99 @@ describe("AntigravityAdapter client file system", () => {
         Exit.isFailure(yield* read(path.relative(workspace, outsideFile)).pipe(Effect.exit)),
       );
     }).pipe(Effect.provide(layerAttachmentSession)),
+  );
+
+  it.effect(
+    "blocks ancestor-workspace attachment bypasses, symlink-first .. escapes, and attachmentsDir lookup failures",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const workspace = path.join(base, "workspace");
+        const attachmentsDir = path.join(base, "attachments");
+        const dirA = path.join(workspace, "dir-a");
+        const dirB = path.join(workspace, "dir-b");
+        const dirBSub = path.join(dirB, "sub");
+        const outsideSub = path.join(base, "outside-sub");
+        for (const dir of [attachmentsDir, dirA, dirBSub, outsideSub]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        const owned = path.join(attachmentsDir, "owned.txt");
+        const unowned = path.join(attachmentsDir, "unowned.txt");
+        yield* fileSystem.writeFileString(owned, "attachment");
+        yield* fileSystem.writeFileString(unowned, "secret");
+        yield* fileSystem.writeFileString(path.join(dirA, "file.txt"), "from-dir-a");
+        yield* fileSystem.writeFileString(path.join(dirB, "file.txt"), "from-dir-b");
+        yield* fileSystem.writeFileString(path.join(base, "outside.txt"), "outside");
+        yield* fileSystem.symlink(dirBSub, path.join(dirA, "link"));
+        yield* fileSystem.symlink(outsideSub, path.join(dirA, "escape-dir"));
+
+        const read = (
+          requestPath: string,
+          allowedRoots = [workspace],
+          overrides?: {
+            readonly fileSystem?: FileSystem.FileSystem;
+            readonly attachmentsDir?: string;
+          },
+        ) =>
+          readAntigravityClientTextFile({
+            fileSystem: overrides?.fileSystem ?? fileSystem,
+            path,
+            allowedRoots,
+            attachmentsDir: overrides?.attachmentsDir ?? attachmentsDir,
+            isAllowedAttachment: (file) =>
+              Effect.succeed(file.toLowerCase() === owned.toLowerCase()),
+            request: { sessionId: "session", path: requestPath },
+          });
+
+        assert.equal((yield* read(owned, [base])).content, "attachment");
+        assert.propertyVal(yield* read(unowned, [base]).pipe(Effect.flip), "code", -32602);
+        if (HostProcess.Platform.defaultValue() === "darwin") {
+          assert.propertyVal(
+            yield* read(path.join(base, "ATTACHMENTS", "unowned.txt"), [base]).pipe(Effect.flip),
+            "code",
+            -32602,
+          );
+        }
+        // Symlink-first resolution: `link/../file.txt` follows `link` before applying `..`.
+        assert.equal(
+          (yield* read(`${path.join(dirA, "link")}${path.sep}..${path.sep}file.txt`)).content,
+          "from-dir-b",
+        );
+        for (const escaped of [
+          `${path.join(dirA, "escape-dir")}${path.sep}..${path.sep}outside.txt`,
+          `${path.join(dirA, "missing")}${path.sep}..${path.sep}file.txt`,
+        ]) {
+          assert.propertyVal(yield* read(escaped).pipe(Effect.flip), "code", -32602);
+        }
+
+        const attachmentsLink = path.join(base, "attachments-link");
+        yield* fileSystem.symlink(attachmentsDir, attachmentsLink);
+        const failingFileSystem: FileSystem.FileSystem = {
+          ...fileSystem,
+          realPath: (target) =>
+            target === attachmentsLink
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "realPath",
+                    pathOrDescriptor: target,
+                    description: "injected attachmentsDir lookup failure",
+                  }),
+                )
+              : fileSystem.realPath(target),
+        };
+        assert.propertyVal(
+          yield* read(unowned, [base], {
+            fileSystem: failingFileSystem,
+            attachmentsDir: attachmentsLink,
+          }).pipe(Effect.flip),
+          "code",
+          -32602,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -3466,12 +3562,26 @@ describe("Antigravity attachment permissions", () => {
       const path = yield* Path.Path;
       const sql = yield* SqlClient.SqlClient;
       const child = ThreadId.make("child");
-      const docId = createAttachmentId("source", "docx")!;
-      const doc = path.join(host.paths.attachmentsDir, `${docId}.docx.txt`);
-      const forkOnlyId = createAttachmentId("child", "txt")!;
-      const forkOnly = path.join(host.paths.attachmentsDir, `${forkOnlyId}.txt`);
-      yield* fileSystem.writeFileString(doc, "source document");
-      yield* fileSystem.writeFileString(forkOnly, "fork attachment");
+      const seedAttachment = Effect.fnUntraced(function* (
+        thread: string,
+        content: string,
+        opts?: { readonly ext?: string; readonly sidecar?: boolean; readonly run?: string | null },
+      ) {
+        const ext = opts?.ext ?? "txt";
+        const id = createAttachmentId(thread, ext)!;
+        const file = path.join(
+          host.paths.attachmentsDir,
+          `${id}.${ext}${opts?.sidecar ? ".txt" : ""}`,
+        );
+        yield* attachToThread(thread, id, opts?.run ?? null);
+        yield* fileSystem.writeFileString(file, content);
+        return file;
+      });
+      const expectDenied = (file: string, sessionId: string) =>
+        read(file, sessionId).pipe(
+          Effect.flip,
+          Effect.map((error) => assert.propertyVal(error, "code", -32602)),
+        );
 
       yield* sql`INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
@@ -3480,18 +3590,18 @@ describe("Antigravity attachment permissions", () => {
         (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, fork_run_ids_json)
         VALUES ('child', 'p', 'child', 'test', 'auto', 'default', '2025-01-02', '2025-01-02',
           '{"forkedFrom":{"type":"run","threadId":"source","runId":"boundary"}}', '["boundary"]')`;
-      yield* attachToThread("source", docId, "boundary");
-      yield* attachToThread(child, forkOnlyId);
+      const doc = yield* seedAttachment("source", "source document", {
+        ext: "docx",
+        sidecar: true,
+        run: "boundary",
+      });
+      const forkOnly = yield* seedAttachment(child, "fork attachment");
 
       const parentSession = providerThread.nativeThreadRef?.nativeId;
       assert.ok(parentSession);
       assert.equal((yield* read(doc, parentSession)).content, "source document");
-      assert.propertyVal(yield* read(forkOnly, parentSession).pipe(Effect.flip), "code", -32602);
-      assert.propertyVal(
-        yield* read(doc, "subagent-conversation").pipe(Effect.flip),
-        "code",
-        -32602,
-      );
+      yield* expectDenied(forkOnly, parentSession);
+      yield* expectDenied(doc, "subagent-conversation");
 
       const forkRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       const forkWorkspaceFile = path.join(forkRoot, "fork.txt");
@@ -3506,11 +3616,7 @@ describe("Antigravity attachment permissions", () => {
       assert.equal((yield* read(doc, childSession)).content, "source document");
       assert.equal((yield* read(forkOnly, childSession)).content, "fork attachment");
       assert.equal((yield* read(forkWorkspaceFile, childSession)).content, "workspace");
-      assert.propertyVal(
-        yield* read(forkWorkspaceFile, parentSession).pipe(Effect.flip),
-        "code",
-        -32602,
-      );
+      yield* expectDenied(forkWorkspaceFile, parentSession);
 
       yield* session.resumeThread({ providerThread });
       const turn = yield* agy.thread.startTurn("spawn subagent");
@@ -3533,27 +3639,16 @@ describe("Antigravity attachment permissions", () => {
         providerInstanceId: opened.instanceId,
         nativeThreadId: `${parentSession}:task:child-launch`,
       });
-      const subagentId = createAttachmentId(subagentThread, "txt")!;
-      const subagentFile = path.join(host.paths.attachmentsDir, `${subagentId}.txt`);
-      yield* attachToThread(subagentThread, subagentId);
-      yield* fileSystem.writeFileString(subagentFile, "subagent");
+      const subagentFile = yield* seedAttachment(subagentThread, "subagent");
       assert.equal((yield* read(subagentFile, "registered-child")).content, "subagent");
       assert.equal((yield* read(doc, "registered-child")).content, "source document");
       assert.equal((yield* read(doc, "subagent-conversation")).content, "source document");
-      assert.propertyVal(
-        yield* read(subagentFile, parentSession).pipe(Effect.flip),
-        "code",
-        -32602,
-      );
+      yield* expectDenied(subagentFile, parentSession);
 
       // Settling disables unregistered fallback and lets registered subagents inherit live parent cwd updates.
       yield* opened.finishPrompt;
       yield* turn.awaitTerminal();
-      assert.propertyVal(
-        yield* read(doc, "subagent-conversation").pipe(Effect.flip),
-        "code",
-        -32602,
-      );
+      yield* expectDenied(doc, "subagent-conversation");
       const updatedRoot = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       const updatedFile = path.join(updatedRoot, "updated.txt");
       yield* fileSystem.writeFileString(updatedFile, "updated");
@@ -3564,60 +3659,32 @@ describe("Antigravity attachment permissions", () => {
       });
       assert.equal((yield* read(updatedFile, "registered-child")).content, "updated");
 
-      const coldThreadId = ThreadId.make("cold-resumed");
-      const coldSessionId = "cold-resume-session";
-      const coldAttachId = createAttachmentId(coldThreadId, "txt")!;
-      const coldAttachFile = path.join(host.paths.attachmentsDir, `${coldAttachId}.txt`);
-      yield* attachToThread(coldThreadId, coldAttachId);
-      yield* fileSystem.writeFileString(coldAttachFile, "cold attachment");
+      const coldThread = (appThreadId: ThreadId, nativeId: string) => ({
+        ...providerThread,
+        appThreadId,
+        nativeThreadRef: { driver: providerThread.driver, nativeId, strength: "strong" as const },
+      });
+      const coldAttachFile = yield* seedAttachment("cold-resumed", "cold attachment");
       yield* session.resumeThread({
-        providerThread: {
-          ...providerThread,
-          appThreadId: coldThreadId,
-          nativeThreadRef: {
-            driver: providerThread.driver,
-            nativeId: coldSessionId,
-            strength: "strong",
-          },
-        },
+        providerThread: coldThread(ThreadId.make("cold-resumed"), "cold-resume-session"),
         runtimePolicy: { ...opened.runtimePolicy, cwd: updatedRoot },
       });
-      assert.equal((yield* read(coldAttachFile, coldSessionId)).content, "cold attachment");
-      assert.propertyVal(yield* read(doc, coldSessionId).pipe(Effect.flip), "code", -32602);
+      assert.equal((yield* read(coldAttachFile, "cold-resume-session")).content, "cold attachment");
+      yield* expectDenied(doc, "cold-resume-session");
 
-      const failedThreadId = ThreadId.make("failed-resume");
-      const failedSessionId = "failed-resume-session";
-      const failedAttachId = createAttachmentId(failedThreadId, "txt")!;
-      const failedAttachFile = path.join(host.paths.attachmentsDir, `${failedAttachId}.txt`);
-      yield* attachToThread(failedThreadId, failedAttachId);
-      yield* fileSystem.writeFileString(failedAttachFile, "failed attachment");
+      const failedAttachFile = yield* seedAttachment("failed-resume", "failed attachment");
       const failedResume = yield* session
         .resumeThread({
-          providerThread: {
-            ...providerThread,
-            appThreadId: failedThreadId,
-            nativeThreadRef: {
-              driver: providerThread.driver,
-              nativeId: failedSessionId,
-              strength: "strong",
-            },
-          },
+          providerThread: coldThread(ThreadId.make("failed-resume"), "failed-resume-session"),
           modelSelection: { instanceId: opened.instanceId, model: "unknown-model" },
           runtimePolicy: opened.runtimePolicy,
         })
         .pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(failedResume));
-      assert.propertyVal(
-        yield* read(failedAttachFile, failedSessionId).pipe(Effect.flip),
-        "code",
-        -32602,
-      );
+      yield* expectDenied(failedAttachFile, "failed-resume-session");
 
       const rollbackTarget = ThreadId.make("rollback");
-      const rollbackId = createAttachmentId(rollbackTarget, "txt")!;
-      const rollbackFile = path.join(host.paths.attachmentsDir, `${rollbackId}.txt`);
-      yield* attachToThread(rollbackTarget, rollbackId);
-      yield* fileSystem.writeFileString(rollbackFile, "rollback file");
+      const rollbackFile = yield* seedAttachment(rollbackTarget, "rollback file");
       const rolled = yield* session.rollbackThread({
         providerThread: { ...providerThread, appThreadId: rollbackTarget },
         providerThreadTurns: [],
