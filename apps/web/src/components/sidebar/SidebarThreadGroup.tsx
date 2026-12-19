@@ -83,6 +83,8 @@ interface Outline {
   readonly section: SidebarSection;
   readonly active: boolean;
   readonly collapsed: boolean;
+  /** Members that stay listed while the group is collapsed. */
+  readonly pinnedKeys: ReadonlySet<string>;
   readonly sharedWakeAt: string | null;
 }
 
@@ -127,6 +129,12 @@ function resolveHeadingStatus(
 export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
 /** The section a heading's row id lists in. */
 export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
+/** A collapsed group still lists the open thread and the threads pinned in it. */
+export const outlineHidesRow = (
+  outline: Outline | undefined,
+  threadKey: string,
+  routeKey: string | null,
+) => outline?.collapsed === true && threadKey !== routeKey && !outline.pinnedKeys.has(threadKey);
 
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
 const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
@@ -151,7 +159,10 @@ function sidebarOutlines(
   const settledGroups = threadGroups(settledThreads);
   // A group's icon lives on its members; the first that has one shows in every section.
   const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  const groupsWithUnpinned = new Set<string>();
   for (const thread of loadedThreads) {
+    if (thread.group && thread.archivedAt === null && thread.pinnedAt == null)
+      groupsWithUnpinned.add(thread.group.id);
     if (thread.group?.icon && !groupIcons.has(thread.group.id))
       groupIcons.set(thread.group.id, thread.group.icon);
   }
@@ -170,6 +181,12 @@ function sidebarOutlines(
           section === "settled" && (settledGroups.get(groupId)?.length ?? 0) > members.length,
         active: activeKey !== null && keys.includes(activeKey),
         collapsed: toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
+        // Pinning every thread pins the group itself, so collapsing it hides them all.
+        pinnedKeys: new Set(
+          section === "pinned" && groupsWithUnpinned.has(groupId)
+            ? keys.filter((_, i) => members[i]!.pinnedAt != null)
+            : [],
+        ),
         sharedWakeAt:
           section === "snoozed" && members.every((t) => t.snoozedUntil === members[0]!.snoozedUntil)
             ? (members[0]!.snoozedUntil ?? null)
@@ -233,9 +250,8 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
-      (key) => key === routeKey || !outlines.get(key)?.collapsed,
+      (key) => !outlineHidesRow(outlines.get(key), key, routeKey),
     ),
   };
 }
