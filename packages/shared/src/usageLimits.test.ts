@@ -311,6 +311,31 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("names a merged account by its custom instance name, not the driver name seen first", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const report = (displayName: string) => ({
+      entry: { target: { label: displayName } },
+      serverConfig: {
+        providers: [
+          provider({
+            driver: antigravity,
+            instanceId: ProviderInstanceId.make("antigravity"),
+            displayName,
+            auth: { status: "authenticated", email: "a@example.com" },
+            usageLimits: { checkedAt, windows: [window] },
+          }),
+        ],
+      },
+    });
+    const accounts = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), report("Antigravity")],
+        [EnvironmentId.make("env-b"), report("wjx")],
+      ]),
+    );
+    expect(accounts.map((account) => account.displayName)).toEqual(["wjx"]);
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
