@@ -40,6 +40,7 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerD
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
@@ -600,21 +601,9 @@ export function PreviewView({
           let toastId: ReturnType<typeof toastManager.add>;
 
           const copyPath = () => {
-            if (!navigator.clipboard?.writeText) {
-              toastManager.update(
-                toastId,
-                stackedThreadToast({
-                  type: "error",
-                  title: gt("Unable to copy recording path"),
-                  description: gt("Clipboard API unavailable."),
-                  actionProps: revealAction,
-                }),
-              );
-              return;
-            }
-
-            void navigator.clipboard.writeText(artifact.path).then(
-              () => {
+            void writeTextToClipboard(artifact.path).then(
+              (copied) => {
+                if (!copied) return;
                 pathCopied = true;
                 updateRecordingToast();
                 window.setTimeout(() => {
@@ -743,17 +732,9 @@ export function PreviewView({
         };
 
         const copyPath = () => {
-          if (!navigator.clipboard?.writeText) {
-            updateScreenshotToast(
-              "error",
-              gt("Unable to copy screenshot path"),
-              gt("Clipboard API unavailable."),
-            );
-            return;
-          }
-
-          void navigator.clipboard.writeText(artifact.path).then(
-            () => {
+          void writeTextToClipboard(artifact.path).then(
+            (copied) => {
+              if (!copied) return;
               pathCopied = true;
               updateScreenshotToast();
               window.setTimeout(() => {
