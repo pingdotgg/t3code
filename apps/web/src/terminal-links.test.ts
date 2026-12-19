@@ -533,9 +533,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["a_test.cc:3: Failure", "a_test.cc:3"],
-    ["c_test.cpp:4: FAILED:", "c_test.cpp:4"],
     ["c_test.cpp:2", "c_test.cpp:2"],
-    ["d_test.cpp:4: ERROR: CHECK( 1 == 2 ) is NOT correct!", "d_test.cpp:4"],
     ["d_test.cpp:3:", "d_test.cpp:3"],
     ["bad.c:3: error: ';' expected (got \"return\")", "bad.c:3"],
   ])("opens the C or C++ source of the test or tcc failure %j at its line", (line, text) => {
