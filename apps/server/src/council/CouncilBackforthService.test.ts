@@ -177,19 +177,30 @@ describe("CouncilBackforthService", () => {
             threadId: ThreadId.make("t-claude"),
           },
         ],
-        maxRounds: 2,
+        maxRounds: 3,
       };
 
       const result = yield* service.run(input);
       assert.strictEqual(result.session.status, "completed");
-      assert.strictEqual(result.roundsCompleted, 2);
+      assert.strictEqual(result.roundsCompleted, 3);
       assert.strictEqual(fake.launches(), 2);
-      assert.strictEqual(fake.sends(), 2);
+      assert.strictEqual(fake.sends(), 4);
       assert.isTrue(result.participants.every((participant) => participant.status === "completed"));
       assert.strictEqual(fake.prompts[0]?.text, "SQLite or Postgres?");
-      assert.include(fake.prompts[1]?.text ?? "", "reply-1-from-t-codex");
+      assert.strictEqual(fake.prompts[1]?.text, "SQLite or Postgres?");
+      const compareInstruction =
+        "Study both the responses, compare them, and combine the best of both and, why.";
+      assert.strictEqual(fake.prompts[2]?.text, fake.prompts[3]?.text);
+      assert.include(fake.prompts[2]?.text ?? "", compareInstruction);
+      assert.include(fake.prompts[2]?.text ?? "", "reply-1-from-t-codex");
       assert.include(fake.prompts[2]?.text ?? "", "reply-2-from-t-claude");
-      assert.include(fake.prompts[3]?.text ?? "", "reply-3-from-t-codex");
+      assert.strictEqual(fake.prompts[4]?.text, fake.prompts[5]?.text);
+      assert.include(fake.prompts[4]?.text ?? "", compareInstruction);
+      assert.include(fake.prompts[4]?.text ?? "", "reply-3-from-t-codex");
+      assert.include(fake.prompts[4]?.text ?? "", "reply-4-from-t-claude");
+      assert.notInclude(fake.prompts[4]?.text ?? "", "reply-1-from-t-codex");
+      assert.notInclude(fake.prompts[4]?.text ?? "", "reply-2-from-t-claude");
+      assert.notInclude(fake.prompts[4]?.text ?? "", "reply-5-from-t-codex");
       assert.deepStrictEqual(
         result.snapshot.messages.map((message) => [message.round, message.participantId]),
         [
@@ -198,13 +209,15 @@ describe("CouncilBackforthService", () => {
           [1, "bf-1:p1"],
           [2, "bf-1:p0"],
           [2, "bf-1:p1"],
+          [3, "bf-1:p0"],
+          [3, "bf-1:p1"],
         ],
       );
 
       const replayed = yield* service.run(input);
       assert.strictEqual(fake.launches(), 2);
-      assert.strictEqual(fake.sends(), 2);
-      assert.strictEqual(replayed.roundsCompleted, 2);
+      assert.strictEqual(fake.sends(), 4);
+      assert.strictEqual(replayed.roundsCompleted, 3);
     }).pipe(Effect.provide(Layer.fresh(fake.layer)));
   });
 

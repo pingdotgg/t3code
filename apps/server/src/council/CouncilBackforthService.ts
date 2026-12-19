@@ -79,19 +79,22 @@ interface ActiveParticipant {
   readonly threadId: ThreadId;
 }
 
+const COMPARE_TWO_PROMPT =
+  "Study both the responses, compare them, and combine the best of both and, why.";
+const COMPARE_ALL_PROMPT =
+  "Study all the responses, compare them, and combine the best of them and, why.";
+
 function buildRoundPrompt(params: {
   readonly question: string;
   readonly round: number;
-  readonly selfLabel: string;
-  readonly peerReplies: ReadonlyArray<{ readonly label: string; readonly content: string }>;
+  readonly responses: ReadonlyArray<{ readonly label: string; readonly content: string }>;
 }): string {
-  if (params.peerReplies.length === 0) return params.question;
-  const peers = params.peerReplies.map((peer) => `### ${peer.label}\n${peer.content}`).join("\n\n");
-  return [
-    `Original question:\n${params.question}`,
-    `Round ${params.round}: you are ${params.selfLabel}. Review the latest responses from the other participants below, challenge disagreements or unsupported claims, and give your refined response.`,
-    peers,
-  ].join("\n\n");
+  if (params.round <= 1 || params.responses.length === 0) return params.question;
+  const instruction = params.responses.length === 2 ? COMPARE_TWO_PROMPT : COMPARE_ALL_PROMPT;
+  const pasted = params.responses
+    .map((entry) => `### ${entry.label}\n${entry.content}`)
+    .join("\n\n");
+  return [`Original question:\n${params.question}`, instruction, pasted].join("\n\n");
 }
 
 const make = Effect.gen(function* () {
@@ -287,6 +290,7 @@ const make = Effect.gen(function* () {
       );
 
     for (let round = 1; round <= maxRounds; round += 1) {
+      const roundStartReplies = new Map(latestReply);
       for (const participant of activeParticipants) {
         yield* store.updateParticipantStatus({
           participantId: participant.record.participantId,
@@ -294,21 +298,19 @@ const make = Effect.gen(function* () {
           status: "running",
         });
 
-        const peerReplies = activeParticipants
-          .filter(
-            (other) =>
-              other.record.participantId !== participant.record.participantId &&
-              latestReply.has(other.record.participantId),
-          )
-          .map((other) => ({
-            label: `${other.record.role} #${other.index + 1} (${other.modelSelection.model})`,
-            content: latestReply.get(other.record.participantId)!,
-          }));
+        const responses =
+          round === 1
+            ? []
+            : activeParticipants
+                .filter((other) => roundStartReplies.has(other.record.participantId))
+                .map((other) => ({
+                  label: `${other.record.role} #${other.index + 1} (${other.modelSelection.model})`,
+                  content: roundStartReplies.get(other.record.participantId)!,
+                }));
         const prompt = buildRoundPrompt({
           question: input.question,
           round,
-          selfLabel: `${participant.record.role} #${participant.index + 1} (${participant.modelSelection.model})`,
-          peerReplies,
+          responses,
         });
         const messageId = MessageId.make(
           `council-bf-msg-${activeSessionId}-r${round}-p${participant.index}`,
