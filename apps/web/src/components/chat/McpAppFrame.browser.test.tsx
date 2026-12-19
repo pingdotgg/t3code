@@ -204,7 +204,9 @@ describe("McpAppFrame", () => {
         />,
       );
       const app = (await initialized) as Window;
-      using external = vi.spyOn(window, "open").mockReturnValue(null);
+      const popupDocument = document.implementation.createHTMLDocument();
+      const popup = { document: popupDocument, opener: window } as unknown as Window;
+      using external = vi.spyOn(window, "open").mockReturnValue(popup);
       expect(await requestLink(app, url)).toMatchObject({
         error: { message: "Links open only from a click in the app." },
       });
@@ -217,7 +219,10 @@ describe("McpAppFrame", () => {
         ];
       if (surface === null) {
         expect(panel).toBeUndefined();
-        expect(external).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
+        expect(external).toHaveBeenCalledExactlyOnceWith("", "_blank");
+        const link = popupDocument.querySelector("a");
+        expect(link?.href).toBe(url);
+        expect(link?.rel).toBe("noreferrer");
       } else {
         expect(panel).toMatchObject({ isOpen: true, surfaces: [surface] });
         expect(external).not.toHaveBeenCalled();
