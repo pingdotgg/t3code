@@ -5999,10 +5999,6 @@
   "b4166372ce095fd6": "等待会话回退超时。",
   "2913733011424704": [["reason"], " 请开始新会话以使用此模型。"],
   "34fd3a406e968395": ["审查：", ["label"]],
-  "b1d8ff924ddaaab5": "Could not save queued message",
-  "0294011f719614c2": "Queued message was removed",
-  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
-  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "输入框尚未就绪",
   "01988d83c978dcb0": "请等连接恢复或待处理的输入完成后，再引用选中内容。",
   "b10f802fa3f8a882": "请在连接恢复或待处理的输入完成后重试回复。",
@@ -7673,11 +7669,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
           ]
         ]
       }
@@ -8435,7 +8427,6 @@
   "19002185afc9bed1": "正在发布仓库",
   "a77f3a8c8a54e566": "正在准备 PR 会话",
   "516ba3b741c07f77": "无效的终端启动参数",
-  "7add5408f30060a7": "Failed to send queued message.",
   "49413c094f376c9d": "此环境无法报告用量。",
   "78a3c5c5e2ef4710": "此连接无法更改会话或项目。",
   "6299380f954608f7": "无法访问此环境。请重试。",
@@ -8898,7 +8889,6 @@
   "b81daff902d87761": "上一题",
   "786e36352b17e2bf": "上一题",
   "1c536540feb64924": "更新排队消息",
-  "7a148df3fc54e2a6": "Queue message offline",
   "1649ccefd902d891": "压缩后发送",
   "cafb1572aed1f86a": "加入队列",
   "5021defe00a6ff4a": "引导当前执行",
@@ -9530,8 +9520,6 @@
   "ae51240f58f43cb1": "独立运行",
   "6e213186f9f6f071": "打开父会话",
   "660cc8dae49b790d": "无法发送排队消息",
-  "fd725c56eb6b7c4f": "Could not retry queued message",
-  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -9569,7 +9557,6 @@
   "5582011065039481": "智能体",
   "d506b798402041ab": "立即发送",
   "0a390286be34ef82": "正在保存",
-  "4f5dc9c8610b6401": "Failed to send",
   "aa48b4d278b7fae5": "正在输入框中编辑",
   "49414ffb9aed57ab": "从队列中移除",
   "de5c52c3f47ff209": "由 T3 Code 发送",
@@ -10133,7 +10120,6 @@
   "7aed2deab99c1f43": "引导",
   "6e597eeb80483dda": "从这里编辑",
   "5b30ae788fdc4fd0": "正在发送…",
-  "d3633b6afb287d83": "Queued offline",
   "835b802a3c6cb7ef": [
     "下载 ",
     {
@@ -10656,15 +10642,12 @@
   "7c4076aaba473d60": "多模型需要在 Git 项目中新建会话，每个模型各有自己的工作树。",
   "84c79b5ed7054100": "排队消息未更新",
   "e18c29458a24c692": "排队消息无法移到侧聊。请移除 /side 或 /btw 后保存。",
-  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "请先开始一个 Codex 会话",
   "bae08e8a0a01c39a": "提交反馈前请先发送一条消息。",
   "7d90f8c7db46c3e9": "请先选择项目",
   "b9d6cc05ed639b3c": "这个草稿关联的项目已不可用。",
   "6526628c1a28d2a6": "准备消息期间草稿已更改，请检查后重新发送。",
   "513b28420718a6d7": "在“新工作树”模式下发送前，请先选择基准分支。",
-  "aae3d1668d3a0534": "Could not open offline message queue.",
-  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "发送前请重试或移除上传失败的附件。",
   "95954cda3130bded": "发送审批反馈时请不要带附件或额外上下文。",
   "71ee8b6390cd3633": "准备好后请再次发送。",
@@ -10806,46 +10789,6 @@
   "b06850d51cab5711": [["environment"], " 正在等待批准此设备"],
   "a6528cf818473317": [["environment"], " 正在重新连接"],
   "03f60bfa49fac05f": [["environment"], " 已离线"],
-  "9694ae3866909042": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected"],
-        "other": [["count"], " messages queued until reconnected"]
-      }
-    ],
-    "; ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs retry."],
-        "other": [["count"], " need retry."]
-      }
-    ]
-  ],
-  "14fc401c8d5c5fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected."],
-        "other": [["count"], " messages queued until reconnected."]
-      }
-    ]
-  ],
-  "151504880456d96a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " queued message needs retry."],
-        "other": [["count"], " queued messages need retry."]
-      }
-    ]
-  ],
-  "52de3409dd2c55b8": "Messages you send will queue until reconnected.",
   "231ebd12f91c2ba1": "立即重试",
   "79be67c8885af022": "重新连接",
   "48ce6c77a1a4c1a7": ["无法更新 ", ["environment"], " 服务器"],
@@ -12679,17 +12622,7 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 想要合并到 ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -14244,14 +14177,7 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": [
-    "关联于",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14277,24 +14203,8 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["已关联 ", ["count"], " 个"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个开放"]
-      }
-    ]
-  ],
+  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
+  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14938,15 +14848,7 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "秒"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -22099,24 +22001,8 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
-      }
-    ]
-  ],
-  "e7c9da1231bedb7a": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
-      }
-    ]
-  ],
+  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22131,24 +22017,8 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
-      }
-    ]
-  ],
-  "8da6d26f2524bdc3": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
-      }
-    ]
-  ],
+  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
+  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22222,22 +22092,8 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        "（经由 ",
-        {
-          "i": 3,
-          "v": "v"
-        },
-        "）"
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22261,23 +22117,9 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": [
-    "默认（",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    "）"
-  ],
+  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": [
-    "此登录账户已不再登录，因此 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 使用默认账户。"
-  ],
+  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",
@@ -22287,5 +22129,55 @@
   "db7510b9fd01d062": "覆盖",
   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
   "1c62629150f90c20": "此所有者的所有仓库",
-  "d474542c17ada902": "添加覆盖"
+  "d474542c17ada902": "添加覆盖",
+  "b1d8ff924ddaaab5": "Could not save queued message",
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
+  "7add5408f30060a7": "Failed to send queued message.",
+  "7a148df3fc54e2a6": "Queue message offline",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
+  "4f5dc9c8610b6401": "Failed to send",
+  "d3633b6afb287d83": "Queued offline",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " needs retry."], "other": [["count"], " need retry."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected."],
+        "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Messages you send will queue until reconnected."
 }

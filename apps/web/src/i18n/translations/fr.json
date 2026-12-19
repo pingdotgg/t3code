@@ -6669,10 +6669,6 @@
   "b4166372ce095fd6": "Délai dépassé en attendant le retour en arrière du fil.",
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "34fd3a406e968395": ["Revue : ", ["label"]],
-  "b1d8ff924ddaaab5": "Could not save queued message",
-  "0294011f719614c2": "Queued message was removed",
-  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
-  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "La zone de saisie n’est pas prête",
   "01988d83c978dcb0": "Réessayez de citer la sélection une fois la connexion ou la saisie en attente résolue.",
   "b10f802fa3f8a882": "Réessayez de répondre une fois la connexion ou la saisie en attente résolue.",
@@ -8453,11 +8449,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "demande de modification",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -8466,11 +8458,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "demandes de modification",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
+            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
           ]
         ]
       }
@@ -9301,7 +9289,6 @@
   "19002185afc9bed1": "Publication du dépôt",
   "a77f3a8c8a54e566": "Préparation du fil de pull request",
   "516ba3b741c07f77": "Paramètres de lancement du terminal non valides",
-  "7add5408f30060a7": "Failed to send queued message.",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
   "6299380f954608f7": "Impossible de joindre cet environnement. Réessayez.",
@@ -9769,7 +9756,6 @@
   "b81daff902d87761": "Question précédente",
   "786e36352b17e2bf": "Précédente",
   "1c536540feb64924": "Mettre à jour le message en file d’attente",
-  "7a148df3fc54e2a6": "Queue message offline",
   "1649ccefd902d891": "Compacter et envoyer",
   "cafb1572aed1f86a": "Mettre le message en file d’attente",
   "5021defe00a6ff4a": "Réorienter avec ce message",
@@ -10440,8 +10426,6 @@
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
-  "fd725c56eb6b7c4f": "Could not retry queued message",
-  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -10487,7 +10471,6 @@
   "5582011065039481": "Agent",
   "d506b798402041ab": "Envoyer maintenant",
   "0a390286be34ef82": "Enregistrement",
-  "4f5dc9c8610b6401": "Failed to send",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
   "de5c52c3f47ff209": "Envoyé par T3 Code",
@@ -11070,7 +11053,6 @@
   "7aed2deab99c1f43": "Réorientation",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "5b30ae788fdc4fd0": "Envoi…",
-  "d3633b6afb287d83": "Queued offline",
   "835b802a3c6cb7ef": [
     "Télécharger ",
     {
@@ -11632,15 +11614,12 @@
   "7c4076aaba473d60": "Plusieurs modèles nécessitent un nouveau fil dans un projet Git. Chacun a son propre worktree.",
   "84c79b5ed7054100": "Message en file d’attente non mis à jour",
   "e18c29458a24c692": "Un message en file d’attente ne peut pas passer dans une discussion annexe. Retirez /side ou /btw pour l’enregistrer.",
-  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "Démarrez d’abord un fil Codex",
   "bae08e8a0a01c39a": "Envoyez un message avant de soumettre des commentaires.",
   "7d90f8c7db46c3e9": "Choisissez d’abord un projet",
   "b9d6cc05ed639b3c": "Ce brouillon ne renvoie plus à un projet disponible.",
   "6526628c1a28d2a6": "Le brouillon a changé pendant la préparation de ce message. Relisez-le et renvoyez-le.",
   "513b28420718a6d7": "Sélectionnez une branche de base avant d’envoyer en mode Nouveau worktree.",
-  "aae3d1668d3a0534": "Could not open offline message queue.",
-  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "Relancez ou retirez les envois en échec avant d’envoyer.",
   "95954cda3130bded": "Envoyez votre réponse à l’approbation sans pièces jointes ni contexte ajouté.",
   "71ee8b6390cd3633": "Renvoyez quand ce sera prêt.",
@@ -11807,46 +11786,6 @@
   "b06850d51cab5711": [["environment"], " attend d’approuver cet appareil"],
   "a6528cf818473317": [["environment"], " se reconnecte"],
   "03f60bfa49fac05f": [["environment"], " est hors ligne"],
-  "9694ae3866909042": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected"],
-        "other": [["count"], " messages queued until reconnected"]
-      }
-    ],
-    "; ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs retry."],
-        "other": [["count"], " need retry."]
-      }
-    ]
-  ],
-  "14fc401c8d5c5fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected."],
-        "other": [["count"], " messages queued until reconnected."]
-      }
-    ]
-  ],
-  "151504880456d96a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " queued message needs retry."],
-        "other": [["count"], " queued messages need retry."]
-      }
-    ]
-  ],
-  "52de3409dd2c55b8": "Messages you send will queue until reconnected.",
   "231ebd12f91c2ba1": "Réessayer maintenant",
   "79be67c8885af022": "Se reconnecter",
   "48ce6c77a1a4c1a7": ["Impossible de mettre à jour le serveur ", ["environment"]],
@@ -13767,17 +13706,7 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " veut fusionner dans ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15436,14 +15365,7 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": [
-    "associée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15476,24 +15398,10 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " associée"],
-        "other": [["count"], " associées"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ouverte"],
-        "other": [["count"], " ouvertes"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16189,16 +16097,7 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "seconde",
-        "other": "secondes"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23937,21 +23836,8 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " via ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -23975,21 +23861,11 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Par défaut (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",
@@ -24004,5 +23880,55 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "b1d8ff924ddaaab5": "Could not save queued message",
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
+  "7add5408f30060a7": "Failed to send queued message.",
+  "7a148df3fc54e2a6": "Queue message offline",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
+  "4f5dc9c8610b6401": "Failed to send",
+  "d3633b6afb287d83": "Queued offline",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " needs retry."], "other": [["count"], " need retry."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected."],
+        "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Messages you send will queue until reconnected."
 }

@@ -6273,10 +6273,6 @@
   "b4166372ce095fd6": "スレッドの巻き戻しを待機中にタイムアウトしました。",
   "2913733011424704": [["reason"], " このモデルを使うには新しいスレッドを開始してください。"],
   "34fd3a406e968395": ["レビュー: ", ["label"]],
-  "b1d8ff924ddaaab5": "Could not save queued message",
-  "0294011f719614c2": "Queued message was removed",
-  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
-  "fcd2d9165abbfb78": "Queued message is already sending",
   "696b026b87e24dcc": "入力欄の準備ができていません",
   "01988d83c978dcb0": "接続または保留中の入力が解決してから、選択範囲を引用してください。",
   "b10f802fa3f8a882": "接続または保留中の入力が解決してから、返信してください。",
@@ -8742,7 +8738,6 @@
   "19002185afc9bed1": "リポジトリを公開しています",
   "a77f3a8c8a54e566": "プルリクエストのスレッドを準備しています",
   "516ba3b741c07f77": "ターミナルの起動入力が無効です",
-  "7add5408f30060a7": "Failed to send queued message.",
   "49413c094f376c9d": "この環境は使用量を報告できませんでした。",
   "78a3c5c5e2ef4710": "この接続ではスレッドやプロジェクトを変更できません。",
   "6299380f954608f7": "この環境に接続できませんでした。もう一度お試しください。",
@@ -9205,7 +9200,6 @@
   "b81daff902d87761": "前の質問",
   "786e36352b17e2bf": "前へ",
   "1c536540feb64924": "キュー内のメッセージを更新",
-  "7a148df3fc54e2a6": "Queue message offline",
   "1649ccefd902d891": "圧縮して送信",
   "cafb1572aed1f86a": "メッセージをキューに追加",
   "5021defe00a6ff4a": "メッセージで軌道修正",
@@ -9855,8 +9849,6 @@
   "ae51240f58f43cb1": "独立して実行",
   "6e213186f9f6f071": "親を開く",
   "660cc8dae49b790d": "キュー内のメッセージを送信できませんでした",
-  "fd725c56eb6b7c4f": "Could not retry queued message",
-  "237495fbfce302df": "Could not remove queued message",
   "c2d2854c41d42826": [
     [
       "count",
@@ -9894,7 +9886,6 @@
   "5582011065039481": "エージェント",
   "d506b798402041ab": "今すぐ送信",
   "0a390286be34ef82": "保存中",
-  "4f5dc9c8610b6401": "Failed to send",
   "aa48b4d278b7fae5": "入力欄で編集中",
   "49414ffb9aed57ab": "キューから削除",
   "de5c52c3f47ff209": "T3 Code から送信",
@@ -10485,7 +10476,6 @@
   "7aed2deab99c1f43": "軌道修正",
   "6e597eeb80483dda": "ここから編集",
   "5b30ae788fdc4fd0": "送信しています…",
-  "d3633b6afb287d83": "Queued offline",
   "835b802a3c6cb7ef": [
     {
       "i": 1,
@@ -11029,15 +11019,12 @@
   "7c4076aaba473d60": "複数のモデルを使うには、Git プロジェクトの新しいスレッドが必要です。各モデルに専用のワークツリーが作られます。",
   "84c79b5ed7054100": "キュー内のメッセージは更新されませんでした",
   "e18c29458a24c692": "キュー内のメッセージはサイドチャットに移動できません。保存するには /side または /btw を削除してください。",
-  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
   "592397da9be96acd": "まず Codex のスレッドを開始してください",
   "bae08e8a0a01c39a": "フィードバックを送信する前にメッセージを送信してください。",
   "7d90f8c7db46c3e9": "まずプロジェクトを選択してください",
   "b9d6cc05ed639b3c": "この下書きは利用可能なプロジェクトを指していません。",
   "6526628c1a28d2a6": "このメッセージの準備中に下書きが変更されました。内容を確認して、もう一度送信してください。",
   "513b28420718a6d7": "新しいワークツリーのモードで送信する前に、ベースブランチを選択してください。",
-  "aae3d1668d3a0534": "Could not open offline message queue.",
-  "0fb46edb6857b148": "Could not save message to offline queue.",
   "6a9c2e98a1163321": "送信する前に、失敗したアップロードを再試行または削除してください。",
   "95954cda3130bded": "承認のフィードバックは、添付ファイルや追加のコンテキストなしで送信してください。",
   "71ee8b6390cd3633": "準備ができたら、もう一度送信してください。",
@@ -11189,46 +11176,6 @@
   "b06850d51cab5711": [["environment"], " はこのデバイスの承認を待っています"],
   "a6528cf818473317": [["environment"], " に再接続しています"],
   "03f60bfa49fac05f": [["environment"], " はオフラインです"],
-  "9694ae3866909042": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected"],
-        "other": [["count"], " messages queued until reconnected"]
-      }
-    ],
-    "; ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " needs retry."],
-        "other": [["count"], " need retry."]
-      }
-    ]
-  ],
-  "14fc401c8d5c5fe3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message queued until reconnected."],
-        "other": [["count"], " messages queued until reconnected."]
-      }
-    ]
-  ],
-  "151504880456d96a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " queued message needs retry."],
-        "other": [["count"], " queued messages need retry."]
-      }
-    ]
-  ],
-  "52de3409dd2c55b8": "Messages you send will queue until reconnected.",
   "231ebd12f91c2ba1": "今すぐ再試行",
   "79be67c8885af022": "再接続",
   "48ce6c77a1a4c1a7": [["environment"], " サーバーを更新できませんでした"],
@@ -13114,15 +13061,9 @@
   "3e42814d5a07cf27": "リンク",
   "2fa87a620c5db1e0": "プルリクエストをリンク",
   "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " が ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    { "i": 2, "v": "v" },
     " へのマージを希望しています"
   ],
   "0c29d9cc83d6b7a4": "メンテナーのアクセス設定を保存できませんでした",
@@ -14583,14 +14524,7 @@
   "90084d8fffa782d8": "あなたがリンク",
   "d7ed527e069220cf": "このスレッドから作成",
   "8f6d43742110dd63": "エージェントがリンク",
-  "a3d03da7c8b9912e": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "にリンク"
-  ],
+  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "にリンク"],
   "3b86a20ad2f01d95": "スタックで検出",
   "edd5611a96a67013": "除外済み",
   "3d6039f3e56f6448": "ホストの状態を待っています",
@@ -14622,24 +14556,8 @@
   "4b45e056cfaefaf6": "スレッドから除外",
   "5f029a6440de2840": "リンクされた項目を利用できません",
   "f4c3f09d10b451b3": "スレッドの環境を利用できません。",
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件リンク済み"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件オープン"]
-      }
-    ]
-  ],
+  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], " 件リンク済み"] }]],
+  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 件オープン"] }]],
   "106c1bf3308a8c33": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します",
   "15a560968264b0ed": "開く",
   "a4e0e1e0bad3dcd8": "リンクされたプルリクエストはありません",
@@ -15293,15 +15211,7 @@
   "e05df18a60c4310e": "共有ポリシー",
   "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
   "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": "秒"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
   "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
   "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
   "4105164e21ea3baf": "ホストの電源モニター",
@@ -22646,22 +22556,10 @@
   "99787fcc8906b220": "絵文字",
   "9f218771174cc38d": "モノグラム",
   "d181b3bad4079daa": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件の T3 フィードバックを作成しました"]
-      }
-    ]
+    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックを作成しました"] }]
   ],
   "e7c9da1231bedb7a": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件の T3 フィードバックの作成を試みました"]
-      }
-    ]
+    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックの作成を試みました"] }]
   ],
   "99d5c1ebf7b55fa5": [
     [
@@ -22678,22 +22576,10 @@
     ]
   ],
   "7691b8f075264bbf": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["T3 ツールを ", ["count"], " 回検索しました"]
-      }
-    ]
+    ["count", "plural", { "other": ["T3 ツールを ", ["count"], " 回検索しました"] }]
   ],
   "8da6d26f2524bdc3": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["T3 ツールの検索を ", ["count"], " 回試みました"]
-      }
-    ]
+    ["count", "plural", { "other": ["T3 ツールの検索を ", ["count"], " 回試みました"] }]
   ],
   "0bbbf11cb77ddc50": [
     [
@@ -22768,22 +22654,8 @@
   "a0a40e4f3b7652dd": [["label"], "の項目"],
   "6bfbb7478e35f0f6": "辞書",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " (",
-        {
-          "i": 3,
-          "v": "v"
-        },
-        " 経由)"
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" (", { "i": 3, "v": "v" }, " 経由)"] }
   ],
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
@@ -22806,21 +22678,11 @@
     " オーナーの設定に従います。"
   ],
   "a21254b9f28477f8": [["repository"], " の ", ["label"], " アカウント"],
-  "ee6b90e6f14ca6b5": [
-    "デフォルト（",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    "）"
-  ],
+  "ee6b90e6f14ca6b5": ["デフォルト（", { "t": "RedactedLogin", "i": 1 }, "）"],
   "affaa9baf4210546": "デフォルト",
   "9074ac3bf0bf490a": [
     "このログインはサインインしていないため、",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " はデフォルトのアカウントを使用します。"
   ],
   "4e1b110c75783939": "上書きを解除",
@@ -22836,5 +22698,55 @@
   "db7510b9fd01d062": "上書き",
   "4b0d04596075e4c8": "すべてのリポジトリでデフォルトのアカウントを使用します。オーナーやリポジトリごとに別のログインを使うには、上書きを追加してください。",
   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
-  "d474542c17ada902": "上書きを追加"
+  "d474542c17ada902": "上書きを追加",
+  "b1d8ff924ddaaab5": "Could not save queued message",
+  "0294011f719614c2": "Queued message was removed",
+  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
+  "fcd2d9165abbfb78": "Queued message is already sending",
+  "7add5408f30060a7": "Failed to send queued message.",
+  "7a148df3fc54e2a6": "Queue message offline",
+  "fd725c56eb6b7c4f": "Could not retry queued message",
+  "237495fbfce302df": "Could not remove queued message",
+  "4f5dc9c8610b6401": "Failed to send",
+  "d3633b6afb287d83": "Queued offline",
+  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
+  "aae3d1668d3a0534": "Could not open offline message queue.",
+  "0fb46edb6857b148": "Could not save message to offline queue.",
+  "9694ae3866909042": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected"],
+        "other": [["count"], " messages queued until reconnected"]
+      }
+    ],
+    "; ",
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " needs retry."], "other": [["count"], " need retry."] }
+    ]
+  ],
+  "14fc401c8d5c5fe3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message queued until reconnected."],
+        "other": [["count"], " messages queued until reconnected."]
+      }
+    ]
+  ],
+  "151504880456d96a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued message needs retry."],
+        "other": [["count"], " queued messages need retry."]
+      }
+    ]
+  ],
+  "52de3409dd2c55b8": "Messages you send will queue until reconnected."
 }
