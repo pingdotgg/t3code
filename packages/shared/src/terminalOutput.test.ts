@@ -87,6 +87,7 @@ describe("appendTerminalOutput", () => {
     );
     expect(feed(["short\r\u001b[3C\u001b[9P"]).text).toBe("sho");
     expect(feed(["abcdefg\r\u001b[2P\u001b[P\u001b[0Px"]).text).toBe("xfg");
+    expect(feed(["abcdefg\r\u009bP\u001b[0m\u001b[P", "\u001b[Px"]).text).toBe("xefg");
   });
 
   it("moves to an absolute row without changing the column", () => {
