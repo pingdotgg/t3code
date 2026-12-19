@@ -472,11 +472,17 @@ export function deleteSidebarProjectSection(
   };
 }
 
+export interface SidebarProjectSectionPeer {
+  readonly storageKey: string;
+  readonly lookupKeys: readonly string[];
+}
+
 export function assignProjectToSidebarSection(
   rawConfig: SidebarProjectSectionsConfig,
   projectKey: string,
   sectionId: string | null,
   aliasKeysToClear: readonly string[] = [],
+  peers: readonly SidebarProjectSectionPeer[] = [],
 ): SidebarProjectSectionsConfig {
   const config = normalizeSidebarProjectSections(rawConfig);
   const key = projectKey.trim();
@@ -485,10 +491,29 @@ export function assignProjectToSidebarSection(
     return config;
   }
 
+  const otherStorageKeys = new Set(
+    peers.map((peer) => peer.storageKey).filter((storageKey) => storageKey !== key),
+  );
   const nextProjectSectionByKey = { ...config.projectSectionByKey };
+
   for (const alias of aliasKeysToClear) {
-    if (alias !== key) delete nextProjectSectionByKey[alias];
+    if (alias === key || otherStorageKeys.has(alias)) continue;
+    if (!Object.hasOwn(config.projectSectionByKey, alias)) continue;
+
+    // Before deleting a shared legacy alias key, materialize its section onto any sibling
+    // project group that still relies on this alias so untouched siblings never fall out.
+    for (const peer of peers) {
+      if (peer.storageKey === key) continue;
+      if (Object.hasOwn(nextProjectSectionByKey, peer.storageKey)) continue;
+      const peerMatch = resolveProjectSectionMatch(config, peer.lookupKeys);
+      if (peerMatch !== null && peerMatch.matchedKey === alias) {
+        nextProjectSectionByKey[peer.storageKey] = peerMatch.sectionId;
+      }
+    }
+
+    delete nextProjectSectionByKey[alias];
   }
+
   if (sectionId === null) {
     delete nextProjectSectionByKey[key];
   } else {
@@ -536,29 +561,31 @@ export function sidebarProjectSectionStorageKey(input: {
 /**
  * Returns ordered fallback keys for matching a project group's section assignment across
  * grouping-mode switches (`repository` / `repository_path` / `separate`) and multi-environment
- * scratch filtering.
+ * scratch filtering. Pass `otherStorageKeys` to skip fallback keys owned by other project groups.
  */
 export function sidebarProjectSectionLookupKeys(input: {
   readonly isScratch?: boolean | undefined;
   readonly projectKey: string;
   readonly settingsKey: string;
   readonly memberProjects: readonly SidebarProjectSectionKeyMember[];
+  readonly otherStorageKeys?: ReadonlySet<string> | undefined;
 }): string[] {
+  const storageKey = sidebarProjectSectionStorageKey(input);
   const keys: string[] = [];
-  const add = (value: string | null | undefined) => {
-    if (value && value.length > 0 && !keys.includes(value)) {
-      keys.push(value);
-    }
+  const add = (value: string | null | undefined, allowOwnedByOther = false) => {
+    if (!value || value.length === 0 || keys.includes(value)) return;
+    if (!allowOwnedByOther && value !== storageKey && input.otherStorageKeys?.has(value)) return;
+    keys.push(value);
   };
   if (input.isScratch) {
-    add(input.projectKey);
+    add(input.projectKey, true);
     add(input.settingsKey);
     for (const member of input.memberProjects) {
       add(member.physicalProjectKey);
     }
     return keys;
   }
-  add(input.settingsKey);
+  add(input.settingsKey, true);
   add(input.projectKey);
   for (const member of input.memberProjects) {
     add(member.physicalProjectKey);
@@ -601,16 +628,23 @@ export function canDropProjectOnProjectFolder(input: {
   return input.manualProjectOrder && input.draggedBucket === input.targetBucket;
 }
 
+function resolveProjectSectionMatch(
+  config: SidebarProjectSectionsConfig,
+  projectKeys: string | readonly string[],
+): { readonly matchedKey: string; readonly sectionId: string } | null {
+  const keys = typeof projectKeys === "string" ? [projectKeys] : projectKeys;
+  for (const key of keys) {
+    const sectionId = config.projectSectionByKey[key];
+    if (sectionId !== undefined) return { matchedKey: key, sectionId };
+  }
+  return null;
+}
+
 export function resolveProjectSectionId(
   config: SidebarProjectSectionsConfig,
   projectKeys: string | readonly string[],
 ): string | null {
-  const keys = typeof projectKeys === "string" ? [projectKeys] : projectKeys;
-  for (const key of keys) {
-    const sectionId = config.projectSectionByKey[key];
-    if (sectionId !== undefined) return sectionId;
-  }
-  return null;
+  return resolveProjectSectionMatch(config, projectKeys)?.sectionId ?? null;
 }
 
 function defaultMatchesSearch(text: string, query: string): boolean {

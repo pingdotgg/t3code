@@ -3,14 +3,15 @@ import {
   DEFAULT_SIDEBAR_PROJECT_SECTIONS,
   type SidebarProjectSectionsConfig,
 } from "@t3tools/contracts";
-import * as Equal from "effect/Equal";
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
 
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
 import { useUpdatePrimarySettings } from "./useSettings";
 import { primaryServerSettingsAtom } from "../state/server";
 import { normalizeSidebarProjectSections } from "../sidebarProjectSections";
+
+const OPTIMISTIC_SYNC_TIMEOUT_MS = 4_000;
 
 function sameSectionsConfig(
   left: SidebarProjectSectionsConfig,
@@ -44,22 +45,174 @@ function sameSectionsConfig(
 const primarySidebarProjectSectionsAtom = Atom.make(
   (get): SidebarProjectSectionsConfig =>
     get(primaryServerSettingsAtom).sidebarProjectSections ?? DEFAULT_SIDEBAR_PROJECT_SECTIONS,
-).pipe(Atom.withLabel("primary-sidebar-project-sections"), Atom.withEquality(Equal.equals));
+).pipe(Atom.withLabel("primary-sidebar-project-sections"), Atom.withEquality(sameSectionsConfig));
 
 interface OptimisticSectionsState {
   readonly latestSeq: number;
   readonly inFlightCount: number;
+  readonly baseServerConfig: SidebarProjectSectionsConfig | null;
   readonly pendingConfig: SidebarProjectSectionsConfig | null;
-  /** Snapshot of `serverConfig` when the latest write settled, to keep optimistic state until the stream catches up. */
-  readonly settledBaseConfig: SidebarProjectSectionsConfig | null;
+  readonly supersededConfigs: readonly SidebarProjectSectionsConfig[];
+  readonly awaitingStreamEcho: boolean;
 }
 
-const useOptimisticSectionsStore = create<OptimisticSectionsState>(() => ({
+const INITIAL_OPTIMISTIC_STATE: OptimisticSectionsState = {
   latestSeq: 0,
   inFlightCount: 0,
+  baseServerConfig: null,
   pendingConfig: null,
-  settledBaseConfig: null,
-}));
+  supersededConfigs: [],
+  awaitingStreamEcho: false,
+};
+
+export function createSidebarProjectSectionsOptimisticController(deps: {
+  readonly readServerConfig: () => SidebarProjectSectionsConfig;
+  readonly subscribeServerConfig: (
+    listener: (next: SidebarProjectSectionsConfig) => void,
+  ) => () => void;
+  readonly timeoutMs?: number;
+}) {
+  const timeoutMs = deps.timeoutMs ?? OPTIMISTIC_SYNC_TIMEOUT_MS;
+  const store = create<OptimisticSectionsState>(() => INITIAL_OPTIMISTIC_STATE);
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribeStream: (() => void) | null = null;
+
+  const clearFallbackTimer = () => {
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+  };
+
+  const clearOptimisticState = (inFlightCount = 0) => {
+    clearFallbackTimer();
+    store.setState({
+      inFlightCount,
+      baseServerConfig: null,
+      pendingConfig: null,
+      supersededConfigs: [],
+      awaitingStreamEcho: false,
+    });
+  };
+
+  const isStaleServerValue = (
+    serverValue: SidebarProjectSectionsConfig,
+    state: OptimisticSectionsState,
+  ): boolean => {
+    if (state.pendingConfig === null) return false;
+    if (sameSectionsConfig(serverValue, state.pendingConfig)) return false;
+    if (
+      state.baseServerConfig !== null &&
+      sameSectionsConfig(serverValue, state.baseServerConfig)
+    ) {
+      return true;
+    }
+    return state.supersededConfigs.some((prior) => sameSectionsConfig(serverValue, prior));
+  };
+
+  const ensureStreamSubscription = () => {
+    if (unsubscribeStream !== null) return;
+    unsubscribeStream = deps.subscribeServerConfig((rawServer) => {
+      const state = store.getState();
+      if (state.pendingConfig === null || state.inFlightCount > 0 || !state.awaitingStreamEcho) {
+        return;
+      }
+      const nextServer = normalizeSidebarProjectSections(rawServer);
+      if (!isStaleServerValue(nextServer, state)) {
+        clearOptimisticState(0);
+      }
+    });
+  };
+
+  const beginSave = (next: SidebarProjectSectionsConfig) => {
+    ensureStreamSubscription();
+    clearFallbackTimer();
+    const normalized = normalizeSidebarProjectSections(next);
+    const prev = store.getState();
+    const seq = prev.latestSeq + 1;
+    const baseServerConfig =
+      prev.inFlightCount === 0 && !prev.awaitingStreamEcho
+        ? normalizeSidebarProjectSections(deps.readServerConfig())
+        : (prev.baseServerConfig ?? normalizeSidebarProjectSections(deps.readServerConfig()));
+    const supersededConfigs =
+      prev.pendingConfig !== null && (prev.inFlightCount > 0 || prev.awaitingStreamEcho)
+        ? [...prev.supersededConfigs, prev.pendingConfig]
+        : [];
+    store.setState({
+      latestSeq: seq,
+      inFlightCount: prev.inFlightCount + 1,
+      baseServerConfig,
+      pendingConfig: normalized,
+      supersededConfigs,
+      awaitingStreamEcho: false,
+    });
+    return { seq, normalized };
+  };
+
+  const markSaved = (seq: number) => {
+    const current = store.getState();
+    const nextInFlight = Math.max(0, current.inFlightCount - 1);
+    if (nextInFlight > 0) {
+      store.setState({ inFlightCount: nextInFlight });
+      return;
+    }
+    const liveServer = normalizeSidebarProjectSections(deps.readServerConfig());
+    if (!isStaleServerValue(liveServer, current)) {
+      clearOptimisticState(0);
+      return;
+    }
+
+    store.setState({
+      inFlightCount: 0,
+      awaitingStreamEcho: true,
+    });
+    clearFallbackTimer();
+    fallbackTimer = setTimeout(() => {
+      fallbackTimer = null;
+      const latest = store.getState();
+      if (latest.latestSeq === seq && latest.inFlightCount === 0 && latest.awaitingStreamEcho) {
+        clearOptimisticState(0);
+      }
+    }, timeoutMs);
+  };
+
+  const markFailed = (seq: number) => {
+    const current = store.getState();
+    const nextInFlight = Math.max(0, current.inFlightCount - 1);
+    if (current.latestSeq === seq) {
+      clearOptimisticState(nextInFlight);
+    } else {
+      store.setState({ inFlightCount: nextInFlight });
+    }
+  };
+
+  const resolveConfig = (
+    serverConfig: SidebarProjectSectionsConfig,
+  ): SidebarProjectSectionsConfig =>
+    store.getState().pendingConfig ?? normalizeSidebarProjectSections(serverConfig);
+
+  const dispose = () => {
+    clearFallbackTimer();
+    unsubscribeStream?.();
+    unsubscribeStream = null;
+    store.setState(INITIAL_OPTIMISTIC_STATE);
+  };
+
+  return {
+    store,
+    beginSave,
+    markSaved,
+    markFailed,
+    resolveConfig,
+    dispose,
+  };
+}
+
+const defaultOptimisticController = createSidebarProjectSectionsOptimisticController({
+  readServerConfig: () => appAtomRegistry.get(primarySidebarProjectSectionsAtom),
+  subscribeServerConfig: (listener) =>
+    subscribeAtomChanges(primarySidebarProjectSectionsAtom, listener),
+});
 
 export function useSidebarProjectSections(): {
   readonly config: SidebarProjectSectionsConfig;
@@ -69,71 +222,25 @@ export function useSidebarProjectSections(): {
   ) => void;
 } {
   const serverConfig = useAtomValue(primarySidebarProjectSectionsAtom);
-  const optimistic = useOptimisticSectionsStore();
+  const pendingConfig = defaultOptimisticController.store((state) => state.pendingConfig);
   const updatePrimarySettings = useUpdatePrimarySettings();
 
-  const normalizedServer = normalizeSidebarProjectSections(serverConfig);
-
-  let effectiveConfig = normalizedServer;
-  if (optimistic.pendingConfig !== null) {
-    if (optimistic.inFlightCount > 0) {
-      // While any write is in flight, hold the latest optimistic snapshot so older acks
-      // or unrelated ServerSettings updates never flash stale state.
-      effectiveConfig = optimistic.pendingConfig;
-    } else if (
-      !sameSectionsConfig(normalizedServer, optimistic.pendingConfig) &&
-      optimistic.settledBaseConfig !== null &&
-      sameSectionsConfig(normalizedServer, optimistic.settledBaseConfig)
-    ) {
-      // Latest write succeeded; keep showing it briefly until the config stream delivers it.
-      effectiveConfig = optimistic.pendingConfig;
-    }
-  }
+  const effectiveConfig = pendingConfig ?? normalizeSidebarProjectSections(serverConfig);
 
   const saveConfig = (
     next: SidebarProjectSectionsConfig,
     options?: { readonly onSaved?: () => void; readonly onFailed?: () => void },
   ) => {
-    const normalized = normalizeSidebarProjectSections(next);
-    const prevState = useOptimisticSectionsStore.getState();
-    const seq = prevState.latestSeq + 1;
-    useOptimisticSectionsStore.setState({
-      latestSeq: seq,
-      inFlightCount: prevState.inFlightCount + 1,
-      pendingConfig: normalized,
-      settledBaseConfig: null,
-    });
+    const { seq, normalized } = defaultOptimisticController.beginSave(next);
     updatePrimarySettings(
       { sidebarProjectSections: normalized },
       {
         onSaved: () => {
-          const current = useOptimisticSectionsStore.getState();
-          const nextInFlight = Math.max(0, current.inFlightCount - 1);
-          const liveServer = normalizeSidebarProjectSections(
-            appAtomRegistry.get(primarySidebarProjectSectionsAtom),
-          );
-          useOptimisticSectionsStore.setState({
-            inFlightCount: nextInFlight,
-            ...(current.latestSeq === seq && nextInFlight === 0
-              ? { settledBaseConfig: liveServer }
-              : {}),
-          });
+          defaultOptimisticController.markSaved(seq);
           options?.onSaved?.();
         },
         onFailed: () => {
-          const current = useOptimisticSectionsStore.getState();
-          const nextInFlight = Math.max(0, current.inFlightCount - 1);
-          if (current.latestSeq === seq) {
-            useOptimisticSectionsStore.setState({
-              inFlightCount: nextInFlight,
-              pendingConfig: null,
-              settledBaseConfig: null,
-            });
-          } else {
-            useOptimisticSectionsStore.setState({
-              inFlightCount: nextInFlight,
-            });
-          }
+          defaultOptimisticController.markFailed(seq);
           options?.onFailed?.();
         },
       },

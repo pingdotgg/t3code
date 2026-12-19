@@ -462,4 +462,200 @@ describe("sidebarProjectSections", () => {
       }),
     ).toBe(true);
   });
+
+  it("does not let repository_path subfolders borrow or clear the repository root section key", () => {
+    const config: SidebarProjectSectionsConfig = {
+      sections: [
+        { id: "core", name: "Core", parentId: null, order: 0 },
+        { id: "web", name: "Web", parentId: null, order: 1 },
+      ],
+      projectSectionByKey: {},
+    };
+    const rootMember = {
+      environmentId: EnvironmentId.make("local"),
+      id: ProjectId.make("mono-root"),
+      workspaceRoot: "/projects/mono",
+      physicalProjectKey: "local:/projects/mono",
+      repositoryIdentity: {
+        canonicalKey: "github.com/org/mono",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/mono.git",
+        },
+        displayName: "org/mono",
+        provider: SourceControlProviderKind.make("github"),
+        owner: "org",
+        name: "mono",
+        rootPath: "/projects/mono",
+        relativePath: null,
+      },
+    };
+    const subMember = {
+      environmentId: EnvironmentId.make("local"),
+      id: ProjectId.make("mono-web"),
+      workspaceRoot: "/projects/mono/apps/web",
+      physicalProjectKey: "local:/projects/mono/apps/web",
+      repositoryIdentity: {
+        canonicalKey: "github.com/org/mono",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/mono.git",
+        },
+        displayName: "org/mono",
+        provider: SourceControlProviderKind.make("github"),
+        owner: "org",
+        name: "mono",
+        rootPath: "/projects/mono",
+        relativePath: "apps/web",
+      },
+    };
+
+    const rootStorageKey = "github.com/org/mono";
+    const subStorageKey = "github.com/org/mono::apps/web";
+
+    const rootLookup = sidebarProjectSectionLookupKeys({
+      projectKey: rootStorageKey,
+      settingsKey: rootStorageKey,
+      memberProjects: [rootMember],
+      otherStorageKeys: new Set([subStorageKey]),
+    });
+    const subLookup = sidebarProjectSectionLookupKeys({
+      projectKey: subStorageKey,
+      settingsKey: subStorageKey,
+      memberProjects: [subMember],
+      otherStorageKeys: new Set([rootStorageKey]),
+    });
+    const peers = [
+      { storageKey: rootStorageKey, lookupKeys: rootLookup },
+      { storageKey: subStorageKey, lookupKeys: subLookup },
+    ];
+
+    // Subfolder lookup must skip root's storageKey so root assignment never hijacks apps/web.
+    expect(subLookup).not.toContain(rootStorageKey);
+
+    const withRootInCore = assignProjectToSidebarSection(
+      config,
+      rootStorageKey,
+      "core",
+      rootLookup,
+      peers,
+    );
+    expect(resolveProjectSectionId(withRootInCore, rootLookup)).toBe("core");
+    expect(resolveProjectSectionId(withRootInCore, subLookup)).toBeNull();
+
+    // Moving apps/web to Web or back to top level must never delete root's key even if passed as alias.
+    const withSubInWeb = assignProjectToSidebarSection(
+      withRootInCore,
+      subStorageKey,
+      "web",
+      [...subLookup, rootStorageKey],
+      peers,
+    );
+    expect(resolveProjectSectionId(withSubInWeb, rootLookup)).toBe("core");
+    expect(resolveProjectSectionId(withSubInWeb, subLookup)).toBe("web");
+
+    const withSubAtTop = assignProjectToSidebarSection(
+      withSubInWeb,
+      subStorageKey,
+      null,
+      [...subLookup, rootStorageKey],
+      peers,
+    );
+    expect(resolveProjectSectionId(withSubAtTop, rootLookup)).toBe("core");
+    expect(resolveProjectSectionId(withSubAtTop, subLookup)).toBeNull();
+  });
+
+  it("materializes shared legacy repo keys onto untouched separate-mode siblings before cleanup", () => {
+    const repoIdentity = {
+      canonicalKey: "github.com/org/mono",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/org/mono.git",
+      },
+      displayName: "org/mono",
+      provider: SourceControlProviderKind.make("github"),
+      owner: "org",
+      name: "mono",
+      rootPath: "/projects/mono",
+      relativePath: null,
+    };
+    const localStorageKey = "local:/projects/mono";
+    const vpsStorageKey = "vps:/projects/mono";
+    const localLookup = sidebarProjectSectionLookupKeys({
+      projectKey: localStorageKey,
+      settingsKey: localStorageKey,
+      memberProjects: [
+        {
+          environmentId: EnvironmentId.make("local"),
+          id: ProjectId.make("mono-local"),
+          workspaceRoot: "/projects/mono",
+          physicalProjectKey: localStorageKey,
+          repositoryIdentity: repoIdentity,
+        },
+      ],
+      otherStorageKeys: new Set([vpsStorageKey]),
+    });
+    const vpsLookup = sidebarProjectSectionLookupKeys({
+      projectKey: vpsStorageKey,
+      settingsKey: vpsStorageKey,
+      memberProjects: [
+        {
+          environmentId: EnvironmentId.make("vps"),
+          id: ProjectId.make("mono-vps"),
+          workspaceRoot: "/projects/mono",
+          physicalProjectKey: vpsStorageKey,
+          repositoryIdentity: repoIdentity,
+        },
+      ],
+      otherStorageKeys: new Set([localStorageKey]),
+    });
+    const peers = [
+      { storageKey: localStorageKey, lookupKeys: localLookup },
+      { storageKey: vpsStorageKey, lookupKeys: vpsLookup },
+    ];
+
+    const initial: SidebarProjectSectionsConfig = {
+      sections: [
+        { id: "work", name: "Work", parentId: null, order: 0 },
+        { id: "personal", name: "Personal", parentId: null, order: 1 },
+      ],
+      projectSectionByKey: {
+        "github.com/org/mono": "work",
+      },
+    };
+    expect(resolveProjectSectionId(initial, localLookup)).toBe("work");
+    expect(resolveProjectSectionId(initial, vpsLookup)).toBe("work");
+
+    // Moving only local to Personal preserves vps in Work and clears the shared repo key.
+    const movedToPersonal = assignProjectToSidebarSection(
+      initial,
+      localStorageKey,
+      "personal",
+      localLookup,
+      peers,
+    );
+    expect(movedToPersonal.projectSectionByKey).toEqual({
+      [localStorageKey]: "personal",
+      [vpsStorageKey]: "work",
+    });
+    expect(resolveProjectSectionId(movedToPersonal, localLookup)).toBe("personal");
+    expect(resolveProjectSectionId(movedToPersonal, vpsLookup)).toBe("work");
+
+    // Moving only local to top level also preserves vps in Work.
+    const movedToTop = assignProjectToSidebarSection(
+      initial,
+      localStorageKey,
+      null,
+      localLookup,
+      peers,
+    );
+    expect(movedToTop.projectSectionByKey).toEqual({
+      [vpsStorageKey]: "work",
+    });
+    expect(resolveProjectSectionId(movedToTop, localLookup)).toBeNull();
+    expect(resolveProjectSectionId(movedToTop, vpsLookup)).toBe("work");
+  });
 });

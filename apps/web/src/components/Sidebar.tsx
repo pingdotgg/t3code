@@ -125,6 +125,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  buildProjectGroups,
   isSubfolderOfRepositoryGroup,
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -1498,16 +1499,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const sidebarSectionExpandedById = useUiStateStore((store) => store.sidebarSectionExpandedById);
   const setSidebarSectionExpanded = useUiStateStore((store) => store.setSidebarSectionExpanded);
   const hasProjectSections = projectSectionsConfig.sections.length > 0;
-  const projectSectionLookupKeys = (group: SidebarProjectSnapshot): readonly string[] => {
-    const settingsKey = getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
-    return sidebarProjectSectionLookupKeys({
-      isScratch: group.isScratch,
-      projectKey: group.projectKey,
-      settingsKey,
-      memberProjects: group.memberProjects,
-    });
-  };
-  const projectSectionLookupKeysStable = useStableCallback(projectSectionLookupKeys);
   const projectSectionStorageKey = (group: SidebarProjectSnapshot): string => {
     const settingsKey = getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
     return sidebarProjectSectionStorageKey({
@@ -1515,6 +1506,65 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectKey: group.projectKey,
       settingsKey,
     });
+  };
+  const unfilteredProjectGroups =
+    excludedEnvironmentIds.size === 0
+      ? []
+      : buildProjectGroups({
+          projects,
+          groupScratchProjects: true,
+          settings: projectGroupingSettings,
+          preferredEnvironmentId: primaryEnvironmentId,
+        });
+  const allProjectStorageKeys = new Set([
+    ...projectGroups.map(projectSectionStorageKey),
+    ...unfilteredProjectGroups.map((group) => group.key),
+  ]);
+  const projectSectionLookupKeys = (group: SidebarProjectSnapshot): readonly string[] => {
+    const settingsKey = getSidebarProjectSettingsKey(group, projectGroupingSettings, projects);
+    const ownStorageKey = sidebarProjectSectionStorageKey({
+      isScratch: group.isScratch,
+      projectKey: group.projectKey,
+      settingsKey,
+    });
+    const otherStorageKeys = new Set(allProjectStorageKeys);
+    otherStorageKeys.delete(ownStorageKey);
+    return sidebarProjectSectionLookupKeys({
+      isScratch: group.isScratch,
+      projectKey: group.projectKey,
+      settingsKey,
+      memberProjects: group.memberProjects,
+      otherStorageKeys,
+    });
+  };
+  const projectSectionLookupKeysStable = useStableCallback(projectSectionLookupKeys);
+  const projectSectionPeers = () => {
+    const peers = projectGroups.map((candidate) => ({
+      storageKey: projectSectionStorageKey(candidate),
+      lookupKeys: projectSectionLookupKeys(candidate),
+    }));
+    if (unfilteredProjectGroups.length === 0) return peers;
+    const seen = new Set(peers.map((peer) => peer.storageKey));
+    for (const group of unfilteredProjectGroups) {
+      if (seen.has(group.key)) continue;
+      seen.add(group.key);
+      const otherStorageKeys = new Set(allProjectStorageKeys);
+      otherStorageKeys.delete(group.key);
+      peers.push({
+        storageKey: group.key,
+        lookupKeys: sidebarProjectSectionLookupKeys({
+          isScratch: group.representative.isScratch,
+          projectKey: group.key,
+          settingsKey: group.key,
+          memberProjects: group.members.map(({ physicalProjectKey, project }) => ({
+            ...project,
+            physicalProjectKey,
+          })),
+          otherStorageKeys,
+        }),
+      });
+    }
+    return peers;
   };
   const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
   const [draggedSectionId, setDraggedSectionId] = useState<string | null>(null);
@@ -1539,6 +1589,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         storageKey,
         sectionId,
         aliasKeys,
+        projectSectionPeers(),
       );
       if (sectionId !== null) {
         setSidebarSectionExpanded(sectionId, true);
@@ -1759,6 +1810,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               parentId: null,
               assignProjectKey: projectSectionStorageKey(group),
               assignProjectAliasKeys: projectSectionLookupKeys(group),
+              assignProjectPeers: projectSectionPeers(),
             });
           } else {
             assignProjectGroupToSection(group, sectionAction.sectionId);

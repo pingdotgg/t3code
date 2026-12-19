@@ -15,6 +15,7 @@ import {
   addSidebarProjectSection,
   assignProjectToSidebarSection,
   deleteSidebarProjectSection,
+  type SidebarProjectSectionPeer,
   updateSidebarProjectSection,
 } from "../../sidebarProjectSections";
 import { useUiStateStore } from "../../uiStateStore";
@@ -39,6 +40,7 @@ export type SidebarProjectSectionDialogRequest =
       /** If provided, moves this project key into the newly created section right away. */
       readonly assignProjectKey?: string;
       readonly assignProjectAliasKeys?: readonly string[];
+      readonly assignProjectPeers?: readonly SidebarProjectSectionPeer[];
     }
   | {
       readonly kind: "edit";
@@ -140,6 +142,7 @@ function SidebarProjectSectionDialog({
         request.assignProjectKey,
         newId,
         request.assignProjectAliasKeys ?? [],
+        request.assignProjectPeers ?? [],
       );
     }
     if (request.parentId !== null) {
