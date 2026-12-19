@@ -114,16 +114,17 @@ const requiredChecksPullRequest = {
   merged_at: null,
   labels: [],
 };
-const requiredChecksStatuses = [
-  ["ci/required-build", "success"],
-  ["ci/optional-lint", "failure"],
-].map(([context, status]) => ({
+const forgejoStatus = (context: string, status: string, description: string | null = null) => ({
   context,
   status,
-  description: null,
+  description,
   target_url: null,
   updated_at: "2026-10-12T00:00:00Z",
-}));
+});
+const requiredChecksStatuses = [
+  forgejoStatus("ci/required-build", "success"),
+  forgejoStatus("ci/optional-lint", "failure"),
+];
 
 const requiredChecksInput = {
   cwd: "/repo",
@@ -159,6 +160,37 @@ const requiredChecksLayer = (
       }
     },
   });
+
+it.effect("keeps a required merge queue warning neutral on detail and checks reads", () =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const detail = yield* provider.getChangeRequest(requiredChecksInput);
+    const refreshed = yield* provider.getChangeRequestChecks!(requiredChecksInput);
+    for (const { checks } of [detail, refreshed]) {
+      assert.strictEqual(checks.filter((check) => check.status === "success").length, 8);
+      assert.deepStrictEqual(
+        checks.find((check) => check.name === "gitea-mq"),
+        {
+          name: "gitea-mq",
+          status: "neutral",
+          required: true,
+          description: "Waiting to be queued for merge",
+          url: null,
+        },
+      );
+    }
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({ enable_status_check: true, status_check_contexts: ["gitea-mq"] }),
+        [
+          ...Array.from({ length: 8 }, (_, i) => forgejoStatus(`ci/${i}`, "success")),
+          forgejoStatus("gitea-mq", "warning", "Waiting to be queued for merge"),
+        ],
+      ),
+    ),
+  ),
+);
 
 it.effect.each([
   ["ci/required-*", "ci/required-deploy"],

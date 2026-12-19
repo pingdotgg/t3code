@@ -5,6 +5,7 @@ import {
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestCheckNeedsAction } from "@t3tools/client-runtime/pull-request-checks";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -167,6 +168,7 @@ import {
   readableFailure,
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
+  pullRequestChecksState,
   resolvePullRequestViewerReview,
   allowsSinglePullRequestMerge,
   resolveBaseFreshness,
@@ -191,7 +193,6 @@ import {
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
-  pullRequestChecksState,
   pullRequestChecksStatePresentation,
   pullRequestReviewOutcomeToneClassName,
   resolvePullRequestState,
@@ -1641,13 +1642,13 @@ export function PullRequestDetailPanel({
   );
   const can = (action: PullRequestAction) =>
     detail !== null && canPerformPullRequestAction(detail, action);
-  const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
+  const detailChecksState = detail ? pullRequestChecksState(detail.checks, detail.provider) : null;
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
-  // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
+  // List rollups can omit approvals and required warnings. Only refreshed checks can clear them.
   const checksState =
     latestChecksState !== "failing" &&
-    detail?.checks.some((check) => check.status === "action-required")
+    detail?.checks.some((check) => pullRequestCheckNeedsAction(check, detail.provider))
       ? "pending"
       : latestChecksState;
   const checksStale = checksState !== detailChecksState;
@@ -1705,7 +1706,7 @@ export function PullRequestDetailPanel({
       ? gt`No checks reported`
       : pullRequestChecksStatePresentation(checksState, resolve).label
     : detail
-      ? summarizePullRequestChecks(detail.checks, resolve)
+      ? summarizePullRequestChecks(detail.checks, resolve, detail.provider)
       : null;
   const reviewOutcomes =
     detail &&
@@ -2243,6 +2244,7 @@ export function PullRequestDetailPanel({
                     checksState !== null ? (
                       <PullRequestChecksPopover
                         checks={detail.checks}
+                        provider={detail.provider}
                         stale={checksStale}
                         checksState={checksState}
                         threadRef={threadRef}

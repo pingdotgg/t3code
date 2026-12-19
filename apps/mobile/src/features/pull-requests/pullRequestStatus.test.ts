@@ -3,6 +3,7 @@ import type {
   PullRequestCheck,
   PullRequestComment,
 } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 
@@ -87,12 +88,25 @@ describe("mobile overview review status", () => {
 });
 
 describe("mobile overview check status", () => {
-  it("prioritizes failed checks while others are running", () => {
+  it("shows a required Forgejo warning as awaiting action after CI passes", () => {
     expect(
-      pullRequestChecksSummary({ checks: [check("success"), check("pending"), check("failure")] }),
+      pullRequestChecksSummary({
+        provider: SourceControlProviderKind.make("forgejo"),
+        checks: [check("success"), { ...check("neutral"), required: true }],
+      }),
+    ).toMatchObject({ title: "Checks need attention", count: "1 awaiting action" });
+  });
+
+  it("prioritizes failed checks while others are running", () => {
+    const provider = SourceControlProviderKind.make("github");
+    expect(
+      pullRequestChecksSummary({
+        provider,
+        checks: [check("success"), check("pending"), check("failure")],
+      }),
     ).toMatchObject({ title: "1 check failing", count: "1 of 3" });
     expect(
-      pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
+      pullRequestChecksSummary({ provider, checks: [check("success"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
   });
 });

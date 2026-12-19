@@ -10,7 +10,9 @@ import type {
   PullRequestReviewDecision,
   PullRequestState,
 } from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { pullRequestCheckNeedsAction } from "@t3tools/client-runtime/pull-request-checks";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -324,16 +326,6 @@ export function pullRequestChecksStatePresentation(
   return { ...presentation, label: resolve(presentation.label) };
 }
 
-export function pullRequestChecksState(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState | null {
-  if (checks.length === 0) return null;
-  const statuses = new Set(checks.map((check) => check.status));
-  if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
-  if (statuses.has("pending") || statuses.has("action-required")) return "pending";
-  return statuses.has("success") ? "passing" : null;
-}
-
 const REVIEW_OUTCOME_PRESENTATION = {
   approved: {
     label: msg({ context: "review outcome" })`Approved`,
@@ -643,6 +635,7 @@ export function PullRequestMetaLine({
 export function pullRequestChecksCountLabel(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
+  provider?: SourceControlProviderKind,
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
@@ -658,7 +651,9 @@ export function pullRequestChecksCountLabel(
       )}`,
     );
   }
-  const awaitingAction = count(["action-required"]);
+  const awaitingAction = checks.filter((check) =>
+    pullRequestCheckNeedsAction(check, provider),
+  ).length;
   if (awaitingAction > 0) {
     return resolve(
       msg`${plural(
@@ -688,9 +683,10 @@ export function pullRequestChecksCountLabel(
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
+  provider?: SourceControlProviderKind,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
-  const actionRequired = checks.filter((check) => check.status === "action-required");
+  const actionRequired = checks.filter((check) => pullRequestCheckNeedsAction(check, provider));
   const workflowApprovalRequired = actionRequired.filter(isWorkflowApprovalCheck).length;
   const otherActionRequired = actionRequired.length - workflowApprovalRequired;
   const failed = checks.filter(

@@ -139,6 +139,8 @@ export const definition = defineSourceControl({
   authorProfileUrl: () => null,
   hardLineBreaks: true,
   githubEmoji: true,
+  // A queue such as gitea-mq reports a warning until someone schedules the merge.
+  requiredNeutralChecksBlockMerge: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,

@@ -655,6 +655,23 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  it("releases a checks watch when CI finishes with a required neutral merge queue check", () => {
+    const queue = { ...check("gitea-mq", "neutral"), required: true };
+    const running = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ checks: [check("ci", "pending"), queue] }),
+      noRemarks,
+    );
+    assert.isTrue(running.next.checksPending);
+    const finished = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [check("ci", "success"), queue] }),
+      noRemarks,
+    );
+    assert.isFalse(finished.next.checksPending);
+    assert.deepEqual(finished.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+  });
+
   it("reports passed once the required checks pass, whatever the others do", () => {
     const required = (name: string, status: PullRequestCheck["status"]) => ({
       ...check(name, status),

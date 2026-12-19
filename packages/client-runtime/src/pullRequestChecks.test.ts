@@ -1,12 +1,34 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import {
+  preferredPullRequestMergeAction,
+  resolvePullRequestDetailChecks,
+} from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
 
 describe("resolvePullRequestDetailChecks", () => {
+  it("prefers auto-merge until a required Forgejo warning clears on refresh", () => {
+    const ci: PullRequestCheck = { name: "ci", status: "success", description: null, url: null };
+    const queue: PullRequestCheck = { ...ci, name: "gitea-mq", required: true, status: "neutral" };
+    const waiting = detail({
+      provider: SourceControlProviderKind.make("forgejo"),
+      autoMergeEnabled: false,
+      checks: [ci, queue],
+    });
+    expect(preferredPullRequestMergeAction(waiting, true)).toBe("enable-auto-merge");
+    expect(preferredPullRequestMergeAction(waiting, false)).toBe("merge");
+    const ready = resolvePullRequestDetailChecks(
+      waiting,
+      { state: "open", checks: [ci, { ...queue, status: "success" }] },
+      true,
+    );
+    expect(preferredPullRequestMergeAction(ready!, true)).toBe("merge");
+  });
+
   it("uses fresh checks for detail counts without replacing other PR fields", () => {
     const pending = (name: string): PullRequestCheck => ({
       name,

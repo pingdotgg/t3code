@@ -6,6 +6,8 @@ import type {
   PullRequestChecksState,
   PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { pullRequestCheckNeedsAction } from "@t3tools/client-runtime/pull-request-checks";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -54,21 +56,29 @@ function LazyChecksBody({
       </p>
     );
   }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
+  return (
+    <ChecksBody
+      checks={detailQuery.data.checks}
+      provider={detailQuery.data.provider}
+      threadRef={threadRef}
+    />
+  );
 }
 
 function ChecksBody({
   checks,
+  provider,
   threadRef,
 }: {
   checks: ReadonlyArray<PullRequestCheck>;
+  provider?: SourceControlProviderKind | undefined;
   threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
   const [showAll, setShowAll] = useState(false);
-  const { attention, running, completed } = groupPullRequestChecks(checks);
+  const { attention, running, completed } = groupPullRequestChecks(checks, provider);
   const canCollapse = attention.length + running.length > 0 && completed.length > 0;
   const visibleChecks = [...attention, ...running, ...(showAll || !canCollapse ? completed : [])];
   const hasDetails = visibleChecks.some((check) => check.url !== null);
@@ -148,6 +158,7 @@ function ChecksBody({
 export function PullRequestChecksPopover({
   checksState,
   checks,
+  provider,
   stale = false,
   environmentId,
   reference,
@@ -160,6 +171,7 @@ export function PullRequestChecksPopover({
 }: {
   checksState: PullRequestChecksState;
   checks?: ReadonlyArray<PullRequestCheck>;
+  provider?: SourceControlProviderKind | undefined;
   stale?: boolean;
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
@@ -176,10 +188,10 @@ export function PullRequestChecksPopover({
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
-    checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+    checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve, provider);
   const countLabel =
     variant === "count" && checks !== undefined
-      ? pullRequestChecksCountLabel(checks, resolve)
+      ? pullRequestChecksCountLabel(checks, resolve, provider)
       : null;
   return (
     <Popover
@@ -223,8 +235,8 @@ export function PullRequestChecksPopover({
         {variant === "count" &&
         checksState === "pending" &&
         !stale &&
-        checks !== undefined &&
-        !checks.some((check) => check.status === "action-required") ? (
+        checks?.some((check) => check.status === "pending") &&
+        !checks.some((check) => pullRequestCheckNeedsAction(check, provider)) ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (
           <presentation.Icon
@@ -259,7 +271,7 @@ export function PullRequestChecksPopover({
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
         ) : checks !== undefined ? (
-          <ChecksBody checks={checks} threadRef={threadRef} />
+          <ChecksBody checks={checks} provider={provider} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <LazyChecksBody
             environmentId={environmentId}

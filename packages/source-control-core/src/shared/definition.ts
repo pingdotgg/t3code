@@ -394,6 +394,8 @@ export interface SourceControlDefinition {
   readonly pageRelativeLinks?: boolean;
   /** True when activity alone cannot reliably tell whether the viewer has approved. */
   readonly omitsReviewVerdicts?: boolean;
+  /** A required neutral check has finished but does not satisfy this host's merge policy. */
+  readonly requiredNeutralChecksBlockMerge?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
   readonly changeRequestArtifactsUrl?: (changeRequestUrl: string) => string | null;

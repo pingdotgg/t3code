@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { preferredPullRequestMergeAction } from "@t3tools/client-runtime/pull-request-checks";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -183,6 +184,10 @@ export function PullRequestMergeControls(props: {
       (stack.stack ? stackAutoMerge && scope !== null && !scope.reason : canMergeSingle)) &&
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
+  const canTriggerAutoMerge = !pr.mergeQueue && method !== undefined && canAutoMerge;
+  const primaryAction = preferredPullRequestMergeAction(pr, canTriggerAutoMerge);
+  const primaryLabel = primaryAction === "enable-auto-merge" ? gt`Enable auto-merge` : label;
+  const canTriggerPrimary = primaryAction === "enable-auto-merge" ? canTriggerAutoMerge : canMerge;
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -361,20 +366,20 @@ export function PullRequestMergeControls(props: {
             ? gt`Working…`
             : !permissions.connected
               ? gt`Reconnect to merge`
-              : (status?.label ?? label)
+              : (status?.label ?? primaryLabel)
         }
         accessibilityLabel={
           status
             ? status.label
             : scope
-              ? pullRequestStackMergeLabel(label, scope.layers.length, pr.number, m)
-              : label
+              ? pullRequestStackMergeLabel(primaryLabel, scope.layers.length, pr.number, m)
+              : primaryLabel
         }
-        icon={status?.icon ?? PullRequestGlyph.merged}
-        disabled={status?.action ? stateAction.busy : !canMerge || status !== null}
+        icon={status?.icon ?? PR_ACTION_ICONS[primaryAction]}
+        disabled={status?.action ? stateAction.busy : !canTriggerPrimary || status !== null}
         loading={busy || stateAction.busy || (!status?.action && checkingStack)}
         onPress={() =>
-          status?.action ? void stateAction.perform(status.action) : confirm("merge")
+          status?.action ? void stateAction.perform(status.action) : confirm(primaryAction)
         }
         menuTitle={gt`Merge options`}
         actions={
@@ -387,7 +392,16 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
-                ...(canAutoMerge
+                ...(primaryAction === "enable-auto-merge" && canMerge
+                  ? [
+                      {
+                        id: "merge-now",
+                        title: label,
+                        image: PullRequestGlyph.merged,
+                      },
+                    ]
+                  : []),
+                ...(canAutoMerge && primaryAction !== autoAction
                   ? [
                       {
                         id: autoAction,
@@ -403,7 +417,8 @@ export function PullRequestMergeControls(props: {
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });
-          } else if (id === autoAction && canAutoMerge) confirm(autoAction);
+          } else if (id === "merge-now" && canMerge) confirm("merge");
+          else if (id === autoAction && canAutoMerge) confirm(autoAction);
         }}
       />
       {permissions.connected && !status && reason ? (
