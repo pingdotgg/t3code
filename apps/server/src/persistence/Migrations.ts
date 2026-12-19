@@ -507,18 +507,21 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
     `;
     const MiB = 1024 * 1024;
     if (!db?.file || db.bytes < 128 * MiB) return;
-    const read = (skip: number, count: number) =>
-      spawner.value.spawn(
-        ChildProcess.make(
-          "/bin/dd",
-          [`if=${db.file}`, "of=/dev/null", `bs=${MiB}`, `skip=${skip}`, `count=${count}`],
-          { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-        ),
+    const readCommand = (skip: number, count: number) =>
+      ChildProcess.make(
+        "/bin/dd",
+        [`if=${db.file}`, "of=/dev/null", `bs=${MiB}`, `skip=${skip}`, `count=${count}`],
+        {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          ...(platform === "linux" ? { forceKillAfter: "2 seconds" } : {}),
+        },
       );
 
     if (platform === "darwin") {
       const totalMemory = yield* HostProcess.TotalMemoryBytes;
-      yield* read(0, Math.floor(totalMemory() / 2 / MiB));
+      yield* spawner.value.spawn(readCommand(0, Math.floor(totalMemory() / 2 / MiB)));
       return;
     }
 
@@ -529,11 +532,15 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
       Math.floor((available() * 0.75) / (4 * MiB)),
     );
     if (count < 1) return;
-    return Effect.forEach(
-      [0, count, 2 * count, 3 * count],
-      (skip) => read(skip, count).pipe(Effect.flatMap((reader) => reader.exitCode)),
-      { concurrency: "unbounded", discard: true },
-    ).pipe(Effect.ignore);
+    // exitCode scopes each child to its read so a failure stops the other readers before migrations run.
+    const read = Effect.fn("Migrations.readRange")(function* (skip: number) {
+      const code = yield* spawner.value.exitCode(readCommand(skip, count));
+      if (code !== 0) return yield* Effect.fail(code);
+    });
+    return Effect.forEach([0, count, 2 * count, 3 * count], read, {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(Effect.ignore);
   },
   Effect.catch(() => Effect.undefined),
 );
