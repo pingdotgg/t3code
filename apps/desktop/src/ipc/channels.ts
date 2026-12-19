@@ -22,6 +22,7 @@ export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
 export const SYSTEM_RESUME_CHANNEL = "desktop:system-resume";
 export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
 export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
+export const TRACKPAD_SCROLL_PHASE_CHANNEL = "desktop:trackpad-scroll-phase";
 export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
 export const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
 export const SYNC_HTML_FULLSCREEN_CHANNEL = "desktop:sync-html-fullscreen";
