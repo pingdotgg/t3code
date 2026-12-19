@@ -147,6 +147,27 @@ const requireRecord = HostEnrollment.readLocalHostRequest.pipe(
   ),
 );
 
+// The poller stores a generic hint. Only the CLI knows which launcher and --base-dir to use.
+const resolveRetryHint = Effect.fnUntraced(function* (
+  message: string,
+  baseDir: Option.Option<string>,
+) {
+  if (!message.endsWith(HostEnrollment.RETRY_HINT)) return message;
+  const connect = yield* resolveHostCliHint("connect", baseDir);
+  return (
+    message.slice(0, -HostEnrollment.RETRY_HINT.length) + HostEnrollment.formatRetryHint(connect)
+  );
+});
+
+const requestJson = Effect.fnUntraced(function* (
+  record: HostEnrollment.LocalHostRequest,
+  baseDir: Option.Option<string>,
+) {
+  if (record.lastError === null) return toJson(record);
+  const lastError = yield* resolveRetryHint(record.lastError, baseDir);
+  return toJson({ ...record, lastError });
+});
+
 const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
   switch (record.status) {
     case "pending":
@@ -165,7 +186,7 @@ const describeStatus = (record: HostEnrollment.LocalHostRequest) => {
     case "expired":
     case "failed":
       return `${record.status[0]!.toUpperCase()}${record.status.slice(1)}. ${
-        record.lastError ?? "Run `t3 connect --for <email>` to ask again."
+        record.lastError ?? HostEnrollment.RETRY_HINT
       }`;
   }
 };
@@ -187,10 +208,10 @@ const requestStatusCommand = Command.make("status", {
         const record = expired ? { ...saved, status: "expired" as const, lastError: null } : saved;
         yield* Console.log(
           flags.json
-            ? toJson(record)
+            ? yield* requestJson(record, flags.baseDir)
             : [
                 `T3 Connect request for ${record.maskedAddress}`,
-                `  Status             ${describeStatus(record)}`,
+                `  Status             ${yield* resolveRetryHint(describeStatus(record), flags.baseDir)}`,
                 `  Verification code  ${codeOf(record)}`,
                 `  Expires            ${record.expiresAt}`,
               ].join("\n"),
@@ -237,7 +258,7 @@ const requestCancelCommand = Command.make("cancel", {
         }
         yield* Console.log(
           flags.json
-            ? toJson(next)
+            ? yield* requestJson(next, flags.baseDir)
             : next.status === "cancelled"
               ? "Request cancelled. It cannot be approved now."
               : `The request was already ${next.status}.`,
