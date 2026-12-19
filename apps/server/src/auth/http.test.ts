@@ -208,7 +208,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
     const url = "http://127.0.0.1/oauth/token";
     const key = makeDpopKey();
     const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-    const tokenRequest = (subjectToken: string, proof: string) =>
+    const tokenRequest = (subjectToken: string, proof: string, ticket?: string) =>
       new Request(url, {
         method: "POST",
         headers: { host: "127.0.0.1", dpop: proof },
@@ -217,6 +217,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           subject_token: subjectToken,
           subject_token_type: AuthEnvironmentBootstrapTokenType,
           requested_token_type: AuthAccessTokenType,
+          ...(ticket ? { include_websocket_ticket: ticket } : {}),
         }),
       });
     return yield* Effect.acquireUseRelease(
@@ -235,7 +236,9 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
             requestContext,
           );
           expect(accepted.status).toBe(200);
-          expect(await accepted.json()).toMatchObject({ token_type: "DPoP" });
+          const acceptedBody = await accepted.json();
+          expect(acceptedBody).toMatchObject({ token_type: "DPoP" });
+          expect(acceptedBody).not.toHaveProperty("websocket_ticket");
 
           const badProof = await environment.handler(
             tokenRequest(DEV_TOKEN, "not-a-proof"),
@@ -244,6 +247,21 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           expect(badProof.status).toBe(401);
           expect(badProof.headers.get("www-authenticate")).toBe("DPoP");
           expect(written).toEqual([]);
+
+          const sign = () => key.sign({ method: "POST", url, token: "", iat });
+          const withTicket = await environment.handler(
+            tokenRequest(DEV_TOKEN, sign(), "rpc"),
+            requestContext,
+          );
+          expect(await withTicket.json()).toMatchObject({
+            websocket_ticket: { ticket: expect.any(String) },
+          });
+          // Media tickets are shared across requests, so they never ride along.
+          const media = await environment.handler(
+            tokenRequest(DEV_TOKEN, sign(), "media"),
+            requestContext,
+          );
+          expect(media.status).toBe(400);
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );
