@@ -28,9 +28,33 @@ export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
+const clockMinutes = (value: string) => {
+  const [hour, minute] = value.split(":");
+  return Number(hour) * 60 + Number(minute);
+};
+
+/**
+ * Local hours an interval may run in, ending the day they start. Fields read like the
+ * fixed-time schedule's; they are undescribed and checked by filter to keep the MCP schema small.
+ */
+const ScheduledTaskIntervalWindow = Schema.Struct({
+  start: TimeOfDay,
+  end: TimeOfDay,
+  weekdays: Schema.optionalKey(Schema.Array(Schema.Int)),
+}).check(
+  Schema.makeFilter((window) =>
+    clockMinutes(window.end) <= clockMinutes(window.start)
+      ? "End must be after start."
+      : window.weekdays?.some((day) => day < 0 || day > 6)
+        ? "Weekdays run from 0 (Sunday) to 6."
+        : true,
+  ),
+);
+
 const ScheduledTaskIntervalSchedule = Schema.Struct({
   type: Schema.Literal("interval"),
   everyMs: ScheduledTaskIntervalMs,
+  window: Schema.optionalKey(ScheduledTaskIntervalWindow),
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -236,6 +260,7 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     ).annotate({
       description: "Min 60000.",
     }),
+    window: Schema.optionalKey(ScheduledTaskIntervalWindow),
   }),
   ScheduledTaskFixedTimeSchedule,
   ScheduledTaskOnceSchedule,
