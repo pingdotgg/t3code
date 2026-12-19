@@ -458,7 +458,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
 
 export class TailscaleServeHttpsDisabledError extends Schema.TaggedError<TailscaleServeHttpsDisabledError>()(
   "TailscaleServeHttpsDisabledError",
-  {},
+  { running: Schema.NullOr(Schema.Boolean) },
 ) {
   override get message(): string {
     return "Tailscale Serve needs HTTPS enabled on the tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns.";
@@ -478,7 +478,7 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   // it, having configured nothing either way.
   const status = yield* Effect.option(readTailscaleStatus);
   if (Option.isSome(status) && status.value.httpsServeEnabled === false) {
-    return yield* new TailscaleServeHttpsDisabledError();
+    return yield* new TailscaleServeHttpsDisabledError({ running: status.value.running });
   }
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const localHost = input.localHost ?? "127.0.0.1";
@@ -762,6 +762,7 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 );
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
+const TAILSCALE_HTTPS_DISABLED_RETRY_INTERVAL = Duration.minutes(10);
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
@@ -789,6 +790,15 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const target = { host: route.localHost, port: route.localPort };
 
   const platform = yield* HostProcess.Platform;
+  let repairDelay = TAILSCALE_SERVE_REPAIR_INTERVAL;
+  const publish = ensureTailscaleServe(input).pipe(
+    // Recheck for an admin enabling HTTPS, but keep a fast retry for a stale map during startup.
+    Effect.tapErrorTag("TailscaleServeHttpsDisabledError", ({ running }) =>
+      Effect.sync(() => {
+        if (running !== false) repairDelay = TAILSCALE_HTTPS_DISABLED_RETRY_INTERVAL;
+      }),
+    ),
+  );
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
   const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
@@ -810,11 +820,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
         );
         return { route, published: false };
       }
-      return yield* ensureTailscaleServe({
-        localPort: route.localPort,
-        servePort: route.servePort,
-        localHost: route.urlHost,
-      }).pipe(
+      return yield* publish.pipe(
         Effect.as({ route, published: true }),
         Effect.tap(() =>
           Effect.logInfo("Tailscale Serve configured", {
@@ -893,28 +899,17 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
 
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
   // empty or held by a dead port takes it.
-  yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
-    Effect.andThen(readHolder),
-    Effect.flatMap((holder) =>
-      holder === "none" || holder === "dead"
-        ? ensureTailscaleServe({
-            localPort: configured.route.localPort,
-            servePort: configured.route.servePort,
-            localHost: configured.route.urlHost,
-          }).pipe(
-            Effect.andThen(
-              Effect.logInfo("Tailscale Serve repaired", {
-                localPort: configured.route.localPort,
-                servePort: configured.route.servePort,
-              }),
-            ),
-          )
-        : Effect.void,
-    ),
-    Effect.ignore,
-    Effect.forever,
-    Effect.forkScoped,
-  );
+  yield* Effect.gen(function* () {
+    yield* Effect.sleep(repairDelay);
+    repairDelay = TAILSCALE_SERVE_REPAIR_INTERVAL;
+    const holder = yield* readHolder;
+    if (holder !== "none" && holder !== "dead") return;
+    yield* publish;
+    yield* Effect.logInfo("Tailscale Serve repaired", {
+      localPort: route.localPort,
+      servePort: route.servePort,
+    });
+  }).pipe(Effect.ignore, Effect.forever, Effect.forkScoped);
   return configured.published;
 });
 
