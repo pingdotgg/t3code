@@ -256,7 +256,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             : gt`Hide the question and its options`
         }
         data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-        className="px-4 py-1.5"
+        className="px-2 [&:is(button)]:rounded-b-sm"
       >
         <ComposerBanner.Content>
           <span
@@ -312,7 +312,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll key={activeQuestion.id}>
-          <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
+          <ComposerBanner.Body className="ps-4 pe-2 pb-1 wrap-anywhere sm:ps-3.5">
             <div id={questionTextId}>
               <ChatMarkdown
                 text={activeQuestion.question}
