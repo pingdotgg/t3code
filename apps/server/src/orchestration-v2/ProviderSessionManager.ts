@@ -85,6 +85,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { makeProviderRetryBudget } from "./ProviderRetryBudget.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -3373,7 +3374,7 @@ export const layerWithOptions = (
               // Only a thread that stayed silent for a whole window has stalled.
               do {
                 activeSinceCheck.delete(item.providerTurnId);
-                yield* Effect.sleep(window);
+                yield* makeProviderRetryBudget(yield* DateTime.now, Duration.toMillis(window)).wait;
               } while (activeSinceCheck.has(item.providerTurnId));
               yield* stopStalledRetry(item);
             }).pipe(Effect.forkChild({ startImmediately: true }));

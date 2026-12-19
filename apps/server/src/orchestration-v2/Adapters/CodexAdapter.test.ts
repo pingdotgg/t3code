@@ -36,6 +36,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -3867,15 +3869,25 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   status: "failed",
                   error: capacityError,
                 });
+                yield* controller.emitNotification("item/agentMessage/delta", {
+                  threadId,
+                  turnId,
+                  itemId: "late-output",
+                  delta: "Late output",
+                });
                 return;
               }
               yield* Deferred.await(steered);
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "turn/steer"
+          onRequest: (method, _params, _ctrl, fallback) => {
+            // Let the retry deadline race an in-flight config read.
+            if (method === "config/read" && attempts === 1)
+              return Effect.delay(fallback(), "1 second");
+            return method === "turn/steer"
               ? Deferred.succeed(steered, undefined).pipe(Effect.andThen(fallback()))
-              : fallback(),
+              : fallback();
+          },
         },
       });
       const turn = yield* thread.startTurn("Continue.");
@@ -3886,7 +3898,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       const steerFiber = yield* turn
         .steer("Use the smaller change.", { providerTurnId: retryEvent.turnItem.providerTurnId! })
         .pipe(Effect.forkScoped);
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal(attempts, 2);
       yield* Fiber.join(steerFiber);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isTrue(controller.requests().some((r) => r.method === "turn/steer"));
@@ -3933,6 +3946,52 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         yield* TestClock.adjust("2 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "failed");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("preserves the remaining Codex retry budget across host sleep", () =>
+    Effect.gen(function* () {
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "codex-retry-host-sleep",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const retry = controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: "Reconnecting... waiting for network",
+                  additionalDetails: "Connection failed: error sending request",
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                });
+                yield* retry;
+                yield* Effect.sleep("5 minutes");
+                yield* retry;
+              }),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const turn = yield* thread.startTurn("Continue.");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* TestClock.adjust("4 minutes");
+        yield* awake.close;
+        yield* TestClock.adjust("16 minutes");
+        yield* awake.open;
+        yield* TestClock.adjust("5 minutes");
+        assert.isEmpty(harness.terminals());
+        yield* TestClock.adjust("1 minute");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (terminal.status === "failed") assert.equal(terminal.retry?.attempt, 2);
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resolves retryable app-server errors on resumed provider activity", () =>
