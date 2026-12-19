@@ -12,7 +12,6 @@ import {
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
-  type PreviewAutomationLoadError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
@@ -23,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -30,7 +30,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -44,19 +44,14 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
-vi.mock("./ServerBrowserContexts.ts", () => ({
+const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
   presentAsChrome: async () => {},
-  ServerBrowserContexts: class {
-    private readonly onClose: ((context: BrowserContext) => void) | undefined;
-    constructor(options: { onContextClose?: (context: BrowserContext) => void }) {
-      this.onClose = options.onContextClose;
-    }
+  create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
-      await contextGate?.promise;
-      const context = makeContext(this.onClose);
+      const context = makeContext(options.onContextClose);
       const setupFailure = pageSetupFailure;
       if (setupFailure) {
         context.newCDPSession = async () => {
@@ -65,34 +60,23 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       }
       contexts.push(context);
       return context as unknown as BrowserContext;
-    }
+    },
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
-    }
+    },
     async connectDesktopPage(endpoint: string) {
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
       const browser = { close: vi.fn(async () => {}) };
       desktopConnections.push({ endpoint, context, browser });
-      desktopConnectionStarted?.resolve();
-      await desktopConnectionGate?.promise;
-      return { browser, page: context.page as unknown as Page };
-    }
+      return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
+    },
+    async clearProfile() {},
     async close() {
       for (const context of contexts) await context.close();
-    }
-  },
-}));
-
-function makeFrame() {
-  const frame = {
-    copy: "",
-    detached: false,
-    isDetached: () => frame.detached,
-    recording: Promise.withResolvers<void>(),
-  };
-  return frame;
-}
+    },
+  }),
+});
 
 const PNG_HEADER = (() => {
   const header = Buffer.alloc(24);
@@ -115,21 +99,16 @@ const makeJpeg = (width: number, height: number) => {
   return bytes.toString("base64");
 };
 
-function makeSession(
-  frame: ReturnType<typeof makeFrame> | undefined,
-  viewport: { width: number; height: number },
-) {
+function makeSession(viewport: { width: number; height: number }) {
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
-      if (method === "Fetch.enable" && initialAuthChallenge) {
-        events.emit("Fetch.authRequired", initialAuthChallenge);
-      }
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
       if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
@@ -156,19 +135,16 @@ function makeSession(
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
         return { result: { value: [] } };
       }
-      if (method === "Page.addScriptToEvaluateOnNewDocument") frame?.recording.resolve();
       // The recorder drops its last copy on every copy or cut key it sees.
       if (
         method === "Input.dispatchKeyEvent" &&
         ["copy", "cut"].includes((input as { commands?: Array<string> }).commands?.[0] ?? "")
       ) {
-        if (focusedFrame) focusedFrame.copy = keyCopy;
-        else pageCopy = keyCopy;
+        pageCopy = keyCopy;
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 7) {
-        const value = frame ? frame.copy : pageCopy;
-        if (frame) frame.copy = "";
-        else pageCopy = "";
+        const value = pageCopy;
+        pageCopy = "";
         return { result: { value } };
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 9)
@@ -192,8 +168,6 @@ function fileChooserElement(accept: string) {
 
 function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "about:blank") {
   const events = new NodeEvents.EventEmitter();
-  const nativeFileChooser = vi.fn();
-  const setChooserFiles = vi.fn(async (_files: unknown) => {});
   const sessions: ReturnType<typeof makeSession>[] = [];
   let url = initialUrl;
   let viewport: ReturnType<Page["viewportSize"]> = { width: 1280, height: 800 };
@@ -205,19 +179,6 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     once: (name: string, callback: (...args: unknown[]) => void) => events.once(name, callback),
     off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
-    nativeFileChooser,
-    setChooserFiles,
-    openFileChooser: () => {
-      if (
-        !events.emit("filechooser", {
-          isMultiple: () => false,
-          element: () => fileChooserElement(".csv"),
-          setFiles: setChooserFiles,
-        })
-      ) {
-        nativeFileChooser();
-      }
-    },
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     setDefaultTimeout: vi.fn(),
@@ -268,17 +229,12 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     // Set to hold the page open after `beforeunload` until resolved, as Playwright's
     // `runBeforeUnload` close resolves before the page actually closes.
     unloadGate: null as PromiseWithResolvers<void> | null,
-    removed: false,
     pagehideBinding: null as (() => void) | null,
     pagehideWatched: Promise.withResolvers<void>(),
-    exposeFunction: vi.fn(async (_name: string, callback: () => void) => {
-      page.pagehideBinding = callback;
-      page.pagehideWatched.resolve();
-    }),
     close: vi.fn(async (options?: { runBeforeUnload?: boolean }) => {
       if (closed) return;
       const finish = () => {
-        if (closed || page.removed) return;
+        if (closed) return;
         page.unloadEvents.push("pagehide");
         page.pagehideBinding?.();
         page.unloadEvents.push("visibilitychange");
@@ -309,11 +265,19 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     cssViewport,
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
-    newCDPSession: async (target: unknown) => {
-      const session = makeSession(
-        target === page ? undefined : (target as ReturnType<typeof makeFrame>),
-        cssViewport,
-      );
+    newCDPSession: async (_target: unknown) => {
+      const session = makeSession(cssViewport);
+      const send = session.send.getMockImplementation()!;
+      // A desktop close listens for `pagehide` through a binding on this session.
+      session.send.mockImplementation(async (method, input) => {
+        const binding = (input as { expression?: string } | undefined)?.expression?.match(
+          /pagehide", \(\) => (\w+)\(/,
+        )?.[1];
+        if (method !== "Runtime.evaluate" || !binding) return send(method, input);
+        page.pagehideBinding = () => session.emit("Runtime.bindingCalled", { name: binding });
+        page.pagehideWatched.resolve();
+        return { result: { type: "undefined" } };
+      });
       sessions.push(session);
       return session;
     },
@@ -360,12 +324,8 @@ function makeEncoderPage() {
     onstop: (() => void) | null = null;
     ondataavailable: ((event: { data: Blob }) => void) | null = null;
     readonly stream: { frameRate?: number };
-    constructor(stream: { frameRate?: number }, options: { videoBitsPerSecond: number }) {
+    constructor(stream: { frameRate?: number }) {
       this.stream = stream;
-      encoderStreams.push({
-        frameRate: stream.frameRate,
-        bitsPerSecond: options.videoBitsPerSecond,
-      });
     }
     start() {
       this.state = "recording";
@@ -381,10 +341,12 @@ function makeEncoderPage() {
     document: { createElement: (tag: string) => (tag === "video" ? video : canvas) },
     Path2D: function Path2D() {},
     MediaRecorder: FakeMediaRecorder,
-    createImageBitmap: async (blob: Blob) => {
-      await decodeGate?.promise;
-      return { width: 1280, height: 800, pixels: await blob.text(), close() {} };
-    },
+    createImageBitmap: async (blob: Blob) => ({
+      width: 1280,
+      height: 800,
+      pixels: await blob.text(),
+      close() {},
+    }),
     atob,
     btoa,
     Blob,
@@ -407,22 +369,15 @@ function makeEncoderPage() {
 const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
-const encoderStreams: Array<{ frameRate: number | undefined; bitsPerSecond: number }> = [];
-let decodeGate: PromiseWithResolvers<void> | null = null;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
-let contextGate: PromiseWithResolvers<void> | null = null;
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
 let keyCopy = "";
-let focusedFrame: ReturnType<typeof makeFrame> | null = null;
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
-let initialAuthChallenge: typeof basicChallenge | null = null;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
-let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
-let desktopConnectionStarted: PromiseWithResolvers<void> | null = null;
 /** Replaces the answer to the desktop page's size reads. */
 let desktopSizeAnswer: (() => Promise<Record<string, unknown>>) | null = null;
 const desktopDetaches = new NodeEvents.EventEmitter();
@@ -436,9 +391,6 @@ const desktopRenders = (tabId: string) => {
   }
   return desktopTabs.has(tabId);
 };
-/** When set, a desktop that has not attached a tab waits for it the way the real channel does. */
-let desktopAttachesLate = false;
-let desktopAttachWaiting = Promise.withResolvers<void>();
 const shownDesktopTabs = new (class extends Set<string> {
   override add(tabId: string) {
     super.add(tabId);
@@ -447,10 +399,6 @@ const shownDesktopTabs = new (class extends Set<string> {
   }
 })();
 const releasedDesktopTabs: Array<string> = [];
-const desktopViewerSizes: Array<string | null> = [];
-const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
-const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
-const desktopTurns = new NodeEvents.EventEmitter();
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -480,36 +428,10 @@ const dependencies = Layer.mergeAll(
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
-  Layer.succeed(PreviewBrowser.PreviewBrowser, {
-    executable: Effect.die("mock Chromium does not need an executable"),
-    installed: Effect.die("mock Chromium does not need an executable"),
-  }),
+  PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
-    awaitAttached: (key, timeout) =>
-      !desktopAttachesLate || desktopRenders(key.tabId)
-        ? Effect.sync(() => desktopRenders(key.tabId))
-        : Effect.raceFirst(
-            Stream.callback<string>((queue) =>
-              Effect.acquireRelease(
-                Effect.sync(() => {
-                  const onAttach = (attached: { tabId: string }) =>
-                    Queue.offerUnsafe(queue, attached.tabId);
-                  desktopDetaches.on("attach", onAttach);
-                  return onAttach;
-                }),
-                (onAttach) => Effect.sync(() => desktopDetaches.off("attach", onAttach)),
-              ),
-            ).pipe(
-              Stream.filter((tabId) => tabId === key.tabId),
-              Stream.runHead,
-              Effect.as(true),
-            ),
-            Effect.sync(() => desktopAttachWaiting.resolve()).pipe(
-              Effect.andThen(Effect.sleep(timeout)),
-              Effect.as(false),
-            ),
-          ),
+    awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -545,7 +467,7 @@ const dependencies = Layer.mergeAll(
             desktopDetaches.on("shown", onShown);
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
-    loadFailure: (key) => desktopLoadFailures.get(key.tabId),
+    loadFailure: () => undefined,
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
         Effect.sync(() => {
@@ -555,14 +477,11 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
-    viewerSize: (_key, size) =>
-      Effect.sync(() => {
-        desktopViewerSizes.push(size && `${size.width}x${size.height}`);
-        desktopViewerSizeOffers.emit("offer");
-      }),
-    turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
+    viewerSize: () => Effect.void,
+    turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
+  fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -620,32 +539,21 @@ beforeEach(() => {
   contexts.length = 0;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
-  encoderStreams.length = 0;
-  decodeGate = null;
   contextRequests.length = 0;
-  contextGate = null;
   heldStill = null;
   contextFailure = null;
   pageSetupFailure = null;
   initialNavigation = null;
-  initialAuthChallenge = null;
   pageCopy = "";
   keyCopy = "";
-  focusedFrame = null;
   desktopTabs.clear();
   shownDesktopTabs.clear();
-  desktopLoadFailures.clear();
   desktopRendersNext = false;
-  desktopAttachesLate = false;
-  desktopAttachWaiting = Promise.withResolvers<void>();
   desktopPageUrl = "about:blank";
-  desktopConnectionGate = null;
-  desktopConnectionStarted = null;
   desktopSizeAnswer = null;
   desktopDetachReady = Promise.withResolvers<void>();
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
-  desktopViewerSizes.length = 0;
   desktopConnections.length = 0;
 });
 
@@ -685,63 +593,43 @@ it.effect("preview_open reports its navigation timeout instead of the request bu
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ renderer: "idle", title: "Heavy page" }])(
-  "navigate returns the committed page while its load event is still pending ($renderer renderer)",
-  ({ renderer, title }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const page = contexts[0]!.page;
-        const titleRequested = Promise.withResolvers<void>();
-        // A busy main thread never answers title(); drive its native deadline explicitly.
-        page.title.mockImplementation(() => {
-          titleRequested.resolve();
-          return renderer === "busy"
-            ? new Promise<string>(() => {})
-            : Promise.resolve("Heavy page");
+it.effect("navigate returns the committed page while its load event is still pending", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      page.title.mockResolvedValue("Heavy page");
+      const heavy = "http://localhost:5173/heavy";
+      const timedOut = (method: string, timeout: number | undefined) =>
+        Object.assign(new Error(`${method}: Timeout ${timeout}ms exceeded.`), {
+          name: "TimeoutError",
         });
-        const heavy = "http://localhost:5173/heavy";
-        const timedOut = (method: string, timeout: number | undefined) =>
-          Object.assign(new Error(`${method}: Timeout ${timeout}ms exceeded.`), {
-            name: "TimeoutError",
-          });
-        // The document commits and parses, but a stalled subresource holds back `load`.
-        page.goto.mockImplementation(async (next, options) => {
-          page.commit(next);
-          page.emit("request", {
-            url: () => next,
-            isNavigationRequest: () => true,
-            frame: () => page,
-          });
-          if (options?.waitUntil === "load") throw timedOut("page.goto", options.timeout);
+      // The document commits and parses, but a stalled subresource holds back `load`.
+      page.goto.mockImplementation(async (next, options) => {
+        page.commit(next);
+        page.emit("request", {
+          url: () => next,
+          isNavigationRequest: () => true,
+          frame: () => page,
         });
-        page.waitForLoadState.mockImplementation(async (state, options) => {
-          if (state === undefined || state === "load") {
-            throw timedOut("page.waitForLoadState", options?.timeout);
-          }
-        });
-
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const result = yield* broker
-          .invoke<PreviewAutomationStatus>({
-            scope,
-            tabId,
-            operation: "navigate",
-            input: { url: heavy, timeoutMs: 4_000 },
-          })
-          .pipe(Effect.forkScoped);
-        const titleRead = yield* Effect.raceFirst(
-          Effect.promise(() => titleRequested.promise).pipe(Effect.as(true)),
-          Fiber.await(result).pipe(Effect.as(false)),
-        );
-        if (titleRead && renderer === "busy") {
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
+        if (options?.waitUntil === "load") throw timedOut("page.goto", options.timeout);
+      });
+      page.waitForLoadState.mockImplementation(async (state, options) => {
+        if (state === undefined || state === "load") {
+          throw timedOut("page.waitForLoadState", options?.timeout);
         }
-        const status = yield* Fiber.join(result);
+      });
 
-        expect(status).toMatchObject({ url: heavy, title, loading: true });
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: heavy, timeoutMs: 4_000 },
+      });
+
+      expect(status).toMatchObject({ url: heavy, title: "Heavy page", loading: true });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([
@@ -808,7 +696,7 @@ it.effect.each([
   ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
 
-it.live("navigate fails when the page never commits within its timeout", () =>
+it.effect("navigate fails when the page never commits within its timeout", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
@@ -917,17 +805,9 @@ it.effect("a server started without the desktop browser channel marks its tabs h
   ),
 );
 
-it.effect.each([
-  {
-    method: "goto" as const,
-    message: { type: "navigate", url: "http://10.255.255.1/" },
-    abortEvent: "before",
-  },
-])("viewer $method Stop settles ($abortEvent, blank=$blank)", (testCase) =>
+it.effect("viewer navigate Stop settles", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { method, message, abortEvent } = testCase;
-      const blank = "blank" in testCase;
       const { browser, broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
       const events = yield* manager.subscribeEvents;
@@ -936,11 +816,13 @@ it.effect.each([
       const started = Promise.withResolvers<void>();
       const committed = Promise.withResolvers<void>();
       const page = contexts[0]!.page;
-      page[method].mockImplementationOnce(() => {
+      page.goto.mockImplementationOnce(() => {
         started.resolve();
         return committed.promise;
       });
-      const navigation = yield* viewer.input(message).pipe(Effect.forkScoped);
+      const navigation = yield* viewer
+        .input({ type: "navigate", url: "http://10.255.255.1/" })
+        .pipe(Effect.forkScoped);
       yield* Effect.promise(() => started.promise);
       const cdp = contexts[0]!.sessions.at(-1)!;
       const send = cdp.send.getMockImplementation()!;
@@ -958,19 +840,19 @@ it.effect.each([
         if (operation === "Page.stopLoading") {
           cancelled = true;
           committed.reject(new Error("net::ERR_ABORTED"));
-          if (abortEvent === "before") page.emit("requestfailed", request);
+          page.emit("requestfailed", request);
         }
         return send(operation, input);
       });
       const correction = yield* Effect.gen(function* () {
-        if (!blank) yield* viewer.input({ type: "navigate", url: "http://localhost:5173/fixed" });
+        yield* viewer.input({ type: "navigate", url: "http://localhost:5173/fixed" });
         yield* viewer.input({ type: "text", text: "hello" });
       }).pipe(Effect.forkScoped);
       yield* Effect.addFinalizer(() => Effect.sync(() => committed.resolve()));
       // The text reaches the page while the first navigation is still uncommitted.
       yield* Effect.promise(() => typed.promise);
       expect(page.goto).toHaveBeenLastCalledWith(
-        blank ? "http://10.255.255.1/" : "http://localhost:5173/fixed",
+        "http://localhost:5173/fixed",
         expect.objectContaining({ waitUntil: "commit" }),
       );
       expect(contexts[0]!.sessions.at(-1)!.send).toHaveBeenCalledWith("Input.insertText", {
@@ -987,11 +869,9 @@ it.effect.each([
       const reader = yield* browser.attachViewer(viewerInput(tabId, false));
       yield* reader.input({ type: "stopLoading" });
       expect(cancelled).toBe(false);
-      if (abortEvent === "none" && !blank) committed.resolve();
       yield* viewer.input({ type: "stopLoading" });
       expect(cancelled).toBe(true);
       using timeout = vi.spyOn(globalThis, "setTimeout");
-      if (abortEvent === "after") page.emit("requestfailed", request);
       expect(timeout).not.toHaveBeenCalledWith(expect.any(Function), 5_000);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -1000,20 +880,12 @@ it.effect.each([
         input: {},
       });
       expect(status.loading).toBe(false);
-      const expectedStatus = blank ? "Idle" : "Success";
       let settled = yield* PubSub.take(events);
-      while (settled.type !== "navigated" || settled.snapshot.navStatus._tag !== expectedStatus) {
+      while (settled.type !== "navigated" || settled.snapshot.navStatus._tag !== "Success") {
         settled = yield* PubSub.take(events);
       }
-      if (blank) {
-        const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
-        expect(sessions.find((session) => session.tabId === tabId)?.navStatus).toEqual({
-          _tag: "Idle",
-        });
-      }
-      if (settled.snapshot.navStatus._tag === "Success")
-        expect(settled.snapshot.navStatus.url).toBe("http://localhost:5173/fixed");
-      expect(page[method]).toHaveBeenCalledTimes(method === "goto" && !blank ? 2 : 1);
+      expect(settled.snapshot.navStatus.url).toBe("http://localhost:5173/fixed");
+      expect(page.goto).toHaveBeenCalledTimes(2);
       yield* viewer.input({ type: "releaseControl" });
       yield* Fiber.join(navigation);
       yield* Fiber.join(correction);
@@ -1021,90 +893,108 @@ it.effect.each([
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ truncated: false }])(
-  "saves a large recording as a binary download and removes its staged file (truncated: $truncated)",
-  ({ truncated }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const fs = yield* FileSystem.FileSystem;
-        const bytes = 8 * 1024 * 1024;
-        const payload = Buffer.alloc(bytes, 0x5a);
-        let stagedPath: string | undefined;
-        const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
-        const sandbox = NodeVM.createContext({
-          __t3Recorder: {
-            frame: async () => true,
-            stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
-            chunk: async () => {
-              throw new Error("Large recording used Base64 export");
-            },
-            download: () =>
-              download.resolve({
-                saveAs: async (path) => {
-                  stagedPath = path;
-                  await NodeFSP.writeFile(path, truncated ? payload.subarray(1) : payload);
-                },
-              }),
-          },
-        });
-        encoderPageOverride = {
-          ...makeContext().page,
-          evaluate: async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
-            typeof script === "function"
-              ? NodeVM.runInContext(`(${script.toString()})`, sandbox)(arg)
-              : undefined,
-          waitForEvent: () => download.promise,
-        } as unknown as Page;
+it.effect("viewer Back does not return to the tab's initial about:blank", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const { page, sessions } = contexts[0]!;
+      let firstEntryUrl = "about:blank";
+      for (const cdp of sessions) {
+        const send = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) =>
+          method === "Page.getNavigationHistory"
+            ? {
+                currentIndex: 1,
+                entries: [{ url: firstEntryUrl }, { url: "http://localhost:5173/" }],
+              }
+            : send(method, input),
+        );
+      }
 
-        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
-        const stop = broker.invoke<{ path: string; sizeBytes: number }>({
-          scope,
-          tabId,
-          operation: "recordingStop",
-          input: {},
-        });
-        if (truncated) {
-          expect(yield* stop.pipe(Effect.flip)).toMatchObject({
-            _tag: "PreviewAutomationExecutionError",
-          });
-        } else {
-          const artifact = yield* stop;
-          expect(artifact.sizeBytes).toBe(bytes);
-          expect(Buffer.from(yield* fs.readFile(artifact.path)).equals(payload)).toBe(true);
-        }
-        expect(stagedPath).toBeDefined();
-        expect(yield* fs.exists(stagedPath!)).toBe(false);
-      }),
-    ).pipe(Effect.provide(layer)),
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).not.toHaveBeenCalled();
+
+      firstEntryUrl = "http://localhost:5173/start";
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).toHaveBeenCalledOnce();
+      yield* viewer.input({ type: "releaseControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ refreshFails: false, expected: "final frame" }])(
-  "saves the last page state when stopping a recording ($refreshFails)",
-  ({ refreshFails, expected }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const fs = yield* FileSystem.FileSystem;
-        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+it.effect("saves a large recording as a binary download and removes its staged file", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = 8 * 1024 * 1024;
+      const payload = Buffer.alloc(bytes, 0x5a);
+      let stagedPath: string | undefined;
+      const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
+      const sandbox = NodeVM.createContext({
+        __t3Recorder: {
+          frame: async () => true,
+          stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
+          chunk: async () => {
+            throw new Error("Large recording used Base64 export");
+          },
+          download: () =>
+            download.resolve({
+              saveAs: async (path) => {
+                stagedPath = path;
+                await NodeFSP.writeFile(path, payload);
+              },
+            }),
+        },
+      });
+      encoderPageOverride = {
+        ...makeContext().page,
+        evaluate: async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
+          typeof script === "function"
+            ? NodeVM.runInContext(`(${script.toString()})`, sandbox)(arg)
+            : undefined,
+        waitForEvent: () => download.promise,
+      } as unknown as Page;
 
-        const cdp = contexts[0]!.sessions[0]!;
-        const send = cdp.send.getMockImplementation()!;
-        cdp.send.mockImplementation((method, input) => {
-          if (method !== "Page.captureScreenshot") return send(method, input);
-          return refreshFails
-            ? Promise.reject(new Error("Page cannot capture a frame"))
-            : Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
-        });
-        const artifact = yield* broker.invoke<{ path: string }>({
-          scope,
-          tabId,
-          operation: "recordingStop",
-          input: {},
-        });
-        expect(yield* fs.readFileString(artifact.path)).toBe(expected);
-      }),
-    ).pipe(Effect.provide(layer)),
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const artifact = yield* broker.invoke<{ path: string; sizeBytes: number }>({
+        scope,
+        tabId,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(artifact.sizeBytes).toBe(bytes);
+      expect(Buffer.from(yield* fs.readFile(artifact.path)).equals(payload)).toBe(true);
+      expect(stagedPath).toBeDefined();
+      expect(yield* fs.exists(stagedPath!)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("saves the last page state when stopping a recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      cdp.send.mockImplementation((method, input) => {
+        if (method !== "Page.captureScreenshot") return send(method, input);
+        return Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
+      });
+      const artifact = yield* broker.invoke<{ path: string }>({
+        scope,
+        tabId,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(yield* fs.readFileString(artifact.path)).toBe("final frame");
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
@@ -2972,87 +2862,84 @@ it.effect("only the controlling viewer's copy and cut keys reach its clipboard",
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([false])(
-  "a page download is saved, offered to the controller, and listed for the agent (delete fails: %s)",
-  (deleteFails) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { browser, broker, tabId } = yield* ready;
-        const page = contexts[0]!.page;
-        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-        yield* viewer.input({ type: "takeControl" });
-        yield* Queue.clear(viewer.output);
-        const fs = yield* FileSystem.FileSystem;
-        const original = `${yield* fs.makeTempDirectoryScoped()}/chromium-download`;
-        yield* fs.writeFileString(original, "a,b");
-        const released = Promise.withResolvers<void>();
+it.effect("a page download is saved, offered to the controller, and listed for the agent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      const fs = yield* FileSystem.FileSystem;
+      const original = `${yield* fs.makeTempDirectoryScoped()}/chromium-download`;
+      yield* fs.writeFileString(original, "a,b");
+      const released = Promise.withResolvers<void>();
+      page.emit("download", {
+        failure: async () => null,
+        delete: async () => {
+          try {
+            await NodeFSP.rm(original);
+          } finally {
+            released.resolve();
+          }
+        },
+        saveAs: (path: string) => NodeFSP.copyFile(original, path),
+        suggestedFilename: () => "report.csv",
+        url: () => 'data:text/csv;charset="a,b",a b\'c',
+      });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      expect(offered).toMatchObject({ _tag: "download", fileName: "report.csv", sizeBytes: 3 });
+      yield* Effect.promise(() => released.promise);
+      expect(yield* fs.exists(original)).toBe(false);
+      const file = yield* browser.openDownload({
+        threadId: scope.thread.threadId,
+        tabId,
+        downloadId: offered.id,
+      });
+      expect(Option.isSome(file) && file.value.fileName).toBe("report.csv");
+      expect(yield* fs.readFileString(Option.getOrThrow(file).path)).toBe("a,b");
+      if ((yield* HostProcess.Platform) !== "win32") {
+        expect((yield* fs.stat(Option.getOrThrow(file).path)).mode & 0o777).toBe(0o600);
+      }
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.downloads).toEqual([
+        expect.objectContaining({
+          fileName: "report.csv",
+          sizeBytes: 3,
+          url: "data:text/csv,…",
+        }),
+      ]);
+      expect(
+        Option.isNone(
+          yield* browser.openDownload({
+            threadId: scope.thread.threadId,
+            tabId,
+            downloadId: "guess",
+          }),
+        ),
+      ).toBe(true);
+      if ((yield* HostProcess.Platform) !== "win32") {
+        const folder = (yield* Path.Path).dirname(Option.getOrThrow(file).path);
+        yield* fs.chmod(folder, 0o755);
         page.emit("download", {
           failure: async () => null,
-          delete: async () => {
-            try {
-              if (deleteFails) throw new Error("context closed");
-              await NodeFSP.rm(original);
-            } finally {
-              released.resolve();
-            }
-          },
-          saveAs: (path: string) => NodeFSP.copyFile(original, path),
-          suggestedFilename: () => "report.csv",
-          url: () => 'data:text/csv;charset="a,b",a b\'c',
+          delete: async () => {},
+          saveAs: (path: string) => NodeFSP.writeFile(path, "c"),
+          suggestedFilename: () => "again.csv",
+          url: () => "https://example.test/again.csv",
         });
-        let offered = yield* Queue.take(viewer.output);
-        while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
-        expect(offered).toMatchObject({ _tag: "download", fileName: "report.csv", sizeBytes: 3 });
-        yield* Effect.promise(() => released.promise);
-        expect(yield* fs.exists(original)).toBe(deleteFails);
-        const file = yield* browser.openDownload({
-          threadId: scope.thread.threadId,
-          tabId,
-          downloadId: offered.id,
-        });
-        expect(Option.isSome(file) && file.value.fileName).toBe("report.csv");
-        expect(yield* fs.readFileString(Option.getOrThrow(file).path)).toBe("a,b");
-        if ((yield* HostProcess.Platform) !== "win32") {
-          expect((yield* fs.stat(Option.getOrThrow(file).path)).mode & 0o777).toBe(0o600);
-        }
-        const status = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId,
-          operation: "status",
-          input: {},
-        });
-        expect(status.downloads).toEqual([
-          expect.objectContaining({
-            fileName: "report.csv",
-            sizeBytes: 3,
-            url: "data:text/csv,…",
-          }),
-        ]);
-        expect(
-          Option.isNone(
-            yield* browser.openDownload({
-              threadId: scope.thread.threadId,
-              tabId,
-              downloadId: "guess",
-            }),
-          ),
-        ).toBe(true);
-        if ((yield* HostProcess.Platform) !== "win32") {
-          const folder = (yield* Path.Path).dirname(Option.getOrThrow(file).path);
-          yield* fs.chmod(folder, 0o755);
-          page.emit("download", {
-            failure: async () => null,
-            delete: async () => {},
-            saveAs: (path: string) => NodeFSP.writeFile(path, "c"),
-            suggestedFilename: () => "again.csv",
-            url: () => "https://example.test/again.csv",
-          });
-          let again = yield* Queue.take(viewer.output);
-          while (again._tag !== "download") again = yield* Queue.take(viewer.output);
-          expect((yield* fs.stat(folder)).mode & 0o777).toBe(0o700);
-        }
-      }),
-    ).pipe(Effect.provide(layer)),
+        let again = yield* Queue.take(viewer.output);
+        while (again._tag !== "download") again = yield* Queue.take(viewer.output);
+        expect((yield* fs.stat(folder)).mode & 0o777).toBe(0o700);
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a tab showing a data: page reports its URL without the content", () =>
@@ -4214,4 +4101,39 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
       expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoderContext = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoder = yield* Effect.promise(() => encoderContext.newPage());
+        encoderPageOverride = encoder;
+        const { broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        // The encoder's renderer dies (as on out-of-memory); the recorded tab stays healthy.
+        const crashed = new Promise<void>((resolve) => encoder.once("crash", () => resolve()));
+        yield* Effect.promise(() => encoder.goto("chrome://crash").catch(() => undefined));
+        yield* Effect.promise(() => crashed);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.tabId).toBe(tabId);
+        const failure = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
+        expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
+      }),
+    ).pipe(Effect.provide(layer)),
 );

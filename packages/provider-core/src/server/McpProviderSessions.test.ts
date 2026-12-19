@@ -139,6 +139,27 @@ describe("McpProviderSessions tool results", () => {
       }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
+  it.effect("the count limit never hands one call its sibling's output", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      for (const taskId of ["task-1", "task-2"]) {
+        yield* sessions.recordToolResult(threadId, "delegate_task", { task: "Audit" }, { taskId });
+      }
+      for (let i = 2; i < 65; i++) {
+        yield* sessions.recordToolResult(
+          threadId,
+          "send_to_user",
+          { message: `Note ${i}` },
+          { sentMessage: `Note ${i}` },
+        );
+      }
+      assert.strictEqual(
+        yield* sessions.takeToolResult(threadId, "delegate_task", { task: "Audit" }),
+        undefined,
+      );
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
   it.effect("drops stale-session writes and clears unconsumed results on clearToolResults", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;

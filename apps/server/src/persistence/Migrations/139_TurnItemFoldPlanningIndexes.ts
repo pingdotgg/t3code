@@ -7,7 +7,7 @@ export default Effect.gen(function* () {
   // A thread open scans its window by ordinal and plans folds from every item of its runs. Read
   // from the table, each row brings its payload, tool output included. The inline flag is never
   // negative: the predicate keeps every row, and only a read that names it can use these indexes.
-  // ProjectionStore must spell the predicates and the two expressions the same way.
+  // ProjectionStore must spell the predicates the same way.
   yield* sql`
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_turn_items_window_ordinal_idx
     ON orchestration_v2_projection_turn_items(
@@ -15,13 +15,14 @@ export default Effect.gen(function* () {
     )
     WHERE inline_work_output >= 0
   `;
+  // This index first shipped with two JSON expressions over payload_json. Building them read every
+  // tool output, which outlasted the launcher's update window on large databases. Databases that
+  // ran that version keep the wider index under this name.
   yield* sql`
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_turn_items_fold_run_idx
     ON orchestration_v2_projection_turn_items(
       run_id, ordinal, turn_item_id, thread_id, type, status, node_id, parent_item_id,
-      inline_work_output,
-      CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json) THEN json_extract(payload_json, '$.toolName') END,
-      CASE WHEN type = 'command_execution' AND json_valid(payload_json) THEN json_extract(payload_json, '$.input') = 'Preparing workspace' END
+      inline_work_output
     )
     WHERE inline_work_output >= 0
   `;
