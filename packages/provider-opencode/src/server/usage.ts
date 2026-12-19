@@ -129,8 +129,8 @@ interface CachedRootScan {
   readonly error: boolean;
 }
 
-const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v2.json";
+const OPENCODE_CACHE_VERSION = 2 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 

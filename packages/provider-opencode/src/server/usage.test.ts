@@ -552,9 +552,94 @@ describe("openCodeUsageReader", () => {
       // Disk cache file is written into stateDir so a cold restart can reuse it.
       yield* awaitOpenCodeUsageCachePersisted(stateDir);
       const persisted = yield* fileSystem.readFileString(
-        path.join(stateDir, "usage-opencode-cache-v1.json"),
+        path.join(stateDir, "usage-opencode-cache-v2.json"),
       );
       assert.include(persisted, "msg-cache-1");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reparses free gateway models that a v1 cache saved as unpriced", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-v1-root-" });
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-v1-state-" });
+      const db = new NodeSqlite.DatabaseSync(path.join(dir, "opencode.db"));
+      try {
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+          "msg-pickle",
+          "ses-pickle",
+          1780000000000,
+          1780000000000,
+          JSON.stringify({
+            id: "msg-pickle",
+            sessionID: "ses-pickle",
+            role: "assistant",
+            modelID: "big-pickle",
+            providerID: "opencode",
+            cost: 0,
+            time: { created: 1780000000000 },
+            tokens: { input: 5007, output: 12, reasoning: 15, cache: { read: 4096, write: 0 } },
+          }),
+        );
+      } finally {
+        db.close();
+      }
+      const scanWithFreshModule = Effect.fn(function* (maxStaleMs?: number) {
+        vi.resetModules();
+        const usage = yield* Effect.promise(() => import("./usage.ts"));
+        if (usage.openCodeUsageReader.kind !== "scan") throw new Error("Expected a scan reader");
+        const sources = yield* usage.openCodeUsageReader
+          .scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+            stateDir,
+            ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, dir),
+          );
+        yield* usage.awaitOpenCodeUsageCachePersisted(stateDir);
+        return sources[0]?.files?.[0]?.records ?? [];
+      });
+
+      yield* scanWithFreshModule();
+      // Rewrite the saved snapshot the way a server before the fix stored it: version 1, no cost.
+      const [cacheName] = yield* fileSystem.readDirectory(stateDir);
+      const cachePath = path.join(stateDir, cacheName!);
+      const cache = JSON.parse(yield* fileSystem.readFileString(cachePath)) as {
+        version: number;
+        databases: Record<string, { r: unknown[][] }>;
+      };
+      cache.version = 1;
+      for (const snapshot of Object.values(cache.databases)) {
+        for (const row of snapshot.r) row[9] = null;
+      }
+      yield* fileSystem.remove(cachePath);
+      yield* fileSystem.writeFileString(
+        path.join(stateDir, "usage-opencode-cache-v1.json"),
+        JSON.stringify(cache),
+      );
+
+      const records = yield* scanWithFreshModule(60_000);
+      assert.deepStrictEqual(
+        records.map((record) => [record.model, record.reportedCostUsd]),
+        [["big-pickle", 0]],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
