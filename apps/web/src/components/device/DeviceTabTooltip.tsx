@@ -3,6 +3,7 @@ import { useGT } from "gt-react";
 
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
+import { textDirection } from "~/textDirection";
 
 export function DeviceTabTooltip(props: {
   readonly surface: Extract<RightPanelSurface, { kind: "device" }>;
@@ -18,7 +19,7 @@ export function DeviceTabTooltip(props: {
   const host = target ? state.hosts.find((entry) => entry.id === target.hostId) : undefined;
   return (
     <div className="flex flex-col gap-0.5">
-      <span>{props.title}</span>
+      <span dir={textDirection(props.title)}>{props.title}</span>
       {target ? (
         <span className="text-muted-foreground">
           {host?.label ?? gt("Device host")} ·{" "}

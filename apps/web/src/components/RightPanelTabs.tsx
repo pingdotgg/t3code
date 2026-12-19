@@ -1107,11 +1107,15 @@ function RightPanelTab(
       {props.renaming ? (
         <input
           aria-label={gt("Device tab name")}
+          dir={textDirection(title) ?? "auto"}
           className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
           defaultValue={title}
           ref={(element) => {
             element?.focus();
             element?.select();
+          }}
+          onInput={(event) => {
+            event.currentTarget.dir = textDirection(event.currentTarget.value) ?? "auto";
           }}
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -1152,7 +1156,11 @@ function RightPanelTab(
             >
               <span
                 className="truncate"
-                dir={sideChatTitle === null ? undefined : textDirection(title)}
+                dir={
+                  sideChatTitle === null && surface.kind !== "device"
+                    ? undefined
+                    : textDirection(title)
+                }
               >
                 {title}
               </span>
