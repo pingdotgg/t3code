@@ -2534,8 +2534,10 @@ const make = Effect.gen(function* () {
       if (outOfScope !== undefined) {
         return "Continuity pilot run modified files outside contract allowedPaths.";
       }
-      // A restart loses the baseline; every ignored path then counts as changed.
-      const baseline = admissionIgnoredBaselines.get(leaseKey) ?? new Map<string, string>();
+      const baseline = admissionIgnoredBaselines.get(leaseKey);
+      if (baseline === undefined) {
+        return "Continuity could not verify gitignored files after a server restart.";
+      }
       for (const ignoredPath of new Set([...baseline.keys(), ...wt.ignoredSnapshot.keys()])) {
         if (baseline.get(ignoredPath) === wt.ignoredSnapshot.get(ignoredPath)) continue;
         const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;

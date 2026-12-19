@@ -1661,9 +1661,9 @@ describe("ThreadContinuityService", () => {
   );
 
   it.effect.each([
-    { change: "deletes a gitignored file", ignored: ".env", restarted: false },
-    { change: "edits a gitignored folder before a restart", ignored: "cache", restarted: true },
-  ])("pauses contract when a pilot run $change outside allowedPaths", ({ ignored, restarted }) => {
+    { when: "", restarted: false },
+    { when: " before a restart", restarted: true },
+  ])("pauses contract when a pilot run deletes a gitignored file$when", ({ restarted }) => {
     const harness = makeHarness({
       name: `continuity-r4-ignored-${restarted}`,
       config: {
@@ -1688,17 +1688,11 @@ describe("ThreadContinuityService", () => {
       git(["config", "user.email", "test@example.com"]);
       git(["config", "user.name", "Test"]);
       NodeFS.mkdirSync(NodePath.join(dir, "src"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), `${ignored}\n`);
+      NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), ".env\n");
       NodeFS.writeFileSync(NodePath.join(dir, "src", "ok.ts"), "export const x = 1;\n");
       git(["add", ".gitignore", "src/ok.ts"]);
       git(["commit", "-m", "init"]);
-      const ignoredPath = NodePath.join(dir, ignored);
-      if (restarted) {
-        NodeFS.mkdirSync(ignoredPath);
-        NodeFS.writeFileSync(NodePath.join(ignoredPath, "state.json"), "1");
-      } else {
-        NodeFS.writeFileSync(ignoredPath, "SECRET=1\n");
-      }
+      NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=1\n");
 
       const threadId = ThreadId.make("t-r4-ignored");
       yield* seedThreadWithCompletedRun(threadId, {
@@ -1740,8 +1734,7 @@ describe("ThreadContinuityService", () => {
       const admitted = yield* admit;
       expect(admitted.accepted).toBe(true);
 
-      if (restarted) NodeFS.writeFileSync(NodePath.join(ignoredPath, "state.json"), "2");
-      else NodeFS.unlinkSync(ignoredPath);
+      NodeFS.unlinkSync(NodePath.join(dir, ".env"));
       const current = restarted
         ? yield* ThreadContinuityService.ThreadContinuityService.pipe(
             Effect.provide(Layer.fresh(ThreadContinuityService.layer)),

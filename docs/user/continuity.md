@@ -34,7 +34,7 @@ Continuity does not resume a thread when:
 - Another thread uses the same checkout, or files changed since you saved the contract.
 - A cost cap is set and a finished turn did not report its usage.
 
-Continuity checks the changed files when a resumed turn completes. If any are outside the allowed paths, it pauses the contract and leaves the files for you to review. It also pauses the contract if the server restarted before the check and it can no longer tell whether ignored files changed. A turn that fails may end without this check, so review its changes yourself.
+Continuity checks the changed files when a resumed turn completes. If any are outside the allowed paths, it pauses the contract and leaves the files for you to review. With allowed paths set, it also pauses the contract if the server restarted before the check. A turn that fails may end without this check, so review its changes yourself.
 
 ## Usage limits
 
