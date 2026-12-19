@@ -3921,11 +3921,22 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
-      const turn = yield* h.startTurn("Find the trace files.");
       const path = "/private/var/tmp/traces";
-      yield* h.steerTurn(turn, path);
+      const appContext = [{ key: "mcp_app_item-1", text: "Look at trace 42" }];
+      yield* h.startTurn(`/review ${path}`, { appContext });
+      assert.equal(h.claude.offers()[0]?.message.content, `/review ${path}`);
+      yield* h.finishTurn();
+      const turn = yield* h.startTurn(path, { appContext });
+      assert.deepEqual(h.claude.offers()[1]?.message.content, [
+        {
+          type: "text",
+          text: "<external_mcp_app_item-1>Look at trace 42</external_mcp_app_item-1>",
+        },
+        { type: "text", text: path },
+      ]);
+      yield* h.steerTurn(turn, path, { appContext });
       yield* h.steerTurn(turn, `/review ${path}`);
-      const [, steer, command] = h.claude.offers();
+      const [, , steer, command] = h.claude.offers();
       assert.equal(steer?.message.content, path);
       assert.equal(steer?.priority, "next");
       assert.isTrue(steer?.client_composed);
