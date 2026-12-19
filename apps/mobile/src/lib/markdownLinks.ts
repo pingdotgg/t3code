@@ -3,6 +3,7 @@ import {
   inlineCodeFilePathCandidate,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  parseObsidianNavigationHref,
 } from "@t3tools/shared/markdownLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -67,9 +68,10 @@ export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPrese
   return {
     kind: "link",
     href:
-      /^(?:mailto|tel):/i.test(normalized) || parseThreadLinkHref(normalized) !== null
+      parseObsidianNavigationHref(normalized) ??
+      (/^(?:mailto|tel):/i.test(normalized) || parseThreadLinkHref(normalized) !== null
         ? normalized
-        : null,
+        : null),
   };
 }
 

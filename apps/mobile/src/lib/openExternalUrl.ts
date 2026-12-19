@@ -1,3 +1,4 @@
+import { parseObsidianNavigationHref } from "@t3tools/shared/markdownLinks";
 import * as Schema from "effect/Schema";
 import { Linking } from "react-native";
 
@@ -70,4 +71,11 @@ export async function tryOpenWebLink(
   target: ExternalUrlTarget = "external-link",
 ): Promise<boolean> {
   return /^(?:https?|mailto|tel):/i.test(url) && (await tryOpenExternalUrl(url, target));
+}
+
+export function handleObsidianMarkdownLink(url: string): boolean {
+  if (!/^obsidian:/i.test(url)) return false;
+  const href = parseObsidianNavigationHref(url);
+  if (href !== null) void tryOpenExternalUrl(href, "markdown-link");
+  return true;
 }

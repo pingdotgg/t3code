@@ -8,6 +8,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   parseMarkdownSandboxFileLink,
+  parseObsidianNavigationHref,
 } from "./markdownLinks.ts";
 import { THREAD_LINK_PROTOCOL } from "./threadLinks.ts";
 
@@ -182,7 +183,8 @@ function normalizeHrefScheme(href: string): string {
   });
 }
 
-function normalizeLocalFileHref(href: string): string {
+function normalizeLocalFileHref(href: string): string | undefined {
+  if (/^obsidian:/i.test(href)) return parseObsidianNavigationHref(href) ?? undefined;
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
@@ -256,6 +258,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "t3-citation",
       "t3-context",
       THREAD_LINK_PROTOCOL,
+      "obsidian",
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],

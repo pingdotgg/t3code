@@ -1,7 +1,7 @@
 import { Linking } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { tryOpenExternalUrl, tryOpenWebLink } from "./openExternalUrl";
+import { handleObsidianMarkdownLink, tryOpenExternalUrl, tryOpenWebLink } from "./openExternalUrl";
 
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
@@ -41,9 +41,29 @@ describe("tryOpenWebLink", () => {
     for (const url of ["https://example.com/a", "HTTP://example.com", "mailto:a@example.com"]) {
       await expect(tryOpenWebLink(url, "pull-request")).resolves.toBe(true);
     }
-    for (const url of ["otherapp://open", "intent://x#Intent;end", "/owner/repo", ""]) {
+    for (const url of [
+      "obsidian://open?vault=Example",
+      "otherapp://open",
+      "intent://x#Intent;end",
+      "/owner/repo",
+      "",
+    ]) {
       await expect(tryOpenWebLink(url, "pull-request")).resolves.toBe(false);
     }
     expect(openURL).toHaveBeenCalledTimes(3);
   });
+});
+
+it("hands off only Obsidian navigation links from Markdown", () => {
+  openURL.mockResolvedValue(undefined);
+  const note = "obsidian://open?vault=Example&file=notes%2FExample.md";
+  const advancedNote = "obsidian://adv-uri?vault=Example&filepath=Example&heading=Overview";
+  expect(handleObsidianMarkdownLink(note)).toBe(true);
+  expect(handleObsidianMarkdownLink(advancedNote)).toBe(true);
+  expect(handleObsidianMarkdownLink("obsidian://adv-uri?filepath=Example&mode=overwrite")).toBe(
+    true,
+  );
+  expect(handleObsidianMarkdownLink("obsidian://adv-uri?commandid=app%3Adelete-file")).toBe(true);
+  expect(handleObsidianMarkdownLink("https://example.com/")).toBe(false);
+  expect(openURL.mock.calls).toEqual([[note], [advancedNote]]);
 });
