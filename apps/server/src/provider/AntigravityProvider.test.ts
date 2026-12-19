@@ -243,6 +243,33 @@ describe("Antigravity model catalog", () => {
     );
   });
 
+  it("does not mark partner Claude models audio-capable from the agent-level audio capability", () => {
+    const models = buildAntigravityModelsFromSession(
+      {
+        configOptions: [
+          {
+            ...modelConfig,
+            currentValue: "gemini-4-neon",
+            options: [
+              { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+              { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+              { value: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+            ],
+          },
+        ],
+      },
+      undefined,
+      { supportsAudioInput: true },
+    );
+    expect(models.map((model) => [model.slug, model.supportsAudioInput === true] as const)).toEqual(
+      [
+        ["gemini-4-neon", true],
+        ["claude-opus-5-5", false],
+        ["claude-sonnet-5-5", false],
+      ],
+    );
+  });
+
   it("offers each model only the thinking levels it reported when selected", () => {
     const thinking = (currentValue: string) =>
       ({
