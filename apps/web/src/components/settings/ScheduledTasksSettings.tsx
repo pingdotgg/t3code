@@ -1046,12 +1046,13 @@ function ScheduledTaskRow({
             onCheckedChange={() => void act("toggle")}
           />
           <Menu>
+            {/* Stays enabled while busy so the menu can return focus here after Run now. */}
             <MenuTrigger
               render={
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  disabled={busy || !canOperate}
+                  disabled={!canOperate}
                   aria-label={gt`Actions for ${{ title: task.title }}`}
                 />
               }
@@ -1059,7 +1060,8 @@ function ScheduledTaskRow({
               <MoreHorizontalIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
-              <MenuItem onClick={onEdit}>
+              {/* A pending toggle would leave the editor holding a stale enabled value. */}
+              <MenuItem disabled={busy} onClick={onEdit}>
                 <PencilIcon />
                 <T>Edit</T>
               </MenuItem>
@@ -1069,13 +1071,13 @@ function ScheduledTaskRow({
                   <T>Deliveries</T>
                 </MenuItem>
               ) : (
-                <MenuItem onClick={() => void act("run")}>
+                <MenuItem disabled={busy} onClick={() => void act("run")}>
                   <PlayIcon />
                   <T>Run now</T>
                 </MenuItem>
               )}
               <MenuSeparator />
-              <MenuItem onClick={() => void act("delete")}>
+              <MenuItem disabled={busy} onClick={() => void act("delete")}>
                 <Trash2Icon />
                 <T context="verb, delete the scheduled task">Delete</T>
               </MenuItem>
