@@ -192,6 +192,53 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect(
+    "trusts zero cost from OpenCode gateway models that are free without a -free suffix",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "usage-reader-free-test-",
+        });
+        const db = yield* openDatabase(path.join(dir, "opencode.db"));
+        yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+        const models = [
+          ["msg-pickle", "opencode", "big-pickle"],
+          ["msg-beam", "opencode-go", "beam-contributor"],
+          ["msg-paid", "opencode-go", "deepseek-v4.1-flash"],
+        ] as const;
+        for (const [id, providerID, modelID] of models) {
+          yield* db.unsafe("INSERT INTO message VALUES (?, ?, ?)", [
+            id,
+            "session-1",
+            JSON.stringify({
+              id,
+              sessionID: "session-1",
+              role: "assistant",
+              providerID,
+              modelID,
+              time: { created: 1780000000000 },
+              cost: 0,
+              tokens: { input: 5007, output: 12, reasoning: 15, cache: { read: 4096, write: 0 } },
+            }),
+          ]);
+        }
+        const result = yield* readOpenCodeUsage(dir, 0);
+        assert.isFalse(result.error);
+        const costs = Object.fromEntries(
+          result.files
+            .flatMap((file) => file.records)
+            .map((record) => [record.model, record.reportedCostUsd]),
+        );
+        assert.deepStrictEqual(costs, {
+          "big-pickle": 0,
+          "beam-contributor": 0,
+          "deepseek-v4.1-flash": null,
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("counts an OpenCode reply once across the sessions forked from it", () =>
     Effect.gen(function* () {
       const { dir, db } = yield* recordedForkDatabase(openCodeForkSessions);
