@@ -62,14 +62,10 @@ export function resolveThreadFeedReflowAnchor(
   return undefined;
 }
 
-/**
- * Where a reader left a feed: its first visible row, how far the viewport's top is into it, and
- * the row the feed ended with then.
- */
+/** Where a reader left a feed: its first visible row, and how far the viewport's top is into it. */
 export interface ThreadFeedPosition {
   readonly rowId: string;
   readonly offsetWithinRow: number;
-  readonly endRowId: string;
 }
 
 export function isThreadFeedPosition(value: unknown): value is ThreadFeedPosition {
@@ -81,9 +77,7 @@ export function isThreadFeedPosition(value: unknown): value is ThreadFeedPositio
     value.rowId.length > 0 &&
     "offsetWithinRow" in value &&
     typeof value.offsetWithinRow === "number" &&
-    Number.isFinite(value.offsetWithinRow) &&
-    "endRowId" in value &&
-    typeof value.endRowId === "string"
+    Number.isFinite(value.offsetWithinRow)
   );
 }
 
@@ -92,26 +86,9 @@ export function isThreadFeedPosition(value: unknown): value is ThreadFeedPositio
  * and undefined while the list has no row to name, which keeps what was remembered.
  */
 export function resolveThreadFeedPosition(
-  state: Pick<ReturnType<LegendListRef["getState"]>, "isAtEnd" | "isFollowingEnd"> & {
-    readonly data: ReadonlyArray<{ readonly id: string }>;
-  },
+  state: Pick<ReturnType<LegendListRef["getState"]>, "isAtEnd" | "isFollowingEnd">,
   anchor: ReturnType<LegendListRef["anchorVisibleContent"]>,
 ): ThreadFeedPosition | null | undefined {
   if (state.isAtEnd || state.isFollowingEnd) return null;
-  const endRowId = state.data.at(-1)?.id;
-  return anchor && endRowId !== undefined
-    ? { rowId: anchor.key, offsetWithinRow: Math.round(anchor.offset), endRowId }
-    : undefined;
-}
-
-/**
- * Whether a feed can reopen at the position. Rows that arrived after it was left, such as a reply
- * a notification announces, open the feed at its end instead, and so does a row that is no longer
- * in the loaded history.
- */
-export function threadFeedPositionHolds(
-  rows: ReadonlyArray<{ readonly id: string }>,
-  position: ThreadFeedPosition,
-): boolean {
-  return rows.at(-1)?.id === position.endRowId && rows.some((row) => row.id === position.rowId);
+  return anchor && { rowId: anchor.key, offsetWithinRow: Math.round(anchor.offset) };
 }

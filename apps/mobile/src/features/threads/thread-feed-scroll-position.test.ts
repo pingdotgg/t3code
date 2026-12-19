@@ -3,7 +3,6 @@ import {
   resolveThreadFeedPosition,
   resolveThreadFeedReflowAnchor,
   resolveThreadFeedSubmissionAnchor,
-  threadFeedPositionHolds,
 } from "./thread-feed-scroll-position";
 
 describe("resolveThreadFeedSubmissionAnchor", () => {
@@ -63,27 +62,15 @@ describe("resolveThreadFeedReflowAnchor", () => {
 describe("resolveThreadFeedPosition", () => {
   const anchor = { key: "row", offset: 41.6 };
 
-  const data = [{ id: "row" }, { id: "end" }];
-  const position = { rowId: "row", offsetWithinRow: 42, endRowId: "end" };
-
   it("forgets the row at the end, so the feed reopens following new messages", () => {
+    expect(resolveThreadFeedPosition({ isAtEnd: true, isFollowingEnd: false }, anchor)).toBeNull();
+    expect(resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: true }, anchor)).toBeNull();
+    expect(resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false }, anchor)).toEqual({
+      rowId: "row",
+      offsetWithinRow: 42,
+    });
     expect(
-      resolveThreadFeedPosition({ isAtEnd: true, isFollowingEnd: false, data }, anchor),
-    ).toBeNull();
-    expect(
-      resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: true, data }, anchor),
-    ).toBeNull();
-    expect(
-      resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false, data }, anchor),
-    ).toEqual(position);
-    expect(
-      resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false, data }, undefined),
+      resolveThreadFeedPosition({ isAtEnd: false, isFollowingEnd: false }, undefined),
     ).toBeUndefined();
-  });
-
-  it("opens at the end once newer rows arrived or the row left the loaded history", () => {
-    expect(threadFeedPositionHolds(data, position)).toBe(true);
-    expect(threadFeedPositionHolds([...data, { id: "reply" }], position)).toBe(false);
-    expect(threadFeedPositionHolds([{ id: "end" }], position)).toBe(false);
   });
 });

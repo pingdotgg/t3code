@@ -7,11 +7,7 @@ import { subscribeAppState } from "../../lib/appState";
 import { updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import {
-  resolveThreadFeedPosition,
-  threadFeedPositionHolds,
-  type ThreadFeedPosition,
-} from "./thread-feed-scroll-position";
+import { resolveThreadFeedPosition, type ThreadFeedPosition } from "./thread-feed-scroll-position";
 
 const RESTORE_TIMEOUT_MS = 3000;
 
@@ -36,8 +32,7 @@ function saveLeftPosition(threadKey: string, position: ThreadFeedPosition | null
   if (
     previous !== undefined &&
     previous?.rowId === position?.rowId &&
-    previous?.offsetWithinRow === position?.offsetWithinRow &&
-    previous?.endRowId === position?.endRowId
+    previous?.offsetWithinRow === position?.offsetWithinRow
   ) {
     return;
   }
@@ -62,7 +57,7 @@ export function useThreadFeedPositionMemory(input: {
   readonly ready: boolean;
   /** Something else, such as a jump to a message, decides where the feed opens. */
   readonly overridden: boolean;
-  /** `restored` is false when the feed opens at its end after all; see `threadFeedPositionHolds`. */
+  /** `restored` is false when the remembered row is no longer in the loaded history. */
   readonly onSettled: (restored: boolean) => void;
 }) {
   const enabled = use(ThreadFeedPositionMemoryContext);
@@ -95,9 +90,9 @@ export function useThreadFeedPositionMemory(input: {
     // A scroll that never settles must not leave the feed hidden.
     const giveUp = setTimeout(() => finish(true), RESTORE_TIMEOUT_MS);
     const list = listRef.current;
-    const holds = !!list && threadFeedPositionHolds(list.getState().data, target);
+    const holds = list?.getState().indexByKey(target.rowId) !== undefined;
     void Promise.resolve(
-      holds
+      list && holds
         ? list.scrollToKey({
             key: target.rowId,
             viewPosition: 0,
