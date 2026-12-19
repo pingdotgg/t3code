@@ -432,15 +432,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       error?._tag === "PullRequestUnavailableError" && error.reason !== "provider-unsupported"
         ? error.message
         : null;
+    const forbidden = providerFailureReason(cause) === "forbidden";
     return record(target, null, {
       text:
-        unusable === null
-          ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
-          : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the T3 Code server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`,
+        unusable !== null
+          ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the T3 Code server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`
+          : forbidden
+            ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the host denied permission to read it. Check it yourself or check the server's host permissions, then call watch_pull_request only if it is still open.`
+            : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`,
       notification: {
         source: { kind: "monitor" },
         outcome: "failed",
-        summary: `#${target.link.number}: stopped watching, ${unusable === null ? "could not read it" : "host not set up on the server"}`,
+        summary: `#${target.link.number}: stopped watching, ${
+          unusable !== null
+            ? "host not set up on the server"
+            : forbidden
+              ? "host denied permission"
+              : "could not read it"
+        }`,
       },
     }).pipe(
       Effect.tap(() => woke(target)),
@@ -740,10 +749,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         readFailures.delete(group.key);
         return yield* Effect.failCause(detailRead.cause);
       }
+      // Permission denials won't clear across polls, so surface them on the first read instead of
+      // sitting silent for READ_FAILURE_LIMIT sweeps.
+      const failureLimit = reason === "forbidden" ? 1 : READ_FAILURE_LIMIT;
       const failures = (readFailures.get(group.key) ?? 0) + 1;
       readFailures.set(group.key, failures);
       if (
-        failures >= READ_FAILURE_LIMIT &&
+        failures >= failureLimit &&
         (yield* eachTarget(unended, (target) => giveUp(target, detailRead.cause)))
       ) {
         readFailures.delete(group.key);

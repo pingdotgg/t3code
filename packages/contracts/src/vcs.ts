@@ -76,6 +76,7 @@ export interface VcsProcessTimeoutFailure {
 export const VcsProcessExitFailureKind = Schema.Literals([
   "authentication",
   "not-found",
+  "forbidden",
   "rate-limited",
   "command-failed",
 ]);
@@ -141,7 +142,9 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
           ? "API rate limit exceeded."
           : failureKind === "not-found"
             ? (options?.notFoundDetail ?? "VCS resource not found.")
-            : "Process exited with a non-zero status.";
+            : failureKind === "forbidden"
+              ? "Permission denied."
+              : "Process exited with a non-zero status.";
 
     return new VcsProcessExitError({
       ...context,

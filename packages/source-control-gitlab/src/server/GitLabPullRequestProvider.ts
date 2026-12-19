@@ -118,9 +118,9 @@ function gitLabProviderFailure(
   if (
     error._tag === "GitLabCliCommandError" &&
     isVcsProcessExitError(error.cause) &&
-    error.cause.failureKind === "not-found"
+    (error.cause.failureKind === "not-found" || error.cause.failureKind === "forbidden")
   ) {
-    return { reason: "not-found" };
+    return { reason: error.cause.failureKind };
   }
   return { reason: "failed" };
 }
