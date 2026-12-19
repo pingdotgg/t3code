@@ -120,13 +120,19 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** The tracker's view of a stored credential; a refusal is status, not a failure. */
+  /**
+   * The tracker's view of a stored credential; a refusal is status, not a failure, and a probe
+   * that fails for any other reason leaves the credential unverified, not refused.
+   */
   const status = (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
     credential: IssueTrackerCredential,
   ) =>
-    api.probeCredential(credential).pipe(
+    Effect.suspend(() => api.probeCredential(credential)).pipe(
+      // A first connection after idle can time out with a valid credential; ask once more
+      // before a transport failure is shown as a rejected one.
+      Effect.retry({ times: 1, while: (error) => error.reason === "failed" }),
       Effect.map((probe): IssueTrackerConnection => ({
         ...api.standalone,
         ...accountFields(accountId),
@@ -143,6 +149,7 @@ const make = Effect.gen(function* () {
           ...accountFields(accountId),
           connected: true,
           account: null,
+          ...(error.reason === "unauthenticated" ? {} : { unverified: true }),
           detail: IssueService.trackerDetail(error),
           scopes: [],
           fields: credential.fields,

@@ -204,7 +204,7 @@ function TrackerRow({
             {tracker.workspace ? (
               <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
             ) : null}
-            {tracker.connected && tracker.account === null ? (
+            {tracker.connected && tracker.account === null && !tracker.unverified ? (
               <Badge variant="destructive" size="sm">
                 <T>Credential rejected</T>
               </Badge>
