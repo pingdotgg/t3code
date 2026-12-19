@@ -4,6 +4,7 @@ import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueComment,
   IssueCommentAudience,
@@ -250,6 +251,7 @@ function LinkedPullRequests(props: {
   readonly params: IssueParams;
   readonly links: ReadonlyArray<IssueLinkedPullRequest>;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
   // Only a git host's tracker shares its host with the change request it links.
@@ -260,7 +262,7 @@ function LinkedPullRequests(props: {
         <T>Linked pull requests</T>
       </PullRequestSectionHeading>
       {props.links.map((link) => {
-        const status = pullRequestStatus(link);
+        const status = pullRequestStatus(link, m);
         return (
           <Pressable
             key={`${link.repository}#${link.number}`}
@@ -515,6 +517,7 @@ export function IssueRouteScreen({ route }: StaticScreenProps<IssueParams>) {
 }
 
 function IssueRoute({ params }: { readonly params: IssueParams }) {
+  const m = useMessages();
   const gt = useGT();
   const identity = issueIdentity(params);
   const target = issueTarget(params);
@@ -574,7 +577,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     if (busy !== null) return false;
     setBusy(kind);
     setMutationError(null);
-    const failure = issueCommandError(await command());
+    const failure = issueCommandError(await command(), m);
     setBusy(null);
     setMutationError(failure);
     // The list beside this issue shows its state and comment count, and reads only when asked.
@@ -605,7 +608,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
-  const url = issue?.url;
+  const url = issue?.url ?? params.url;
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -756,14 +759,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                     ) : null}
                     <LinkedThreads params={params} host={detail.host} />
                     <WorkflowRunsAbout
-                      environmentId={issueTarget(params).environmentId}
-                      item={{
-                        subject: detail.url,
-                        issue: {
-                          ...issueTarget(params).input,
-                          host: params.host ?? detail.host,
-                        },
-                      }}
+                      item={workflowRunsAboutIssue(
+                        { ...issueTarget(params).input, host: params.host },
+                        detail,
+                      )}
                     />
                     <View className="gap-3">
                       <PullRequestSectionHeading>

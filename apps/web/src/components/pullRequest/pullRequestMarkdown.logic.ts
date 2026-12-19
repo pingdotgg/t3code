@@ -13,6 +13,7 @@ import {
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 
 type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
@@ -35,10 +36,30 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
   const definitions = markdownReferenceDefinitions(body);
   const leading = definitions.length > 0 ? definitions.join("\n").length + 2 : 0;
-  // GitHub reads a cell's text as Markdown only after a blank line; before one it is raw HTML.
-  const readAsMarkdown = (cell: BodySegment) =>
-    cell.kind !== "markdown" ||
-    /\n[ \t]*\r?\n[ \t]*$/u.test(body.slice(0, cell.sourceOffset + leading));
+  let tableStarts: number[] | undefined;
+  const probeLabel = [labels[0]!];
+  const lineIsMarkdown = new Map<number, boolean>();
+  // A cell's text is raw HTML until a blank line ends the table's HTML block, even across lifted
+  // media, so a citation where the segment starts, read from the table's start, tells which.
+  const readAsMarkdown = (cell: BodySegment) => {
+    if (cell.kind !== "markdown" || !cell.text.includes("[^")) return true;
+    const start = cell.sourceOffset + leading;
+    const lineStart = Math.max(
+      body.lastIndexOf("\n", start - 1),
+      body.lastIndexOf("\r", start - 1),
+    );
+    const cached = lineIsMarkdown.get(lineStart);
+    if (cached !== undefined) return cached;
+    tableStarts ??= [...body.matchAll(/<table\b/giu)].map((match) => match.index);
+    const table = body.slice(
+      tableStarts.findLast((at) => at < start),
+      start,
+    );
+    const count = (text: string) => markdownFootnoteCitations(text, probeLabel).length;
+    const isMarkdown = count(`${table}[^${labels[0]}]`) > count(table);
+    lineIsMarkdown.set(lineStart, isMarkdown);
+    return isMarkdown;
+  };
   const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
     segment.kind === "table"
       ? segment.rows
@@ -198,6 +219,11 @@ function commentPreviewText(node: Nodes): string {
   )
     return "";
   const text = node.children.map(commentPreviewText).join("");
+  // Like copied text: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+  if (node.type === "element" && node.children.every((child) => child.type === "text")) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   return node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 

@@ -46,7 +46,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     yield* fs.writeFileString(
       path.join(serviceHome, "runtime", "service-state.json"),
       JSON.stringify({
-        protocol: input.pendingUpdateProtocol ?? (input.npmRuntime ? 2 : 3),
+        protocol: input.pendingUpdateProtocol ?? (input.npmRuntime ? 2 : SERVICE_LAUNCHER_PROTOCOL),
         activeVersion,
         update:
           input.pendingUpdateProtocol !== undefined
@@ -181,6 +181,27 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
+  it.effect("reports a server running on the other state directory of a base directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-base-" });
+      const userdata = path.join(baseDir, "userdata");
+      const dev = path.join(baseDir, "dev");
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* ServerOwnership.holdServerOwnershipLock(
+            path.join(userdata, "server-runtime.json"),
+          );
+          assert.isTrue(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+          assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, userdata));
+        }),
+      );
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
   it.effect("refuses a second owner without touching its record, then allows a restart", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -231,19 +252,21 @@ describe("server ownership", () => {
   );
 
   describe("beside an installed boot service", () => {
-    it.effect("keeps an updating service's home reserved between server processes", () =>
-      Effect.gen(function* () {
-        const { result } = yield* startBesideBootService({
-          platform: "linux",
-          activeVersion: "0.1.14",
-          pendingUpdateProtocol: 3,
-          outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
-        });
-        assert.equal(result._tag, "Failure");
-        if (result._tag !== "Failure") return;
-        assert.equal(Runtime.getErrorExitCode(result.failure), 78);
-        assert.equal(result.failure._tag, "BootServiceUpdatingError");
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL] as const)(
+      "reserves the home between children during a protocol %i update",
+      (pendingUpdateProtocol) =>
+        Effect.gen(function* () {
+          const { result } = yield* startBesideBootService({
+            platform: "linux",
+            activeVersion: "0.1.14",
+            pendingUpdateProtocol,
+            outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
+          });
+          assert.equal(result._tag, "Failure");
+          if (result._tag !== "Failure") return;
+          assert.equal(Runtime.getErrorExitCode(result.failure), 78);
+          assert.equal(result.failure._tag, "BootServiceUpdatingError");
+        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
 
     it.effect("refuses an old active or scheduled service even without its runtime record", () =>
@@ -302,7 +325,6 @@ describe("server ownership", () => {
         for (const fixture of [
           {
             platform: "linux",
-            pendingUpdateProtocol: SERVICE_LAUNCHER_PROTOCOL,
             outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
           },
           {
@@ -337,7 +359,7 @@ describe("server ownership", () => {
             outputs,
             environment: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" },
             connected: true,
-            pendingUpdateProtocol: 3,
+            pendingUpdateProtocol: SERVICE_LAUNCHER_PROTOCOL,
           },
           {
             platform: "darwin",
@@ -351,6 +373,7 @@ describe("server ownership", () => {
           },
           {
             platform: "linux",
+            pendingUpdateProtocol: SERVICE_LAUNCHER_PROTOCOL,
             outputs: {
               "systemctl is-active": { code: 3, stdout: "inactive\n" },
               "systemctl is-enabled": { code: 1, stdout: "disabled\n" },

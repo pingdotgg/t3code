@@ -233,10 +233,21 @@ export function createWorkspaceFocusController(doc: Document) {
         : areas.find((element) => element.dataset.workspaceArea === name);
     if (!area) return false;
     const surface = area.querySelector("[data-right-panel-surface-content]");
+    // File panels sit in a wrapper, and one holding a kept document stays mounted, inert,
+    // behind the selected tab. Only the selected tab's own nodes count as its content.
+    const content = surface
+      ? Array.from(surface.childNodes).flatMap((node) =>
+          node instanceof Element && node.hasAttribute("data-right-panel-kept-surface")
+            ? node.hasAttribute("inert")
+              ? []
+              : Array.from(node.childNodes)
+            : [node],
+        )
+      : null;
     // A lazy surface's Suspense fallback is empty. Wait for its content instead
     // of claiming focus on the tab strip before the useful controls mount.
-    if (surface && !surface.hasChildNodes()) return false;
-    if (!selector && surface?.contains(doc.activeElement)) return true;
+    if (content?.length === 0) return false;
+    if (!selector && content?.some((node) => node.contains(doc.activeElement))) return true;
     if (selector) {
       const target = area.querySelector<HTMLElement>(selector);
       if (!target || !isWorkspaceElementVisible(target)) return false;
@@ -271,11 +282,15 @@ export function createWorkspaceFocusController(doc: Document) {
       )
     )
       return false;
+    const order = (area: HTMLElement) => Number(area.dataset.workspaceOrder);
+    // Nested areas, like a side chat's in the panel, take their outer area's place in the cycle.
+    const place = (area: HTMLElement): number => {
+      const outer = area.parentElement?.closest<HTMLElement>(AREA_SELECTOR);
+      return outer ? place(outer) : order(area);
+    };
     const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
       .filter(isWorkspaceElementVisible)
-      .sort(
-        (left, right) => Number(left.dataset.workspaceOrder) - Number(right.dataset.workspaceOrder),
-      );
+      .sort((left, right) => place(left) - place(right) || order(left) - order(right));
     if (areas.length === 0) return false;
     const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
@@ -313,6 +328,8 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
+        // A requested area is still loading. Focus parked elsewhere would read as the user's choice.
+        pending ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
