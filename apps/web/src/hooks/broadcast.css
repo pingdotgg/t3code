@@ -21,21 +21,6 @@
   :where([data-broadcast-highlight]) > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
   }
-
-  /* Editable text gets no marker attribute, so editors opt in as a whole. The colors are
-     important to override inline token styles, and the highlight must then be important too. */
-  [contenteditable]:not([contenteditable="false"]),
-  [contenteditable]:not([contenteditable="false"]) * {
-    forced-color-adjust: none;
-    color: CanvasText !important;
-    background-color: Canvas !important;
-  }
-
-  [contenteditable]:not([contenteditable="false"])::highlight(broadcast),
-  [contenteditable]:not([contenteditable="false"]) *::highlight(broadcast) {
-    color: transparent !important;
-    background-color: #808080 !important;
-  }
 }
 
 :is(input, textarea):is([data-broadcast-mask], [data-broadcast-field]) {
