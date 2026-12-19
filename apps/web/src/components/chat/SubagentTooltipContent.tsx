@@ -29,7 +29,11 @@ import { ThreadHoverCard } from "../ThreadHoverCard";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
-import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
+import {
+  deriveProviderInstanceEntries,
+  shouldShowInstanceBadge,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 
 export function SubagentTooltipContent(props: {
   title: string;
@@ -39,6 +43,7 @@ export function SubagentTooltipContent(props: {
   modelSelection?: OrchestrationV2Subagent["modelSelection"];
   provider?: ServerProvider | undefined;
   providers?: ReadonlyArray<ServerProvider> | undefined;
+  providerEntries?: ReadonlyArray<ProviderInstanceEntry> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
@@ -119,8 +124,11 @@ export function SubagentTooltipContent(props: {
         .find(Boolean)
     : undefined;
   const driver = props.provider?.driver ?? props.driver;
-  const entries = deriveProviderInstanceEntries(props.providers ?? []);
-  const entry = entries.find((candidate) => candidate.instanceId === props.provider?.instanceId);
+  const entries = props.providerEntries ?? deriveProviderInstanceEntries(props.providers ?? []);
+  const entry = entries.find(
+    (candidate) =>
+      candidate.instanceId === (props.provider?.instanceId ?? props.providerInstanceId),
+  );
   const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, entries);
   const working = ["running", "in_progress", "pending", "waiting"].includes(props.status);
   const failed = ["failed", "error"].includes(props.status);
@@ -139,7 +147,10 @@ export function SubagentTooltipContent(props: {
             driverKind={driver}
             displayName={entry?.displayName ?? props.provider?.displayName ?? driver}
             accentColor={entry?.accentColor}
-            acpRegistryIconUrl={props.provider?.iconUrl}
+            acpRegistryAgentId={entry?.acpRegistryAgentId}
+            acpRegistryIconUrl={
+              entry !== undefined ? entry.acpRegistryIconUrl : props.provider?.iconUrl
+            }
             showBadge={showInstanceBadge && entry?.accentColor !== undefined}
             badgeContent="none"
             badgeClassName="h-2 min-w-2 px-0"

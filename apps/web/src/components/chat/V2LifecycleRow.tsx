@@ -70,7 +70,7 @@ import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   applyProviderInstanceSettings,
-  brandProviderInstanceEntries,
+  deriveBrandedProviderInstanceEntries,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
   shouldShowInstanceBadge,
@@ -256,6 +256,7 @@ function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
 function SubagentAvatar({
   driver,
   displayName,
+  acpRegistryAgentId,
   iconUrl,
   accentColor,
   showBadge,
@@ -265,6 +266,7 @@ function SubagentAvatar({
 }: {
   driver?: ProviderDriverKind | undefined;
   displayName?: string | undefined;
+  acpRegistryAgentId?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
   showBadge: boolean;
@@ -289,6 +291,7 @@ function SubagentAvatar({
           driverKind={driver}
           displayName={displayName ?? driver}
           accentColor={accentColor}
+          acpRegistryAgentId={acpRegistryAgentId}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
           badgePlacement={plain ? "inline" : "corner"}
@@ -332,10 +335,8 @@ export function EnvironmentSubagentAvatar({
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = providersIgnoringCheckedAtAtom(providerEnvironmentId);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
-  const entries = (providers: ReadonlyArray<ServerProvider>) => {
-    const derived = deriveProviderInstanceEntries(providers);
-    return settings ? brandProviderInstanceEntries(derived, settings) : derived;
-  };
+  const entries = (providers: ReadonlyArray<ServerProvider>) =>
+    deriveBrandedProviderInstanceEntries(providers, settings);
   const providerDriver = useAtomValue(
     providersAtom,
     (providers) => providers.find((provider) => provider.instanceId === providerInstanceId)?.driver,
@@ -358,16 +359,24 @@ export function EnvironmentSubagentAvatar({
   const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
     hasInstanceBadge(entries(providers)),
   );
+  const acpRegistryAgentId = useAtomValue(
+    providersAtom,
+    (providers) =>
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryAgentId,
+  );
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
-      providers.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)
+        ?.acpRegistryIconUrl,
   );
   return (
     <SubagentAvatar
       {...props}
       driver={providerDriver ?? (remote === undefined ? driver : undefined)}
       displayName={displayName}
+      acpRegistryAgentId={acpRegistryAgentId}
       iconUrl={iconUrl}
       accentColor={accentColor}
       showBadge={showBadge}
@@ -737,10 +746,11 @@ function SubagentTimelineTooltip(
   },
 ) {
   const environmentId = props.parentRef.environmentId;
+  const providerEnvironmentId = props.remote?.environmentId ?? environmentId;
   // Read providers only in the open popup to avoid per-row subscriptions.
-  const providers = useAtomValue(
-    providersIgnoringCheckedAtAtom(props.remote?.environmentId ?? environmentId),
-  );
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(providerEnvironmentId));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers, settings);
   const parent = useThreadShell(props.parentRef)?.source;
   const childRef = props.threadId
     ? scopeThreadRef(environmentId, props.threadId)
@@ -766,6 +776,7 @@ function SubagentTimelineTooltip(
       modelSelection={modelSelection}
       provider={providers.find((provider) => provider.instanceId === providerInstanceId)}
       providers={providers}
+      providerEntries={providerEntries}
       driver={props.remote === undefined ? props.driver : undefined}
       elapsed={props.elapsed}
       status={props.status}
