@@ -8,11 +8,14 @@ import * as SourceControlRateLimit from "./SourceControlRateLimit.ts";
 const github = { provider: SourceControlProviderKind.make("github"), host: "github.com" };
 
 it("parses Retry-After seconds and HTTP dates", () => {
+  assert.equal(SourceControlRateLimit.retryAtFromHeader("1", 1_000), 2_000);
   assert.equal(SourceControlRateLimit.retryAtFromHeader("120", 1_000), 121_000);
   assert.equal(
     SourceControlRateLimit.retryAtFromHeader("Thu, 01 Jan 1970 00:02:01 GMT", 1_000),
     121_000,
   );
+  assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("0", 1_000));
+  assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("00", 1_000));
   assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("later", 1_000));
 });
 
