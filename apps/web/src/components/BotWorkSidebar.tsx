@@ -134,7 +134,11 @@ export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
         narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
       )}
     >
-      <BotWorkBoard target={target} onClose={narrow ? () => setOpen(false) : null} />
+      <BotWorkBoard
+        key={target.environmentId}
+        target={target}
+        onClose={narrow ? () => setOpen(false) : null}
+      />
     </aside>
   );
 }
@@ -180,7 +184,10 @@ function BotWorkBoard({
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
   // The bot is the only writer of its to-dos, so they are read again when one of its runs ends.
-  const revision = botShell?.latestRun?.completedAt ?? null;
+  // A run that starts has no end yet, and keeps the last one.
+  const runEndedAt = botShell?.latestRun?.completedAt ?? null;
+  const [revision, setRevision] = useState(runEndedAt);
+  if (runEndedAt !== null && runEndedAt !== revision) setRevision(runEndedAt);
   const todoFile = useEnvironmentQuery(
     workspaceRoot === null
       ? null
@@ -308,13 +315,9 @@ function BotWorkBoard({
       </header>
       <ScrollArea scrollFade className="min-h-0 flex-1">
         <div className="flex flex-col gap-1 p-1.5">
-          {needsYou.length + (todos?.waiting.length ?? 0) > 0 ? (
-            <Section
-              title={gt`Waiting on you`}
-              count={needsYou.length + (todos?.waiting.length ?? 0)}
-            >
+          {needsYou.length > 0 ? (
+            <Section title={gt`Waiting on you`} count={needsYou.length}>
               {needsYou.map(renderAgent)}
-              {todos?.waiting.map((todo) => renderTodo(todo, true))}
             </Section>
           ) : null}
           {running.length > 0 ? (
@@ -325,14 +328,19 @@ function BotWorkBoard({
               {running.map(renderAgent)}
             </Section>
           ) : null}
-          {todos !== null && todos.active.length > 0 ? (
-            <Section title={gt`To-dos in progress`} count={todos.active.length}>
-              {todos.active.map((todo) => renderTodo(todo, true))}
-            </Section>
-          ) : null}
           {mergeWaiting.length > 0 ? (
             <Section title={gt`Waiting for merge`} count={mergeWaiting.length}>
               {mergeWaiting.map(renderAgent)}
+            </Section>
+          ) : null}
+          {todos !== null && todos.waiting.length > 0 ? (
+            <Section title={gt`Waiting to-dos`} count={todos.waiting.length}>
+              {todos.waiting.map((todo) => renderTodo(todo, true))}
+            </Section>
+          ) : null}
+          {todos !== null && todos.active.length > 0 ? (
+            <Section title={gt`To-dos in progress`} count={todos.active.length}>
+              {todos.active.map((todo) => renderTodo(todo, true))}
             </Section>
           ) : null}
           {finished.length > 0 ? (
