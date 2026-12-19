@@ -36,6 +36,11 @@ export function DeviceBezelFrame(props: {
   const portraitW = Math.min(screenWidth, screenHeight);
   const portraitH = Math.max(screenWidth, screenHeight);
   const chassisDeg = chassisRotationDegrees(orientation, landscape);
+  // Overlap the screen by 1px on each side so the bezel's anti-aliased inner edge
+  // composites over the live framebuffer rather than exposing a hairline panel seam.
+  const overlap = 1;
+  const innerW = Math.max(1, portraitW - overlap * 2);
+  const innerH = Math.max(1, portraitH - overlap * 2);
 
   return (
     <div
@@ -60,10 +65,10 @@ export function DeviceBezelFrame(props: {
             draggable={false}
             className="pointer-events-none absolute max-w-none select-none"
             style={{
-              left: -spec.left * portraitW,
-              top: -spec.top * portraitH,
-              width: (1 + spec.left + spec.right) * portraitW,
-              height: (1 + spec.top + spec.bottom) * portraitH,
+              left: overlap - spec.left * innerW,
+              top: overlap - spec.top * innerH,
+              width: (1 + spec.left + spec.right) * innerW,
+              height: (1 + spec.top + spec.bottom) * innerH,
               filter: "drop-shadow(0 16px 28px rgba(0, 0, 0, 0.32))",
             }}
           />

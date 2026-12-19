@@ -200,7 +200,7 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
     top: 0.02753,
     bottom: 0.0236,
     screenRadius: 0.01,
-    screenRadiusRight: 0.145,
+    screenRadiusRight: 0.1,
   },
   "iphone-14-pro": {
     id: "iphone-14-pro",
@@ -400,7 +400,7 @@ const SPECS: Record<DeviceBezelId, DeviceBezelSpec> = {
     right: 0.075,
     top: 0.0465,
     bottom: 0.0465,
-    screenRadius: 0.025,
+    screenRadius: 0.014,
   },
   "galaxy-ultra": {
     id: "galaxy-ultra",
