@@ -859,6 +859,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 "flex size-4 shrink-0 items-center justify-center",
                 wrapLabel && "mt-1",
                 !expanded &&
+                  !workEntry.questionAnswer &&
                   "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
               )}
               aria-hidden
@@ -976,7 +977,9 @@ function QuestionAnswerHistory({
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p className="ms-3 whitespace-pre-wrap wrap-anywhere text-sm text-foreground">
+                {entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {

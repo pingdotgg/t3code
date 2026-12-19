@@ -704,9 +704,35 @@ describe("buildThreadFeed", () => {
       id: TurnItemId.make("answer"),
       messageId: MessageId.make(`async-answer:${requestId}`),
     };
-    const feed = buildThreadFeed([projected(question, 0), projected(reply, 1)]);
-    expect(feed).toHaveLength(1);
-    expect(feed[0]).toMatchObject({
+    const cache = createThreadFeedCache();
+    const context = {
+      ...assistantMessage(),
+      id: TurnItemId.make("context"),
+      messageId: MessageId.make("context"),
+      text: "The chart supports several colors.",
+      ordinal: 0,
+    };
+    const prefix = [
+      projected(context, 0),
+      projected({ ...question, ordinal: 1 }, 1),
+      projected({ ...command(), ordinal: 2 }, 2),
+    ];
+    buildThreadFeed(prefix, { cache });
+    const rows = [
+      ...prefix,
+      projected({ ...reply, ordinal: 3 }, 3),
+      projected({ ...assistantMessage(), ordinal: 4 }, 4),
+    ];
+    const feed = buildThreadFeed(rows, { cache });
+    expect(feed).toHaveLength(4);
+    expect(buildThreadFeed(rows)[2]).toBe(feed[2]);
+    expect(deriveThreadFeedPresentation(feed, null, new Set())).toMatchObject([
+      { type: "message", id: "context" },
+      { type: "run-fold" },
+      { type: "activity-group" },
+      { type: "message", id: "message-assistant" },
+    ]);
+    expect(feed[2]).toMatchObject({
       type: "activity-group",
       activities: [{ workEntry: { questionAnswer: question.questionAnswer } }],
     });
@@ -715,7 +741,7 @@ describe("buildThreadFeed", () => {
     );
     const copied = "Which color?\nSubmit empty value\n\nWhich sizes?\nNone selected";
     expect(formatItemCopyText(projected(question, 0), question)).toBe(copied);
-    expect(feed[0]?.type === "activity-group" && feed[0].activities[0]?.getCopyText()).toBe(copied);
+    expect(feed[2]?.type === "activity-group" && feed[2].activities[0]?.getCopyText()).toBe(copied);
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
   });
 

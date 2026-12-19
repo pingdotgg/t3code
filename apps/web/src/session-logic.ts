@@ -17,6 +17,7 @@ import {
   type TurnItemId,
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
+import { projectQuestionAnswers } from "@t3tools/client-runtime/work-log/user-input";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -652,15 +653,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     return undefined;
   };
 
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
-    input.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
-        : [],
-    ),
-  );
-  for (const row of input.visibleTurnItems) {
+  const answers = projectQuestionAnswers(input.visibleTurnItems);
+  for (const source of input.visibleTurnItems) {
+    const row = answers.project(source);
+    if (!row) continue;
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
@@ -669,11 +665,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
-    )
-      continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
     )
       continue;
     const createdAt = projectedItemCreatedAt(row);
@@ -853,10 +844,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  const retainedMessageIds = new Set([
-    ...committedMessageIds,
-    ...foldedAnswerRunIdByMessageId.keys(),
-  ]);
+  const retainedMessageIds = new Set([...committedMessageIds, ...answers.questions.keys()]);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);

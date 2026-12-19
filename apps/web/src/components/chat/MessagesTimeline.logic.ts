@@ -1,3 +1,4 @@
+import { turnFoldReplies } from "@t3tools/client-runtime/work-log/user-input";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -1352,14 +1353,12 @@ function deriveFoldRetainedAssistantEntryIds(
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (turnGroupIsStreaming(group)) continue;
-    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
-    const replies: TurnFoldReplyEntry[] = [];
-    for (let index = 0; index <= group.entries.length; index += 1) {
-      if (steerIndexes.has(index)) replies.push({ kind: "steer" });
-      const entry = group.entries[index];
-      const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
-      if (reply !== null) replies.push(reply);
-    }
+    const replies = turnFoldReplies(
+      group,
+      timelineEntryToTurnFoldReplyEntry,
+      timelineEntryHistoryOrdinal,
+      (entry) => (entry.kind === "work" ? entry.entry.projectedItem : undefined),
+    );
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
   }
   return retained;
