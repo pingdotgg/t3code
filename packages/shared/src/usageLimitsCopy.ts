@@ -92,7 +92,8 @@ export function collectLimitNotices(
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
+        (!limits.unavailable.message ||
+          (limits.externalUsage && provider.auth.status !== "unauthenticated"))
       ) {
         continue;
       }
