@@ -196,7 +196,7 @@ const make = Effect.gen(function* () {
             ? { status: "unchanged" as const }
             : { status: "renamed" as const, title: native.value };
         }
-        // No live session can be asked, so the thread is titled the way other providers' are.
+        // The provider cannot be asked, so T3 titles the thread and writes that title to the session.
       }
 
       const project = yield* projects.get(projection.thread.projectId);

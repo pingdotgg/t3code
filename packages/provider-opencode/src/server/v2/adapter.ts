@@ -138,6 +138,7 @@ const NativeTodoList = Schema.Struct({
 const isNativeTodoList = Schema.is(NativeTodoList);
 
 import { OpenCode2ProviderCapabilities } from "../capabilities.ts";
+import { titleAtTurnStart } from "../sessionTitle.ts";
 
 type EventOf<T extends OpenCodeEvent["type"]> = Extract<OpenCodeEvent, { readonly type: T }>;
 type Tokens = EventOf<"session.step.ended">["data"]["tokens"];
@@ -3836,6 +3837,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             renamed: true,
           });
         }
+        yield* rememberTitle(state);
         return;
       }
       if (event.type === "session.model.selected" || event.type === "session.step.started") {
@@ -4531,6 +4533,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.policy = policy;
     });
 
+    // Kept on the provider thread so a resume can tell a rename made in OpenCode from a T3 one.
+    const rememberTitle = Effect.fnUntraced(function* (state: ThreadState) {
+      const title = state.title?.trim();
+      if (
+        state.subagent !== undefined ||
+        !title ||
+        title === state.providerThread.nativeMetadata?.title
+      ) {
+        return;
+      }
+      state.providerThread = {
+        ...state.providerThread,
+        nativeMetadata: { ...state.providerThread.nativeMetadata, title },
+        updatedAt: yield* DateTime.now,
+      };
+      yield* emitProviderThread(state);
+    });
+
     const writeTitle = Effect.fnUntraced(function* (state: ThreadState, title: string) {
       const next = title.trim();
       // An empty title asks OpenCode to generate one.
@@ -4547,6 +4567,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           ),
         );
+      yield* rememberTitle(state);
     });
 
     const register = (
@@ -5672,16 +5693,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               // Refresh stale mode rules; running subagent updates are best effort because they outlive this turn.
               yield* writeRules(state, turnInput.runtimePolicy);
               state.appThread = turnInput.appThread;
-              // A root thread's seed or generated title is left to OpenCode, which titles the session itself.
-              if (
-                turnInput.appThread.titleRenamed === true ||
-                turnInput.appThread.lineage.parentThreadId !== null
-              ) {
-                yield* writeTitle(state, turnInput.appThread.title).pipe(
+              const titleSync = titleAtTurnStart({
+                native: state.title,
+                synced: state.providerThread.nativeMetadata?.title,
+                appThread: turnInput.appThread,
+              });
+              if (titleSync !== undefined && "adopt" in titleSync) {
+                yield* emit({
+                  type: "app_thread.created",
+                  driver,
+                  appThread: { ...turnInput.appThread, title: titleSync.adopt },
+                  renamed: true,
+                });
+              } else if (titleSync !== undefined) {
+                yield* writeTitle(state, titleSync.write).pipe(
                   Effect.timeout(REQUEST_REPLY_TIMEOUT),
                   Effect.ignore({ log: true }),
                 );
               }
+              yield* rememberTitle(state);
               for (const call of runningCalls(state)) {
                 if (call.child === undefined) continue;
                 yield* writeRules(call.child, turnInput.runtimePolicy).pipe(
@@ -6340,6 +6370,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     }),
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    titleUnloadedThread: Effect.fn("OpenCode2Adapter.titleUnloadedThread")(function* ({
+      providerThread,
+      title,
+    }) {
+      const nativeId = providerThread.nativeThreadRef?.nativeId;
+      const next = title?.trim();
+      if (nativeId == null || next === "") return undefined;
+      const sessionID = Session.ID.make(nativeId);
+      return yield* server
+        .withConnection((connection) =>
+          next !== undefined
+            ? connection.client.session.update({ sessionID, title: next }).pipe(Effect.as(next))
+            : // OpenCode answers an empty title with a rename event, so listen before asking.
+              Effect.gen(function* () {
+                const renamed = yield* (yield* connection.events).pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.type === "session.renamed" && event.data.sessionID === nativeId,
+                  ),
+                  Stream.runHead,
+                  Effect.forkScoped({ startImmediately: true }),
+                );
+                yield* connection.client.session.update({ sessionID, title: "" });
+                const event = Option.getOrUndefined(yield* Fiber.join(renamed));
+                return event?.type === "session.renamed" ? event.data.title : undefined;
+              }).pipe(Effect.scoped),
+        )
+        .pipe(
+          Effect.timeout(next === undefined ? TITLE_GENERATION_TIMEOUT : REQUEST_REPLY_TIMEOUT),
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "Could not title the OpenCode session.",
+                cause,
+              }),
+          ),
+        );
     }),
     // The session borrows the instance's server for as long as it is open, so a
     // spawned server is not idle-stopped under a long tool call.

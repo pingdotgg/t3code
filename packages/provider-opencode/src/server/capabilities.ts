@@ -18,6 +18,7 @@ export const OpenCodeProviderCapabilities = {
     canForkFromTurn: true,
     canForkFromSubagentThread: true,
     exposesNativeThreadId: true,
+    titlesThreadsNatively: true,
   },
   turns: {
     exposesNativeTurnId: false,

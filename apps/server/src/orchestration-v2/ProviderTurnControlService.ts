@@ -24,6 +24,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
@@ -79,7 +80,7 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
   >;
-  /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
+  /** Best effort: a provider that cannot rename an unloaded session picks the title up when its next turn starts. */
   readonly applyThreadTitle: (input: {
     readonly threadId: ThreadId;
     readonly title: string;
@@ -89,7 +90,7 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
   >;
-  /** The title the provider gave its native session, or none when no live session can retitle it. */
+  /** The title the provider gave its native session, or none when the provider cannot retitle it. */
   readonly regenerateThreadTitle: (input: {
     readonly threadId: ThreadId;
   }) => Effect.Effect<
@@ -119,6 +120,7 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderSessionManager.ProviderSessionManagerV2
 > = Layer.effect(
   ProviderTurnControlServiceV2,
@@ -126,6 +128,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
@@ -248,19 +251,29 @@ export const layer: Layer.Layer<
       );
     });
 
-    const liveActiveProviderThread = Effect.fn(
-      "ProviderTurnControlService.liveActiveProviderThread",
-    )(function* (threadId: ThreadId) {
-      const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
-        "providerThreads",
-      ]);
-      const providerThread = providerThreads.find(
-        (candidate) => candidate.id === thread.activeProviderThreadId,
-      );
-      if (!providerThread?.providerSessionId) return undefined;
-      const session = yield* sessions.get(providerThread.providerSessionId);
-      return Option.isNone(session) ? undefined : { providerThread, session: session.value };
-    });
+    const activeProviderThread = Effect.fn("ProviderTurnControlService.activeProviderThread")(
+      function* (threadId: ThreadId) {
+        const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
+          "providerThreads",
+        ]);
+        const providerThread = providerThreads.find(
+          (candidate) => candidate.id === thread.activeProviderThreadId,
+        );
+        if (providerThread === undefined) return undefined;
+        const session = providerThread.providerSessionId
+          ? Option.getOrUndefined(yield* sessions.get(providerThread.providerSessionId))
+          : undefined;
+        if (session !== undefined) return { providerThread, session };
+        // With no runtime loaded, the provider instance reaches the native session by its reference.
+        const adapter = yield* providerAdapters
+          .get(providerThread.providerInstanceId)
+          .pipe(Effect.option);
+        return {
+          providerThread,
+          titleUnloaded: Option.getOrUndefined(adapter)?.titleUnloadedThread,
+        };
+      },
+    );
 
     return ProviderTurnControlServiceV2.of({
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
@@ -284,19 +297,23 @@ export const layer: Layer.Layer<
         },
       ),
       applyThreadTitle: Effect.fn("ProviderTurnControlService.applyThreadTitle")(function* (input) {
-        const live = yield* liveActiveProviderThread(input.threadId);
-        if (live?.session.applyThreadTitle === undefined) return;
-        yield* live.session.applyThreadTitle({
-          providerThread: live.providerThread,
-          title: input.title,
-        });
+        const target = yield* activeProviderThread(input.threadId);
+        if (target === undefined) return;
+        const { providerThread } = target;
+        yield* target.session === undefined
+          ? (target.titleUnloaded?.({ providerThread, title: input.title }) ?? Effect.void)
+          : (target.session.applyThreadTitle?.({ providerThread, title: input.title }) ??
+            Effect.void);
       }),
       regenerateThreadTitle: Effect.fn("ProviderTurnControlService.regenerateThreadTitle")(
         function* (input) {
-          const live = yield* liveActiveProviderThread(input.threadId);
-          if (live?.session.regenerateThreadTitle === undefined) return Option.none();
-          return Option.some(
-            yield* live.session.regenerateThreadTitle({ providerThread: live.providerThread }),
+          const target = yield* activeProviderThread(input.threadId);
+          if (target === undefined) return Option.none();
+          const { providerThread } = target;
+          return Option.fromUndefinedOr(
+            yield* target.session === undefined
+              ? (target.titleUnloaded?.({ providerThread }) ?? Effect.undefined)
+              : (target.session.regenerateThreadTitle?.({ providerThread }) ?? Effect.undefined),
           );
         },
       ),

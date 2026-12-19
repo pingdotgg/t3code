@@ -208,6 +208,8 @@ function selectOpenCodeRuntimeAdapter(input: {
     }),
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
+    titleUnloadedThread: (title) =>
+      Effect.flatMap(hot, (adapter) => adapter.titleUnloadedThread?.(title) ?? Effect.undefined),
     openSession: (session) =>
       Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
   };
@@ -422,6 +424,7 @@ export const OpenCodeDriver: ProviderDriver<
       instanceId,
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
+      hasTitleUnloadedThread: true,
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>

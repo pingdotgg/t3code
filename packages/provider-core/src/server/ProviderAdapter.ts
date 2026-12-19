@@ -1117,6 +1117,15 @@ export class ProviderAdapter extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * Titles a native session no runtime has loaded, from its stored reference: `title` renames
+     * it, and without one the provider titles it again. Succeeds with the session's title, or
+     * undefined when the provider cannot reach it this way.
+     */
+    readonly titleUnloadedThread?: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly title?: string;
+    }) => Effect.Effect<string | undefined, ProviderAdapterError>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
