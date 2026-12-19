@@ -368,6 +368,14 @@ function codeSpanEnd(text: string, ticks: number): number | undefined {
   return undefined;
 }
 
+// The first backtick run or `<!--` in `line`. A backslash-escaped backtick opens no code span.
+function proseOpener(line: string): RegExpExecArray | undefined {
+  for (const match of line.matchAll(/\\[\\`]|`+|<!--/g)) {
+    if (!match[0].startsWith("\\")) return match;
+  }
+  return undefined;
+}
+
 // Drops HTML comments and tags from Markdown prose. Fenced and indented code blocks pass through
 // untouched, and a code span keeps the comment it quotes.
 function withoutMarkup(body: string): string {
@@ -428,10 +436,10 @@ function withoutMarkup(body: string): string {
     }
     // Whichever opens first owns the text up to its closer: a comment hides a backtick, and a
     // code span keeps a comment literal.
-    const opener = /(?<!`)`+(?!`)|<!--/.exec(line);
+    const opener = proseOpener(line);
     let text = `${line}\n`;
     let next = end + 1;
-    if (opener !== null) {
+    if (opener !== undefined) {
       const start = at + opener.index;
       next = start + opener[0].length;
       text = body.slice(at, next);
@@ -449,7 +457,7 @@ function withoutMarkup(body: string): string {
     }
     prose += text;
     lineHasText ||= text.trim() !== "";
-    if (opener === null) {
+    if (opener === undefined) {
       afterText = lineHasText;
       lineHasText = false;
     }

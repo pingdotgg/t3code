@@ -767,6 +767,11 @@ describe("evaluatePullRequestWatch", () => {
       "<!-- a\n```\n--> shown <!-- b\n    hidden\n-->",
       "shown",
     ],
+    [
+      "an escaped backtick before a comment that holds backticks",
+      "Use \\` here. <!-- internal:\n`draft`\n-->",
+      "Use \\` here.",
+    ],
   ])("quotes a remark's prose without its HTML tags and comments: %s", (_name, body, quoted) => {
     const report = evaluatePullRequestWatch(watch(), detail(), [
       remark("reviewer", "2026-10-02T12:06:00Z", body),
