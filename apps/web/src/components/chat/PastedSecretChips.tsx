@@ -81,7 +81,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
   const [name, setName] = useState(item.name);
   const canRename =
     name !== item.name &&
-    isValidPastedSecretName(name, item.value) &&
+    isValidPastedSecretName(name) &&
     !props.savedNames.includes(name) &&
     !props.items.some((key) => key.name === name);
   if (confirming)

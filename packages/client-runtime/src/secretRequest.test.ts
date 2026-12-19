@@ -273,9 +273,8 @@ describe("detectPastedSecret", () => {
       value: key,
       name: "GITHUB_TOKEN",
     });
-    expect(isValidPastedSecretName(`MY_${key}`, key)).toBe(false);
     expect(isValidPastedSecretName(`${key}_PROD`)).toBe(false);
-    expect(isValidPastedSecretName("MY_GITHUB_TOKEN", key)).toBe(true);
+    expect(isValidPastedSecretName("MY_GITHUB_TOKEN")).toBe(true);
   });
 
   it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {

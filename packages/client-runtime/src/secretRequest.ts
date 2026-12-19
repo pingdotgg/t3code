@@ -478,12 +478,9 @@ function containsPastedKey(text: string): boolean {
   return false;
 }
 
-export function isValidPastedSecretName(name: string, secretValue?: string): boolean {
-  return (
-    PASTED_SECRET_NAME.test(name) &&
-    (secretValue === undefined || secretValue.length === 0 || !name.includes(secretValue)) &&
-    !containsPastedKey(name)
-  );
+/** A name goes into the message as typed, so it must not carry a key itself. */
+export function isValidPastedSecretName(name: string): boolean {
+  return PASTED_SECRET_NAME.test(name) && !containsPastedKey(name);
 }
 
 /** The key when the whole paste is one known API key shape, optionally as a single `NAME=value`. */
@@ -501,10 +498,7 @@ export function detectPastedSecret(text: string): PastedSecret | null {
   const assignedName = assignment?.[1];
   return {
     value,
-    name:
-      assignedName !== undefined && isValidPastedSecretName(assignedName, value)
-        ? assignedName
-        : name,
+    name: assignedName !== undefined && isValidPastedSecretName(assignedName) ? assignedName : name,
   };
 }
 
