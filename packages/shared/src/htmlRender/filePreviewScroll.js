@@ -3,9 +3,11 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
 } from "./protocol.ts";
+import { listenForShortcuts } from "./shortcuts.js";
 
 const host = window.parent;
 if (host !== window) {
+  listenForShortcuts();
   let frame = 0;
   window.addEventListener(
     "scroll",
