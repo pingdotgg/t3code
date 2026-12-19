@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -58,6 +59,15 @@ type Outcome =
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
+// Past this the recording's metadata names the thread. Outside the retries, so they never wait again.
+const AUDIO_REPLY_WAIT = "45 seconds";
+// Caps the reply wait plus generation, so the shimmer and the regenerate lock clear within a minute.
+const INITIAL_TITLE_DEADLINE = "60 seconds";
+const isAudio = (attachment: ChatAttachment) => /^audio\//i.test(attachment.mimeType);
+const isTitleReply = (
+  message: OrchestrationV2ConversationMessage | undefined,
+): message is OrchestrationV2ConversationMessage =>
+  message?.role === "assistant" && !message.streaming && !!message.text.trim();
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -153,100 +163,155 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  // An audio-only opener says nothing to the title generator; the agent's first reply does.
+  const waitForAudioReply = Effect.fn("ThreadTitleRegenerationService.waitForAudioReply")(
+    function* (threadId: ThreadId, requestId: CommandId, messageId: MessageId) {
+      const { thread, messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+      });
+      const opener = messages.find((candidate) => candidate.id === messageId);
+      if (
+        thread.titleRegeneration?.requestId !== requestId ||
+        opener === undefined ||
+        opener.streaming ||
+        (!isAttachmentOnlyBootstrapPrompt(opener.text) && opener.text.trim() !== "") ||
+        opener.attachments.length === 0 ||
+        !opener.attachments.every(isAudio)
+      ) {
+        return Option.none<OrchestrationV2ConversationMessage>();
+      }
+      // The opener event can be pruned. Take the cursor first so a reply racing the read is replayed.
+      const afterSequence = yield* threads.getThreadEventSequence(threadId);
+      const current = yield* threads.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user", "assistant"],
+      });
+      const openerIndex = current.messages.findIndex((message) => message.id === messageId);
+      if (openerIndex < 0 || current.thread.titleRegeneration?.requestId !== requestId) {
+        return Option.none<OrchestrationV2ConversationMessage>();
+      }
+      const reply = current.messages.find(
+        (message, index) => index > openerIndex && isTitleReply(message),
+      );
+      if (reply) return Option.some(reply);
+      return yield* threads
+        .streamStoredEventsFrom({ threadId, afterSequence, eventType: "message.updated" })
+        .pipe(
+          Stream.map(({ event }) => (event.type === "message.updated" ? event.payload : undefined)),
+          Stream.filter(isTitleReply),
+          Stream.runHead,
+          Effect.timeoutOption(AUDIO_REPLY_WAIT),
+          Effect.map(Option.flatten),
+        );
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => Option.none())),
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
-      const projection = yield* threads.getThreadRecords(
-        input.threadId,
-        ["messages"],
+      const audioReply =
         input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId] }
-          : { messageRoles: ["user", "assistant"] },
-      );
-      if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
-        return { status: "stale" as const };
-      }
-
-      const project = yield* projects.get(projection.thread.projectId);
-      if (Option.isNone(project)) {
-        return { status: "failed" as const, message: "This thread's project no longer exists." };
-      }
-
-      let context: {
-        readonly message: string;
-        readonly attachments: ReadonlyArray<ChatAttachment>;
-      };
-      if (input.kind.type === "initial") {
-        const messageId = input.kind.messageId;
-        const message = projection.messages.find(
-          (candidate) => candidate.id === messageId && !candidate.streaming,
+          ? yield* waitForAudioReply(input.threadId, input.requestId, input.kind.messageId)
+          : Option.none();
+      return yield* Effect.gen(function* () {
+        const projection = yield* threads.getThreadRecords(
+          input.threadId,
+          ["messages"],
+          input.kind.type === "initial"
+            ? { messageIds: [input.kind.messageId] }
+            : { messageRoles: ["user", "assistant"] },
         );
-        context =
-          message === undefined
-            ? { message: "", attachments: [] }
-            : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-                attachments: message.attachments,
-              };
-      } else {
-        context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
+        if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
+          return { status: "stale" as const };
+        }
+
+        const project = yield* projects.get(projection.thread.projectId);
+        if (Option.isNone(project)) {
+          return { status: "failed" as const, message: "This thread's project no longer exists." };
+        }
+
+        let context: {
+          readonly message: string;
+          readonly attachments: ReadonlyArray<ChatAttachment>;
+        };
+        if (input.kind.type === "initial") {
+          const messageId = input.kind.messageId;
+          const message = projection.messages.find(
+            (candidate) => candidate.id === messageId && !candidate.streaming,
+          );
+          context =
+            message === undefined
+              ? { message: "", attachments: [] }
+              : {
+                  message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                  attachments: message.attachments,
+                };
+          if (Option.isSome(audioReply)) context = formatThreadTitleContext([audioReply.value]);
+        } else {
+          context = formatThreadTitleContext(
+            projection.messages.filter((message) => !message.streaming),
+          );
+        }
+        // A deleted source should not cost the fork its title.
+        const inherited = yield* forkSource(projection.thread).pipe(
+          Effect.catchTags({
+            OrchestratorProjectionError: (error) =>
+              isProjectionStoreThreadNotFoundError(error.cause)
+                ? Effect.undefined
+                : Effect.fail(error),
+          }),
         );
-      }
-      // A deleted source should not cost the fork its title.
-      const inherited = yield* forkSource(projection.thread).pipe(
-        Effect.catchTags({
-          OrchestratorProjectionError: (error) =>
-            isProjectionStoreThreadNotFoundError(error.cause)
-              ? Effect.undefined
-              : Effect.fail(error),
+        if (
+          context.message.length === 0 &&
+          context.attachments.length === 0 &&
+          inherited === undefined
+        ) {
+          return {
+            status: "failed" as const,
+            message: "This thread has no messages to title yet.",
+          };
+        }
+        const settings = resolveProjectSettings(
+          yield* serverSettings.getSettings,
+          projection.thread.projectId,
+        ).settings;
+        // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
+        const worktreePath = projection.thread.worktreePath;
+        const worktreeExists =
+          worktreePath !== null &&
+          (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+        const result = yield* textGeneration.generateThreadTitle({
+          cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
+          message: context.message,
+          projectTitle: project.value.title,
+          attachments: context.attachments,
+          ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
+          ...(inherited === undefined ? {} : { forkSource: inherited }),
+          instructions: settings.threadTitleInstructions,
+          modelSelection: settings.textGenerationModelSelection,
+          projectId: projection.thread.projectId,
+        });
+        const generatedTitle = result.title.trim();
+        return generatedTitle === "New thread" ||
+          (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
+          ? { status: "unchanged" as const }
+          : { status: "renamed" as const, title: result.title };
+      }).pipe(
+        Effect.retry({
+          times: input.kind.type === "initial" ? 2 : 0,
+          schedule: Schedule.exponential("2 seconds"),
+          while: isRetryableFailure,
+        }),
+        timeoutResponse({
+          operation: "generateThreadTitle",
+          responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
         }),
       );
-      if (
-        context.message.length === 0 &&
-        context.attachments.length === 0 &&
-        inherited === undefined
-      ) {
-        return {
-          status: "failed" as const,
-          message: "This thread has no messages to title yet.",
-        };
-      }
-      const settings = resolveProjectSettings(
-        yield* serverSettings.getSettings,
-        projection.thread.projectId,
-      ).settings;
-      // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
-      const worktreePath = projection.thread.worktreePath;
-      const worktreeExists =
-        worktreePath !== null &&
-        (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      const result = yield* textGeneration.generateThreadTitle({
-        cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
-        message: context.message,
-        projectTitle: project.value.title,
-        attachments: context.attachments,
-        ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
-        ...(inherited === undefined ? {} : { forkSource: inherited }),
-        instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
-        projectId: projection.thread.projectId,
-      });
-      const generatedTitle = result.title.trim();
-      return generatedTitle === "New thread" ||
-        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
-        ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
     }).pipe(
-      Effect.retry({
-        times: input.kind.type === "initial" ? 2 : 0,
-        schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
-      }),
       timeoutResponse({
         operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_DEADLINE : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
