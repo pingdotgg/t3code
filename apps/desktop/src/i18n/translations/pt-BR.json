@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
+  "7aa73731950e12e8": "Abrir o T3 Code como cliente?",
+  "c882575a3d883517": "A opção “Ambiente local” será desativada e o serviço continuará em execução em segundo plano. Se seus projetos não aparecerem, use o T3 Connect ou emparelhe o aplicativo com o serviço.",
   "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Ao mudar, ",
@@ -33,6 +35,7 @@
   "c92718b6fe31d19d": "O T3 Code não pôde iniciar",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
+  "f6aabad7adba3d46": "Abrir como cliente",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [

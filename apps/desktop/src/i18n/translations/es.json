@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "7aa73731950e12e8": "¿Abrir T3 Code como cliente?",
+  "c882575a3d883517": "Se desactivará «Entorno local» y el servicio en segundo plano seguirá en ejecución. Si no aparecen tus proyectos, usa T3 Connect o vincula la aplicación con el servicio.",
   "a296e790f9a214aa": ["¿Cambiar a ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Al cambiar, se cerrará ",
@@ -37,6 +39,7 @@
   "c92718b6fe31d19d": "T3 Code no pudo iniciarse",
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
+  "f6aabad7adba3d46": "Abrir como cliente",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
   "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "c7854618856ecd2f": [

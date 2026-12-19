@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "7aa73731950e12e8": "Öppna T3 Code som klient?",
+  "c882575a3d883517": "Det här stänger av ”Lokal miljö” och låter bakgrundstjänsten fortsätta köras. Om dina projekt inte visas kan du använda T3 Connect eller parkoppla appen med tjänsten.",
   "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Vid bytet stängs ",
@@ -37,6 +39,7 @@
   "c92718b6fe31d19d": "T3 Code kunde inte starta",
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
+  "f6aabad7adba3d46": "Öppna som klient",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "c7854618856ecd2f": [
