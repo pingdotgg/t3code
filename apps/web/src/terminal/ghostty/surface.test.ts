@@ -89,12 +89,19 @@ describe("GhosttyTerminalSurface visibility", () => {
       width = 300;
       height = 150;
       value = "";
+      selectionStart = 0;
+      selectionEnd = 0;
       textContent = "";
       className = "";
+      id = "";
       children: TerminalTestElement[] = [];
       private readonly captures = new Set<number>();
 
       setAttribute() {}
+      setSelectionRange(start: number, end: number) {
+        this.selectionStart = start;
+        this.selectionEnd = end;
+      }
       append(...children: TerminalTestElement[]) {
         for (const child of children) child.parentElement = this;
       }
@@ -304,6 +311,74 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.resetAndWrite(wrapped);
     harness.flushFrame();
     expect(output?.textContent).toBe(wrapped);
+  });
+
+  it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const input = surface.input as unknown as {
+      value: string;
+      selectionStart: number;
+      selectionEnd: number;
+    };
+    const description = harness.mount.children.find((child) => child.id.length > 0);
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("$ echo hi");
+    harness.flushFrame();
+    // Nothing says a hardware keyboard is in use yet, so the line is the input's description.
+    expect([input.value, description?.textContent]).toEqual(["", "$ echo hi"]);
+
+    key(surface, "ArrowLeft", "ArrowLeft");
+    surface.write("\b");
+    harness.flushFrame();
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["$ echo hi", 8, 8]);
+    expect(description?.textContent).toBe("");
+    expect(announcement?.textContent).toBe("");
+
+    // History recall redraws the line; a trailing space before the cursor is part of it.
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\r\x1b[K$ echo 界 ");
+    harness.flushFrame();
+    expect([input.value, input.selectionStart]).toEqual(["$ echo 界 ", 9]);
+    // The redraw comes after the key, so the recalled line is announced; later output is not.
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    surface.write("x");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("$ echo 界 ");
+    key(surface, "x", "KeyX");
+    expect(announcement?.textContent).toBe("");
+
+    // A soft-wrapped command is one line.
+    const wrapped = "x".repeat(harness.renderedSnapshot.cols + 2);
+    surface.resetAndWrite(wrapped);
+    harness.flushFrame();
+    expect([input.value, input.selectionStart]).toEqual([wrapped, wrapped.length]);
+
+    // Text typed through the textarea (AltGr, dictation, emoji) lands in an empty buffer.
+    surface.input.dispatchEvent(new Event("beforeinput"));
+    expect(input.value).toBe("");
+    input.value = "@";
+    surface.input.dispatchEvent(new Event("input"));
+    expect(harness.onData.mock.calls.at(-1)).toEqual(["@"]);
+    surface.write("@");
+    harness.flushFrame();
+    expect(input.value).toBe(`${wrapped}@`);
+
+    // An on-screen keyboard or IME gets the empty buffer back and keeps it.
+    key(surface, "Unidentified", "", { keyCode: 229 });
+    expect(input.value).toBe("");
+    surface.write("y");
+    harness.flushFrame();
+    expect([input.value, description?.textContent]).toEqual(["", `${wrapped}@y`]);
+
+    key(surface, "ArrowLeft", "ArrowLeft");
+    harness.flushFrame();
+    expect(input.value).toBe(`${wrapped}@y`);
+    surface.input.dispatchEvent(new Event("blur"));
+    harness.flushFrame();
+    expect([input.value, description?.textContent]).toEqual(["", ""]);
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {

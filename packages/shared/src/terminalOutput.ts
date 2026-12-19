@@ -156,6 +156,17 @@ function textWidth(text: string): number {
   return width;
 }
 
+const runWidths = new WeakMap<Run, number>();
+
+function runWidth(run: Run): number {
+  let width = runWidths.get(run);
+  if (width === undefined) {
+    width = textWidth(run.text);
+    runWidths.set(run, width);
+  }
+  return width;
+}
+
 function lineWidth(line: Line): number {
   const cached = lineWidths.get(line);
   if (cached !== undefined) return cached;
@@ -548,6 +559,8 @@ class Terminal {
   readonly maxChars: number;
   /** Lines created during this feed, which it may extend in place. */
   private readonly owned = new WeakSet<Line>();
+  /** A run of an owned line and its starting column, where the last overwrite began. */
+  private runHint: { line: Line; index: number; col: number } | null = null;
 
   constructor(screen: TerminalScreen, maxChars: number) {
     this.maxChars = maxChars;
@@ -568,7 +581,12 @@ class Terminal {
       pushRun(line as Array<Run>, { pen: this.pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
-    } else {
+    } else if (
+      insert ||
+      this.col > length ||
+      !this.owned.has(line) ||
+      !this.overwrite(line as Array<Run>, text, width)
+    ) {
       line = writeLine(line, this.col, text, this.pen, width, insert);
       this.owned.add(line);
     }
@@ -591,6 +609,7 @@ class Terminal {
     const current = lineLength(line);
     if (current > this.maxChars) {
       const removed = trimLineStart(line as Array<Run>, current - this.maxChars);
+      this.runHint = null;
       this.dropped = true;
       this.col = Math.max(0, this.col - removed);
       if (this.saved !== null && this.saved.row === this.row) {
@@ -598,6 +617,74 @@ class Terminal {
       }
     }
     this.lines[this.row] = line;
+  }
+
+  /**
+   * Overwrites an owned line in place, replacing only the runs the text covers, so a redraw that
+   * changes colour every cell stays linear. Matches `writeLine` run for run on merged lines.
+   */
+  private overwrite(runs: Array<Run>, text: string, width: number): boolean {
+    // A flatten can leave its plain run unmerged with the next; only `writeLine` re-merges that.
+    if (runs.length > 1 && runs[0]!.pen === runs[1]!.pen) return false;
+    const col = this.col;
+    let index = 0;
+    let start = 0;
+    if (this.runHint?.line === runs && this.runHint.col <= col) {
+      ({ index, col: start } = this.runHint);
+    }
+    let end = start + runWidth(runs[index]!);
+    while (end <= col) {
+      index += 1;
+      start = end;
+      end += runWidth(runs[index]!);
+    }
+    // Later runs starting with a zero-width character carry marks for a base this write may replace.
+    let last = index + 1;
+    while (last < runs.length) {
+      const next = runs[last]!.text;
+      if (
+        end >= col + width &&
+        next !== "" &&
+        characterWidth(String.fromCodePoint(next.codePointAt(0)!)) > 0
+      )
+        break;
+      end += runWidth(runs[last]!);
+      last += 1;
+    }
+    const covered = runs.slice(index, last);
+    const from = Math.max(0, index - 1);
+    const to = Math.min(runs.length, last + 1);
+    const replacement: Array<Run> = index > 0 ? [runs[index - 1]!] : [];
+    for (const run of sliceLine(covered, 0, col - start, true)) pushRun(replacement, run);
+    pushRun(replacement, { pen: this.pen, text });
+    for (const run of sliceLine(covered, col + width - start, end - start, false)) {
+      pushRun(replacement, run);
+    }
+    if (last < runs.length) pushRun(replacement, runs[last]!);
+    // Widths are known in total; measure all but the longest run so a big merged run is not rescanned.
+    let longest = 0;
+    for (let i = 1; i < replacement.length; i += 1) {
+      if (replacement[i]!.text.length > replacement[longest]!.text.length) longest = i;
+    }
+    let rest =
+      (index > 0 ? runWidth(runs[index - 1]!) : 0) +
+      (col - start) +
+      width +
+      Math.max(0, end - col - width) +
+      (last < runs.length ? runWidth(runs[last]!) : 0);
+    for (let i = 0; i < replacement.length; i += 1) {
+      if (i !== longest) rest -= runWidth(replacement[i]!);
+    }
+    runWidths.set(replacement[longest]!, rest);
+    let units = lineLength(runs);
+    for (let i = from; i < to; i += 1) units -= runs[i]!.text.length;
+    for (const run of replacement) units += run.text.length;
+    const length = lineWidth(runs);
+    this.runHint = { line: runs, index: from, col: index > 0 ? start - runWidth(runs[from]!) : 0 };
+    runs.splice(from, to - from, ...replacement);
+    lineWidths.set(runs, Math.max(length, col + width));
+    lineLengths.set(runs, units);
+    return true;
   }
 
   newline(): void {
