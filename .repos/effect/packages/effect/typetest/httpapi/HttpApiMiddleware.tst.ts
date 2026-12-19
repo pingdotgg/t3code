@@ -1,5 +1,13 @@
-import { Context, Schema } from "effect"
-import { HttpApiEndpoint, HttpApiError, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api"
+import { Context, type Effect, hole, type Layer, type Redacted, Schema } from "effect"
+import type { HttpClientRequest } from "effect/http"
+import {
+  HttpApiClient,
+  HttpApiEndpoint,
+  HttpApiError,
+  HttpApiMiddleware,
+  HttpApiSchema,
+  HttpApiSecurity
+} from "effect/http-api"
 import { describe, expect, it } from "tstyche"
 
 describe("HttpApiMiddleware", () => {
@@ -110,6 +118,41 @@ describe("HttpApiMiddleware", () => {
       expect<HttpApiEndpoint.Middleware<typeof authenticated>>().type.toBe<NeedsUser | Auth>()
       expect<HttpApiEndpoint.MiddlewareServices<typeof needsUser>>().type.toBe<CurrentUser>()
       expect<HttpApiEndpoint.MiddlewareServices<typeof authenticated>>().type.toBe<Token>()
+    })
+  })
+
+  describe("layerClientSecurity", () => {
+    it("types the credential effect from the selected scheme", () => {
+      class ClientFailure extends Schema.TaggedError<ClientFailure>()("ClientFailure", {}) {}
+      class TokenStore extends Context.Service<TokenStore, string>()("TokenStore") {}
+
+      class Auth extends HttpApiMiddleware.Service<Auth, {
+        clientError: ClientFailure
+      }>()("Auth", {
+        security: {
+          apiKey: HttpApiSecurity.apiKey({ key: "x-api-key" }),
+          basic: HttpApiSecurity.basic
+        }
+      }) {}
+
+      const token = hole<Effect.Effect<Redacted.Redacted, ClientFailure, TokenStore>>()
+
+      expect(HttpApiMiddleware.layerClientSecurity(Auth, "apiKey", token)).type.toBe<
+        Layer.Layer<HttpApiMiddleware.ForClient<Auth>, never, TokenStore>
+      >()
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(
+        Auth,
+        "apiKey",
+        hole<Effect.Effect<Redacted.Redacted, string>>()
+      )
+      // A union of schemes requires a credential that fits every candidate.
+      const key = hole<"apiKey" | "basic">()
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, key, token)
+      expect(HttpApiClient.securityEncode).type.not.toBeCallableWith(
+        hole<HttpClientRequest.HttpClientRequest>(),
+        Auth.security[key],
+        hole<Redacted.Redacted>()
+      )
     })
   })
 })

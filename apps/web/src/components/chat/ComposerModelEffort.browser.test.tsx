@@ -7,12 +7,15 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { PortalContainerContext } from "../ui/portal-container";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   ComposerEffortColumn,
@@ -223,9 +226,11 @@ const dockedModelOptionsByInstance = new Map([
 
 const permissionOptions = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
 
-function DockedPicker() {
-  const [instanceId, setInstanceId] = useState(claudeInstanceId);
-  const [model, setModel] = useState("claude-opus-5-5");
+function DockedPicker({ switched = false }: { switched?: boolean }) {
+  const [pickedInstance, setInstanceId] = useState(claudeInstanceId);
+  const [pickedModel, setModel] = useState("claude-opus-5-5");
+  const instanceId = switched ? antigravityInstanceId : pickedInstance;
+  const model = switched ? "gemini-4-neon" : pickedModel;
   const [optionsByInstance, setOptionsByInstance] = useState<
     Partial<Record<ProviderInstanceId, ReadonlyArray<ProviderOptionSelection>>>
   >({});
@@ -279,6 +284,14 @@ it("hides the active model's effort and speed controls when browsing another pro
   await expect.element(page.getByRole("radio", { name: "Fast" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Ultracode" })).toBeVisible();
 
+  // Another client can change the active model while the original tab is still mounted.
+  await screen.rerender(<DockedPicker switched />);
+  await expect.element(page.getByRole("option", { name: /Opus 5.5/ })).toBeVisible();
+  await expect.element(page.getByText("Choose a model")).toBeVisible();
+  await expect.element(page.getByRole("radiogroup", { name: "Thinking" })).not.toBeInTheDocument();
+  await screen.rerender(<DockedPicker />);
+  await expect.element(reasoningLevels).toBeVisible();
+
   await userEvent.click(page.getByRole("button", { name: "Antigravity" }));
   await expect.element(page.getByText("Choose a model")).toBeVisible();
   await expect.element(reasoningLevels).not.toBeInTheDocument();
@@ -298,7 +311,10 @@ it("hides the active model's effort and speed controls when browsing another pro
   // Picking a model on the viewed tab restores the effort column for that model.
   await userEvent.click(page.getByRole("option", { name: /Gemini 4 Neon/ }));
   const thinkingLevels = page.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(thinkingLevels.getByRole("radio", { name: "High" })).toBeVisible();
+  const high = thinkingLevels.getByRole("radio", { name: "High" });
+  await expect.element(high).toBeVisible();
+  await userEvent.click(high);
+  await expect.element(high).toHaveAttribute("aria-checked", "true");
 
   // Switching to Claude without picking a Claude model hides Gemini's effort levels again.
   await userEvent.click(page.getByRole("button", { name: "Claude" }));
@@ -310,4 +326,46 @@ it("hides the active model's effort and speed controls when browsing another pro
   await expect.element(search).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
   await expect.element(thinkingLevels.getByRole("radio", { name: /Medium/ })).toBeVisible();
+  await expect.element(high).toHaveAttribute("aria-checked", "true");
+});
+
+it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <Column />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
+
+  const medium = popoutWindow.document.querySelector<HTMLButtonElement>(
+    '[role="radio"][aria-checked="true"]',
+  );
+  if (medium === null) throw new Error("expected checked Medium radio");
+  medium.focus();
+  expect(popoutWindow.document.activeElement).toBe(medium);
+
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+
+  await press("ArrowDown");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
+
+  await press("ArrowUp");
+  expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 });
