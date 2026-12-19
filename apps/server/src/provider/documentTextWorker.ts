@@ -3212,12 +3212,15 @@ function* rtfParts(
     font: 0,
     fontTable: false,
     fontFile: false,
+    stylesheet: false,
+    definedStyle: undefined as number | undefined,
     decoder: ansiDecoder,
     script: false as OdfScript,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
+    state.definedStyle = undefined;
     if (stack.length > MAX_RTF_DEPTH) throw new Truncation("RTF depth limit");
   };
   // A font's \cpg, else its \fcharset, not the document code page, encodes the bytes written in
@@ -3257,7 +3260,8 @@ function* rtfParts(
   let verifiedThrough = 0;
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
-  const characterStyle = /\*[\r\n]*\\cs-?\d/y;
+  const characterStyle = /\*[\r\n]*\\cs(-?\d+)/y;
+  const hiddenStyles = new Map<number, { hiddenText: boolean; deleted: boolean }>();
   let footnoteDepth: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
@@ -3280,6 +3284,12 @@ function* rtfParts(
         }
       }
     } else if (char === "}") {
+      if (state.definedStyle !== undefined && (state.hiddenText || state.deleted)) {
+        hiddenStyles.set(state.definedStyle, {
+          hiddenText: state.hiddenText,
+          deleted: state.deleted,
+        });
+      }
       if (footnoteDepth === stack.length) {
         footnoteDepth = undefined;
         yield RTF_NOTE_END;
@@ -3352,6 +3362,9 @@ function* rtfParts(
             i += button[0].length;
           }
         }
+        if (control === "stylesheet") state.stylesheet = true;
+        else if (state.stylesheet && control === "cs" && Number.isSafeInteger(value))
+          state.definedStyle = value;
         if (control === "fonttbl") state.fontTable = true;
         else if (control === "fontfile") state.fontFile = true;
         else if (control === "deff") state.font = defaultFont = value;
@@ -3419,11 +3432,20 @@ function* rtfParts(
           yield* emitByte(rest[0]!.charCodeAt(0));
         else {
           yield* flushBytes();
-          // Shape instructions are an optional destination, but a text box keeps its text there.
+          // Shape instructions can contain a text box. OpenOffice also stars character styles in body runs.
           shapeInstructions.lastIndex = i;
-          characterStyle.lastIndex = i;
-          if (rest[0] === "*" && !shapeInstructions.test(source) && !characterStyle.test(source))
-            state.skip = true;
+          if (rest[0] === "*" && !shapeInstructions.test(source)) {
+            characterStyle.lastIndex = i;
+            const style = characterStyle.exec(source);
+            if (!style) state.skip = true;
+            else if (!state.stylesheet) {
+              const flags = hiddenStyles.get(Number(style[1]));
+              if (flags) {
+                state.hiddenText ||= flags.hiddenText;
+                state.deleted ||= flags.deleted;
+              }
+            }
+          }
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
