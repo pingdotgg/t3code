@@ -45,7 +45,7 @@ const clientLaunchHarness = (input: {
   readonly pullRequests?: boolean;
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
-  readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly defaultThreadEnvMode?: "local" | "worktree" | "auto";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
@@ -884,14 +884,16 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 it.effect("a launch that omits its workspace follows the new-threads-in-a-worktree default", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    for (const source of ["setting", "t3.json"] as const) {
+    for (const source of ["setting", "auto setting", "t3.json"] as const) {
       const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-env-mode-" });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, built, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
         workspaceRoot: repo,
-        ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
+        ...(source === "t3.json"
+          ? {}
+          : { defaultThreadEnvMode: source === "setting" ? "worktree" : "auto" }),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [

@@ -1030,6 +1030,109 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
+  it.effect("counts a symlinked spelling of the checkout as the checkout", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-checkout-" });
+      const repo = path.join(base, "repo");
+      yield* fileSystem.makeDirectory(path.join(repo, "src"), { recursive: true });
+      yield* fileSystem.symlink(repo, path.join(base, "link"));
+      // Dangling until a write through it creates the file in the checkout.
+      yield* fileSystem.symlink(path.join(repo, "src", "later.ts"), path.join(base, "pending.ts"));
+      const outside = path.join(base, "memory", "note.md");
+      for (const [checkout, target, inside] of [
+        [path.join(base, "link"), path.join(repo, "src", "a.ts"), true],
+        [repo, path.join(base, "link", "src", "new", "b.ts"), true],
+        [repo, path.join(base, "pending.ts"), true],
+        [path.join(base, "link"), outside, false],
+      ] as const) {
+        assert.equal(yield* ClaudeAdapter.claudeEditInCheckout(checkout, target), inside, target);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it("refuses file edits in an Auto thread until it moves to a worktree, and lets reads through", async () => {
+    const preToolUse = (input: { readonly autoWorktree: boolean; readonly mcp: boolean }) =>
+      ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5",
+        },
+        nativeThreadId: "native-thread-claude-auto",
+        resume: false,
+        cwd: "/workspace",
+        ...(input.mcp
+          ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          : {}),
+        ...(input.autoWorktree
+          ? {
+              autoWorktree: {
+                inCheckout: async (filePath: string) =>
+                  filePath === "." || filePath === "src/a.ts" || filePath.startsWith("/workspace/"),
+              },
+            }
+          : {}),
+        environment: {},
+      }).hooks?.PreToolUse ?? [];
+    const decide = (
+      matchers: ReturnType<typeof preToolUse>,
+      toolName: string,
+      agentId?: string,
+      filePath = "/workspace/a.ts",
+    ) =>
+      Promise.all(
+        matchers.flatMap((matcher) =>
+          matcher.hooks.map((hook) =>
+            hook(
+              {
+                hook_event_name: "PreToolUse",
+                tool_name: toolName,
+                tool_input: { file_path: filePath },
+                tool_use_id: "tool-1",
+                session_id: "native-thread-claude-auto",
+                transcript_path: "/transcript.jsonl",
+                cwd: "/workspace",
+                ...(agentId === undefined ? {} : { agent_id: agentId }),
+              },
+              "tool-1",
+              { signal: new AbortController().signal },
+            ),
+          ),
+        ),
+      );
+
+    assert.deepEqual(preToolUse({ autoWorktree: false, mcp: true }), []);
+    const gated = preToolUse({ autoWorktree: true, mcp: true });
+    assert.deepEqual(
+      gated.map((matcher) => matcher.matcher),
+      ["Edit|MultiEdit|Write|NotebookEdit"],
+    );
+    for (const tool of ["Edit", "MultiEdit", "Write", "NotebookEdit"]) {
+      const decision = encodeJsonString(await decide(gated, tool));
+      assert.include(decision, '"hookEventName":"PreToolUse"');
+      assert.include(decision, '"permissionDecision":"deny"');
+      assert.include(decision, "t3_worktree_handoff");
+    }
+    for (const tool of ["Read", "Grep", "Glob", "Bash"]) {
+      assert.deepEqual(await decide(gated, tool), [{}]);
+    }
+    // Only the checkout is held back: auto-memory and plan files live outside it.
+    assert.include(encodeJsonString(await decide(gated, "Write", undefined, "src/a.ts")), '"deny"');
+    assert.deepEqual(
+      await decide(gated, "Write", undefined, "/home/me/.claude/projects/workspace/memory/a.md"),
+      [{}],
+    );
+    const subagent = encodeJsonString(await decide(gated, "Edit", "agent-1"));
+    assert.include(subagent, '"deny"');
+    assert.notInclude(subagent, "t3_worktree_handoff");
+    const withoutHandoff = encodeJsonString(
+      await decide(preToolUse({ autoWorktree: true, mcp: false }), "Write"),
+    );
+    assert.include(withoutHandoff, '"deny"');
+    assert.notInclude(withoutHandoff, "t3_worktree_handoff");
+  });
+
   it.effect(
     "sends append launch arguments after T3 instructions and merges --settings with user tools",
     () =>

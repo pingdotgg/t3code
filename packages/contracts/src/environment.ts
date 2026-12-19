@@ -23,6 +23,8 @@ export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
 /** Usage limit sources may be of kind "http", not only "cliproxy". */
 export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
+/** A project's default workspace may be "auto", not only "local" or "worktree". */
+export const AUTO_THREAD_ENV_MODE_CAPABILITY = "autoThreadEnvMode";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
@@ -59,7 +61,8 @@ export const ExecutionEnvironmentPlatform = Schema.Struct({
 });
 
 // Kept outside settings.ts to avoid an orchestration import cycle.
-export const ThreadEnvMode = Schema.Literals(["local", "worktree"]);
+/** "auto" starts in the local checkout and moves to a new worktree before the agent's first edit. */
+export const ThreadEnvMode = Schema.Literals(["local", "worktree", "auto"]);
 export type ThreadEnvMode = typeof ThreadEnvMode.Type;
 
 export const WorktreeSubmodules = Schema.Literals(["recursive", "top-level", "none"]);
@@ -117,6 +120,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
+  /** Launches take `autoWorktree`; older servers would start a plain local thread. */
+  autoWorktree: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),

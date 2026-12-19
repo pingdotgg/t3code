@@ -1,7 +1,7 @@
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
-import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+import { resolveSendEnvMode, withoutAutoEnvMode } from "@t3tools/shared/projectSettings";
 import { mSource, msg, select, part } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -18,11 +18,13 @@ export function resolveNewTaskWorkspaceSelection(input: {
 }): ComposerDraftWorkspaceSelection {
   const selection = input.selection ?? input.fallback;
   if (input.isGitRepo) return selection;
-  const mode = resolveSendEnvMode({
-    requestedEnvMode: selection.mode,
-    isGitRepo: false,
-    tracksGitRepositories: input.tracksGitRepositories === true,
-  });
+  const mode = withoutAutoEnvMode(
+    resolveSendEnvMode({
+      requestedEnvMode: selection.mode,
+      isGitRepo: false,
+      tracksGitRepositories: input.tracksGitRepositories === true,
+    }),
+  );
   return {
     mode,
     branch: null,

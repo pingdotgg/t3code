@@ -15,6 +15,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -261,7 +262,10 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  autoWorktreeEditRefusal,
+  buildRuntimeInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
   normalizeMcpText,
@@ -2681,6 +2685,78 @@ const subagentInstructions =
       },
     });
 
+const CLAUDE_FILE_EDIT_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+/** The file an edit tool names, or undefined when it names none. */
+const editTarget = (toolInput: unknown) =>
+  text(field(toolInput, "file_path")) ?? text(field(toolInput, "notebook_path"));
+
+/**
+ * Whether an edit's path is in the checkout, by filesystem identity, so a symlinked spelling of
+ * the checkout or of a path in it counts. A new file resolves through its nearest existing folder.
+ */
+export const claudeEditInCheckout = Effect.fnUntraced(function* (
+  checkout: string | null,
+  filePath: string,
+) {
+  if (checkout === null) return true;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const realPathOf = Effect.fnUntraced(function* (target: string) {
+    let existing = target;
+    let links = 0;
+    const rest: Array<string> = [];
+    for (;;) {
+      const real = yield* fileSystem.realPath(existing).pipe(Effect.option);
+      if (Option.isSome(real)) return path.join(real.value, ...rest.toReversed());
+      // A dangling symlink resolves through its target, which a write would create.
+      const link =
+        links < 40 ? yield* fileSystem.readLink(existing).pipe(Effect.option) : Option.none();
+      if (Option.isSome(link)) {
+        links += 1;
+        existing = path.resolve(path.dirname(existing), link.value);
+        continue;
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) return target;
+      rest.push(path.basename(existing));
+      existing = parent;
+    }
+  });
+  const root = path.resolve(checkout);
+  const target = path.resolve(root, filePath);
+  if (isWithinRoot(path, target, root)) return true;
+  return isWithinRoot(path, yield* realPathOf(target), yield* realPathOf(root));
+});
+
+/**
+ * Refuses file edits in the project checkout while an Auto thread has not moved to a worktree yet.
+ * Edits elsewhere, such as Claude's auto-memory or plan files, go through. A hook, unlike
+ * canUseTool, also runs in bypassPermissions and for native subagents.
+ */
+export const claudeAutoWorktreeEditGate =
+  (handoffAvailable: boolean, inCheckout: (filePath: string) => Promise<boolean>): HookCallback =>
+  async (hookInput) => {
+    if (
+      hookInput.hook_event_name !== "PreToolUse" ||
+      !CLAUDE_FILE_EDIT_TOOLS.includes(hookInput.tool_name) ||
+      !(await inCheckout(editTarget(hookInput.tool_input) ?? "."))
+    ) {
+      return {};
+    }
+    const reason = autoWorktreeEditRefusal({
+      handoffAvailable,
+      subagent: hookInput.agent_id !== undefined,
+    });
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: reason,
+      },
+    };
+  };
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -2711,6 +2787,11 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /**
+   * Auto workspace mode: refuse file edits in the checkout until the thread moves to a worktree.
+   * `inCheckout` takes an edit's path as the tool gave it.
+   */
+  readonly autoWorktree?: { readonly inCheckout: (filePath: string) => Promise<boolean> };
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2874,7 +2955,11 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: {
+            cwd: input.cwd,
+            workspace: input.workspace,
+            ...(input.autoWorktree === undefined ? {} : { autoWorktree: true }),
+          },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
@@ -2890,9 +2975,27 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.autoWorktree !== undefined
       ? {
           hooks: {
+            ...(input.autoWorktree !== undefined
+              ? {
+                  PreToolUse: [
+                    {
+                      matcher: CLAUDE_FILE_EDIT_TOOLS.join("|"),
+                      hooks: [
+                        claudeAutoWorktreeEditGate(
+                          input.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined,
+                          input.autoWorktree.inCheckout,
+                        ),
+                      ],
+                    },
+                  ],
+                }
+              : {}),
             ...(deviceInstructions || browserInstructions
               ? {
                   SubagentStart: [
@@ -15589,6 +15692,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(turnInput.runtimePolicy.autoWorktree === true
+              ? {
+                  autoWorktree: {
+                    inCheckout: (filePath: string) =>
+                      runPromise(
+                        claudeEditInCheckout(turnInput.runtimePolicy.cwd, filePath).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fileSystem),
+                          Effect.provideService(Path.Path, path),
+                        ),
+                      ),
+                  },
+                }
+              : {}),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

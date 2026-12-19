@@ -2939,6 +2939,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     });
     checkPerms(rOf("auto-accept-edits"), { edit: "allow", bash: "ask" });
     checkPerms(full, { bash: "allow", edit: "allow" });
+    checkPerms(rOf("full-access", { autoWorktree: true }), { bash: "allow", edit: "deny" });
     checkPerms(
       rOf("full-access", { approvalPolicy: { granular: { request_permissions: true } } }),
       { bash: "ask", read: "allow" },

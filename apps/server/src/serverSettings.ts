@@ -177,6 +177,13 @@ const normalizeServerSettings = (
 export interface SettingsClient {
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
+  readonly autoThreadEnvMode?: boolean;
+}
+
+/** What the writing client was shown of the settings it sends back. */
+export interface SettingsWriteOptions {
+  /** It was shown "auto" as "worktree", see `withEchoedAutoEnvMode`. */
+  readonly legacyAutoEnvMode?: boolean;
 }
 
 export function redactServerSettingsForClient(
@@ -206,6 +213,21 @@ export function redactServerSettingsForClient(
             ([, source]) => source.kind === "cliproxy",
           ),
         ),
+    // An older client reads a global "auto" as unset and would start threads local.
+    ...(!client.autoThreadEnvMode && shaped.defaultThreadEnvMode === "auto"
+      ? { defaultThreadEnvMode: "worktree" as const }
+      : {}),
+    // Older clients reject the whole payload on a project's "auto"; New worktree keeps its isolation.
+    projectSettingsOverrides: client.autoThreadEnvMode
+      ? shaped.projectSettingsOverrides
+      : Object.fromEntries(
+          Object.entries(shaped.projectSettingsOverrides).map(([projectId, overrides]) => [
+            projectId,
+            overrides.defaultThreadEnvMode === "auto"
+              ? { ...overrides, defaultThreadEnvMode: "worktree" }
+              : overrides,
+          ]),
+        ),
   });
 }
 
@@ -229,6 +251,38 @@ function withEchoedObservabilityUrls(
       const saved = current.observability[key];
       return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
     }),
+  };
+}
+
+/**
+ * An older client is shown "auto" as "worktree" and sends that back with other edits. It cannot
+ * pick "worktree" as a change from what it shows, so it sends "auto" back. `shown` is what the
+ * client was shown: the saved settings with any managed locks laid over them.
+ */
+export function withEchoedAutoEnvMode<
+  P extends Pick<ServerSettingsPatch, "defaultThreadEnvMode" | "projectSettingsOverrides">,
+>(shown: ServerSettings, patch: P): P {
+  const keepsAuto = (seen: unknown, sent: unknown) => seen === "auto" && sent === "worktree";
+  const overrides = patch.projectSettingsOverrides;
+  const saved = new Map(Object.entries(shown.projectSettingsOverrides));
+  return {
+    ...patch,
+    ...(keepsAuto(shown.defaultThreadEnvMode, patch.defaultThreadEnvMode)
+      ? { defaultThreadEnvMode: "auto" }
+      : {}),
+    ...(overrides === undefined
+      ? {}
+      : {
+          projectSettingsOverrides: Object.fromEntries(
+            Object.entries(overrides).map(([projectId, entry]) => [
+              projectId,
+              entry !== null &&
+              keepsAuto(saved.get(projectId)?.defaultThreadEnvMode, entry.defaultThreadEnvMode)
+                ? { ...entry, defaultThreadEnvMode: "auto" }
+                : entry,
+            ]),
+          ),
+        }),
   };
 }
 
@@ -351,11 +405,13 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      options?: SettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      options?: SettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -1501,8 +1557,12 @@ const make = Effect.gen(function* () {
   };
 
   const updateAndPersistSettings = (
-    patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    sent: ServerSettingsPatch,
+    update: (
+      current: ServerSettings,
+      patch: ServerSettingsPatch,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    options?: SettingsWriteOptions,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1514,13 +1574,19 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
+        // Under the write lock, so a save that just landed counts, and before vetting: the echo
+        // of a locked "auto" matches the lock rather than trying to change it.
+        const patch =
+          options?.legacyAutoEnvMode === true
+            ? withEchoedAutoEnvMode(managed.applyLocks(current), sent)
+            : sent;
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
           withEchoedObservabilityUrls(
             current,
-            withEchoedSecretReferences(current, yield* update(current)),
+            withEchoedSecretReferences(current, yield* update(current, patch)),
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
@@ -1741,20 +1807,25 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current, sent) =>
+          ensureSecretProviderWritesAllowed(sent, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, sent)),
+          ),
+        options,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current, sent) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(sent, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            return applyProviderInstanceMutation(applyServerSettingsPatch(current, sent), mutation);
+          }),
+        options,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

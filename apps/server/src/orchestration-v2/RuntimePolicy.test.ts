@@ -7,6 +7,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -80,8 +81,10 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
 ]);
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -297,6 +300,46 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+    }),
+  );
+
+  it.effect("holds back an Auto thread's edits only until it has a worktree", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const claude = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+      const gateFor = (thread: OrchestrationV2AppThread) =>
+        policy
+          .resolve({ thread, modelSelection: claude, includeWorkspace: false })
+          .pipe(Effect.map((resolved) => resolved.autoWorktree));
+
+      const local = makeThread({ now, worktreePath: null });
+      assert.equal(yield* gateFor({ ...local, autoWorktree: true }), true);
+      assert.isUndefined(yield* gateFor(local));
+      assert.isUndefined(
+        yield* gateFor({
+          ...makeThread({ now, worktreePath: "/worktrees/a" }),
+          autoWorktree: true,
+        }),
+      );
+
+      // A provider without the edit gate would edit the checkout, so its turn is refused.
+      const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" };
+      const refused = yield* policy
+        .resolve({ thread: { ...local, autoWorktree: true }, modelSelection: cursor })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "RuntimePolicyAutoWorktreeUnsupportedError");
+      assert.include(refused.message, "a provider that offers Auto");
+      assert.equal(
+        yield* policy
+          .resolve({
+            thread: { ...local, autoWorktree: true },
+            modelSelection,
+            includeWorkspace: false,
+          })
+          .pipe(Effect.map((resolved) => resolved.autoWorktree)),
+        true,
+      );
     }),
   );
 });

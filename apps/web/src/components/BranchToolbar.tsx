@@ -14,7 +14,14 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  FolderSyncIcon,
+  PlusIcon,
+  ScaleIcon,
+} from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -155,6 +162,8 @@ interface BranchToolbarProps {
   draftId?: DraftId;
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
+  /** Lists Auto: a new thread on a provider and server that support it. */
+  offersAutoWorktree?: boolean;
   activeThreadBranchOverride?: string | null;
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
   startFromOrigin: boolean;
@@ -223,6 +232,7 @@ interface RunContextSelectorProps {
   showEnvironmentIndicator: boolean;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
   effectiveEnvMode: EnvMode;
+  offersAutoWorktree: boolean;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
   previousWorktreeLabel: string | null;
@@ -248,6 +258,7 @@ const RunContextSelector = memo(function RunContextSelector({
   showEnvironmentIndicator: showToolbarMachine,
   onEnvironmentChange,
   effectiveEnvMode: requestedEnvMode,
+  offersAutoWorktree,
   activeWorktreePath,
   onEnvModeChange,
   previousWorktreeLabel,
@@ -276,16 +287,18 @@ const RunContextSelector = memo(function RunContextSelector({
   const WorkspaceIcon =
     effectiveEnvMode === "worktree"
       ? FolderGit2Icon
-      : activeWorktreePath && offersWorkspaceModes
-        ? FolderGitIcon
-        : FolderIcon;
+      : effectiveEnvMode === "auto"
+        ? FolderSyncIcon
+        : activeWorktreePath && offersWorkspaceModes
+          ? FolderGitIcon
+          : FolderIcon;
   const workspaceLabel = forceNewWorktree
     ? resolveEnvModeLabel("worktree", m)
     : envModeLocked
       ? resolveLockedWorkspaceLabel(activeWorktreePath, effectiveEnvMode, m)
-      : effectiveEnvMode === "worktree"
-        ? resolveEnvModeLabel("worktree", m)
-        : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
+      : effectiveEnvMode === "local"
+        ? resolveCurrentWorkspaceLabel(activeWorktreePath, m)
+        : resolveEnvModeLabel(effectiveEnvMode, m);
   const isPanel = mode !== "toolbar";
   const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
   const showWorkspaceMenu =
@@ -555,6 +568,18 @@ const RunContextSelector = memo(function RunContextSelector({
                   <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
                 </span>
               </MenuRadioItem>
+              {offersAutoWorktree ? (
+                <MenuRadioItem
+                  disabled={envModeLocked || forceNewWorktree}
+                  value="auto"
+                  closeOnClick
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FolderSyncIcon className="size-3" />
+                    <span className="min-w-0 truncate">{resolveEnvModeLabel("auto", m)}</span>
+                  </span>
+                </MenuRadioItem>
+              ) : null}
               {previousWorktreeLabel ? (
                 <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
                   <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
@@ -746,6 +771,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   draftId,
   onEnvModeChange,
   envMode,
+  offersAutoWorktree = false,
   activeThreadBranchOverride,
   onActiveThreadBranchOverrideChange,
   startFromOrigin,
@@ -770,7 +796,9 @@ export const BranchToolbar = memo(function BranchToolbar({
   const activeProject = useProject(activeProjectRef);
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
-  const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
+  // A started Auto thread moves on its own, so its workspace is no longer a choice.
+  const envModeLocked =
+    envLocked || (isServerThread && (activeWorktreePath !== null || envMode === "auto"));
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
   const previousWorktreeSeed = useAtomValue(
@@ -855,6 +883,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     showEnvironmentIndicator,
     onEnvironmentChange,
     effectiveEnvMode,
+    offersAutoWorktree,
     activeWorktreePath,
     onEnvModeChange,
     previousWorktreeLabel,
@@ -954,6 +983,7 @@ export const BranchToolbar = memo(function BranchToolbar({
               forceNewWorktree={forceNewWorktree}
               envLocked={envModeLocked}
               effectiveEnvMode={effectiveEnvMode}
+              offersAutoWorktree={offersAutoWorktree}
               activeWorktreePath={activeWorktreePath}
               onEnvModeChange={onEnvModeChange}
               previousWorktreeLabel={previousWorktreeLabel}

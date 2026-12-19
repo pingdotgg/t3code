@@ -8,6 +8,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
+  acpAutoWorktreeRefuses,
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
@@ -365,6 +366,23 @@ describe("acpPermissionDisposition", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("acpAutoWorktreeRefuses", () => {
+  it("refuses a local Auto thread's file changes and nothing else", () => {
+    const request = (kind: "edit" | "move" | "read" | "execute") =>
+      ({
+        sessionId: "session-1",
+        toolCall: { toolCallId: "tool-1", kind },
+        options: [],
+      }) satisfies EffectAcpSchema.RequestPermissionRequest;
+    const auto: AcpRuntimePolicy = { runtimeMode: "full-access", cwd: "/work", autoWorktree: true };
+    assert.isTrue(acpAutoWorktreeRefuses(auto, request("edit")));
+    assert.isTrue(acpAutoWorktreeRefuses(auto, request("move")));
+    assert.isFalse(acpAutoWorktreeRefuses(auto, request("read")));
+    assert.isFalse(acpAutoWorktreeRefuses(auto, request("execute")));
+    assert.isFalse(acpAutoWorktreeRefuses({ ...auto, autoWorktree: false }, request("edit")));
+  });
 });
 
 describe("acpMcpToolApprovalElicitationDisposition", () => {

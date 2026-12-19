@@ -15,6 +15,29 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
+/**
+ * An Auto thread still in the project checkout: what the agent must do before its first edit.
+ * Empty otherwise. Adapters that can refuse an edit pair this with that refusal.
+ */
+export function buildAutoWorktreeInstructions(
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "autoWorktree">,
+): string {
+  if (runtimePolicy.autoWorktree !== true) return "";
+  return "<auto_workspace>This thread is in Auto workspace mode: it runs in the shared project checkout until it first changes a file. Read files and run commands that change nothing here. Before you change any file in the project, with an edit tool or a shell command, call `t3_worktree_handoff` with a short new `branch` name and a `continuationPrompt` that says what you were about to change, then end your turn. The thread continues in its own git worktree. Until then, edits in the checkout are refused. If you cannot call `t3_worktree_handoff` or it fails, tell the user why and do not change files another way.</auto_workspace>";
+}
+
+/** The reason an adapter gives the agent when it refuses an Auto thread's edit in the checkout. */
+export function autoWorktreeEditRefusal(input: {
+  readonly handoffAvailable: boolean;
+  readonly subagent?: boolean;
+}): string {
+  if (input.subagent === true)
+    return "The edit did not run. This thread is in Auto workspace mode: it edits only after it moves from the project checkout to its own git worktree, and the main agent makes that move. Stop and report what you were about to change.";
+  return input.handoffAvailable
+    ? "The edit did not run. This thread is in Auto workspace mode: it reads the project checkout and moves to its own git worktree before its first edit. Call `t3_worktree_handoff` now with a short new `branch` name and a `continuationPrompt` that says what you were about to change, then end your turn. The thread continues in the worktree. Uncommitted changes in the checkout do not move with it, so read files again there. If the handoff fails, tell the user why and do not edit files another way."
+    : "The edit did not run. This thread is in Auto workspace mode and must move to its own git worktree before it edits files, which this session cannot do. Tell the user, and do not edit files another way.";
+}
+
 /** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -25,7 +48,9 @@ export function buildRuntimeInstructions(runtime: {
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "autoWorktree">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +65,13 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const autoWorktree =
+    runtime.runtimePolicy === undefined ? "" : buildAutoWorktreeInstructions(runtime.runtimePolicy);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [linked + feedback, workspace, autoWorktree].filter((part) => part !== "").join("\n\n");
 }
 
 const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);

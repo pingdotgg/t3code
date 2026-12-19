@@ -70,6 +70,7 @@ const descriptor = {
     sideChats: true,
     freshContext: true,
     worktreeLaunchWithoutBaseRef: true,
+    autoWorktree: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
     threadStop: true,
   },

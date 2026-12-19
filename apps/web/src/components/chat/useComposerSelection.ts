@@ -267,7 +267,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
           envMode: mode,
           newWorktreesStartFromOrigin: activeProjectSettings.settings.newWorktreesStartFromOrigin,
         }),
-        ...(mode === "worktree" && draftThread?.worktreePath ? { worktreePath: null } : {}),
+        // Both start from the project root, not from a worktree the draft had picked.
+        ...(mode !== "local" && draftThread?.worktreePath ? { worktreePath: null } : {}),
+        // New worktree reads the branch as its base; Auto runs in the checkout on its current branch.
+        ...(mode === "auto" && draftThread?.branch ? { branch: null } : {}),
       });
     }
     scheduleComposerFocus();

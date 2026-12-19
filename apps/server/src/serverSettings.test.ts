@@ -2582,3 +2582,105 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it("shows an Auto default to older clients as New worktree", () => {
+  const projectId = ProjectId.make("project-auto");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultThreadEnvMode: "auto" as const,
+    projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "auto" as const } },
+  };
+  const modesFor = (client: ServerSettingsModule.SettingsClient) => {
+    const shown = ServerSettingsModule.redactServerSettingsForClient(settings, client);
+    return [
+      shown.defaultThreadEnvMode,
+      shown.projectSettingsOverrides[projectId]?.defaultThreadEnvMode,
+    ];
+  };
+  assert.deepStrictEqual(modesFor({ secretReferences: true }), ["worktree", "worktree"]);
+  assert.deepStrictEqual(modesFor({ secretReferences: true, autoThreadEnvMode: true }), [
+    "auto",
+    "auto",
+  ]);
+});
+
+it("keeps a saved Auto default when an older client sends back New worktree", () => {
+  const projectId = ProjectId.make("project-auto");
+  const otherId = ProjectId.make("project-worktree");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultThreadEnvMode: "auto" as const,
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "auto" as const },
+      [otherId]: { defaultThreadEnvMode: "local" as const },
+    },
+  };
+  const sent: ServerSettingsPatch = {
+    defaultThreadEnvMode: "worktree",
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true },
+      [otherId]: { defaultThreadEnvMode: "worktree" },
+    },
+  };
+  assert.deepStrictEqual(ServerSettingsModule.withEchoedAutoEnvMode(settings, sent), {
+    defaultThreadEnvMode: "auto",
+    projectSettingsOverrides: {
+      [projectId]: { defaultThreadEnvMode: "auto", newWorktreesStartFromOrigin: true },
+      [otherId]: { defaultThreadEnvMode: "worktree" },
+    },
+  });
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "an older client under a policy that locks Auto",
+  (it) => {
+    const policy: ManagedPolicyDocument = {
+      schemaVersion: 1,
+      organization: "Example Corp",
+      settings: { defaultThreadEnvMode: { value: "auto", locked: true } },
+    };
+
+    it.effect("saves unrelated edits that echo the locked Auto as New worktree", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("project-locked-auto");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            defaultThreadEnvMode: "local",
+            projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "local" } },
+          }),
+        );
+        const legacy = { legacyAutoEnvMode: true };
+
+        yield* service.updateSettings(
+          {
+            defaultThreadEnvMode: "worktree",
+            defaultAutoPull: true,
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadEnvMode: "worktree", newWorktreesStartFromOrigin: true },
+            },
+          },
+          legacy,
+        );
+        const settings = yield* service.getSettings;
+        assert.isTrue(settings.defaultAutoPull);
+        assert.equal(settings.defaultThreadEnvMode, "auto");
+        assert.isTrue(settings.projectSettingsOverrides[projectId]?.newWorktreesStartFromOrigin);
+
+        // The user's own value stays on disk for when the policy is removed.
+        const stored = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.equal(stored.defaultThreadEnvMode, "local");
+        assert.equal(stored.projectSettingsOverrides[projectId].defaultThreadEnvMode, "local");
+
+        // A client that knows Auto still cannot move the locked value.
+        const rejected = yield* service
+          .updateSettings({ defaultThreadEnvMode: "worktree" })
+          .pipe(Effect.flip);
+        assert.equal(rejected.operation, "write-managed-setting");
+      }).pipe(Effect.provide(layerServerSettings(policy))),
+    );
+  },
+);

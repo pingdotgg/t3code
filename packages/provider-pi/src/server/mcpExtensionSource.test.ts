@@ -654,6 +654,43 @@ describe("Pi tool discovery permissions", () => {
     assert.equal(confirmations.at(-1), "Allow tool_search?");
   });
 
+  it("refuses an Auto thread's edits in the checkout, in full access too", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "full-access", autoWorktree: true });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { cwd: string },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const base = await NodeFSP.realpath(
+      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pi-auto-")),
+    );
+    try {
+      const checkout = NodePath.join(base, "app");
+      await NodeFSP.mkdir(checkout);
+      // Another spelling of the checkout must not get around the gate. The type matters on Windows only.
+      const alias = NodePath.join(base, "alias");
+      await NodeFSP.symlink(checkout, alias, "junction");
+      // A link to a folder the checkout does not have yet: writing through it creates that folder.
+      const pending = NodePath.join(base, "pending");
+      await NodeFSP.symlink(NodePath.join(checkout, "later"), pending, "junction");
+      const ctx = { cwd: checkout };
+      for (const path of [
+        NodePath.join(checkout, "src", "a.ts"),
+        "src/a.ts",
+        NodePath.join(alias, "src", "a.ts"),
+        NodePath.join(pending, "a.ts"),
+      ]) {
+        const refused = await hook({ toolName: "edit", input: { path } }, ctx);
+        assert.equal(refused?.block, true);
+        assert.include(refused?.reason, "t3_worktree_handoff");
+      }
+      const outside = NodePath.join(base, "notes.md");
+      assert.isUndefined(await hook({ toolName: "write", input: { path: outside } }, ctx));
+      assert.isUndefined(await hook({ toolName: "bash", input: { command: "ls" } }, ctx));
+    } finally {
+      await NodeFSP.rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("gives long inputs that differ past the shown text different confirmation details", async () => {
     const bridge = await loadMcpBridge({ runtimeMode: "approval-required" });
     const hook = bridge.handlers.get("tool_call") as unknown as (

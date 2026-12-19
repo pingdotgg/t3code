@@ -265,6 +265,37 @@ describe("CodexAdapter runtime policy", () => {
     }),
   );
 
+  it.effect("runs a local Auto thread read-only, with every request coming to T3", () =>
+    Effect.gen(function* () {
+      const build = (runtimeMode: "approval-required" | "auto" | "full-access") =>
+        CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: `native-auto-worktree-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: "/work/app",
+            autoWorktree: true,
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: false,
+        });
+
+      const fullAccess = yield* build("full-access");
+      assert.equal(fullAccess.approvalPolicy, "on-request");
+      assert.equal(fullAccess.approvalsReviewer, "user");
+      assert.deepEqual(fullAccess.sandboxPolicy, { type: "readOnly", networkAccess: true });
+      assert.include(
+        fullAccess.additionalContext?.["t3_code_auto_workspace"]?.value,
+        "t3_worktree_handoff",
+      );
+      const auto = yield* build("auto");
+      assert.equal(auto.approvalsReviewer, "user");
+      assert.deepEqual(auto.sandboxPolicy, { type: "readOnly", networkAccess: false });
+      assert.equal((yield* build("approval-required")).approvalPolicy, "untrusted");
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {
@@ -1303,6 +1334,145 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }
       const request = yield* turn.awaitRequest();
       assert.equal(request.kind, "command");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("declines a local Auto thread's file changes and writing commands without asking", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-declines",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              replies.push(
+                yield* controller.sendServerRequest("item/fileChange/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "patch-a",
+                  startedAtMs: 0,
+                  reason: null,
+                  grantRoot: null,
+                }),
+              );
+              replies.push(
+                yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "exec-sed",
+                  command: "/bin/bash -lc 'sed -i s/a/b/ file.ts'",
+                  startedAtMs: 0,
+                }),
+              );
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Edit file.ts.", {
+        runtimePolicy: { runtimeMode: "full-access", autoWorktree: true },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(harness.requests());
+      assert.deepEqual(replies, [{ decision: "decline" }, { decision: "decline" }]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("declines a local Auto thread's write permission requests in Supervised too", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-write-permission",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              replies.push(
+                yield* controller.sendServerRequest("item/permissions/requestApproval", {
+                  threadId,
+                  turnId,
+                  itemId: "write-src",
+                  cwd: "/w",
+                  startedAtMs: 0,
+                  permissions: { fileSystem: { write: ["/w/src"] } },
+                }),
+              );
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Edit src.", {
+        runtimePolicy: { runtimeMode: "approval-required", autoWorktree: true },
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(harness.requests());
+      assert.deepEqual(replies, [{ permissions: {}, scope: "turn" }]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks about each command of a local Auto thread, without a session allowance", () =>
+    Effect.gen(function* () {
+      const replies: Array<unknown> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-command-each",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const itemId of ["exec-first", "exec-sed"]) {
+                replies.push(
+                  yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId,
+                    command: itemId === "exec-sed" ? "sed -i s/a/b/ file.ts" : "make lint",
+                    startedAtMs: 0,
+                  }),
+                );
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Lint, then edit file.ts.", {
+        runtimePolicy: { runtimeMode: "approval-required", autoWorktree: true },
+      });
+      const first = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: first.id, decision: "acceptForSession" });
+      const second = yield* harness.awaitRequest(
+        (request) => request.status === "pending" && request.id !== first.id,
+      );
+      assert.equal(second.kind, "command");
+      yield* turn.respond({ requestId: second.id, decision: "decline" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(replies, [{ decision: "accept" }, { decision: "decline" }]);
+      assert.lengthOf(harness.requests(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks the user for a local Auto thread's read grant in full access", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCodexHarness({
+        scenario: "auto-worktree-read-permission",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.sendServerRequest("item/permissions/requestApproval", {
+                threadId,
+                turnId,
+                itemId: "read-docs",
+                cwd: "/w",
+                startedAtMs: 0,
+                permissions: { fileSystem: { read: ["/docs"] } },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Read the docs.", {
+        runtimePolicy: { runtimeMode: "full-access", autoWorktree: true },
+      });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "file-read");
       yield* turn.respond({ requestId: request.id, decision: "accept" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

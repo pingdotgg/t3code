@@ -1151,10 +1151,13 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const prepareWorktree = baseBranchForWorktree !== null;
+    // An Auto thread makes its worktree later, when no person is there to approve.
+    const startsAuto =
+      isLocalDraftThread && sendEnvMode === "auto" && activeThread.worktreePath === null;
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (prepareWorktree || startsAuto || multipleModelSelections !== null) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1680,6 +1683,9 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(sendEnvMode === "auto" && activeThread.worktreePath === null
+                        ? { autoWorktree: true }
+                        : {}),
                     },
                   }
                 : {

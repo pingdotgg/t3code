@@ -464,7 +464,9 @@ export function makeAntigravityAcpAdapterFlavor(
         mapError: (cause) => cause,
       });
     }),
-    sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
+    // agy asks before each edit only in `default`; an Auto thread refuses them until it moves.
+    sessionModeForPolicy: (policy) =>
+      policy.autoWorktree === true ? "default" : antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
     clientFileSystem: {
       readTextFile: (request, cwd, extraRoots) =>

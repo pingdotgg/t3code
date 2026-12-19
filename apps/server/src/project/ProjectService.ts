@@ -15,6 +15,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { withoutAutoEnvMode } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -710,9 +711,15 @@ export const make = Effect.gen(function* () {
         ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
         ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
         ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
+        // Older clients reject a project row's "auto"; Settings keeps the real mode for them to redact.
         ...(input.defaultThreadEnvMode === undefined
           ? {}
-          : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+          : {
+              defaultThreadEnvMode:
+                input.defaultThreadEnvMode === null
+                  ? null
+                  : withoutAutoEnvMode(input.defaultThreadEnvMode),
+            }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),

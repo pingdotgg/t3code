@@ -273,6 +273,21 @@ describe("ServerSettings project overrides across versions", () => {
   });
 });
 
+describe("Auto workspace mode", () => {
+  it("decodes as the default workspace globally and per project", () => {
+    const projectId = ProjectId.make("project-auto");
+    const settings = decodeServerSettings({
+      defaultThreadEnvMode: "auto",
+      projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "auto" } },
+    });
+    expect(settings.defaultThreadEnvMode).toBe("auto");
+    expect(settings.projectSettingsOverrides[projectId]?.defaultThreadEnvMode).toBe("auto");
+    expect(decodeServerSettingsPatch({ defaultThreadEnvMode: "auto" }).defaultThreadEnvMode).toBe(
+      "auto",
+    );
+  });
+});
+
 describe("resolveReportedProviderEnabled", () => {
   const instanceId = ProviderInstanceId.make("grok");
   const projectId = ProjectId.make("project-a");

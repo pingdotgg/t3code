@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { providerSupportsAutoWorktree } from "@t3tools/shared/projectSettings";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -55,9 +56,20 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+/** A local Auto thread's turn on a provider that cannot hold back its edits in the checkout. */
+export class RuntimePolicyAutoWorktreeUnsupportedError extends Schema.TaggedError<RuntimePolicyAutoWorktreeUnsupportedError>()(
+  "RuntimePolicyAutoWorktreeUnsupportedError",
+  { threadId: ThreadId, providerInstanceId: ProviderInstanceId },
+) {
+  override get message(): string {
+    return "This thread is in Auto workspace mode and has not moved to a worktree yet, and this provider cannot hold back its edits until then. Switch the thread to a provider that offers Auto to continue.";
+  }
+}
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyAutoWorktreeUnsupportedError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -157,6 +169,15 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const autoWorktree =
+          input.thread.autoWorktree === true && input.thread.worktreePath === null;
+        // Only a provider that refuses edits until the move may run an Auto thread in the checkout.
+        if (autoWorktree && !providerSupportsAutoWorktree(instance?.driverKind)) {
+          return yield* new RuntimePolicyAutoWorktreeUnsupportedError({
+            threadId: input.thread.id,
+            providerInstanceId: input.modelSelection.instanceId,
+          });
+        }
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -187,6 +208,7 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(autoWorktree ? { autoWorktree: true } : {}),
         };
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);

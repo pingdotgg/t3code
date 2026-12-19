@@ -63,6 +63,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   interactionMode: { default: "default" },
   branch: "null",
   worktreePath: "null",
+  autoWorktree: "keep",
   linkedPullRequest: "keep",
   pullRequests: "keep",
   branchPullRequest: "keep",

@@ -11,6 +11,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  type RuntimeMode,
   ThreadId,
   WorktreeMcpHandoffInput,
 } from "@t3tools/contracts";
@@ -82,6 +83,8 @@ interface ThreadFixture {
   readonly linkOrigin?: OrchestrationV2ThreadProjection["thread"]["linkOrigin"];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly runtimeMode?: RuntimeMode;
+  readonly autoWorktree?: boolean;
 }
 
 interface HarnessOptions {
@@ -258,10 +261,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
         projectId,
         title: "Worktree test thread",
         modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
-        runtimeMode: "full-access",
+        runtimeMode: thread.runtimeMode ?? "full-access",
         interactionMode: "default",
         branch: thread.branch ?? null,
         worktreePath: thread.worktreePath ?? null,
+        ...(thread.autoWorktree === true ? { autoWorktree: true } : {}),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         createdBy: "user",
         creationSource: "web",
@@ -549,6 +553,17 @@ describe("t3_worktree_handoff", () => {
       const result = yield* runHandoff(harness, { branch: "feature/linked" });
       expect(result.setupScript).toEqual({ status: "skipped" });
       expect(harness.runForThread).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("skips the setup script below Full access, for an Auto thread too", () => {
+    const auto = makeHarness({
+      thread: { runtimeMode: "approval-required", autoWorktree: true },
+    });
+    return Effect.gen(function* () {
+      const moved = yield* runHandoff(auto, { branch: "feature/auto" });
+      expect(moved.setupScript).toEqual({ status: "skipped" });
+      expect(auto.runForThread).not.toHaveBeenCalled();
     });
   });
 
