@@ -117,7 +117,7 @@ export class DesktopSshPromptWindowClosedError extends Schema.TaggedError<Deskto
   },
 ) {
   override get message(): string {
-    return "SSH authentication was cancelled because the app window closed.";
+    return "SSH authentication was cancelled because the app window closed or reloaded.";
   }
 }
 
@@ -196,6 +196,7 @@ interface PendingSshPasswordPrompt {
   readonly requestId: string;
   readonly destination: string;
   readonly deferred: Deferred.Deferred<string, DesktopSshPasswordPromptRequestError>;
+  readonly renderer: Electron.WebContents;
 }
 
 export interface DesktopSshPasswordPromptsOptions {
@@ -232,26 +233,55 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
   const passwordPromptTimeoutMs =
     options.passwordPromptTimeoutMs ?? DEFAULT_SSH_PASSWORD_PROMPT_TIMEOUT_MS;
 
-  const cancelPending = () =>
-    Ref.getAndSet(pendingRef, new Map()).pipe(
-      Effect.flatMap((pending) =>
+  const cancelPending = (
+    shouldCancel: (entry: PendingSshPasswordPrompt) => boolean,
+    makeError: (
+      prompt: Pick<PendingSshPasswordPrompt, "requestId" | "destination">,
+    ) => DesktopSshPasswordPromptRequestError,
+  ) =>
+    Ref.modify(pendingRef, (pending) => {
+      const cancelled = [...pending.values()].filter(shouldCancel);
+      const remaining = new Map(pending);
+      for (const entry of cancelled) remaining.delete(entry.requestId);
+      return [cancelled, remaining] as const;
+    }).pipe(
+      Effect.flatMap((cancelled) =>
         Effect.forEach(
-          pending.values(),
+          cancelled,
           (entry) =>
             failPending(
               entry,
-              new DesktopSshPromptServiceStoppedError({
-                requestId: entry.requestId,
-                destination: entry.destination,
-              }),
+              makeError({ requestId: entry.requestId, destination: entry.destination }),
             ),
           { discard: true },
         ),
       ),
-      Effect.asVoid,
     );
 
-  yield* Effect.addFinalizer(() => cancelPending().pipe(Effect.ignore));
+  yield* Effect.addFinalizer(() =>
+    cancelPending(
+      () => true,
+      (prompt) => new DesktopSshPromptServiceStoppedError(prompt),
+    ).pipe(Effect.ignore),
+  );
+
+  const runForkInService = Effect.runForkWith(yield* Effect.context());
+  const watchedRenderers = new WeakSet<Electron.WebContents>();
+  // A reloaded or crashed page loses its prompt queue and is never sent its prompts again.
+  const watchRenderer = (renderer: Electron.WebContents) => {
+    if (watchedRenderers.has(renderer)) return;
+    const cancelShownPrompts = () =>
+      runForkInService(
+        cancelPending(
+          (entry) => entry.renderer === renderer,
+          (prompt) => new DesktopSshPromptWindowClosedError(prompt),
+        ),
+      );
+    // `did-navigate` fires only once a new main-frame document commits, never for in-page routing.
+    renderer.on("did-navigate", cancelShownPrompts);
+    renderer.on("render-process-gone", cancelShownPrompts);
+    watchedRenderers.add(renderer);
+  };
 
   const resolve: DesktopSshPasswordPrompts["Service"]["resolve"] = Effect.fn(
     "desktop.sshPasswordPrompts.resolve",
@@ -293,8 +323,8 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
       });
     }
 
-    const unavailableBeforeRequest = yield* Effect.try({
-      try: () => window.value.isDestroyed(),
+    const renderer = yield* Effect.try({
+      try: () => (window.value.isDestroyed() ? undefined : window.value.webContents),
       catch: (cause) =>
         new DesktopSshPromptPresentationError({
           requestId: null,
@@ -303,7 +333,7 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
           cause,
         }),
     });
-    if (unavailableBeforeRequest) {
+    if (renderer === undefined) {
       return yield* new DesktopSshPromptWindowUnavailableError({
         destination: input.destination,
         requestId: null,
@@ -336,6 +366,7 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
       requestId,
       destination: input.destination,
       deferred,
+      renderer,
     };
     yield* Ref.update(pendingRef, (entries) => new Map(entries).set(requestId, pending));
 
@@ -433,9 +464,10 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
           stage: "before-presentation",
         });
       }
-      yield* runPresentationOperation("register-window-close-listener", () =>
-        window.value.once("closed", cancelOnWindowClosed),
-      );
+      yield* runPresentationOperation("register-window-close-listener", () => {
+        window.value.once("closed", cancelOnWindowClosed);
+        watchRenderer(pending.renderer);
+      });
       return yield* Effect.gen(function* () {
         yield* runPresentationOperation("send-prompt-request", () =>
           window.value.webContents.send(SSH_PASSWORD_PROMPT_CHANNEL, promptRequest),
