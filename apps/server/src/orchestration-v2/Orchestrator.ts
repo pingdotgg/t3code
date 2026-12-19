@@ -8733,13 +8733,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : run.id === taskSourceRunId,
     )?.delegatedTaskId;
 
-    // Background wakes, delegated completions and scheduled-task runs continue work the user
-    // already settled or snoozed, so only a message someone actually sent unsettles or unsnoozes.
-    const automaticWake =
-      command.notification !== undefined ||
-      command.delegatedCompletion !== undefined ||
-      command.scheduledTaskId !== undefined;
-    if (projection.thread.settledOverride !== null && !automaticWake) {
+    // Background wakes and delegated completions continue work the user already settled;
+    // scheduled-task runs unsettle on dispatch and rely on quiet-run settlement when silent.
+    const backgroundWake =
+      command.notification !== undefined || command.delegatedCompletion !== undefined;
+    if (projection.thread.settledOverride !== null && !backgroundWake) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -8763,6 +8761,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
+    // Scheduled-task runs also preserve an active snooze so only a manual send ends it.
+    const automaticWake = backgroundWake || command.scheduledTaskId !== undefined;
     if (projection.thread.snoozedUntil != null && !automaticWake) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
