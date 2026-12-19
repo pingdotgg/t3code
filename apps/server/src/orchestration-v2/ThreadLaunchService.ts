@@ -80,6 +80,8 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
+// One provider call can stall while the next answers in seconds.
+const BRANCH_NAME_SECOND_ATTEMPT_AFTER = "10 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -748,8 +750,8 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
-            .generateBranchName({
+          const attempt = Effect.suspend(() =>
+            textGeneration.generateBranchName({
               naming: {
                 mode: settings.branchNamingMode,
                 prefix: settings.branchNamePrefix,
@@ -762,13 +764,28 @@ const make = Effect.gen(function* () {
               modelSelection,
               projectId: input.projectId,
               responseTimeout: BRANCH_NAME_TIMEOUT,
-            })
-            .pipe(
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+            }),
+          );
+          const first = yield* attempt.pipe(Effect.forkIn(preparationScope));
+          const second = yield* Effect.sleep(BRANCH_NAME_SECOND_ATTEMPT_AFTER).pipe(
+            Effect.andThen(attempt),
+            // A slow first attempt may still answer after the second one fails.
+            Effect.catch(() => Effect.never),
+            Effect.forkIn(preparationScope),
+          );
+          // The first attempt's own timeout still ends the race, so the cap is unchanged.
+          // Racing joins and interrupting in the background keeps a loser's provider
+          // cleanup (seconds for OpenCode or Muse) from delaying the agent.
+          return yield* Fiber.join(first).pipe(
+            Effect.raceFirst(Fiber.join(second)),
+            Effect.ensuring(
+              Fiber.interruptAll([first, second]).pipe(Effect.forkIn(preparationScope)),
+            ),
+            Effect.map((result) => ({
+              branch: result.branch,
+              exactName: settings.branchNamingMode === "custom",
+            })),
+          );
         },
       );
 
