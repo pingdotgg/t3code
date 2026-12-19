@@ -341,12 +341,19 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
+      // Open by the AVD name asked for so later calls can use it as well as the adb serial.
+      // Pool hosts keep their lease selector: a booted lease's name is not one.
+      const targetHostKind = state.hosts.find((host) => host.id === target.hostId)?.kind;
+      const openDeviceId =
+        targetHostKind === "local" || targetHostKind === "ssh"
+          ? (input.deviceId ?? target.id)
+          : target.id;
       const session = yield* devices
         .open(
           {
             threadId: scope.thread.threadId,
             hostId: target.hostId,
-            deviceId: target.id,
+            deviceId: openDeviceId,
             platform: target.platform,
           },
           { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },

@@ -567,6 +567,23 @@ describe("device targeting across hosts", () => {
     ),
   );
 
+  it.effect("opens a running emulator by the AVD name it was asked for", () =>
+    run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { deviceId: "Pixel_10" });
+          expect(result.isError).toBe(false);
+          // DeviceService records the name as openedAs, so close and screenshot accept it too.
+          expect(opened).toEqual([{ hostId: "local", deviceId: "Pixel_10" }]);
+        }),
+      {
+        locateDevice: () =>
+          Effect.succeedSome({ ...localPixel, id: DeviceId.make("emulator-5554"), booted: true }),
+      },
+    ),
+  );
+
   it.effect(
     "frees a device from a thread that stopped running and names one that is still running",
     () => {
