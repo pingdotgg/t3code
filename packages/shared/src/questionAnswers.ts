@@ -49,6 +49,7 @@ export function questionAnswerEntries(
       id,
       question: answer.questionTextById?.[id] || question?.question,
       text: getQuestionAnswerText(value, question),
+      optional: question?.required === false,
       // Shown as translated copy, not as the answer's own text.
       noneSelected: Boolean(
         question?.multiSelect && !question.required && Array.isArray(value) && value.length === 0,

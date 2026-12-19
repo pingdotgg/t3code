@@ -14,10 +14,16 @@ export function getQuestionAnswerHistory(
   questions: ReturnType<typeof userInputRequestQuestions>,
   resolve: M = mSource,
 ) {
-  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
-    ...entry,
-    text: noneSelected ? resolve(msg("None selected")) : entry.text,
-  }));
+  const entries = questionAnswerEntries(answer, questions).map(
+    ({ noneSelected, optional, ...entry }) => ({
+      ...entry,
+      text: noneSelected
+        ? resolve(msg("None selected"))
+        : optional && !entry.text && entry.attachments.length === 0
+          ? resolve(msg("Skipped"))
+          : entry.text,
+    }),
+  );
   const preview =
     entries
       .map((entry) => entry.text)

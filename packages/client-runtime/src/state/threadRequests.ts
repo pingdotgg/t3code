@@ -357,7 +357,7 @@ export function questionAnswerModel(
   saved: ModelSelection | undefined,
   pick: ModelSelection | undefined,
 ) {
-  return request.responseCapability === "message" &&
+  return request.responseCapability !== "not_resumable" &&
     saved &&
     pick &&
     pick.instanceId !== saved.instanceId

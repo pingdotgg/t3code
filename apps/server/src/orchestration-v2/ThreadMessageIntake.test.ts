@@ -11,6 +11,9 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
+  NodeId,
+  ProviderInstanceId,
+  ProviderSessionId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -37,6 +40,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
   makeMessage,
+  makeProviderSession,
   makeRun,
   makeThread,
   messageUpdatedEvent,
@@ -135,6 +139,8 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
     const config = yield* ServerConfig.ServerConfig;
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread-ambiguous");
+    const requestId = RuntimeRequestId.make("request-ambiguous");
+    const providerSessionId = ProviderSessionId.make("asking-session");
     const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
     NodeFS.writeFileSync(
       NodePath.join(config.attachmentsDir, `${pendingId}.png`),
@@ -144,13 +150,43 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
     const result = yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       yield* sink.write({
-        events: [threadCreatedEvent("intake:ambiguous:thread", makeThread(threadId, now), now)],
+        events: [
+          threadCreatedEvent("intake:ambiguous:thread", makeThread(threadId, now), now),
+          {
+            id: EventId.make("intake:session"),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: makeProviderSession(providerSessionId, now),
+          },
+          {
+            id: EventId.make("intake:question"),
+            type: "runtime-request.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId: NodeId.make("question"),
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "live", providerSessionId },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
       });
       return yield* dispatchCommand({
         type: "runtime-request.respond",
         commandId: CommandId.make("answer-ambiguous"),
         threadId,
-        requestId: RuntimeRequestId.make("request-ambiguous"),
+        requestId,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "claude-sonnet-4-6",
+        },
         answers: { q: ["one"] },
         attachmentsByQuestionId: {
           q: [
@@ -168,6 +204,7 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
 
     expect(result._tag).toBe("Failure");
     expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ answers: { q: ["one"] } });
     const threadFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
       entry.startsWith("thread-ambiguous-"),
     );

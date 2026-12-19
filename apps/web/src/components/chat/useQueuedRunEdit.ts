@@ -258,7 +258,14 @@ export function useQueuedRunEdit(input: {
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
-  const editing = activeThreadId === null ? null : storedEdit;
+  // A queued draft has its own provider pick. Keep it aside while the thread needs an answer.
+  const answeringQuestion =
+    storedEdit !== null &&
+    serverProjection !== null &&
+    derivePendingThreadRequests(serverProjection).userInputs.some(
+      (request) => request.responseCapability === "live",
+    );
+  const editing = activeThreadId === null || answeringQuestion ? null : storedEdit;
   const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);

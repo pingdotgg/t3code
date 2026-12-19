@@ -320,7 +320,12 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 
 // A successful answer may have steered a running turn instead of consuming the pick.
 // Wait for its commit in the live shell, even if the user has left the thread.
-export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+export function reconcileAnswerModel(
+  ref: ThreadRef,
+  pick: ModelSelection,
+  sequence: number,
+  liveHandoff: boolean,
+) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
@@ -332,8 +337,11 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";
-    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    const thread = snapshot.threads.find((thread) => thread.id === ref.threadId);
+    if (thread && draftModelPickMatchesThread(pick, thread.modelSelection)) return "saved";
+    // A live handoff saves the model when the queued answer starts, after the interrupt.
+    if (liveHandoff && thread && BUSY_THREAD_STATUSES.has(thread.status)) return "pending";
+    return "unused";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
