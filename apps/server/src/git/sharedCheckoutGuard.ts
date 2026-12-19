@@ -86,7 +86,10 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       if (root === null) return [];
       if (isStrictlyInside(root, workspaceRoot)) {
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
-        const liveFolders = yield* projectFolders({ workspaceRoot, trackedFolders });
+        const liveFolders = yield* projectFolders(
+          { workspaceRoot, trackedFolders },
+          Number.POSITIVE_INFINITY,
+        );
         if (liveFolders.some(({ path }) => matchesCheckout(path))) return [id];
       }
       // A project folder inside the checkout shares it unless it is its own nested repository.
