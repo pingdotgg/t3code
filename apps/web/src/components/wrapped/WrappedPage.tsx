@@ -48,93 +48,45 @@ function T3HeaderMark() {
   );
 }
 
-const LIQUID_GLASS_CSS = `
+const APPLE_FADE_CSS = `
 @keyframes wrappedHorizonSweep{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
-@keyframes wrappedGlassEnter{
-  0%{
-    opacity:0;
-    transform:translateY(28px) scale(.915);
-    filter:blur(22px) saturate(145%) brightness(1.1);
-    border-radius:36px;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 0 0 1px rgba(255,255,255,.18),0 40px 120px rgba(0,0,0,.68);
-  }
-  42%{
-    opacity:1;
-    filter:blur(4px) saturate(112%) brightness(1.03);
-    border-radius:18px;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.1),0 24px 80px rgba(0,0,0,.45);
-  }
-  100%{
-    opacity:1;
-    transform:translateY(0) scale(1);
-    filter:blur(0) saturate(100%) brightness(1);
-    border-radius:0;
-    box-shadow:inset 0 0 0 0 rgba(255,255,255,0),0 0 0 rgba(0,0,0,0);
-  }
+@keyframes wrappedCanvasIn{
+  0%{opacity:0}
+  100%{opacity:1}
 }
-@keyframes wrappedGlassExit{
-  0%{
-    opacity:1;
-    transform:translateY(0) scale(1);
-    filter:blur(0) saturate(100%) brightness(1);
-    border-radius:0;
-    box-shadow:inset 0 0 0 0 rgba(255,255,255,0),0 0 0 rgba(0,0,0,0);
-  }
-  38%{
-    opacity:.96;
-    transform:translateY(8px) scale(.965);
-    filter:blur(4px) saturate(118%) brightness(1.04);
-    border-radius:22px;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 0 0 1px rgba(255,255,255,.14),0 28px 90px rgba(0,0,0,.55);
-  }
-  100%{
-    opacity:0;
-    transform:translateY(24px) scale(.905);
-    filter:blur(22px) saturate(140%) brightness(1.08);
-    border-radius:36px;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 0 0 1px rgba(255,255,255,.18),0 40px 120px rgba(0,0,0,.65);
-  }
+@keyframes wrappedCanvasOut{
+  0%{opacity:1}
+  100%{opacity:0}
 }
-@keyframes wrappedGlassVeilIn{
-  0%{opacity:0;backdrop-filter:blur(0px) saturate(100%);-webkit-backdrop-filter:blur(0px) saturate(100%)}
-  100%{opacity:1;backdrop-filter:blur(40px) saturate(210%);-webkit-backdrop-filter:blur(40px) saturate(210%)}
+@keyframes wrappedStageIn{
+  0%{opacity:0;transform:translate3d(0,16px,0) scale(.986)}
+  100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
 }
-@keyframes wrappedGlassVeilOut{
-  0%{opacity:1;backdrop-filter:blur(40px) saturate(210%);-webkit-backdrop-filter:blur(40px) saturate(210%)}
-  100%{opacity:0;backdrop-filter:blur(0px) saturate(100%);-webkit-backdrop-filter:blur(0px) saturate(100%)}
+@keyframes wrappedStageOut{
+  0%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+  100%{opacity:0;transform:translate3d(0,10px,0) scale(.988)}
 }
-@keyframes wrappedGlassAuroraIn{
-  0%{opacity:0;transform:scale(.92) translateY(6%)}
-  35%{opacity:.85}
-  100%{opacity:0;transform:scale(1.06) translateY(-2%)}
+@keyframes wrappedHorizonDraw{
+  0%{opacity:0;transform:scaleX(0)}
+  100%{opacity:1;transform:scaleX(1)}
 }
-@keyframes wrappedGlassAuroraOut{
-  0%{opacity:0;transform:scale(1.04)}
-  40%{opacity:.7}
-  100%{opacity:0;transform:scale(.92) translateY(4%)}
+@keyframes wrappedReflectionIn{
+  0%{opacity:0;transform:translate3d(0,14px,0)}
+  100%{opacity:1;transform:translate3d(0,0,0)}
 }
-@keyframes wrappedGlassStoryIn{
-  0%{opacity:0;transform:scale(.945);filter:blur(16px) brightness(1.06)}
-  100%{opacity:1;transform:scale(1);filter:blur(0) brightness(1)}
+@keyframes wrappedStoryFadeIn{
+  0%{opacity:0;transform:scale(.99)}
+  100%{opacity:1;transform:scale(1)}
 }
-[data-wrapped-veil="in"]{animation:wrappedGlassVeilIn 720ms cubic-bezier(.16,1,.3,1) both}
-[data-wrapped-veil="out"]{animation:wrappedGlassVeilOut 600ms cubic-bezier(.32,.72,0,1) both}
-[data-wrapped-portal="in"]{animation:wrappedGlassEnter 820ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity,filter,border-radius}
-[data-wrapped-portal="out"]{animation:wrappedGlassExit 600ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity,filter,border-radius;pointer-events:none}
-[data-wrapped-aurora="in"]{
-  position:absolute;inset:0;pointer-events:none;z-index:60;
-  background:radial-gradient(75% 55% at 50% 68%,rgba(165,180,252,.28) 0%,rgba(129,140,248,.14) 38%,rgba(139,92,246,.06) 62%,rgba(11,13,18,0) 100%);
-  animation:wrappedGlassAuroraIn 920ms cubic-bezier(.16,1,.3,1) both;
-}
-[data-wrapped-aurora="out"]{
-  position:absolute;inset:0;pointer-events:none;z-index:60;
-  background:radial-gradient(75% 55% at 50% 68%,rgba(165,180,252,.24) 0%,rgba(129,140,248,.12) 40%,rgba(11,13,18,0) 100%);
-  animation:wrappedGlassAuroraOut 600ms cubic-bezier(.32,.72,0,1) both;
-}
-[data-wrapped-story-bloom]{position:absolute;inset:0;animation:wrappedGlassStoryIn 640ms cubic-bezier(.16,1,.3,1) both}
+[data-wrapped-canvas="in"]{animation:wrappedCanvasIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
+[data-wrapped-canvas="out"]{animation:wrappedCanvasOut 340ms cubic-bezier(.32,.72,0,1) 90ms both;will-change:opacity;pointer-events:none}
+[data-wrapped-stage="in"]{animation:wrappedStageIn 780ms cubic-bezier(.16,1,.3,1) 90ms both;will-change:transform,opacity}
+[data-wrapped-stage="out"]{animation:wrappedStageOut 260ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
+[data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 720ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform,opacity}
+[data-wrapped-reflection]{animation:wrappedReflectionIn 820ms cubic-bezier(.16,1,.3,1) 180ms both;will-change:transform,opacity}
+[data-wrapped-story-bloom]{position:absolute;inset:0;animation:wrappedStoryFadeIn 520ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
 @media (prefers-reduced-motion:reduce){
-  [data-wrapped-veil],[data-wrapped-portal],[data-wrapped-aurora],[data-wrapped-story-bloom]{animation:none !important}
-  [data-wrapped-aurora]{display:none}
+  [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-story-bloom]{animation:none !important}
 }
 `;
 
@@ -156,11 +108,13 @@ function GraphicWrappedShell({
     >
       <div
         aria-hidden="true"
+        data-wrapped-reflection=""
         className="pointer-events-none absolute inset-x-0 bottom-0"
         style={{ top: "66.5%", background: NIGHT_REFLECTION_BG }}
       />
       <div
         aria-hidden="true"
+        data-wrapped-horizon-line=""
         className="pointer-events-none absolute inset-x-0 h-[2px] overflow-hidden"
         style={{ top: "66.5%", background: NIGHT_HORIZON_RULE }}
       >
@@ -507,7 +461,7 @@ export function WrappedPage() {
     }
     const timer = window.setTimeout(() => {
       void navigate({ to: exitingTo });
-    }, 610);
+    }, 440);
     return () => window.clearTimeout(timer);
   }, [exitingTo, navigate]);
 
@@ -620,20 +574,15 @@ export function WrappedPage() {
 
   return (
     <div
-      data-wrapped-veil={isExiting ? "out" : "in"}
-      className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#0B0D12]/40"
+      data-wrapped-canvas={isExiting ? "out" : "in"}
+      className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-[#0B0D12]"
     >
-      <style>{LIQUID_GLASS_CSS}</style>
+      <style>{APPLE_FADE_CSS}</style>
       <div
-        data-wrapped-portal={isExiting ? "out" : "in"}
+        data-wrapped-stage={isExiting ? "out" : "in"}
         className="relative h-full w-full overflow-hidden"
       >
         {content}
-        <div
-          key={isExiting ? "exit" : "enter"}
-          aria-hidden="true"
-          data-wrapped-aurora={isExiting ? "out" : "in"}
-        />
       </div>
     </div>
   );

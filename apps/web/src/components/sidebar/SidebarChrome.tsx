@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -23,6 +23,7 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { prefetchWrapped } from "../../state/wrapped";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -282,9 +283,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   const handleWrappedClick = () => {
+    prefetchWrapped();
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warm Wrapped summary cache once after app boot so opening Wrapped is instant
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prefetchWrapped();
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -345,6 +355,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<GiftIcon />}
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
+            onIntent={() => prefetchWrapped()}
           />
         </>
       )}

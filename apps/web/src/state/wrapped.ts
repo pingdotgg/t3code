@@ -15,6 +15,7 @@ import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { mSource } from "gt-react";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession } from "./session";
@@ -128,6 +129,14 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
     };
   }).pipe(Atom.withLabel(`web-wrapped:${key}`)),
 );
+
+export function prefetchWrapped(
+  year: number = WRAPPED_YEAR,
+  timeZone: string = resolveWrappedTimeZone(),
+): void {
+  const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
+  appAtomRegistry.get(wrappedViewByKeyAtom(key));
+}
 
 export function useWrapped(year: number, timeZone: string): WrappedView {
   const key = JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput);
