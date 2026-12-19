@@ -56,8 +56,8 @@ const filters = positionals.map((path) => NodePath.relative(root, NodePath.resol
 const isSelectable = (file: string) =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
   !file.startsWith(".repos/") &&
-  NodeFS.existsSync(NodePath.join(root, file)) &&
-  matchesTestPath(file, filters);
+  matchesTestPath(file, filters) &&
+  NodeFS.existsSync(NodePath.join(root, file));
 if (values.shard) {
   const rejected = candidates.filter((file) => !isSelectable(file));
   if (rejected.length)
@@ -109,8 +109,10 @@ function runCachedTests(requestFile: string) {
         .digest("hex");
     const hits = (summary?.tasks ?? []).filter((task) => task.result.CacheHit);
     const verify = hits
-      .toSorted((a, b) => rank(a.task_name).localeCompare(rank(b.task_name)))
-      .slice(0, verifyHits);
+      .map((task) => ({ task, rank: rank(task.task_name) }))
+      .sort((a, b) => a.rank.localeCompare(b.rank))
+      .slice(0, verifyHits)
+      .map((entry) => entry.task);
     const verification: Array<{ task: string; exitCode: number; durationMs: number }> = [];
     if (result.status === 0) {
       for (const task of verify) {
