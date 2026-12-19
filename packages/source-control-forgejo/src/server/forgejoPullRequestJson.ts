@@ -118,6 +118,9 @@ export const ForgejoCommit = Schema.Struct({
   author: Schema.NullOr(ForgejoUser),
   commit: Schema.Struct({
     message: Schema.String,
+    author: Schema.optional(
+      Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+    ),
     committer: Schema.Struct({ date: Schema.String }),
   }),
   parents: Schema.Array(Schema.Struct({ sha: Schema.String })),
@@ -227,7 +230,10 @@ export function forgejoReviewThread(
 }
 
 export function forgejoCommit(commit: typeof ForgejoCommit.Type): PullRequestCommit {
-  const author = forgejoActor(commit.author);
+  const signature = commit.commit.author?.name?.trim();
+  const author =
+    forgejoActor(commit.author) ??
+    (signature ? { login: signature, name: signature, avatarUrl: null } : null);
   return {
     oid: commit.sha,
     messageHeadline: commit.commit.message.split("\n")[0] ?? "",

@@ -263,6 +263,48 @@ describe("readAntigravityUsage", () => {
   );
 
   it.effect(
+    "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        yield* seedDatabase(path.join(dir, "neon-b.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-4-neon", "gemini-4-neon-b"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1532),
+                    ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `named-${idx}`)]),
+                  ]),
+                ),
+              ]);
+            }
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              5,
+              new Uint8Array(
+                protoBytes(9, [
+                  ...protoNumber(1, 1532),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "unnamed"),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        assert.deepStrictEqual(
+          records(result).map((record) => record.rateModel ?? record.model),
+          ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
       Effect.gen(function* () {
@@ -431,6 +473,20 @@ describe("readAntigravityUsage", () => {
           },
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
+
+        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
+        const staleModels = {
+          ...encodedPayload.databases[corruptedKey],
+          m: [[1532, null]],
+        };
+        assert.strictEqual(
+          decodeAntigravityUsageCache({
+            ...encodedPayload,
+            version: 2,
+            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
+          }).size,
+          0,
+        );
 
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(

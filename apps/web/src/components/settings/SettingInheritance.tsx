@@ -46,7 +46,6 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
-// Matches the agent feedback picker in LabsSettingsPanel.
 const AGENT_FEEDBACK_MODE_LABELS: Record<string, string> = {
   off: msg("Off"),
   "on-request": msg("When I ask"),

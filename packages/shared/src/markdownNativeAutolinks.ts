@@ -25,14 +25,33 @@ export const needsOwnAutolinkParse = (markdown: string): boolean =>
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
-const NATIVE_MATH =
-  /(?<![^\s\p{P}\p{S}]|[\\$])(\${1,2})(?!\$)[^]*?(?<![\\$])\1(?!\$)(?![^\s\p{P}\p{S}])|\\[([]/u;
+// Pairing runs in one pass keeps text with many unclosed `$` linear, unlike a lazy regex.
+const MATH_TOKEN = /\\[([]|(?<![\\$])\${1,2}(?!\$)/gu;
+const AFTER_BOUNDARY = /(?<![^\s\p{P}\p{S}])/uy;
+const BEFORE_BOUNDARY = /(?![^\s\p{P}\p{S}])/uy;
+
+const atBoundary = (boundary: RegExp, text: string, index: number): boolean => {
+  boundary.lastIndex = index;
+  return boundary.test(text);
+};
+
+function holdsNativeMath(text: string): boolean {
+  const opened = [false, false, false];
+  MATH_TOKEN.lastIndex = 0;
+  for (let token = MATH_TOKEN.exec(text); token; token = MATH_TOKEN.exec(text)) {
+    if (token[0][0] === "\\") return true;
+    const length = token[0].length;
+    if (opened[length] && atBoundary(BEFORE_BOUNDARY, text, MATH_TOKEN.lastIndex)) return true;
+    if (atBoundary(AFTER_BOUNDARY, text, token.index)) opened[length] = true;
+  }
+  return false;
+}
 
 /** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
 export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
   return (
     (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
-    NATIVE_MATH.test(source.slice(node.position?.start.offset, node.position?.end.offset))
+    holdsNativeMath(source.slice(node.position?.start.offset, node.position?.end.offset))
   );
 }
 

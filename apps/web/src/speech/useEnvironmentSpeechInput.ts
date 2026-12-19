@@ -7,6 +7,7 @@ import {
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
   selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
   VoiceTranscriptionError,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
@@ -524,16 +525,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         step: ready ? 1 : current.step,
         error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
       }));
-    } catch {
+    } catch (error) {
       if (request !== startRequestRef.current) return;
       setSetup((current) => ({
         ...current,
         open: true,
         inline: false,
         downloading: false,
-        error: m(
-          msg("Could not download the model. Check this environment's connection and try again."),
-        ),
+        error:
+          speechModelDownloadErrorDetail(error) ??
+          m(
+            msg("Could not download the model. Check this environment's connection and try again."),
+          ),
       }));
     }
   });

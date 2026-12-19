@@ -1381,8 +1381,8 @@ function WorkRowDetail(props: {
   const lines = call
     ? [
         call.command,
-        ...(call.args ?? []).map(({ key, text }) =>
-          isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
+        ...(call.args ?? []).map(({ key, text, inlineJson }) =>
+          !inlineJson && isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
         ),
         call.argsText,
       ].filter((line): line is string => Boolean(line))

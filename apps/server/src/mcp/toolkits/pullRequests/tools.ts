@@ -628,6 +628,8 @@ export const ReadPullRequestResult = Schema.Struct({
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({
     passed: Schema.Int,
+    skipped: Schema.optional(Schema.Int),
+    neutral: Schema.optional(Schema.Int),
     pending: Schema.Int,
     failed: Schema.Array(Schema.String),
     incomplete: Schema.optional(Schema.Literal(true)).annotate({

@@ -590,6 +590,133 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         );
       },
     );
+
+    it.effect(
+      "skips 30s timeout and strict allowStale when no alternate is connected or routing is provider-unsupported",
+      () => {
+        const adoRef: PullRequestRef = {
+          projectId: ProjectId.make("project-1"),
+          host: "dev.azure.com",
+          repository: "org/project/_git/repo",
+          number: 7,
+        };
+        const adoDetail = makeDetail({
+          projectId: adoRef.projectId,
+          repository: adoRef.repository,
+          number: 7,
+          title: "ADO PR",
+        });
+
+        return Story.make({
+          name: "pr-routing-provider-unsupported-and-disconnected",
+          hosts: [LOCAL_ORIGIN_HOST, ORIGIN_HOST, LOCAL_HOST],
+        })(
+          PullRequests.setupHost(LOCAL_ORIGIN_HOST, {
+            traceLabel: "localOrigin",
+            role: "origin",
+            providerUnsupportedRouting: true,
+            summary: makeSummary({ number: 7 }),
+            detail: adoDetail,
+          }),
+          PullRequests.setupHost(ORIGIN_HOST, {
+            traceLabel: "remoteOrigin",
+            role: "origin",
+            providerUnsupportedRouting: true,
+            summary: makeSummary({ number: 7 }),
+            detail: adoDetail,
+          }),
+          PullRequests.setupHost(LOCAL_HOST, {
+            traceLabel: "local",
+            role: "alternate",
+            failSummary: RUN_ACTION_LOST,
+          }),
+          Story.Client.registerBearer(LOCAL_ORIGIN_HOST),
+          Story.Client.registerBearer(ORIGIN_HOST),
+          Story.Client.registerBearer(LOCAL_HOST),
+          Story.Client.awaitConnected(LOCAL_ORIGIN_HOST),
+          Story.Client.awaitConnected(ORIGIN_HOST),
+          PullRequests.setPermission(LOCAL_ORIGIN_HOST, "read-write"),
+          PullRequests.setPermission(ORIGIN_HOST, "read-write"),
+          PullRequests.setPermission(LOCAL_HOST, "read-write"),
+          PullRequests.openClient(),
+
+          // Disconnected alternate: local origin skips strict allowStale and routing probes.
+          Story.Client.setEnabled(ORIGIN_HOST, false),
+          Story.Client.awaitConnected(LOCAL_HOST),
+          Story.Host.configure(LOCAL_HOST, "hold sockets closed during disconnect", (h) => {
+            h.endpointBehavior(h.httpBaseUrl).failSocketOpen = true;
+          }),
+          Story.Host.dropSockets(LOCAL_HOST),
+          Story.Client.awaitPhase(LOCAL_HOST, "backoff"),
+          PullRequests.route(LOCAL_ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            summaryAllowStale: [undefined],
+            calls: ["localOrigin:read"],
+          }),
+
+          // Connected alternate + provider-unsupported on local origin:
+          // 1st slow detail (>30s) discovers provider-unsupported and completes on origin without failing.
+          Story.Host.configure(LOCAL_HOST, "allow sockets open", (h) => {
+            h.endpointBehavior(h.httpBaseUrl).failSocketOpen = false;
+          }),
+          Story.Client.retryNow(LOCAL_HOST),
+          Story.Client.awaitConnected(LOCAL_HOST, { minGeneration: 2 }),
+          PullRequests.resetTraces(),
+          PullRequests.configureHost(LOCAL_ORIGIN_HOST, { gateDetailOnRead: 1 }),
+          PullRequests.route(
+            LOCAL_ORIGIN_HOST,
+            "detail",
+            { ...adoRef, allowStale: false },
+            { fork: "slow1" },
+          ),
+          PullRequests.awaitHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          Story.advance("30 seconds"),
+          PullRequests.joinFork("slow1"),
+          PullRequests.expectLastResult({ successMatch: { number: 7, title: "ADO PR" } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["localOrigin", 1],
+            alternateContacted: 0,
+          }),
+
+          // 2nd slow detail (>35s) remembers provider-unsupported: no 30s timeout and no routing probe.
+          PullRequests.configureHost(LOCAL_ORIGIN_HOST, { gateDetailOnRead: 3 }),
+          PullRequests.route(
+            LOCAL_ORIGIN_HOST,
+            "detail",
+            { ...adoRef, allowStale: false },
+            { fork: "slow2" },
+          ),
+          PullRequests.awaitHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          Story.advance("35 seconds"),
+          PullRequests.releaseHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          PullRequests.joinFork("slow2"),
+          PullRequests.expectLastResult({ successMatch: { number: 7, title: "ADO PR" } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["localOrigin", 1],
+            alternateContacted: 0,
+          }),
+
+          // Remote origin + provider-unsupported: 1st summary probes once and keeps allowStale undefined;
+          // 2nd summary skips the routing probe entirely.
+          Story.Client.setEnabled(ORIGIN_HOST, true),
+          Story.Client.awaitConnected(ORIGIN_HOST),
+          PullRequests.resetTraces(),
+          PullRequests.route(ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["remoteOrigin", 1],
+            summaryAllowStale: [undefined],
+          }),
+          PullRequests.route(ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["remoteOrigin", 1],
+            summaryAllowStale: [undefined, undefined],
+          }),
+        );
+      },
+    );
   });
 
   describe("quick merge safety, head pinning, action replies, and optimistic rollback", () => {

@@ -210,11 +210,12 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             plan.map((row) => row.detail).join("\n"),
           );
           if (match !== null || cjkMatch !== null) {
+            // Once for the hits, once for the threads of a search with few hits.
             assert.lengthOf(
               plan.filter((row) =>
                 row.detail.startsWith("SEARCH messages USING INTEGER PRIMARY KEY"),
               ),
-              1,
+              2,
               plan.map((row) => row.detail).join("\n"),
             );
           }
