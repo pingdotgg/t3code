@@ -53,7 +53,6 @@ vi.mock("../../state/server", async () => {
 
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useVisibleThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
@@ -174,6 +173,7 @@ function threadShell(
     latestUserAuthoredMessageAt: "2026-12-01T00:00:00.000Z",
     lineage: { kind: "root", parentThreadId: null, sideChat: false },
     opens: { score: opensScore, openedAt, picks: [] },
+    source: { opens: { score: opensScore, openedAt, picks: [] } },
   } as unknown as EnvironmentThreadShell;
 }
 
@@ -227,7 +227,7 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
-it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
+it("gates thread shell subscriptions until an @ query is typed, holds them through churn and follows opens.score", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
   const now = Date.parse("2026-12-01T00:00:00.000Z");
@@ -249,7 +249,6 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
       draftMessage,
       ownerKey: "draft",
       environmentId,
-      threadShells: useVisibleThreadShells(draftMessage.includes("@")),
       projectCwd: null,
       selectedProviderStatus: null,
       hasThread: true,
@@ -280,6 +279,14 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     });
     expect(renders).toBe(rendersBeforeChurn);
 
+    // A bare '@' matches no threads, so it must not subscribe either.
+    await renderDraft("see @");
+    const rendersAtBareMention = renders;
+    await act(async () => {
+      appAtomRegistry.set(visibleThreadShellsAtom, [...initialShells]);
+    });
+    expect(renders).toBe(rendersAtBareMention);
+
     // With '@', the 5-result cutoff initially omits t6 (lowest opens.score).
     await renderDraft("see @alpha");
     const idsBefore = menu?.items
@@ -287,6 +294,13 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
       .map((item) => item.thread.threadId);
     expect(idsBefore).toHaveLength(5);
     expect(idsBefore).not.toContain(ThreadId.make("t6"));
+
+    // A new list with unchanged rows must not re-render the open menu.
+    const rendersWithQuery = renders;
+    await act(async () => {
+      appAtomRegistry.set(visibleThreadShellsAtom, [...initialShells]);
+    });
+    expect(renders).toBe(rendersWithQuery);
 
     // When t6's opens.score rises while '@' is open, live shells promote it into the top 5.
     await act(async () => {

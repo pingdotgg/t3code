@@ -15,9 +15,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
-const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
@@ -33,6 +31,7 @@ import {
   environmentComposerContext,
 } from "../../lib/composerContext";
 import { uuidv4 } from "../../lib/uuid";
+import { useComposerMentionThreadShells } from "../../state/entities";
 import {
   type ComposerDraftInsertion,
   getComposerDraftSnapshot,
@@ -294,7 +293,6 @@ export function useComposerCommandMenu({
   draftMessage,
   ownerKey,
   environmentId,
-  threadShells = EMPTY_THREAD_SHELLS,
   projects = EMPTY_PROJECTS,
   environments = EMPTY_ENVIRONMENTS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
@@ -320,7 +318,6 @@ export function useComposerCommandMenu({
   readonly draftMessage: string;
   readonly ownerKey: string | null;
   readonly environmentId: EnvironmentId | null;
-  readonly threadShells?: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects?: ReadonlyArray<ComposerProjectCandidate>;
   readonly environments?: ReadonlyArray<ComposerEnvironmentCandidate>;
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
@@ -397,6 +394,9 @@ export function useComposerCommandMenu({
     }
     return detectComposerMenuTrigger(draftMessage, selection.end);
   })();
+  const threadShells = useComposerMentionThreadShells(
+    trigger?.kind === "path" && trigger.query.trim().length > 0,
+  );
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,

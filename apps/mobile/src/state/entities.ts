@@ -153,6 +153,20 @@ export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> 
   return useAtomValue(paletteThreadShellsAtom);
 }
 
+// Read only while an @ mention search has a query, so it reseeds from live rows on each new
+// search. Thread mentions rank by recorded opens too.
+const composerMentionThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while `enabled`. */
+export function useComposerMentionThreadShells(
+  enabled: boolean,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? composerMentionThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
