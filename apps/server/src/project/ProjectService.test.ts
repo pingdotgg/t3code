@@ -513,6 +513,36 @@ it.layer(layerTest)("ProjectService", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("resolves repositories only for registered tracked folders", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const work = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-tracked-repos-" }),
+      );
+      yield* fileSystem.makeDirectory(`${work}/home`);
+      yield* fileSystem.makeDirectory(`${work}/docs`);
+      yield* service.create({
+        commandId: CommandId.make("command:tracked-repos:create"),
+        projectId: ProjectId.make("project:tracked-repos"),
+        title: "Tracked repos",
+        workspaceRoot: `${work}/home`,
+        trackedFolders: [{ path: `${work}/docs`, name: "docs" }],
+      });
+
+      const identities = yield* service.listTrackedRepositories([
+        `${work}/docs`,
+        `${work}/docs`,
+        `${work}/home`,
+        "/etc",
+      ]);
+      assert.deepEqual(
+        identities.map((identity) => identity.rootPath),
+        [`${work}/docs`],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

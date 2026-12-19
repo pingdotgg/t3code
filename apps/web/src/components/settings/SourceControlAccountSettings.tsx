@@ -271,11 +271,24 @@ export function SourceControlAccountSettings({
   const groups = withSavedRuleHosts(groupHostAccounts(auth.accounts ?? []), hosts);
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const identities = credentials.accountRules
-    ? projects
-        .filter((project) => project.environmentId === environmentId)
-        .map((project) => project.repositoryIdentity)
-    : [];
+  const scopedProjects =
+    credentials.accountRules &&
+    writable &&
+    groups.some((group) => group.selectable.length > 1 && hosts[group.host]?.enabled !== false)
+      ? projects.filter((project) => project.environmentId === environmentId)
+      : [];
+  const paths = scopedProjects.flatMap((project) =>
+    (project.trackedFolders ?? []).map((folder) => folder.path),
+  );
+  const tracked = useEnvironmentQuery(
+    paths.length > 0
+      ? sourceControlEnvironment.trackedRepositories({ environmentId, input: { paths } })
+      : null,
+  );
+  const identities = [
+    ...scopedProjects.map((project) => project.repositoryIdentity),
+    ...(tracked.data ?? []),
+  ];
 
   const save = async (host: string, change: Parameters<typeof nextHostAccountChoices>[2]) => {
     setSaving(true);
