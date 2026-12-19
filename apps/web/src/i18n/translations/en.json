@@ -10741,6 +10741,7 @@
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "97979066245a093e": ["Show ", ["count"], " more"],
   "76f336fffe09d3f4": [["count"], " not in the list"],
+  "1599432631d231b2": "Could not find the message for this question",
   "80ef8d73a3ac3bea": "Could not send the answers.",
   "32a0adeb7a2e63cf": "Send answers",
   "6ed0d92c93f6b161": [
@@ -10756,6 +10757,7 @@
   "ef5edd2b47698b04": "Waiting for your answer",
   "c6fda216837ebf4e": "Sent to the bot",
   "639348f571c60d8b": "Closed questions",
+  "80f7630ac601bc2b": "Show in conversation",
   "1cb79e944d17b42f": ["Sent “", ["answer"], "”, waiting for the bot to record it"],
   "64464b63d87c3af8": "Answer again",
   "8ae9247689a73694": "Left out of the next send",

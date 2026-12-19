@@ -3662,12 +3662,24 @@ const ROW_ARRIVAL_STYLE = {
   animationFillMode: "forwards",
 } as const;
 
+// Tints the row a jump landed on for a moment, so the reader sees which one it is.
+const ROW_FLASH_STYLE = {
+  animationName: css.keyframes({
+    from: { backgroundColor: "rgba(59, 130, 246, 0.22)" },
+    "60%": { backgroundColor: "rgba(59, 130, 246, 0.22)" },
+    to: { backgroundColor: "rgba(59, 130, 246, 0)" },
+  }),
+  animationDuration: 1800,
+  animationTimingFunction: "ease-out",
+} as const;
+
 function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
   dimmed: boolean;
   arriving: boolean;
+  flashing: boolean;
   children: ReactNode;
 }) {
   const { itemKey, layout } = props;
@@ -3723,9 +3735,11 @@ function DisclosureRow(props: {
             }
           : props.dimmed
             ? SYNC_DIMMED_STYLE
-            : props.arriving
-              ? ROW_ARRIVAL_STYLE
-              : undefined
+            : props.flashing
+              ? ROW_FLASH_STYLE
+              : props.arriving
+                ? ROW_ARRIVAL_STYLE
+                : undefined
       }
     >
       {props.children}
@@ -4670,6 +4684,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
   const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
+  // The row an explicit jump landed on, tinted for a moment; a new jump starts it over.
+  const [flashRowId, setFlashRowId] = useState<string | null>(null);
+  const [flashJump, setFlashJump] = useState(props.jumpToMessageId);
+  if (flashJump !== props.jumpToMessageId) {
+    setFlashJump(props.jumpToMessageId);
+    if (props.jumpToMessageId) setFlashRowId(null);
+  }
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
@@ -4753,6 +4774,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     appearance: listAppearanceData,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    flashRowId,
   };
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
@@ -4800,7 +4822,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
         setLandedListKey(feedThreadKey);
-      } else props.onJumpedToMessage?.();
+      } else {
+        props.onJumpedToMessage?.();
+        setFlashRowId(presentedFeed[index]?.id ?? null);
+      }
     });
     return () => {
       cancelled = true;
@@ -5426,6 +5451,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       index={info.index}
       layout={disclosureLayout}
       arriving={!reduceMotion && rowArrives(info.item)}
+      flashing={info.item.id === flashRowId}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&

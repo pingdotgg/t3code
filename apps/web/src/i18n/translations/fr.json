@@ -10979,6 +10979,7 @@
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "76f336fffe09d3f4": [["count"], " absent(s) de la liste"],
+  "1599432631d231b2": "Impossible de trouver le message de cette question",
   "80ef8d73a3ac3bea": "Impossible d'envoyer les réponses.",
   "32a0adeb7a2e63cf": "Envoyer les réponses",
   "6ed0d92c93f6b161": [
@@ -10994,6 +10995,7 @@
   "ef5edd2b47698b04": "En attente de votre réponse",
   "c6fda216837ebf4e": "Envoyées au bot",
   "639348f571c60d8b": "Questions closes",
+  "80f7630ac601bc2b": "Afficher dans la conversation",
   "1cb79e944d17b42f": ["« ", ["answer"], " » envoyé, en attente d'enregistrement par le bot"],
   "64464b63d87c3af8": "Répondre à nouveau",
   "8ae9247689a73694": "Exclue du prochain envoi",

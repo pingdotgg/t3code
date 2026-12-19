@@ -10867,6 +10867,7 @@
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "97979066245a093e": ["Visa ", ["count"], " till"],
   "76f336fffe09d3f4": [["count"], " finns inte i listan"],
+  "1599432631d231b2": "Det gick inte att hitta meddelandet för den här frågan",
   "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
   "32a0adeb7a2e63cf": "Skicka svar",
   "6ed0d92c93f6b161": [
@@ -10882,6 +10883,7 @@
   "ef5edd2b47698b04": "Väntar på ditt svar",
   "c6fda216837ebf4e": "Skickat till boten",
   "639348f571c60d8b": "Stängda frågor",
+  "80f7630ac601bc2b": "Visa i konversationen",
   "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
   "64464b63d87c3af8": "Svara igen",
   "8ae9247689a73694": "Utelämnas vid nästa sändning",

@@ -10942,6 +10942,7 @@
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
   "76f336fffe09d3f4": [["count"], " fora da lista"],
+  "1599432631d231b2": "Não foi possível encontrar a mensagem desta pergunta",
   "80ef8d73a3ac3bea": "Não foi possível enviar as respostas.",
   "32a0adeb7a2e63cf": "Enviar respostas",
   "6ed0d92c93f6b161": [
@@ -10957,6 +10958,7 @@
   "ef5edd2b47698b04": "Aguardando sua resposta",
   "c6fda216837ebf4e": "Enviadas ao bot",
   "639348f571c60d8b": "Perguntas fechadas",
+  "80f7630ac601bc2b": "Mostrar na conversa",
   "1cb79e944d17b42f": ["Enviado “", ["answer"], "”, aguardando o bot registrar"],
   "64464b63d87c3af8": "Responder de novo",
   "8ae9247689a73694": "Fica de fora do próximo envio",

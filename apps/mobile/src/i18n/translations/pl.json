@@ -13869,6 +13869,8 @@
   "79977d0c5da9592a": ["Anulowane: ", ["reason"]],
   "8add4081e25298b3": "Odpowiedziano",
   "3c759bd460fcd593": ["Odpowiedź: ", ["answer"]],
+  "80f7630ac601bc2b": "Pokaż w rozmowie",
+  "1599432631d231b2": "Nie znaleziono wiadomości do tego pytania",
   "9f8dd2a1ed8088ef": ["Zmień kolejność ", ["title"]],
   "dc00611d101531f3": "Przenieś w górę i Przenieś w dół zmieniają kolejność w tej sekcji. Pozostałe działania przenoszą między sekcjami.",
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",

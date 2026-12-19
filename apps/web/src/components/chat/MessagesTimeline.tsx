@@ -31,7 +31,7 @@ import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
   type EnvironmentId,
-  type MessageId,
+  MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type RunId,
@@ -101,6 +101,8 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
+import { useBotMessageJump } from "./useBotMessageJump";
+import { useBotMessageJumpStore } from "../../botMessageJump";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
@@ -669,7 +671,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const botJump = useBotMessageJumpStore((state) =>
+    state.jump?.threadKey === routeThreadKey ? state.jump : null,
+  );
+  const revealedMessageId =
+    citationRequest?.citation.messageId ??
+    (botJump === null ? null : MessageId.make(botJump.sourceId));
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId(
@@ -916,7 +923,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     heldOpeningTarget &&
     (heldOpeningTarget.identity !== listIdentityKey ||
       anchorMessageId !== null ||
-      citationRequest !== null)
+      citationRequest !== null ||
+      botJump !== null)
   ) {
     setHeldOpeningTarget(null);
   }
@@ -973,6 +981,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
   );
+  useBotMessageJump({
+    jump: botJump,
+    entries: timelineEntries,
+    rows,
+    foldRunIdOf: (entryId) =>
+      (
+        findFoldRunIds ??
+        timelineTurnFoldRunIdsByEntryId(
+          {
+            timelineEntries,
+            latestRun,
+            runningRunId,
+            isWorking,
+            runlessWorkActive,
+            toolCallVisibility,
+            revealedMessageId,
+          },
+          m,
+        )
+      ).get(entryId),
+    openFold: (runId) =>
+      setExpandedRunIds((previous) =>
+        previous.has(runId) ? previous : new Set(previous).add(runId),
+      ),
+    listRef,
+    viewport: timelineViewportElement,
+    releaseFollow: navigateTimeline,
+  });
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,

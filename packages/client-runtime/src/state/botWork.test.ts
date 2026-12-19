@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +6,7 @@ import {
   BOT_ANSWERS_MARKER,
   botAgentGroup,
   botQuestionAnswer,
+  botQuestionMessageStep,
   botThreadAgent,
   formatBotQuestionAnswers,
   isBotAnswersMessage,
@@ -232,5 +233,106 @@ describe("withBotAnswersSent", () => {
     expect(isBotAnswersMessage(text)).toBe(true);
     expect(isBotAnswersMessage(`please read ${text}`)).toBe(false);
     expect(isBotAnswersMessage(undefined)).toBe(false);
+  });
+});
+
+describe("botQuestionMessageStep", () => {
+  const time = (minute: number) =>
+    DateTime.makeUnsafe(`2026-12-19T10:${String(minute).padStart(2, "0")}:00.000Z`);
+  const row = (fields: Record<string, unknown>) => ({
+    item: {
+      status: "completed",
+      providerTurnId: `turn-${String(fields.runId)}`,
+      nativeItemRef: null,
+      startedAt: fields.at,
+      updatedAt: fields.at,
+      ...fields,
+    } as unknown as OrchestrationV2TurnItem,
+  });
+  const sent = (id: string, runId: string, minute: number, text: string, final = false) =>
+    row({
+      id,
+      runId,
+      at: time(minute),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__send_message",
+      nativeItemRef: { driver: "claudeAgent", nativeId: `toolu_${id}`, strength: "strong" },
+      output: { sentMessage: text, emotion: { label: "thinking" }, final },
+    });
+  const reply = (id: string, runId: string, minute: number, text: string) =>
+    row({
+      id,
+      runId,
+      at: time(minute),
+      type: "assistant_message",
+      messageId: `message-${id}`,
+      text,
+    });
+  const run = (id: string, minute: number) => ({ id: RunId.make(id), startedAt: time(minute) });
+  const question = (askedMinute: number, messageToolUseId?: string): BotQuestion => ({
+    id: 1,
+    text: "Which one?",
+    options: ["A", "B"],
+    recommended: null,
+    reason: null,
+    status: "pending",
+    answer: null,
+    askedAt: DateTime.formatIso(time(askedMinute)),
+    resolvedAt: null,
+    closeReason: null,
+    ...(messageToolUseId === undefined ? {} : { messageToolUseId }),
+  });
+  const loaded = { hasMoreHistory: false };
+  const rows = [
+    sent("early", "run-1", 9, "Earlier update."),
+    sent("update", "run-2", 11, "Here is the choice."),
+    sent("final", "run-2", 14, "Answer in the Questions tab.", true),
+    reply("final-copy", "run-2", 14, "Answer in the Questions tab."),
+  ];
+  const runs = [run("run-1", 0), run("run-2", 10)];
+
+  it("finds the named message, as the settled reply that replaced a final one", () => {
+    const step = (toolUseId: string) =>
+      botQuestionMessageStep({ question: question(12, toolUseId), rows, runs, history: loaded });
+    expect(step("toolu_update")).toMatchObject({ _tag: "found", item: { id: "update" } });
+    expect(step("toolu_final")).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
+  });
+
+  it("without a name, takes the message nearest the ask in the run that asked", () => {
+    const step = (minute: number) =>
+      botQuestionMessageStep({ question: question(minute), rows, runs, history: loaded });
+    expect(step(12)).toMatchObject({ _tag: "found", item: { id: "update" } });
+    expect(step(13)).toMatchObject({ _tag: "found", item: { id: "final-copy" } });
+    // A message of the run before is nearer in time, but another turn asked it.
+    expect(step(10)).toMatchObject({ _tag: "found", item: { id: "update" } });
+  });
+
+  it("falls back to the ask's time when the named message is not loaded", () => {
+    expect(
+      botQuestionMessageStep({ question: question(12, "toolu_gone"), rows, runs, history: loaded }),
+    ).toMatchObject({ _tag: "found", item: { id: "update" } });
+  });
+
+  it("loads older history until it reaches the ask, and a gap before calling it missing", () => {
+    expect(
+      botQuestionMessageStep({
+        question: question(5),
+        rows: rows.slice(1),
+        runs,
+        history: { hasMoreHistory: true },
+      }),
+    ).toEqual({ _tag: "load" });
+    const silentRun = [run("run-3", 20)];
+    expect(
+      botQuestionMessageStep({
+        question: question(21),
+        rows,
+        runs: silentRun,
+        history: { hasMoreHistory: true, gaps: [{ seamItemId: "seam" }] },
+      }),
+    ).toEqual({ _tag: "load", gapSeamItemId: "seam" });
+    expect(
+      botQuestionMessageStep({ question: question(21), rows, runs: silentRun, history: loaded }),
+    ).toEqual({ _tag: "missing" });
   });
 });

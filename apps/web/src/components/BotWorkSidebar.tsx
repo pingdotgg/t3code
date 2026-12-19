@@ -1,11 +1,16 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
   botAnswersTurnInput,
+  botMessageSourceId,
   botQuestionAnswer,
   botQuestionDraftsAtom,
   botQuestionGroupsOf,
@@ -15,6 +20,7 @@ import {
   withoutBotAnswersSent,
   botThreadAgent,
   botTodoRunsFile,
+  findBotQuestionMessage,
   formatBotQuestionAnswers,
   isBotLaunchedThread,
   BotWorkTab,
@@ -61,6 +67,7 @@ import {
   CirclePauseIcon,
   ChartNoAxesColumnIcon,
   CircleXIcon,
+  MessageSquareTextIcon,
   PanelRightIcon,
   RefreshCwIcon,
   SendIcon,
@@ -68,12 +75,14 @@ import {
 import { useId, useState, type ReactNode } from "react";
 import { create } from "zustand";
 
+import { jumpToBotMessage } from "../botMessageJump";
 import { closeBotPane, useBotPaneStore } from "../botPane";
 import { isElectron } from "../env";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn, newMessageId } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { botWorkspaceRootAtom } from "../state/bot";
 import {
   useDescendantSubagentShells,
@@ -88,8 +97,9 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { revealThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
@@ -107,6 +117,7 @@ import { Radio, RadioGroup } from "./ui/radio-group";
 import { ScrollArea } from "./ui/scroll-area";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
+import { toastManager } from "./ui/toast";
 import { Toggle } from "./ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
@@ -526,6 +537,7 @@ function BotWorkBoard({
           <BotQuestionsTab
             shown={tab === "questions"}
             environmentId={target.environmentId}
+            botRef={botRef}
             botShell={botShell}
             questions={questions}
           />
@@ -1012,11 +1024,13 @@ function TodoRuns(props: {
 function BotQuestionsTab({
   shown,
   environmentId,
+  botRef,
   botShell,
   questions,
 }: {
   readonly shown: boolean;
   readonly environmentId: EnvironmentId;
+  readonly botRef: ScopedThreadRef;
   readonly botShell: EnvironmentThreadShell | null;
   readonly questions: ReturnType<typeof useBotQuestions>;
 }) {
@@ -1025,8 +1039,40 @@ function BotQuestionsTab({
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const setDrafts = useAtomSet(botQuestionDraftsAtom(environmentId));
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const { narrow, setOpen } = useBotWorkSidebarOpen();
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [locating, setLocating] = useState<string | null>(null);
+  const showMessage = async (question: BotQuestion) => {
+    const key = botQuestionKey(question);
+    setLocating(key);
+    const item = await findBotQuestionMessage({
+      registry: appAtomRegistry,
+      details: environmentThreadDetails,
+      loadEarlier: threadEnvironment.loadEarlierHistory,
+      thread: botRef,
+      question,
+    });
+    setLocating((current) => (current === key ? null : current));
+    if (item === null) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Could not find the message for this question`,
+      });
+      return;
+    }
+    if (narrow) setOpen(false);
+    revealThreadPopout(botRef);
+    jumpToBotMessage({
+      threadKey: scopedThreadKey(botRef),
+      itemId: item.id,
+      sourceId: botMessageSourceId(item),
+    });
+  };
+  const showMessageOf = (question: BotQuestion) => ({
+    locating: locating === botQuestionKey(question),
+    onShowMessage: () => void showMessage(question),
+  });
   const { file, groups, drafts, waiting } = questions;
   const pending = groups?.pending ?? [];
   const sentKeys = new Set(
@@ -1115,6 +1161,7 @@ function BotQuestionsTab({
             <PendingQuestionRow
               key={botQuestionKey(question)}
               question={question}
+              {...showMessageOf(question)}
               draft={drafts.get(botQuestionKey(question))}
               disabled={!canOperate || sending}
               onChange={(change) => editDraft(question, change)}
@@ -1129,6 +1176,7 @@ function BotQuestionsTab({
             <PendingQuestionRow
               key={botQuestionKey(question)}
               question={question}
+              {...showMessageOf(question)}
               draft={drafts.get(botQuestionKey(question))}
               disabled={!canOperate || sending}
               onChange={(change) => editDraft(question, change)}
@@ -1142,7 +1190,11 @@ function BotQuestionsTab({
           title={gt`Closed questions`}
           items={groups.closed}
           render={(question) => (
-            <ClosedQuestionRow key={botQuestionKey(question)} question={question} />
+            <ClosedQuestionRow
+              key={botQuestionKey(question)}
+              question={question}
+              {...showMessageOf(question)}
+            />
           )}
         />
       ) : null}
@@ -1167,18 +1219,49 @@ function BotQuestionsTab({
   );
 }
 
+/** Scrolls the bot's conversation to the message the question came from. */
+function ShowMessageButton(props: {
+  readonly locating: boolean;
+  readonly onShowMessage: () => void;
+}) {
+  const gt = useGT();
+  const label = gt`Show in conversation`;
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      side="left"
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          className="-my-0.5 shrink-0"
+          aria-label={label}
+          disabled={props.locating}
+          onClick={props.onShowMessage}
+        />
+      }
+    >
+      {props.locating ? <Spinner size="xs" tone="muted" /> : <MessageSquareTextIcon />}
+    </SharedTooltipTrigger>
+  );
+}
+
 function PendingQuestionRow({
   question,
   draft,
   disabled,
   onChange,
   onAnswerAgain,
+  locating,
+  onShowMessage,
 }: {
   readonly question: BotQuestion;
   readonly draft: BotQuestionDraft | undefined;
   readonly disabled: boolean;
   readonly onChange: (change: BotQuestionDraft) => void;
   readonly onAnswerAgain: () => void;
+  readonly locating: boolean;
+  readonly onShowMessage: () => void;
 }) {
   const gt = useGT();
   const textId = useId();
@@ -1197,14 +1280,17 @@ function PendingQuestionRow({
         )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span
-          id={textId}
-          className={cn(
-            "text-sm wrap-anywhere",
-            state === "open" ? "text-foreground" : "text-muted-foreground",
-          )}
-        >
-          {question.text}
+        <span className="flex min-w-0 items-start gap-1">
+          <span
+            id={textId}
+            className={cn(
+              "min-w-0 flex-1 text-sm wrap-anywhere",
+              state === "open" ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {question.text}
+          </span>
+          <ShowMessageButton locating={locating} onShowMessage={onShowMessage} />
         </span>
         {question.reason === null ? null : (
           <span className="text-2xs text-muted-foreground wrap-anywhere">{question.reason}</span>
@@ -1283,7 +1369,15 @@ function PendingQuestionRow({
   );
 }
 
-function ClosedQuestionRow({ question }: { readonly question: BotQuestion }) {
+function ClosedQuestionRow({
+  question,
+  locating,
+  onShowMessage,
+}: {
+  readonly question: BotQuestion;
+  readonly locating: boolean;
+  readonly onShowMessage: () => void;
+}) {
   const gt = useGT();
   const cancelled = question.status === "cancelled";
   const Icon = cancelled ? CircleXIcon : CircleCheckIcon;
@@ -1293,10 +1387,16 @@ function ClosedQuestionRow({ question }: { readonly question: BotQuestion }) {
         <Icon aria-hidden className="size-3.5 text-muted-foreground/60" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span
-          className={cn("text-sm text-muted-foreground wrap-anywhere", cancelled && "line-through")}
-        >
-          {question.text}
+        <span className="flex min-w-0 items-start gap-1">
+          <span
+            className={cn(
+              "min-w-0 flex-1 text-sm text-muted-foreground wrap-anywhere",
+              cancelled && "line-through",
+            )}
+          >
+            {question.text}
+          </span>
+          <ShowMessageButton locating={locating} onShowMessage={onShowMessage} />
         </span>
         <span className="flex min-w-0 items-start gap-1.5 text-2xs text-muted-foreground">
           <span className="min-w-0 flex-1 wrap-anywhere">
