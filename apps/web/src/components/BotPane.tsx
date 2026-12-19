@@ -44,7 +44,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { BotWorkSidebar, BotWorkSidebarToggle } from "./BotWorkSidebar";
+import { BotWorkSidebar, BotWorkSidebarRail } from "./BotWorkSidebar";
 import ChatView from "./ChatView";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -52,6 +52,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { OpenInPicker } from "./chat/OpenInPicker";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
 import { useBotPaneJoined } from "./sidebar/SidebarBotBand";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -167,15 +168,18 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
               className={cn(
-                "absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
+                "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
                 joined && "md:left-0 md:rounded-tl-none",
               )}
             >
-              <BotPaneHeader environmentId={target.environmentId} />
-              <div className="relative flex min-h-0 flex-1">
-                <BotPaneBody target={target} />
-                <BotWorkSidebar target={target} />
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <BotPaneHeader environmentId={target.environmentId} />
+                <div className="relative flex min-h-0 flex-1">
+                  <BotPaneBody target={target} />
+                  <BotWorkSidebarRail target={target} />
+                </div>
               </div>
+              <BotWorkSidebar target={target} />
             </DialogPrimitive.Popup>
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
@@ -216,18 +220,26 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(environmentId);
-  const cleanView = useClientSettings((settings) => settings.botCleanView);
-  const showOpenInPicker = shouldShowOpenInPicker({
-    activeProjectName: workspaceRoot ?? undefined,
-    activeThreadEnvironmentId: environmentId,
-    primaryEnvironmentId,
-    hostEnvironmentId,
-    remoteOpenMode: remoteOpenState.mode,
-  });
+  // A machine no editor can reach keeps the plain button, which always opens the settings.
+  const showOpenInPicker =
+    remoteOpenState.mode !== "remote-unavailable" &&
+    shouldShowOpenInPicker({
+      activeProjectName: workspaceRoot ?? undefined,
+      activeThreadEnvironmentId: environmentId,
+      primaryEnvironmentId,
+      hostEnvironmentId,
+      remoteOpenMode: remoteOpenState.mode,
+    });
   const labelOf = (id: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === id)?.label ?? id;
   const machine = labelOf(environmentId);
   const title = gt`Bot · ${{ machine }}`;
+  const openBotFolderSettings = () =>
+    void navigate({
+      to: "/settings/worktrees",
+      search: { machine: environmentId },
+      hash: "storage-bot-location",
+    });
   return (
     <WorkspacePageHeader
       electron={isElectron}
@@ -275,81 +287,87 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
           </MenuItem>
         </MenuPopup>
       </Menu>
-      <SharedTooltipTrigger
-        label={workspaceRoot}
-        disabled={workspaceRoot === null}
-        side="bottom"
-        variant="path"
-        render={
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              void navigate({
-                to: "/settings/worktrees",
-                search: { machine: environmentId },
-                hash: "storage-bot-location",
-              })
-            }
-          />
-        }
+      {showOpenInPicker ? (
+        <OpenInPicker
+          environmentId={environmentId}
+          openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+            keybindings,
+            "editor.openFavorite",
+          )}
+          availableEditors={availableEditors}
+          openInCwd={workspaceRoot}
+          displayMode="header"
+          primaryText={gt`Bot folder`}
+          menuFooter={
+            <>
+              <MenuSeparator />
+              <MenuItem onClick={openBotFolderSettings}>
+                <FolderCogIcon aria-hidden />
+                {gt`Bot folder settings…`}
+              </MenuItem>
+            </>
+          }
+        />
+      ) : (
+        <SharedTooltipTrigger
+          label={workspaceRoot}
+          disabled={workspaceRoot === null}
+          side="bottom"
+          variant="path"
+          render={<Button size="sm" variant="ghost" onClick={openBotFolderSettings} />}
+        >
+          <FolderCogIcon aria-hidden className="@max-xs:hidden" />
+          <span className="text-sm">{gt`Bot folder`}</span>
+        </SharedTooltipTrigger>
+      )}
+      <DialogPrimitive.Close
+        aria-label={gt`Close bot`}
+        render={<Button size="icon-sm" variant="ghost" className="ml-auto md:hidden" />}
       >
-        <FolderCogIcon aria-hidden className="@max-xs:hidden" />
-        <span className="text-sm">{gt`Bot folder`}</span>
-      </SharedTooltipTrigger>
-      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
-        {showOpenInPicker ? (
-          <OpenInPicker
-            environmentId={environmentId}
-            openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
-              keybindings,
-              "editor.openFavorite",
-            )}
-            availableEditors={availableEditors}
-            openInCwd={workspaceRoot}
-            displayMode="header"
-          />
-        ) : null}
-        <BotWorkSidebarToggle />
-        <SharedTooltipTrigger
-          label={cleanView ? gt`Show every step` : gt`Show messages only`}
-          side="bottom"
-          render={
-            <Toggle
-              size="sm"
-              variant="ghost"
-              aria-label={gt`Messages only`}
-              pressed={cleanView}
-              onPressedChange={(pressed) => void updateClientSettings({ botCleanView: pressed })}
-            />
-          }
-        >
-          <MessagesSquareIcon />
-        </SharedTooltipTrigger>
-        <SharedTooltipTrigger
-          label={gt`Open floating bot`}
-          side="bottom"
-          render={
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Open floating bot`}
-              onClick={() => void openFloatingBot({ expanded: true })}
-            />
-          }
-        >
-          <PictureInPicture2Icon />
-        </SharedTooltipTrigger>
-        <DialogPrimitive.Close
-          aria-label={gt`Close bot`}
-          render={<Button size="icon-sm" variant="ghost" className="md:hidden" />}
-        >
-          <XIcon />
-        </DialogPrimitive.Close>
-      </div>
+        <XIcon />
+      </DialogPrimitive.Close>
     </WorkspacePageHeader>
   );
 }
+
+/** The pane's view controls, in its composer's footer before the microphone. */
+function BotPaneComposerActions() {
+  const gt = useGT();
+  const cleanView = useClientSettings((settings) => settings.botCleanView);
+  return (
+    <>
+      <SharedTooltipTrigger
+        label={cleanView ? gt`Show every step` : gt`Show messages only`}
+        render={
+          <Toggle
+            size="sm"
+            variant="ghost"
+            aria-label={gt`Messages only`}
+            pressed={cleanView}
+            onPressedChange={(pressed) => void updateClientSettings({ botCleanView: pressed })}
+          />
+        }
+      >
+        <MessagesSquareIcon className="text-(--contrast-muted-foreground) opacity-100" />
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        label={gt`Open floating bot`}
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Open floating bot`}
+            onClick={() => void openFloatingBot({ expanded: true })}
+          />
+        }
+      >
+        <PictureInPicture2Icon />
+      </SharedTooltipTrigger>
+    </>
+  );
+}
+
+const BOT_PANE_COMPOSER_ACTIONS = <BotPaneComposerActions />;
 
 // The page behind is inert while the pane is open, so the only composer to focus is the pane's.
 const focusComposerOnMount = (node: HTMLDivElement | null) => {
@@ -404,13 +422,15 @@ function BotPaneThread({
       <SideThreadPanelContext value={false}>
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
-            <ChatView
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              routeKind="server"
-              embedded={panel}
-              botCleanView={cleanView}
-            />
+            <ComposerFooterActionsContext value={BOT_PANE_COMPOSER_ACTIONS}>
+              <ChatView
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                routeKind="server"
+                embedded={panel}
+                botCleanView={cleanView}
+              />
+            </ComposerFooterActionsContext>
           </ComposerHandleContext>
         </BackgroundThreadContext>
       </SideThreadPanelContext>

@@ -231,8 +231,8 @@ export interface Preferences {
   readonly botEnvironmentId?: EnvironmentId;
   /** Unset means on: the bot's conversation shows its messages without the steps of its runs. */
   readonly botCleanView?: boolean;
-  /** Unset means the To-dos tab of the bot sheet's work drawer. */
-  readonly botWorkTab?: BotWorkTab;
+  /** Unset means the Coding tab of the bot sheet's work drawer. */
+  readonly botWorkLastTab?: BotWorkTab;
   /** Per thread key, where a feed that remembers its position was left before its end. */
   readonly threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
   readonly threadSearchHistory?: ReadonlyArray<string>;
@@ -352,7 +352,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     showAgentStartedThreads?: boolean;
     botEnvironmentId?: EnvironmentId;
     botCleanView?: boolean;
-    botWorkTab?: BotWorkTab;
+    botWorkLastTab?: BotWorkTab;
     threadFeedPositions?: Readonly<Record<string, ThreadFeedPosition>>;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -614,8 +614,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.botCleanView === "boolean") {
     preferences.botCleanView = parsed.botCleanView;
   }
-  if (isBotWorkTab(parsed.botWorkTab)) {
-    preferences.botWorkTab = parsed.botWorkTab;
+  if (isBotWorkTab(parsed.botWorkLastTab)) {
+    preferences.botWorkLastTab = parsed.botWorkLastTab;
   }
   if (typeof parsed.threadFeedPositions === "object" && parsed.threadFeedPositions !== null) {
     preferences.threadFeedPositions = Object.fromEntries(

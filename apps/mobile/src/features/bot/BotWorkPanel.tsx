@@ -360,8 +360,8 @@ function BotWorkContent(props: {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const tab: BotWorkTab =
-    (AsyncResult.isSuccess(preferences) ? preferences.value.botWorkTab : undefined) ?? "todos";
-  const page = useDerivedValue(() => withTiming(tab === "coding" ? 1 : 0, PAGE_TIMING));
+    (AsyncResult.isSuccess(preferences) ? preferences.value.botWorkLastTab : undefined) ?? "coding";
+  const page = useDerivedValue(() => withTiming(tab === "todos" ? 1 : 0, PAGE_TIMING));
   const pagerStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -page.value * width }],
   }));
@@ -522,9 +522,8 @@ function BotWorkContent(props: {
         <SegmentedControl
           role="tab"
           selected={tab}
-          onSelect={(next) => void savePreferences({ botWorkTab: next })}
+          onSelect={(next) => void savePreferences({ botWorkLastTab: next })}
           options={[
-            { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
             {
               value: "coding",
               label:
@@ -535,16 +534,17 @@ function BotWorkContent(props: {
                     })`Coding · ${{ count: needsYou.length }}`
                   : gt({ context: "tab, the threads and tasks the bot started" })`Coding`,
             },
+            { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
           ]}
         />
       </View>
       <View className="flex-1 overflow-hidden">
         <Animated.View className="flex-1 flex-row" style={[{ width: width * 2 }, pagerStyle]}>
-          <BotWorkPage shown={tab === "todos"} width={width}>
-            {todoRows}
-          </BotWorkPage>
           <BotWorkPage shown={tab === "coding"} width={width}>
             {agentRows}
+          </BotWorkPage>
+          <BotWorkPage shown={tab === "todos"} width={width}>
+            {todoRows}
           </BotWorkPage>
         </Animated.View>
       </View>

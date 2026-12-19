@@ -7,7 +7,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { memo, use, useRef } from "react";
+import { memo, type ReactNode, use, useRef } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
@@ -82,6 +82,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  primaryText,
+  menuFooter,
 }: {
   environmentId: EnvironmentId;
   openFavoriteEditorShortcutLabel: string | null;
@@ -93,6 +95,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "header" | "panel";
   fileManagerAction?: FileManagerAction;
+  /** The primary part's text in place of "Open in <editor>", which stays its tooltip. */
+  primaryText?: string;
+  /** Items after the editors. The menu opens for them even when no editor can. */
+  menuFooter?: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -105,7 +111,8 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
-  const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
+  const menuDisabled = isHostEditorDenied && menuFooter === undefined;
+  const [menuOpen, setMenuOpen] = useComposerMenuState(menuDisabled);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(
@@ -258,7 +265,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
-      aria-label={primaryControlLabel}
+      aria-label={primaryText ?? primaryControlLabel}
       // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
       data-toolbar-control=""
       size={isPanel || isHeader ? "sm" : "xs"}
@@ -294,14 +301,14 @@ export const OpenInPicker = memo(function OpenInPicker({
       <span
         className={cn(
           isHeader
-            ? "@max-lg:sr-only"
+            ? undefined
             : compact
               ? "sr-only"
               : "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
           isPanel && cn("not-sr-only ml-0 min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
         )}
       >
-        {primaryLabel}
+        {primaryText ?? primaryLabel}
       </span>
     </ThreadDetailsControl>
   );
@@ -331,7 +338,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           {...(isHeader ? { side: "bottom" as const } : {})}
           render={
             <MenuTrigger
-              disabled={isHostEditorDenied}
+              disabled={menuDisabled}
               render={
                 <ThreadDetailsControl
                   aria-label={gt`Choose editor`}
@@ -361,6 +368,7 @@ export const OpenInPicker = memo(function OpenInPicker({
           className={isPanel ? "w-(--anchor-width)" : undefined}
         >
           {editorItems}
+          {menuFooter}
         </MenuPopup>
       </Menu>
     </ActionGroup>
