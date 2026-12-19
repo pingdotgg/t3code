@@ -4730,8 +4730,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const messagesOnly = props.botCleanView !== undefined;
   // The steps of a run come too fast to rise one by one, so outside the messages-only view only
   // messages do. A sent reply's settled text takes the sent message's place and does not arrive.
+  // An arrival also drops the fresh-row `entering`, which keeps a row hidden until the UI thread
+  // runs it even when reduce motion skips the motion.
   const rowArrives = (row: GroupedThreadFeedRow) =>
-    !reduceMotion &&
     isArriving(row.id) &&
     (row.type === "message"
       ? row.message.role === "user" || row.message.botMessage === undefined
@@ -5423,7 +5424,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
-      arriving={rowArrives(info.item)}
+      arriving={!reduceMotion && rowArrives(info.item)}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
