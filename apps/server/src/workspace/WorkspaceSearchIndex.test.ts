@@ -1114,8 +1114,11 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
           .map((entry) => entry.path),
       ).toEqual([]);
 
-      // A rescan event falls back to a full scan of every indexed directory, discovering dir-4/silent.txt.
-      onWatchBatch!([{ kind: "rescan", path: cwd }]);
+      // Renaming an ignore file away is reported by its source path only, and rescans every folder.
+      yield* fs.rename(path.join(cwd, ".ignore"), path.join(cwd, "ignore.bak"));
+      onWatchBatch!([
+        { kind: "renamed", path: path.join(cwd, "ignore.bak"), from: path.join(cwd, ".ignore") },
+      ]);
       const afterRescan = yield* index.list();
       expect(
         afterRescan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),

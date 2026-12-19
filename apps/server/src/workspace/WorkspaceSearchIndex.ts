@@ -2244,32 +2244,40 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     [cwd, root].some((base) =>
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
+  const markDirty = (absolutePath: string) => {
+    const relativePath = toRelativeWatchPath(absolutePath);
+    if (relativePath === undefined) {
+      symlinkFullRescanNeeded = true;
+      return;
+    }
+    const slashIndex = relativePath.lastIndexOf("/");
+    dirtySymlinkDirectories.add(slashIndex === -1 ? "" : relativePath.slice(0, slashIndex));
+    dirtySymlinkDirectories.add(relativePath);
+  };
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
     // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
-    if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
+    if (
+      events.some(
+        (event) =>
+          event.kind === "rescan" ||
+          IGNORE_FILE_PATH.test(event.path) ||
+          (event.from !== undefined && IGNORE_FILE_PATH.test(event.from)),
+      )
+    ) {
       ignoreFilesGeneration += 1;
       invalidateSymlinkScan();
       return;
     }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
-    let changed = false;
-    for (const event of events) {
-      if (event.kind === "modified" && !isKnownLink(event.path)) continue;
-      changed = true;
-      const relativePath = toRelativeWatchPath(event.path);
-      if (relativePath === undefined) {
-        symlinkFullRescanNeeded = true;
-        continue;
-      }
-      if (relativePath === "") {
-        dirtySymlinkDirectories.add("");
-        continue;
-      }
-      const slashIndex = relativePath.lastIndexOf("/");
-      dirtySymlinkDirectories.add(slashIndex === -1 ? "" : relativePath.slice(0, slashIndex));
-      dirtySymlinkDirectories.add(relativePath);
+    const changes = events.filter((event) => event.kind !== "modified" || isKnownLink(event.path));
+    if (changes.length === 0) return;
+    symlinkScanStale = true;
+    // A pending full rescan reads every folder; content-only indexes never scan, so stay here.
+    if (symlinkFullRescanNeeded) return;
+    for (const event of changes) {
+      markDirty(event.path);
+      if (event.from !== undefined) markDirty(event.from);
     }
-    if (changed) symlinkScanStale = true;
   };
   // fff refuses subscriptions until its watcher is up, which can trail the initial scan, so
   // each read retries until one is in place. Subscribing waits on fff's picker lock, which its
