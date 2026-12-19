@@ -3960,6 +3960,32 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("lists every project's tasks with allProjects", () =>
+      Effect.gen(function* () {
+        const here = task({});
+        const elsewhere = task({
+          id: ScheduledTaskId.make("scheduled-task:elsewhere"),
+          projectId: ProjectId.make("project:elsewhere"),
+        });
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(service([here, elsewhere], null)),
+        );
+        const scoped = yield* mcp.listScheduledTasks(supervisedClient, { projectId });
+        assert.deepEqual(
+          scoped.tasks.map((summary) => summary.scheduledTaskId),
+          [here.id],
+        );
+        const all = yield* mcp.listScheduledTasks(supervisedClient, {
+          projectId,
+          allProjects: true,
+        });
+        assert.deepEqual(
+          all.tasks.map((summary) => summary.scheduledTaskId),
+          [here.id, elsewhere.id],
+        );
+      }),
+    );
+
     it.effect("returns a webhook URL when creating a task, not when updating it", () =>
       Effect.gen(function* () {
         const hook = task({});
@@ -4741,7 +4767,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       ...shell("thread:a-awake", "project:a", false),
       title: "Re\u0301sume\u0301 parser fix",
     },
-    shell("thread:b-snoozed", "project:b", true, true, true),
+    { ...shell("thread:b-snoozed", "project:b", true, true, true), worktreePath: "/wt/b" },
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
       activityRunStatus: null,
@@ -4808,6 +4834,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => thread.pinned),
         [false, true],
+      );
+      // Agents spot threads sharing one checkout by a null worktree in the same project.
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.worktreePath),
+        [null, "/wt/b"],
       );
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.blockedOnThreadWait, thread.pendingBackgroundTasks]),
