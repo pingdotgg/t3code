@@ -33,16 +33,12 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       updatedAt: createdAt,
     },
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
-const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
-  event?.type === "message.updated" ? event.message.text : null;
-
-it("shows the latest reasoning while a single paragraph keeps growing", () => {
-  const filter = makeAssistantStreamingFilter("paragraph", 800);
-  const thinking = (text: string): ProviderAdapter.ProviderAdapterEvent => ({
+const reasoning = (id: string, text: string, streaming: boolean) =>
+  ({
     type: "turn_item.updated",
-    driver: ProviderDriverKind.make("pi"),
+    driver: ProviderDriverKind.make("codex"),
     turnItem: {
-      id: TurnItemId.make("thought"),
+      id: TurnItemId.make(id),
       threadId: ThreadId.make("thread"),
       runId: null,
       nodeId: null,
@@ -51,27 +47,27 @@ it("shows the latest reasoning while a single paragraph keeps growing", () => {
       nativeItemRef: null,
       parentItemId: null,
       ordinal: 1,
-      status: "running",
+      status: streaming ? "running" : "completed",
       title: null,
       startedAt: createdAt,
       completedAt: null,
       updatedAt: createdAt,
       type: "reasoning",
       text,
-      streaming: true,
+      streaming,
     },
-  });
-  const latest = thinking("Checking the diff");
-  assert.isNull(filter.filter(thinking("Checking"), 0));
-  assert.isNull(filter.filter(latest, 500));
-  assert.deepEqual(filter.takeIdleFlushes(800), [latest]);
-  assert.isNull(filter.filter(thinking("Checking the diff again"), 900));
-  assert.equal(filter.nextIdleFlushAt(), 1_700);
-});
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
+  event?.type === "message.updated"
+    ? event.message.text
+    : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
+      ? event.turnItem.text
+      : null;
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
   readonly mode?: "turn";
+  readonly reasoning?: true;
   readonly steps: ReadonlyArray<Step>;
 }> = [
   {
@@ -213,23 +209,38 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "reasoning that keeps growing without a boundary",
+    reasoning: true,
+    steps: [
+      { at: 0, text: "Checking", shows: null },
+      { at: 500, text: "Checking the diff", shows: null },
+      { idle: 800, shows: ["Checking the diff"] },
+      { at: 900, text: "Checking the diff again", shows: null },
+      { dueAt: 1_700 },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-  for (const step of steps) {
-    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
-    else if ("idle" in step)
-      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
-    else if ("final" in step)
-      assert.equal(shown(filter.filter(snapshot("m", step.final, false), step.at)), step.final);
-    else
-      assert.equal(
-        shown(filter.filter(snapshot("id" in step ? step.id : "m", step.text, true), step.at)),
-        step.shows,
-      );
-  }
-});
+it.each(paragraphCases)(
+  "paragraph streaming holds and idle-delivers $name",
+  ({ mode, reasoning: isReasoning, steps }) => {
+    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+    const item = isReasoning ? reasoning : snapshot;
+    for (const step of steps) {
+      if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+      else if ("idle" in step)
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+      else if ("final" in step)
+        assert.equal(shown(filter.filter(item("m", step.final, false), step.at)), step.final);
+      else
+        assert.equal(
+          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          step.shows,
+        );
+    }
+  },
+);
