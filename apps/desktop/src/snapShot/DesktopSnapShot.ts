@@ -482,6 +482,7 @@ async function captureSource({
   let active: ActiveWindow | undefined;
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
+  let verifyLinuxWindow: ((signal?: AbortSignal) => Promise<boolean>) | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
   const destinationWindow =
     Electron.BrowserWindow.getFocusedWindow() ??
@@ -533,6 +534,7 @@ async function captureSource({
         linuxFeedback = snapshot.feedback;
         if (linuxFeedback) onLinuxFeedback(linuxFeedback);
         linuxWindow = snapshot.window;
+        verifyLinuxWindow = snapshot.verifyWindow;
         source = { name: linuxWindow?.title || "Active window" };
         png = snapshot.png;
       } else {
@@ -601,6 +603,7 @@ async function captureSource({
       source,
       active,
       linuxWindow,
+      verifyLinuxWindow,
       linuxActivationFailure,
       contextPromise,
       animationStarted,
@@ -973,14 +976,29 @@ export const make = Effect.gen(function* () {
   const persistCapture = Effect.fn("desktop.snapShot.persistCapture")(function* (
     capture: Effect.Success<ReturnType<typeof prepareCapture>>,
   ) {
-    const { id, capturedAt, source, active, linuxWindow, contextPromise, png, imageTempReady } =
-      capture;
+    const {
+      id,
+      capturedAt,
+      source,
+      active,
+      linuxWindow,
+      verifyLinuxWindow,
+      contextPromise,
+      png,
+      imageTempReady,
+    } = capture;
     const imagePath = path.join(captureDirectory, `${id}.png`);
     const imageTempPath = path.join(captureDirectory, `${id}.tmp.png`);
     const metadataPath = path.join(captureDirectory, `${id}.json`);
 
     yield* Effect.gen(function* () {
-      const accessibilityContext = yield* Effect.promise(() => contextPromise);
+      const rawAccessibilityContext = yield* Effect.promise(() => contextPromise);
+      const accessibilityContext =
+        rawAccessibilityContext && verifyLinuxWindow
+          ? (yield* Effect.promise((signal) => verifyLinuxWindow(signal).catch(() => false)))
+            ? rawAccessibilityContext
+            : undefined
+          : rawAccessibilityContext;
       const appIconDataUrl = yield* Effect.promise(() =>
         iconDataUrl(source, active, environment.platform),
       );
