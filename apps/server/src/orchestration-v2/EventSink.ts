@@ -1125,12 +1125,29 @@ const layerBase: Layer.Layer<
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
-          // can remove its checkpoints, so a new fork must not revive that history.
-          if (input.commandType === "thread.fork") {
+          // can remove its checkpoints or runs, so a new fork or merge-back must
+          // not reference that history.
+          if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
+            const missingSourceError =
+              input.commandType === "thread.fork"
+                ? "Cannot fork a missing or deleted thread."
+                : "Cannot merge back from a missing or deleted thread.";
             for (const event of input.events) {
-              if (event.type !== "thread.created" || event.payload.forkedFrom?.type !== "run")
-                continue;
-              const sourceId = event.payload.forkedFrom.threadId;
+              let sourceId: ThreadId | null = null;
+              if (
+                input.commandType === "thread.fork" &&
+                event.type === "thread.created" &&
+                event.payload.forkedFrom?.type === "run"
+              ) {
+                sourceId = event.payload.forkedFrom.threadId;
+              } else if (
+                input.commandType === "thread.merge_back" &&
+                event.type === "context-transfer.created" &&
+                event.payload.type === "merge_back"
+              ) {
+                sourceId = event.payload.sourceThreadId;
+              }
+              if (sourceId === null) continue;
               const source = yield* sql`
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
@@ -1143,7 +1160,7 @@ const layerBase: Layer.Layer<
                   acceptedAt: input.acceptedAt,
                   resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
                   status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
+                  error: missingSourceError,
                 };
                 yield* commandReceipts.upsert(receipt);
                 return {
