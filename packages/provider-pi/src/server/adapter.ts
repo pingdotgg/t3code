@@ -2898,8 +2898,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             const disposition = recordString(event["data"], "disposition");
             if (event["success"] === true && responseTurn !== null) {
-              // A steer can start work before the initial prompt is handled locally. A buffered
-              // wake can emit agent events without either prompt reaching the model.
+              // Agent activity does not prove the model saw this turn's input: a buffered wake runs
+              // without it, and an accepted steer can follow an initial prompt handled locally.
               if (disposition !== "handled") responseTurn.hasModelPrompt = true;
               else if (pendingPrompt?.kind === "turn_start")
                 responseTurn.promptMayBeCommandOnly = true;
