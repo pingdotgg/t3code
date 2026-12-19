@@ -10,7 +10,7 @@ import {
   WorkflowDefinitionProblem,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
+import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -32,13 +32,20 @@ const MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.platform
 
 /** apps/web's isSaveChord: plain Cmd+S on macOS or Ctrl+S elsewhere; another modifier is another shortcut. */
 export const isSaveChord = (
-  press: Pick<Html.KeyPayload, "key" | "meta" | "ctrl" | "shift" | "alt">,
+  press: Pick<Html.KeyPayload, "key" | "code" | "meta" | "ctrl" | "shift" | "alt">,
   mac: boolean,
 ) =>
   (mac ? press.meta && !press.ctrl : press.ctrl && !press.meta) &&
   !press.shift &&
   !press.alt &&
-  press.key.toLowerCase() === "s";
+  resolveEventKeys({
+    key: press.key,
+    code: press.code,
+    metaKey: press.meta,
+    ctrlKey: press.ctrl,
+    shiftKey: press.shift,
+    altKey: press.alt,
+  }).has("s");
 
 const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
 

@@ -82,7 +82,8 @@ it.effect("the workflow editor saves what Pierre's editor reports, by Save and b
     s.keydown(source, "s", { ctrl: !mac, meta: mac, alt: true }).expectIgnored();
     s.keydown(source, "s", { ctrl: !mac, meta: mac, repeat: true });
     assert.isFalse(s.pending.some(({ command }) => command.name === SaveDefinition.key));
-    s.keydown(source, "s", { ctrl: !mac, meta: mac });
+    // A non-Latin layout types another letter on the S key.
+    s.keydown(source, "ы", { code: "KeyS", ctrl: !mac, meta: mac });
     s.resolve(
       SaveDefinition,
       WorkflowDefinitionsMessage.SucceededSave({ name: NAME, changed: true, problems: [] }),
