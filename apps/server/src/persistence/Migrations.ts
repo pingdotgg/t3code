@@ -476,6 +476,11 @@ const migrationEntries = [
     () => import("./Migrations/162_LegacyCommandReceiptsIndex.ts"),
   ],
   [163, "ThreadMessageCjkSearch", () => import("./Migrations/163_ThreadMessageCjkSearch.ts")],
+  [
+    164,
+    "ProviderThreadNativeIdIndex",
+    () => import("./Migrations/164_ProviderThreadNativeIdIndex.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

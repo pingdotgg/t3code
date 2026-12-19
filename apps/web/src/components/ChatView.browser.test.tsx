@@ -147,11 +147,6 @@ it("a new draft does not load its reserved thread before the server lists it", a
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
-  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
-    Effect.succeed({ commands: [] }),
-  );
-  // The first worktree send waits for the branch list, but not for Git status. An empty
-  // list leaves the base for the server's project check.
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
     Effect.succeed({
       refs: [],
@@ -160,6 +155,9 @@ it("a first New worktree send reaches launch while Git status is pending", async
       nextCursor: null,
       totalCount: 0,
     }),
+  );
+  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
   );
   using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
