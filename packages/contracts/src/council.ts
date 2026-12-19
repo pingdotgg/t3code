@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  CommandId,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -8,7 +9,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 const makeCouncilId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
   TrimmedNonEmptyString.pipe(Schema.brand<Brand>(brand));
@@ -275,3 +278,52 @@ export const CouncilUpdateFindingDispositionInput = Schema.Struct({
   eventId: Schema.optional(CouncilEventId),
 });
 export type CouncilUpdateFindingDispositionInput = typeof CouncilUpdateFindingDispositionInput.Type;
+
+export class CouncilRequestError extends Schema.TaggedError<CouncilRequestError>()(
+  "CouncilRequestError",
+  { message: Schema.String },
+) {}
+
+export const CouncilAskInput = Schema.Struct({
+  sessionId: Schema.optional(CouncilSessionId),
+  projectId: ProjectId,
+  hostThreadId: ThreadId,
+  title: TrimmedNonEmptyString,
+  question: TrimmedNonEmptyString,
+  reviewerModelSelection: ModelSelection,
+  hostParticipantId: Schema.optional(CouncilParticipantId),
+  reviewerParticipantId: Schema.optional(CouncilParticipantId),
+  reviewerThreadId: Schema.optional(ThreadId),
+  hostAnswer: Schema.optional(Schema.NullOr(Schema.String)),
+  runtimeMode: Schema.optional(RuntimeMode),
+  interactionMode: Schema.optional(ProviderInteractionMode),
+  idempotencyKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  commandId: Schema.optional(CommandId),
+  timeoutMs: Schema.optional(PositiveInt),
+});
+export type CouncilAskInput = typeof CouncilAskInput.Type;
+
+export const CouncilAskResult = Schema.Struct({
+  session: CouncilSession,
+  reviewer: CouncilParticipant,
+  reply: Schema.String,
+  snapshot: CouncilSessionSnapshot,
+});
+export type CouncilAskResult = typeof CouncilAskResult.Type;
+
+export const CouncilGetSessionInput = Schema.Struct({
+  sessionId: CouncilSessionId,
+});
+export type CouncilGetSessionInput = typeof CouncilGetSessionInput.Type;
+
+export const CouncilListSessionsInput = Schema.Struct({
+  projectId: ProjectId,
+  options: Schema.optional(CouncilListSessionsOptions),
+});
+export type CouncilListSessionsInput = typeof CouncilListSessionsInput.Type;
+
+export const CouncilListEventsInput = Schema.Struct({
+  sessionId: CouncilSessionId,
+  afterSequence: Schema.optional(NonNegativeInt),
+});
+export type CouncilListEventsInput = typeof CouncilListEventsInput.Type;

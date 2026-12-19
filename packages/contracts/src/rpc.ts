@@ -458,6 +458,17 @@ import {
   TextGeneratorError,
 } from "./settings.ts";
 import {
+  CouncilAskInput,
+  CouncilAskResult,
+  CouncilEvent,
+  CouncilGetSessionInput,
+  CouncilListEventsInput,
+  CouncilListSessionsInput,
+  CouncilRequestError,
+  CouncilSession,
+  CouncilSessionSnapshot,
+} from "./council.ts";
+import {
   WorkflowAnswerInput,
   WorkflowRequestError,
   WorkflowDefinitionChangeResult,
@@ -713,6 +724,11 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  councilAsk: "council.ask",
+  councilGetSession: "council.getSession",
+  councilListSessions: "council.listSessions",
+  councilListEvents: "council.listEvents",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
@@ -2613,6 +2629,30 @@ const WsWorkflowsGetRpc = Rpc.make(WS_METHODS.workflowsGet, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsCouncilAskRpc = Rpc.make(WS_METHODS.councilAsk, {
+  payload: CouncilAskInput,
+  success: CouncilAskResult,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilGetSessionRpc = Rpc.make(WS_METHODS.councilGetSession, {
+  payload: CouncilGetSessionInput,
+  success: CouncilSessionSnapshot,
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilListSessionsRpc = Rpc.make(WS_METHODS.councilListSessions, {
+  payload: CouncilListSessionsInput,
+  success: Schema.Array(CouncilSession),
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCouncilListEventsRpc = Rpc.make(WS_METHODS.councilListEvents, {
+  payload: CouncilListEventsInput,
+  success: Schema.Array(CouncilEvent),
+  error: Schema.Union([CouncilRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsAboutRpc = Rpc.make(WS_METHODS.workflowsAbout, {
   payload: WorkflowRunsAboutInput,
   success: WorkflowRunsAbout,
@@ -2870,6 +2910,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsCouncilAskRpc,
+  WsCouncilGetSessionRpc,
+  WsCouncilListSessionsRpc,
+  WsCouncilListEventsRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
