@@ -193,7 +193,20 @@ export function findCachedPullRequestSummary(
     readonly host?: string;
   },
 ): PullRequestListEntry | PullRequestSummary | null {
-  const host = target.host?.toLowerCase();
+  const targetHost = target.host?.trim().toLowerCase() || undefined;
+  const repoKey = (host: string, repo: string) =>
+    sourceControlClients.canonicalRepositoryKey(`${host.trim()}/${repo.trim()}`.toLowerCase());
+  const matches = (c: Pick<PullRequestListEntry, "host" | "repository" | "number" | "url">) => {
+    if (c.number !== target.number) return false;
+    const host = c.host.trim().toLowerCase();
+    const want = repoKey(targetHost ?? host, target.repository);
+    if (repoKey(host, c.repository) === want) return true;
+    const parsed = sourceControlClients.parseChangeRequestUrl(c.url)?.link;
+    if (!parsed || parsed.number !== c.number) return false;
+    const parsedHost = (parsed.authority ?? parsed.host).toLowerCase();
+    const parsedKey = repoKey(parsedHost, parsed.repository);
+    return parsedKey === want && (parsedHost === host || parsedKey.startsWith(`${host}/`));
+  };
   const stats = registry.get(pullRequestListStatsFamily(target.environmentId)).stats;
   for (const atom of registry.getNodes().keys()) {
     const listing = typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
@@ -201,11 +214,7 @@ export function findCachedPullRequestSummary(
     const pages = registry.get(atom as Atom.Atom<PullRequestListPages | null>);
     if (pages === null) continue;
     const match = pages.entries.find(
-      (entry) =>
-        entry.number === target.number &&
-        entry.repository === target.repository &&
-        entry.projectId === target.projectId &&
-        (host === undefined || entry.host.toLowerCase() === host),
+      (entry) => entry.projectId === target.projectId && matches(entry),
     );
     if (match !== undefined) {
       const stat = readPullRequestStat(stats, match);
@@ -222,12 +231,7 @@ export function findCachedPullRequestSummary(
   if (snapshot !== null) {
     for (const thread of snapshot.threads) {
       if (thread.projectId !== target.projectId || thread.pullRequests === undefined) continue;
-      const link = thread.pullRequests.find(
-        (candidate) =>
-          candidate.number === target.number &&
-          candidate.repository === target.repository &&
-          (host === undefined || candidate.host.toLowerCase() === host),
-      );
+      const link = thread.pullRequests.find(matches);
       if (link?.snapshot != null) {
         const snap = link.snapshot;
         return {
