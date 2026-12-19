@@ -43,24 +43,75 @@ describe("pullRequestSyncKey", () => {
 });
 
 describe("ownPullRequestRepositories", () => {
-  it("does not offer an Azure DevOps origin fork it cannot read pull requests from", () => {
-    for (const forkKey of [
-      "dev.azure.com/acme/proj/_git/web-fork",
-      "acme.visualstudio.com/proj/_git/web-fork",
-    ]) {
-      const identity: RepositoryIdentity = {
-        canonicalKey: "dev.azure.com/acme/proj/_git/web",
+  const azureIdentity = (canonicalKey: string, originCanonicalKey: string): RepositoryIdentity => ({
+    canonicalKey,
+    locator: { source: "git-remote", remoteName: "upstream", remoteUrl: `https://${canonicalKey}` },
+    displayName: canonicalKey,
+    provider: SourceControlProviderKind.make("azure-devops"),
+    owner: "acme",
+    name: "web",
+    origin: {
+      canonicalKey: originCanonicalKey,
+      remoteUrl: `https://${originCanonicalKey}`,
+    },
+  });
+
+  it("keeps Azure DevOps origin forks across cloud host aliases", () => {
+    const modernPrimary = azureIdentity(
+      "dev.azure.com/acme/proj/_git/web",
+      "fork.visualstudio.com/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(modernPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: modernPrimary.locator,
+      },
+      {
+        key: { host: "dev.azure.com", repository: "fork/proj/_git/web" },
         locator: {
           source: "git-remote",
-          remoteName: "upstream",
-          remoteUrl: "https://dev.azure.com/acme/proj/_git/web",
+          remoteName: "origin",
+          remoteUrl: "https://fork.visualstudio.com/proj/_git/web",
         },
-        displayName: "acme/proj/web",
-        provider: SourceControlProviderKind.make("azure-devops"),
-        owner: "acme",
-        name: "web",
-        origin: { canonicalKey: forkKey, remoteUrl: `https://${forkKey}` },
-      };
+      },
+    ]);
+
+    const legacyPrimary = azureIdentity(
+      "acme.visualstudio.com/proj/_git/web",
+      "dev.azure.com/fork/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(legacyPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: legacyPrimary.locator,
+      },
+      {
+        key: { host: "dev.azure.com", repository: "fork/proj/_git/web" },
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://dev.azure.com/fork/proj/_git/web",
+        },
+      },
+    ]);
+  });
+
+  it("deduplicates the same Azure DevOps repository across cloud host aliases", () => {
+    const modernPrimary = azureIdentity(
+      "dev.azure.com/acme/proj/_git/web",
+      "acme.visualstudio.com/proj/_git/web",
+    );
+    expect(ownPullRequestRepositories(modernPrimary)).toEqual([
+      {
+        key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
+        locator: modernPrimary.locator,
+      },
+    ]);
+  });
+
+  it("ignores origin remotes on genuinely different hosts", () => {
+    for (const originKey of ["github.com/acme/web", "azure.example.com/acme/proj/_git/web"]) {
+      const identity = azureIdentity("dev.azure.com/acme/proj/_git/web", originKey);
       expect(ownPullRequestRepositories(identity)).toEqual([
         {
           key: { host: "dev.azure.com", repository: "acme/proj/_git/web" },
@@ -68,5 +119,25 @@ describe("ownPullRequestRepositories", () => {
         },
       ]);
     }
+  });
+
+  it("keeps a same-host GitCafe origin fork, whose selector is an owner/repo path", () => {
+    const identity: RepositoryIdentity = {
+      canonicalKey: "git.cafe/acme/web",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "https://git.cafe/acme/web",
+      },
+      displayName: "acme/web",
+      provider: SourceControlProviderKind.make("gitcafe"),
+      owner: "acme",
+      name: "web",
+      origin: { canonicalKey: "git.cafe/me/web", remoteUrl: "https://git.cafe/me/web" },
+    };
+    expect(ownPullRequestRepositories(identity).map(({ key }) => key)).toEqual([
+      { host: "git.cafe", repository: "acme/web" },
+      { host: "git.cafe", repository: "me/web" },
+    ]);
   });
 });
