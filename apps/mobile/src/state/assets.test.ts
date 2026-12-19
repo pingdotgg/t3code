@@ -4,7 +4,7 @@ import {
   ThreadId,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -61,7 +61,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { startTapPlaybackAssetUrl, takeTapPlaybackAssetUrl, useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -100,4 +100,24 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("hands a tap's playback signature to the open it starts, once", async () => {
+  state.preparedConnectionAtom = Atom.make({
+    _tag: "Some",
+    value: { httpBaseUrl: "https://host.test" },
+  });
+  state.executeQuery.mockResolvedValue(
+    AsyncResult.success({ relativeUrl: "/signed/tap", expiresAt: 1 }),
+  );
+  startTapPlaybackAssetUrl(environmentId, resource, new AbortController().signal);
+  expect(await takeTapPlaybackAssetUrl(environmentId, resource)).toBe(
+    "https://host.test/signed/tap",
+  );
+  // A later open signs again: the path may point at another file by then.
+  expect(takeTapPlaybackAssetUrl(environmentId, resource)).toBeNull();
+  const tap = new AbortController();
+  startTapPlaybackAssetUrl(environmentId, resource, tap.signal);
+  tap.abort();
+  expect(takeTapPlaybackAssetUrl(environmentId, resource)).toBeNull();
 });

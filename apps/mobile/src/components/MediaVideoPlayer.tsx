@@ -20,6 +20,7 @@ import { createAudioPlaybackSession } from "../lib/audioSession";
 function LoadedMediaVideo(props: {
   readonly uri: string;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly onShowPoster: (show: boolean) => void;
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
@@ -72,6 +73,7 @@ function LoadedMediaVideo(props: {
   const { status } = useEvent(player, "statusChange", { status: player.status });
   const loadSource = useEffectEvent(async (signal: AbortSignal) => {
     const playIfUninterrupted = createPlayRequest();
+    props.onShowPoster(true);
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
     if (signal.aborted) return;
     if (uri === null) throw new Error("Video unavailable");
@@ -108,6 +110,7 @@ function LoadedMediaVideo(props: {
         nativeControls
         contentFit="contain"
         fullscreenOptions={{ enable: true }}
+        onFirstFrameRender={() => props.onShowPoster(false)}
         onFullscreenEnter={onFullscreenEnter}
         onFullscreenExit={onFullscreenExit}
         allowsPictureInPicture={false}
@@ -311,6 +314,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
+  const [showPoster, setShowPoster] = useState(true);
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
@@ -348,9 +352,21 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
         props.borderRadius === undefined ? null : { borderRadius: props.borderRadius },
       ]}
     >
+      {showPoster && !props.unavailable ? (
+        <View pointerEvents="none" className="absolute inset-0">
+          <VideoThumbnailImage
+            cacheKey={props.thumbnailKey}
+            source={
+              props.thumbnailVisible === false || props.expanded ? null : (playbackUri ?? props.uri)
+            }
+            contentFit="contain"
+          />
+        </View>
+      ) : null}
       {playbackUri ? (
         <LoadedMediaVideo
           uri={props.uri ?? playbackUri}
+          onShowPoster={setShowPoster}
           resolvePlaybackUri={props.resolvePlaybackUri}
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}
@@ -379,13 +395,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             }}
             className="flex-1 items-center justify-center px-4"
           >
-            {!props.unavailable ? (
-              <VideoThumbnailImage
-                cacheKey={props.thumbnailKey}
-                source={props.thumbnailVisible === false ? null : props.uri}
-                contentFit="contain"
-              />
-            ) : null}
             {props.unavailable ? (
               <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
             ) : props.uri === null ? (
