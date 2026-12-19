@@ -19501,6 +19501,12 @@
   "15acc9e2fc4d0919": ["Reguła grupowania dla ", ["path"], " na ", ["environment"]],
   "078a838cc1bfe7d2": ["Domyślnie (", ["mode"], ")"],
   "c2f0a1ca6aa41d1e": "Dodaj projekt z panelu bocznego, aby tu go skonfigurować.",
+  "145b287be45d28f1": ["Połącz ponownie z ", ["environments"], ", aby zmienić ten projekt."],
+  "7c5de3ea6357032a": [
+    "To połączenie nie ma uprawnienia „Obsługa zadań” w środowisku ",
+    ["environments"],
+    ". Aby zmienić ten projekt, sparuj je ponownie z tym uprawnieniem."
+  ],
   "fcb3e06b291f007b": "Tytuł projektu nie może być pusty",
   "beb08f0a87c17a7a": "Nie udało się zmienić nazwy projektu",
   "fcd608ad734737d9": "Nie udało się zaktualizować ikony projektu",
@@ -19508,8 +19514,6 @@
   "f6847180c0cc3391": ["Usuń checkout ", ["path"]],
   "4e7cdd98c9610cee": "Usuń",
   "8ae0bbf23e82945a": "Checkouty",
-  "93b7ec1b229a1891": "Ustawienia współdzielone wymagają uprawnienia do zmiany każdego checkoutu w tej grupie.",
-  "89d42b4f72b4fa15": "To połączenie nie może zmieniać tego projektu.",
   "1381f649a54865d2": "Nazwa",
   "82b10d50406f35b8": "Współdzielona nazwa tej grupy projektów w panelu bocznym i listach wątków.",
   "5c0bce378e4ca231": "Resetuj nazwę projektu do wartości domyślnej",

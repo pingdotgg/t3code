@@ -70,15 +70,26 @@ export function sessionHasScope(
   return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
-const environmentsWithScopeAtom = Atom.family((key: string) => {
-  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
-  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
-  const statesAtom = environmentSessionStatesAtom(idsKey);
-  return Atom.make((get) => {
-    const states = get(statesAtom);
-    return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
-  }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
-});
+function environmentsMatchingScopeAtom(label: string, matches: typeof sessionHasScope) {
+  return Atom.family((key: string) => {
+    const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
+    const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+    const statesAtom = environmentSessionStatesAtom(idsKey);
+    return Atom.make((get) => {
+      const states = get(statesAtom);
+      return new Set(ids.filter((_, index) => matches(states[index]!, scope)));
+    }).pipe(Atom.withLabel(`${label}:${key}`));
+  });
+}
+
+const environmentsWithScopeAtom = environmentsMatchingScopeAtom(
+  "web-environments-with-scope",
+  sessionHasScope,
+);
+const environmentsDenyingScopeAtom = environmentsMatchingScopeAtom(
+  "web-environments-denying-scope",
+  sessionDeniesScope,
+);
 
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
@@ -86,6 +97,18 @@ export function useEnvironmentsWithScope(
 ): ReadonlySet<EnvironmentId> {
   return useAtomValue(
     environmentsWithScopeAtom(
+      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
+    ),
+  );
+}
+
+/** Unlike the inverse of `useEnvironmentsWithScope`, leaves out hosts that have not answered. */
+export function useEnvironmentsDenyingScope(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(
+    environmentsDenyingScopeAtom(
       `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
     ),
   );

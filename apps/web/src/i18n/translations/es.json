@@ -18029,6 +18029,12 @@
   "15acc9e2fc4d0919": ["Regla de agrupación de ", ["path"], " en ", ["environment"]],
   "078a838cc1bfe7d2": ["Predeterminado (", ["mode"], ")"],
   "c2f0a1ca6aa41d1e": "Añade un proyecto desde la barra lateral para configurarlo aquí.",
+  "145b287be45d28f1": ["Vuelve a conectar ", ["environments"], " para cambiar este proyecto."],
+  "7c5de3ea6357032a": [
+    "Esta conexión no tiene el permiso «Operar tareas» en ",
+    ["environments"],
+    ". Vuelve a vincularla con ese permiso para cambiar este proyecto."
+  ],
   "fcb3e06b291f007b": "El título del proyecto no puede estar vacío",
   "beb08f0a87c17a7a": "No se pudo renombrar el proyecto",
   "fcd608ad734737d9": "No se pudo actualizar el icono del proyecto",
@@ -18036,8 +18042,6 @@
   "f6847180c0cc3391": ["Quitar el checkout ", ["path"]],
   "4e7cdd98c9610cee": "Quitar",
   "8ae0bbf23e82945a": "Checkouts",
-  "93b7ec1b229a1891": "Los ajustes compartidos requieren permiso para cambiar todos los checkouts de este grupo.",
-  "89d42b4f72b4fa15": "Esta conexión no puede cambiar este proyecto.",
   "1381f649a54865d2": "Nombre",
   "82b10d50406f35b8": "El nombre compartido de este grupo de proyectos en la barra lateral y en las listas de hilos.",
   "5c0bce378e4ca231": "Restablecer el nombre del proyecto al valor predeterminado",

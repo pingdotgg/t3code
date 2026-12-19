@@ -18117,6 +18117,12 @@
   "15acc9e2fc4d0919": ["Gruppierungsregel für ", ["path"], " auf ", ["environment"]],
   "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
   "c2f0a1ca6aa41d1e": "Füge über die Seitenleiste ein Projekt hinzu, um es hier zu konfigurieren.",
+  "145b287be45d28f1": ["Verbinde ", ["environments"], " erneut, um dieses Projekt zu ändern."],
+  "7c5de3ea6357032a": [
+    "Diese Verbindung hat auf ",
+    ["environments"],
+    " nicht die Berechtigung „Aufgaben steuern“. Kopple sie erneut mit dieser Berechtigung, um dieses Projekt zu ändern."
+  ],
   "fcb3e06b291f007b": "Projekttitel darf nicht leer sein",
   "beb08f0a87c17a7a": "Projekt konnte nicht umbenannt werden",
   "fcd608ad734737d9": "Projektsymbol konnte nicht aktualisiert werden",
@@ -18124,8 +18130,6 @@
   "f6847180c0cc3391": ["Checkout ", ["path"], " entfernen"],
   "4e7cdd98c9610cee": "Entfernen",
   "8ae0bbf23e82945a": "Checkouts",
-  "93b7ec1b229a1891": "Gemeinsame Einstellungen erfordern die Berechtigung, jeden Checkout in dieser Gruppe zu ändern.",
-  "89d42b4f72b4fa15": "Diese Verbindung kann dieses Projekt nicht ändern.",
   "1381f649a54865d2": "Name",
   "82b10d50406f35b8": "Der gemeinsame Name dieser Projektgruppe in der Seitenleiste und in Thread-Listen.",
   "5c0bce378e4ca231": "Projektname auf Standard zurücksetzen",

@@ -359,7 +359,7 @@ export function SettingsRow({
   /** The fields of an object setting this row edits, shown in the value source popover. */
   settingField?: SettingField;
   mixed?: boolean;
-  /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
+  /** Why a policy or missing permission turns this row's control off. */
   managed?: string | undefined;
   children?: ReactNode;
 }) {

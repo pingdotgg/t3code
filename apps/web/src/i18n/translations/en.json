@@ -17814,6 +17814,12 @@
   "15acc9e2fc4d0919": ["Grouping rule for ", ["path"], " on ", ["environment"]],
   "078a838cc1bfe7d2": ["Default (", ["mode"], ")"],
   "c2f0a1ca6aa41d1e": "Add a project from the sidebar to configure it here.",
+  "145b287be45d28f1": ["Reconnect ", ["environments"], " to change this project."],
+  "7c5de3ea6357032a": [
+    "This connection lacks the Operate tasks permission on ",
+    ["environments"],
+    ". Pair it again with that permission to change this project."
+  ],
   "fcb3e06b291f007b": "Project title cannot be empty",
   "beb08f0a87c17a7a": "Failed to rename project",
   "fcd608ad734737d9": "Failed to update project icon",
@@ -17821,8 +17827,6 @@
   "f6847180c0cc3391": ["Remove checkout ", ["path"]],
   "4e7cdd98c9610cee": "Remove",
   "8ae0bbf23e82945a": "Checkouts",
-  "93b7ec1b229a1891": "Shared settings require permission to change every checkout in this group.",
-  "89d42b4f72b4fa15": "This connection cannot change this project.",
   "1381f649a54865d2": "Name",
   "82b10d50406f35b8": "The shared name for this project group in the sidebar and thread lists.",
   "5c0bce378e4ca231": "Reset project name to default",
