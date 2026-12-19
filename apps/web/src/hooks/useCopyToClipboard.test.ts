@@ -65,6 +65,20 @@ describe("writePngToClipboard", () => {
     finish(new Blob([], { type: "image/png" }));
     await expect(copied).resolves.toBe(true);
   });
+
+  it("writes PNGs through the desktop bridge when available", async () => {
+    const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+    const write = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+    vi.stubGlobal("navigator", { clipboard: { write } });
+
+    await expect(
+      writePngToClipboard(async () => new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
+    ).resolves.toBe(true);
+
+    expect(writeClipboardPng).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
+    expect(write).not.toHaveBeenCalled();
+  });
 });
 
 describe("resolveActiveReferenceCopyTarget", () => {

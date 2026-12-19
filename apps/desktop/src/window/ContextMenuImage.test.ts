@@ -1,5 +1,7 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
+import { LINUX_RAW_PNG_CLIPBOARD_FORMAT } from "../electron/ClipboardPng.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
@@ -87,7 +89,11 @@ it.each([["WebP", "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vz0AAA="
     native.image.isEmpty.mockReturnValue(true);
     contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
     await copyImage();
-    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
+    const expectedFormat =
+      HostProcess.Platform.defaultValue() === "linux"
+        ? LINUX_RAW_PNG_CLIPBOARD_FORMAT
+        : "image/png";
+    const blob = native.write.mock.calls[0]?.[0][0].blobs[expectedFormat] as Blob;
     expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
     expect(native.image.toPNG).not.toHaveBeenCalled();
   },

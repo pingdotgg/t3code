@@ -42,7 +42,8 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   const copyLabel = copied ? gt`Copied` : gt`Copy table`;
   // Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
   const canCopyPng =
-    typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
+    Boolean(typeof window !== "undefined" && window.desktopBridge?.writeClipboardPng) ||
+    (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function");
 
   const handleCopy = (format: TableTextFormat) => {
     const table = containerRef.current?.querySelector("table");
