@@ -186,6 +186,18 @@ export function makeSpeechTextCorrector(
     return best;
   };
 
+  // Native streaming partials repeat prefixes. Cache misses too, within this dictation only.
+  const phrases = new Map<string, Match | null>();
+  const matchPhrase = (phrase: string) => {
+    if (phrase.length > 128) return bestMatch(phrase, keys);
+    const cached = phrases.get(phrase);
+    if (cached !== undefined) return cached;
+    const match = bestMatch(phrase, keys) ?? null;
+    if (phrases.size >= 512) phrases.clear();
+    phrases.set(phrase, match);
+    return match;
+  };
+
   const apply = (text: string): string => {
     if (keys.length === 0) return text;
     // Leave surrounding punctuation in the source; only horizontal whitespace can join words.
@@ -208,10 +220,7 @@ export function makeSpeechTextCorrector(
       while (maxCount < limit && joined[index + maxCount - 1] === 1) maxCount += 1;
       let best: (Match & { readonly count: number }) | undefined;
       for (let count = maxCount; count >= 1; count -= 1) {
-        const match = bestMatch(
-          text.slice(tokens[index]!.start, tokens[index + count - 1]!.end),
-          keys,
-        );
+        const match = matchPhrase(text.slice(tokens[index]!.start, tokens[index + count - 1]!.end));
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
@@ -290,7 +299,11 @@ export function applySpeechAliases(text: string, words: SpeechCustomWords): stri
 export const speechRecognitionWords = (
   hints: readonly string[] | undefined,
   terms: readonly string[],
-): string[] => [...(hints ?? []), ...terms].slice(0, 100);
+  accepts?: (term: string) => boolean,
+): string[] => {
+  const words = [...new Set([...(hints ?? []), ...terms])];
+  return (accepts ? words.filter(accepts) : words).slice(0, 100);
+};
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
