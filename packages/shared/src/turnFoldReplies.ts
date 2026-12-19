@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -17,6 +17,8 @@ export type TurnFoldReplyEntry =
       readonly kind: "assistant";
       readonly id: string;
       readonly text: string;
+      readonly runId?: RunId | null;
+      readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
     }
@@ -74,6 +76,18 @@ function isThinReply(text: string): boolean {
     text.length <= 260 &&
     !RICH_STRUCTURE_RE.test(text) &&
     (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
+  );
+}
+
+// A late child can answer an older request. Keep the earlier answer unless it is a plain wait.
+function isSubagentWait(reply: AssistantReply): boolean {
+  const text = reply.text.trim();
+  return (
+    !reply.hasAttachments &&
+    isThinReply(text) &&
+    /^(?:I'm |I am )?(?:still |now )?(?:waiting (?:on|for)|awaiting) [\w'’ .-]+$/i.test(text) &&
+    !/\.\s|\b(?:you|your|after|because|but)\b/i.test(text) &&
+    !/\bbefore\s+(?!(?:starting|opening|filing|merging|pushing)\b)/i.test(text)
   );
 }
 
@@ -180,16 +194,32 @@ function replyBefore(
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, a previous run's answer, and the answer a short sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   onUnread?: TurnFoldUnreadHandler,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
+  let terminalIndex = -1;
   for (const [index, entry] of entries.entries()) {
     if (isAsyncAssistantReply(entry)) {
       retained.add(entry.id);
+      continue;
+    }
+    if (entry.kind === "assistant") {
+      const previous = entries[terminalIndex];
+      if (
+        previous?.kind === "assistant" &&
+        previous.runId != null &&
+        entry.runId != null &&
+        previous.runId !== entry.runId
+      ) {
+        // A subagent wake joins two runs under one fold. Each still has its own last reply.
+        retainAnswerBeforeSignOff(entries, terminalIndex, retained);
+        if (previous.phase !== "commentary" && !isSubagentWait(previous)) retained.add(previous.id);
+      }
+      terminalIndex = index;
       continue;
     }
     if (entry.kind === "question-answer") {
@@ -220,11 +250,19 @@ export function selectRetainedTurnFoldAssistantIds(
     }
   }
 
-  const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
+  retainAnswerBeforeSignOff(entries, terminalIndex, retained);
+  return retained;
+}
+
+function retainAnswerBeforeSignOff(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+  terminalIndex: number,
+  retained: Set<string>,
+): void {
   const terminal = entries[terminalIndex];
-  if (terminal?.kind !== "assistant") return retained;
+  if (terminal?.kind !== "assistant") return;
   const terminalText = terminal.text.trim();
-  if (!isThinReply(terminalText)) return retained;
+  if (!isThinReply(terminalText)) return;
   let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
@@ -239,11 +277,10 @@ export function selectRetainedTurnFoldAssistantIds(
     workItems += 1;
     return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
   });
-  if (reply === null || reply.phase !== undefined) return retained;
+  if (reply === null || reply.phase !== undefined) return;
   const text = reply.text.trim();
   if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }
-  return retained;
 }
