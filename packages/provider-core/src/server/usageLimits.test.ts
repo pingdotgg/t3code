@@ -209,6 +209,36 @@ describe("resolveUsageLimitsAfterProbe", () => {
         probed: { ...unknown, checkedAt: "2026-09-03T12:02:00.000Z", ordinaryUsageDenied: false },
       }),
     ).toMatchObject({ ordinaryUsageDenied: false });
+
+    // A tick during the null read keeps the denial on the full report too.
+    const ticked = applyUsageLimitsUpdate({
+      previous: denied,
+      checkedAt: "2026-09-03T12:00:40.000Z",
+      update: { windows: [{ ...session, usedPercent: 41 }] },
+    });
+    const overlapping = resolveUsageLimitsAfterProbe({
+      published: ticked,
+      probed: { ...unknown, checkedAt: "2026-09-03T12:00:30.000Z" },
+    });
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      ...(overlapping ? { usageLimits: overlapping } : {}),
+    };
+    expect(
+      usageReports(provider)
+        .filter((report) => !report.partial)
+        .map((report) => report.usageLimits?.ordinaryUsageDenied),
+    ).toEqual([true]);
   });
 
   it("keeps a newer streamed usageBlocked over an older probe without overriding a newer probe flag", () => {

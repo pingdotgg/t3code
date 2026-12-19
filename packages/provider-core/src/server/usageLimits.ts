@@ -221,20 +221,17 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
 }): ServerProviderUsageLimits | undefined {
-  const resolved = resolveProbe(input);
   const { published, probed } = input;
   // Callers pass the same account only, and a read that cannot tell does not restore usage.
-  if (
-    resolved &&
-    resolved !== published &&
+  // Applied before resolving so the cached probe that usageReports returns keeps it too.
+  const carriesDenial =
     probed &&
     !probed.unavailable &&
     probed.ordinaryUsageDenied === undefined &&
-    published?.ordinaryUsageDenied === true
-  ) {
-    return { ...resolved, ordinaryUsageDenied: true };
-  }
-  return resolved;
+    published?.ordinaryUsageDenied === true;
+  return resolveProbe(
+    carriesDenial ? { ...input, probed: { ...probed, ordinaryUsageDenied: true } } : input,
+  );
 }
 
 function resolveProbe(input: {
