@@ -22756,9 +22756,9 @@
   "8779da9f65deb1b4": "filtern",
   "115c69de3202f664": "Öffnen",
   "43e6d5b948742ed5": "Gruppe",
-  "6129b23162a48ce2": "Sync issue",
-  "5a8ec626bccfe69d": ["Synced ", ["time"]],
-  "bc8a80b073b7c898": "Synced",
+  "6129b23162a48ce2": "Synchronisierungsproblem",
+  "5a8ec626bccfe69d": ["Synchronisiert ", ["time"]],
+  "bc8a80b073b7c898": "Synchronisiert",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23938,7 +23938,7 @@
   "8f8f343c71bbf387": "Review-Anfrage",
   "c7ff01d7610fb485": "Änderungen seit „Erledigt“",
   "d7fd5405856262ab": "Posteingang",
-  "8f761dd2e82d6d3d": "Syncing…",
+  "8f761dd2e82d6d3d": "Wird synchronisiert…",
   "0d325e8d295855e4": "Posteingangseinstellungen",
   "18af738149f569f5": "Vorschau ein- oder ausblenden",
   "240c5ebeecdf1ac4": "Inbox-Gruppen",

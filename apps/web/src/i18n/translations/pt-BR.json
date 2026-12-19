@@ -22699,9 +22699,9 @@
   "8779da9f65deb1b4": "filtrar",
   "115c69de3202f664": "Abrir",
   "43e6d5b948742ed5": "Grupo",
-  "6129b23162a48ce2": "Sync issue",
-  "5a8ec626bccfe69d": ["Synced ", ["time"]],
-  "bc8a80b073b7c898": "Synced",
+  "6129b23162a48ce2": "Problema de sincronização",
+  "5a8ec626bccfe69d": ["Sincronizado ", ["time"]],
+  "bc8a80b073b7c898": "Sincronizado",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23884,7 +23884,7 @@
   "8f8f343c71bbf387": "Pedido de revisão",
   "c7ff01d7610fb485": "Alterações desde a conclusão",
   "d7fd5405856262ab": "Caixa de entrada",
-  "8f761dd2e82d6d3d": "Syncing…",
+  "8f761dd2e82d6d3d": "Sincronizando…",
   "0d325e8d295855e4": "Configurações da caixa de entrada",
   "18af738149f569f5": "Alternar prévia",
   "240c5ebeecdf1ac4": "Grupos da caixa de entrada",

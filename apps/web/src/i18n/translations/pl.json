@@ -24353,9 +24353,9 @@
   "8779da9f65deb1b4": "filtruj",
   "115c69de3202f664": "Otwórz",
   "43e6d5b948742ed5": "Grupa",
-  "6129b23162a48ce2": "Sync issue",
-  "5a8ec626bccfe69d": ["Synced ", ["time"]],
-  "bc8a80b073b7c898": "Synced",
+  "6129b23162a48ce2": "Problem z synchronizacją",
+  "5a8ec626bccfe69d": ["Zsynchronizowano ", ["time"]],
+  "bc8a80b073b7c898": "Zsynchronizowano",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -25572,7 +25572,7 @@
   "8f8f343c71bbf387": "Prośba o recenzję",
   "c7ff01d7610fb485": "Zmiany od oznaczenia jako gotowe",
   "d7fd5405856262ab": "Skrzynka odbiorcza",
-  "8f761dd2e82d6d3d": "Syncing…",
+  "8f761dd2e82d6d3d": "Synchronizowanie…",
   "0d325e8d295855e4": "Ustawienia skrzynki",
   "18af738149f569f5": "Przełącz podgląd",
   "240c5ebeecdf1ac4": "Grupy skrzynki odbiorczej",

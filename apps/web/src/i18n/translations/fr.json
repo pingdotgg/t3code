@@ -22794,9 +22794,9 @@
   "8779da9f65deb1b4": "filtrer",
   "115c69de3202f664": "Ouvrir",
   "43e6d5b948742ed5": "Groupe",
-  "6129b23162a48ce2": "Sync issue",
-  "5a8ec626bccfe69d": ["Synced ", ["time"]],
-  "bc8a80b073b7c898": "Synced",
+  "6129b23162a48ce2": "Problème de synchronisation",
+  "5a8ec626bccfe69d": ["Synchronisé ", ["time"]],
+  "bc8a80b073b7c898": "Synchronisé",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23983,7 +23983,7 @@
   "8f8f343c71bbf387": "Demande de revue",
   "c7ff01d7610fb485": "Modifications depuis le dernier classement comme terminé",
   "d7fd5405856262ab": "Boîte de réception",
-  "8f761dd2e82d6d3d": "Syncing…",
+  "8f761dd2e82d6d3d": "Synchronisation…",
   "0d325e8d295855e4": "Paramètres de la boîte de réception",
   "18af738149f569f5": "Afficher ou masquer l’aperçu",
   "240c5ebeecdf1ac4": "Groupes de la boîte de réception",

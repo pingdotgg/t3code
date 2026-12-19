@@ -22528,9 +22528,9 @@
   "8779da9f65deb1b4": "filtrera",
   "115c69de3202f664": "Öppna",
   "43e6d5b948742ed5": "Grupp",
-  "6129b23162a48ce2": "Sync issue",
-  "5a8ec626bccfe69d": ["Synced ", ["time"]],
-  "bc8a80b073b7c898": "Synced",
+  "6129b23162a48ce2": "Synkroniseringsproblem",
+  "5a8ec626bccfe69d": ["Synkroniserad ", ["time"]],
+  "bc8a80b073b7c898": "Synkroniserad",
   "a7cada74ffde72c4": [
     [
       "count",
@@ -23708,7 +23708,7 @@
   "8f8f343c71bbf387": "Begäran om granskning",
   "c7ff01d7610fb485": "Ändringar sedan markering som klar",
   "d7fd5405856262ab": "Inkorg",
-  "8f761dd2e82d6d3d": "Syncing…",
+  "8f761dd2e82d6d3d": "Synkroniserar…",
   "0d325e8d295855e4": "Inställningar för inkorgen",
   "18af738149f569f5": "Visa eller dölj förhandsvisning",
   "240c5ebeecdf1ac4": "Inkorgsgrupper",
