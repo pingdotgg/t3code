@@ -52,8 +52,9 @@ it("falls back to the system default when the saved microphone is gone, and repo
   expect(microphone).toHaveBeenCalledTimes(3);
 });
 
-async function startCapture() {
-  const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+async function startCapture({ muted = false } = {}) {
+  const track = Object.assign(new EventTarget(), { stop: vi.fn(), muted });
+  let port: { onmessage: ((event: { data: unknown }) => void) | null } | undefined;
   const context = Object.assign(new EventTarget(), {
     state: "running" as AudioContextState,
     audioWorklet: { addModule: async () => {} },
@@ -75,6 +76,9 @@ async function startCapture() {
       "AudioWorkletNode",
       class {
         port = { onmessage: null, postMessage() {}, close() {} };
+        constructor() {
+          port = this.port;
+        }
         connect() {}
         disconnect() {}
       },
@@ -95,7 +99,13 @@ async function startCapture() {
   await capture.recorder.prepareToRecordAsync(abort.signal);
   capture.recorder.record();
   resources.defer(() => capture.cancelRecording());
-  return { track, context, onError, [Symbol.dispose]: () => resources.dispose() };
+  return {
+    track,
+    context,
+    onError,
+    send: (data: unknown) => port?.onmessage?.({ data }),
+    [Symbol.dispose]: () => resources.dispose(),
+  };
 }
 
 it("reports a failure when the microphone track is muted while recording", async () => {
@@ -109,4 +119,19 @@ it("reports a failure when the audio context stops running while recording", asy
   capture.context.state = "suspended";
   capture.context.dispatchEvent(new Event("statechange"));
   await vi.waitFor(() => expect(capture.onError).toHaveBeenCalled(), { timeout: 5_000 });
+});
+
+it("reports a failure when the microphone track is already muted when capture starts", async () => {
+  using capture = await startCapture({ muted: true });
+  await vi.waitFor(() => expect(capture.onError).toHaveBeenCalled(), { timeout: 5_000 });
+});
+
+it("reports a failure when the microphone delivers only digital silence", async () => {
+  using capture = await startCapture();
+  for (let i = 0; i < 40; i++) capture.send(new Float32Array(1_600).fill(i === 0 ? 0.001 : 0));
+  expect(capture.onError).not.toHaveBeenCalled();
+  for (let i = 0; i < 20; i++) capture.send(new Float32Array(1_600));
+  expect(capture.onError).toHaveBeenCalledOnce();
+  for (let i = 0; i < 60; i++) capture.send(new Float32Array(1_600));
+  expect(capture.onError).toHaveBeenCalledOnce();
 });

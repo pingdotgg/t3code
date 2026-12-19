@@ -33,6 +33,8 @@ function capture() {
       "AudioContext",
       class {
         audioWorklet = { addModule: async () => {} };
+        state = "running";
+        addEventListener() {}
         createMediaStreamSource() {
           return { connect() {} };
         }
