@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { nativeMarkdownSnippetAsMarkdown } from "@t3tools/shared/markdownNativeSize";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { markdownForNativeRendering } from "./markdownDocument";
@@ -50,6 +51,14 @@ describe("bare URLs", () => {
     "Between $a$ and https://example.xyz/$b$",
   ])("are left alone in links, code, HTML attributes and math: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
+  });
+});
+
+describe("nativeMarkdownSnippetAsMarkdown", () => {
+  it("stays literal through native rendering", () => {
+    const snippet = "**bold** `code`\n# head\n- item\n| a | b |\n![img](./a.png)";
+    const escaped = nativeMarkdownSnippetAsMarkdown(snippet);
+    expect(render(escaped)).toBe(escaped);
   });
 });
 

@@ -1,26 +1,20 @@
 import {
   isNativeMarkdownTooLarge,
-  nativeMarkdownSnippet,
+  nativeMarkdownSnippetAsMarkdown,
 } from "@t3tools/shared/markdownNativeSize";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback } from "react";
 import { Platform } from "nitro-ui-core";
-import {
-  registerView,
-  type SharedViewProps,
-  Text,
-  View,
-  viewPropsSetters,
-} from "nitro-ui-renderer";
+import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { useTextRoles } from "../../ui/typography.ts";
 import {
   joinLinksJson,
   type MarkdownImage,
+  type MarkdownPart,
   markdownLinksJson,
   markdownParts,
   markdownWithHtmlImages,
@@ -154,31 +148,30 @@ export interface MarkdownProps {
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
-function MarkdownSnippet(props: {
-  readonly text: string;
-  readonly variant?: MarkdownStyleVariant | undefined;
-}) {
-  const theme = useTheme();
-  const size = useTextRoles();
-  const fontSize = size("body");
-  return (
-    <View>
-      <Text
-        fontSize={fontSize}
-        lineHeight={Math.round(fontSize * 1.4)}
-        color={props.variant === "userBubble" ? theme.userBubbleForeground : theme.foreground}
-        numberOfLines={0}
-      >
-        {nativeMarkdownSnippet(props.text)}
-      </Text>
-    </View>
-  );
+function markdownImageIndexes(parts: ReadonlyArray<MarkdownPart>): ReadonlyArray<number> {
+  const indexes: number[] = [];
+  let imageIndex = 0;
+  for (const part of parts) {
+    if (part.kind === "image") {
+      indexes.push(imageIndex);
+      imageIndex += 1;
+    } else {
+      indexes.push(-1);
+    }
+  }
+  return indexes;
 }
 
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   if (isNativeMarkdownTooLarge(props.text)) {
-    return <MarkdownSnippet text={props.text} variant={props.variant} />;
+    return (
+      <MarkdownText
+        text={nativeMarkdownSnippetAsMarkdown(props.text)}
+        variant={props.variant}
+        windowsDrivePaths={props.windowsDrivePaths}
+      />
+    );
   }
   const parts = props.renderImage ? markdownParts(props.text) : null;
   if (parts === null || parts.length === 1) {
@@ -202,11 +195,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  const imageIndexes = parts.map((part, index) =>
-    part.kind === "image"
-      ? parts.slice(0, index).filter((candidate) => candidate.kind === "image").length
-      : -1,
-  );
+  const imageIndexes = markdownImageIndexes(parts);
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>

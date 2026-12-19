@@ -32,3 +32,10 @@ export function nativeMarkdownSnippet(markdown: string): string {
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return `${markdown.slice(0, end)}…`;
 }
+
+const MARKDOWN_PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g;
+
+/** `markdown` clipped to the snippet limit and escaped so a Markdown parser draws it literally. */
+export function nativeMarkdownSnippetAsMarkdown(markdown: string): string {
+  return nativeMarkdownSnippet(markdown).replace(MARKDOWN_PUNCTUATION, "\\$&");
+}
