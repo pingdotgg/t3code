@@ -66,7 +66,7 @@ import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
+import { leadingDigitDirection, markdownProseDirection, textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
@@ -406,6 +406,10 @@ export function ViewedImagesTimelineRow({
       })}
     </div>
   );
+}
+
+function questionTextDirection(text: string) {
+  return leadingDigitDirection(text) ?? markdownProseDirection(text);
 }
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
@@ -763,6 +767,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={commandNotice ? undefined : labelRef}
+              dir={questionHeading ? questionTextDirection(questionHeading) : undefined}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel
@@ -801,6 +806,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </span>
             {answerPreview ? (
               <span
+                dir={questionTextDirection(answerPreview)}
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -968,15 +974,24 @@ function QuestionAnswerHistory({
       data-thread-find-text="true"
     >
       {entries.map((entry) => {
+        const questionText = answer.questionTextById?.[entry.id];
         return (
           <div key={entry.id} className="space-y-1">
-            {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[entry.id]}
+            {questionText ? (
+              <p
+                dir={questionTextDirection(questionText)}
+                className="text-start whitespace-pre-wrap text-sm text-muted-foreground"
+              >
+                {questionText}
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p
+                dir={questionTextDirection(entry.text)}
+                className="ms-3 text-start whitespace-pre-wrap text-sm text-muted-foreground"
+              >
+                {entry.text}
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {

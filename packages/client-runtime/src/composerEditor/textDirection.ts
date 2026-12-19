@@ -3,7 +3,11 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
-import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import {
+  leadingDigitDirection,
+  textDirection,
+  type TextDirection,
+} from "@t3tools/shared/textDirection";
 
 interface ComposerTextDirections {
   /** One entry per top-level block. */
@@ -32,7 +36,8 @@ function proseText(block: ProseMirrorNode): string {
 function blockDirection(block: ProseMirrorNode): TextDirection | null {
   let direction = blockDirections.get(block);
   if (direction === undefined) {
-    direction = textDirection(proseText(block)) ?? null;
+    const text = proseText(block);
+    direction = leadingDigitDirection(text) ?? textDirection(text) ?? null;
     blockDirections.set(block, direction);
   }
   return direction;
@@ -41,7 +46,7 @@ function blockDirection(block: ProseMirrorNode): TextDirection | null {
 /**
  * Lines inside a list or quote follow the block around them, which keeps the
  * bullets and the quote rule on the same side as the text. A line without
- * letters yet continues the one above, so a new line after Arabic starts on
+ * a direction yet continues the one above, so a new line after Arabic starts on
  * the right. Code blocks stay left to right.
  */
 export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirections {
