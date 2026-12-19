@@ -3278,7 +3278,7 @@ export const make = Effect.gen(function* () {
       phase: "pr",
       label: `Creating ${terms.singular}...`,
     });
-    yield* provider
+    const creation = yield* provider
       .createChangeRequest({
         cwd,
         baseRefName: baseBranch,
@@ -3297,7 +3297,29 @@ export const make = Effect.gen(function* () {
         bodyFile,
         ...(draft ? { draft: true } : {}),
       })
-      .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
+      .pipe(
+        Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)),
+        Effect.asVoid,
+        Effect.catch((error) => Effect.succeed(error)),
+      );
+
+    // A second creator may have won after our preflight. Never replay a write.
+    if (creation !== undefined) {
+      if (provider.kind !== "github" || !/pull request already exists\b/iu.test(creation.detail))
+        return yield* creation;
+      const winner = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (!winner) return yield* creation;
+      return {
+        status: "opened_existing" as const,
+        url: winner.url,
+        number: winner.number,
+        baseBranch: winner.baseRefName,
+        headBranch: winner.headRefName,
+        title: winner.title,
+      };
+    }
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
     const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
