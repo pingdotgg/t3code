@@ -706,8 +706,8 @@ describe("readFxUsageLimits", () => {
         result.usageLimits?.windows.map((window) => [window.id, window.usedPercent]),
         [
           ["codex_codex_primary", 15],
-          ["gateway_budget", 20],
           ["gateway_token_pass_session", 40],
+          ["gateway_budget", 20],
           ["gateway_token_pass_monthly", 25],
         ],
       );

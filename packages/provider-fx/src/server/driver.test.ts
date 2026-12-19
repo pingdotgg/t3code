@@ -348,14 +348,14 @@ it.layer(layerTest)("FxDriver usage limits", (it) => {
       codexFail = false;
       yield* instance.snapshot.refresh;
       const recoveredIds = yield* Deferred.await(recoveredPublished);
-      assert.deepEqual(recoveredIds, ["gateway_budget", "codex_codex_primary"]);
+      assert.deepEqual(recoveredIds, ["codex_codex_primary", "gateway_budget"]);
       assert.equal(usageCalls, 2);
 
       // A subsequent healthy health check preserves cached limits without re-running `fx usage`.
       const healthySnapshot = yield* instance.snapshot.refresh;
       assert.deepEqual(
         healthySnapshot.usageLimits?.windows.map((window) => window.id),
-        ["gateway_budget", "codex_codex_primary"],
+        ["codex_codex_primary", "gateway_budget"],
       );
       assert.equal(usageCalls, 2);
     }),
