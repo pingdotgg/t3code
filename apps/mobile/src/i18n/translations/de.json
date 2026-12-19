@@ -13957,6 +13957,7 @@
   ],
   "2c4482a559531ded": "Der API-Schlüssel konnte nicht entfernt werden.",
   "086ef2384b10a2f5": "Gehostete Anbieter erhalten den Antworttext über Ihre ausgewählte Umgebung, rechnen über die API ab und teilen Schlüssel mit dem Diktat. Ein lokales Modell läuft in dieser Umgebung. Die Wiedergabe endet, wenn Sie den Thread verlassen.",
+  "280d8b28ae234677": "Microsoft erhält den über diese Umgebung vorgelesenen Text. Kein API-Schlüssel erforderlich.",
   "261386581f512a13": "Sprachanbieter",
   "38a217dd7e45602f": "Nicht verfügbare Umgebung",
   "dae732e30148d98c": "Aus",

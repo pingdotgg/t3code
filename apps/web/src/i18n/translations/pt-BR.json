@@ -23308,6 +23308,13 @@
     ". Adicione uma com o botão de chave."
   ],
   "281d3070965b1ad3": "Leia respostas concluídas com o botão de reproduzir ao lado de Copiar. Provedores hospedados recebem o texto pelo ambiente selecionado; um modelo local é executado nele.",
+  "280d8b28ae234677": "A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API.",
+  "906e30ea45609468": [
+    ["provider"],
+    " via ",
+    ["environment"],
+    ". A Microsoft recebe o texto reproduzido por este ambiente. Não é necessária uma chave de API."
+  ],
   "6245b7bc0bbe2c25": "Provedor de leitura em voz alta",
   "16686b85fec51704": "Vozes do sistema",
   "dae732e30148d98c": "Desativado",

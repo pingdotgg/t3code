@@ -13920,6 +13920,7 @@
   ],
   "2c4482a559531ded": "No se pudo quitar la clave de API.",
   "086ef2384b10a2f5": "Los proveedores alojados reciben el texto a través del entorno seleccionado, usan facturación por API y comparten claves con el dictado. Un modelo local se ejecuta en ese entorno. La reproducción se detiene al salir del hilo.",
+  "280d8b28ae234677": "Microsoft recibe el texto reproducido a través de este entorno. No se necesita una clave de API.",
   "261386581f512a13": "Proveedor de voz",
   "38a217dd7e45602f": "Entorno no disponible",
   "dae732e30148d98c": "Desactivado",

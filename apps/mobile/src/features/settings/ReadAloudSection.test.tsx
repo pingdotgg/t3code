@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   failures: 0,
   pendingKey: null as Promise<void> | null,
   catalogError: "",
+  edgeSupported: true,
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
@@ -106,7 +107,8 @@ vi.mock("../read-aloud/playback", () => ({
   readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
-  getSpeechSynthesisModels: () => "catalog",
+  getSpeechSynthesisModels: (_connection: unknown, provider: string) =>
+    provider === "edge" ? "edge-catalog" : "catalog",
   getCloudSpeechKeys: () => "keys",
   setCloudSpeechKey: () => "key",
 }));
@@ -116,6 +118,10 @@ vi.mock("../../components/ui/Dialog", () => ({
 }));
 vi.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
+    if (operation === "edge-catalog") {
+      if (!mocks.edgeSupported) throw new Error("Unsupported provider");
+      return EMPTY_SPEECH_SYNTHESIS_CATALOG;
+    }
     if (operation === "catalog")
       return {
         ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
@@ -127,6 +133,19 @@ vi.mock("../voice-input/voiceDestination", () => ({
     if (mocks.failures-- > 0) throw new Error("key operation failed");
   },
 }));
+
+it.each([true, false])("offers Edge only when the server supports it: %s", async (supported) => {
+  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS };
+  mocks.edgeSupported = supported;
+  await using screen = await mount();
+  await click(screen.host, "Speech provider");
+  expect(
+    [...screen.host.querySelectorAll("button")].some(
+      (entry) => entry.textContent === READ_ALOUD_LABELS.edge,
+    ),
+  ).toBe(supported);
+  mocks.edgeSupported = true;
+});
 
 async function mount() {
   await using cleanup = new AsyncDisposableStack();

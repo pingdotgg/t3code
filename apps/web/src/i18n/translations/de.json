@@ -23375,6 +23375,13 @@
     "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
   ],
   "281d3070965b1ad3": "Lesen Sie fertige Antworten mit der Wiedergabe-Schaltfläche neben „Kopieren“ vor. Gehostete Anbieter erhalten den Antworttext über die ausgewählte Umgebung; ein lokales Modell läuft darauf.",
+  "280d8b28ae234677": "Microsoft erhält den über diese Umgebung vorgelesenen Text. Kein API-Schlüssel erforderlich.",
+  "906e30ea45609468": [
+    ["provider"],
+    " über ",
+    ["environment"],
+    ". Microsoft erhält den über diese Umgebung vorgelesenen Text. Kein API-Schlüssel erforderlich."
+  ],
   "6245b7bc0bbe2c25": "Vorlese-Anbieter",
   "16686b85fec51704": "Systemstimmen",
   "dae732e30148d98c": "Aus",

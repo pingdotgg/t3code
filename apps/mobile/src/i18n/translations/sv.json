@@ -13785,6 +13785,7 @@
   ],
   "2c4482a559531ded": "Det gick inte att ta bort API-nyckeln.",
   "086ef2384b10a2f5": "Värdbaserade leverantörer tar emot svarstexten via den valda miljön, debiteras via API och delar nycklar med dikteringen. En lokal modell körs på den miljön. Uppspelningen stoppas när du lämnar tråden.",
+  "280d8b28ae234677": "Microsoft tar emot text som läses upp via den här miljön. Ingen API-nyckel krävs.",
   "261386581f512a13": "Talleverantör",
   "38a217dd7e45602f": "Otillgänglig miljö",
   "dae732e30148d98c": "Av",

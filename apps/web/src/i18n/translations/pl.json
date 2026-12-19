@@ -24983,6 +24983,13 @@
     ". Dodaj go przyciskiem klucza."
   ],
   "281d3070965b1ad3": "Czytaj ukończone odpowiedzi przyciskiem odtwarzania obok Kopiuj. Dostawcy hostowani otrzymują tekst odpowiedzi przez wybrane środowisko; model lokalny działa w nim.",
+  "280d8b28ae234677": "Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany.",
+  "906e30ea45609468": [
+    ["provider"],
+    " przez ",
+    ["environment"],
+    ". Microsoft otrzymuje tekst odczytywany za pośrednictwem tego środowiska. Klucz API nie jest wymagany."
+  ],
   "6245b7bc0bbe2c25": "Dostawca czytania na głos",
   "16686b85fec51704": "Głosy systemowe",
   "dae732e30148d98c": "Wył.",
