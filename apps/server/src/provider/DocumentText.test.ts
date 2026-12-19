@@ -1324,11 +1324,12 @@ describe("DocumentText", () => {
           '<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
           `<p>Square: ${math(`<msup><mrow><mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo stretchy="true" form="postfix">)</mo></mrow><mn>2</mn></msup>`)}.</p>` +
           `<p>Pair: ${math(`<msup><mrow><mo>(</mo><mi>a</mi><mo>)</mo><mo>+</mo><mo>(</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup>`)}.</p>` +
+          `<p>Intervals: ${math(`<msup><mrow><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>)</mo><mo>∪</mo><mo>(</mo><mn>2</mn><mo>,</mo><mn>3</mn><mo>]</mo></mrow><mn>2</mn></msup>`)}.</p>` +
           "</body></html>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
-        "## Chapter 1\nSquare: (a+b)^2.\nPair: ((a)+(b))^2.",
+        "## Chapter 1\nSquare: (a+b)^2.\nPair: ((a)+(b))^2.\nIntervals: ([0,1)∪(2,3])^2.",
       );
     }).pipe(Effect.provide(layer)),
   );

@@ -608,24 +608,25 @@ function isPrimeScript(node: XmlNode) {
 
 // Only skip extra parentheses when one pair encloses the whole operand: (a)+(b) is not fenced.
 function hasOuterMathFence(base: XmlNode) {
-  let open: string | undefined;
-  let close: string | undefined;
-  let depth = 0;
+  // Track every delimiter kind, so [0,1)∪(2,3] is two groups rather than one [ ] pair.
+  const closers: string[] = [];
+  let started = false;
   for (const part of text(base)) {
     if (typeof part !== "string") continue;
     for (const char of part.trim()) {
-      if (open === undefined) {
-        const index = "([{|‖".indexOf(char);
-        if (index === -1) return false;
-        open = char;
-        close = ")]}|‖"[index];
-        depth = 1;
-      } else if (!depth) return false;
-      else if (char === close) depth--;
-      else if (char === open) depth++;
+      if (started && !closers.length) return false;
+      const index = "([{".indexOf(char);
+      if (index !== -1) closers.push(")]}".charAt(index));
+      else if (")]}".includes(char)) {
+        if (closers.pop() !== char) return false;
+      } else if (char === "|" || char === "‖") {
+        if (closers.at(-1) === char) closers.pop();
+        else closers.push(char);
+      } else if (!started) return false;
+      started = true;
     }
   }
-  return open !== undefined && depth === 0;
+  return started && !closers.length;
 }
 
 function formatPrime(node: XmlNode, base: XmlNode, script: XmlNode, grouped: (XmlNode | string)[]) {
