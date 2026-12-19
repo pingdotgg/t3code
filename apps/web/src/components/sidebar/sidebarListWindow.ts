@@ -207,6 +207,7 @@ export function useSidebarListWindow(input: {
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [overscanReady, setOverscanReady] = useState(false);
   const mountRevealDoneRef = useRef(false);
+  const revealedPendingRowIdRef = useRef<string | null>(null);
 
   const measuredHeights =
     measuredState.resetKey === layoutResetKey ? measuredState.heights : new Map<string, number>();
@@ -412,7 +413,12 @@ export function useSidebarListWindow(input: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the viewport to reveal an unmounted active route row
   useLayoutEffect(() => {
-    if (revealRowId === null || (!revealPending && mountRevealDoneRef.current)) return;
+    if (!revealPending || revealRowId === null) {
+      revealedPendingRowIdRef.current = null;
+    }
+    if (revealRowId === null) return;
+    const needsPendingReveal = revealPending && revealedPendingRowIdRef.current !== revealRowId;
+    if (!needsPendingReveal && mountRevealDoneRef.current) return;
     const index = plan.indexByRowId.get(revealRowId);
     const list = listRef.current;
     const viewport = list?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
@@ -422,6 +428,9 @@ export function useSidebarListWindow(input: {
     const absoluteTop = list.offsetTop + offset.top;
     const absoluteBottom = list.offsetTop + offset.bottom;
     mountRevealDoneRef.current = true;
+    if (revealPending) {
+      revealedPendingRowIdRef.current = revealRowId;
+    }
     if (
       plan.mountedKeys.has(entries[index]!.key) &&
       absoluteTop >= viewport.scrollTop &&
