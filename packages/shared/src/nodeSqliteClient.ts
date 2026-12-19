@@ -429,7 +429,7 @@ const failedWith = (
     operation,
   );
 
-const isEndedTransactionError = (error: SqlError): boolean => {
+const isNoTransactionError = (error: SqlError): boolean => {
   const cause = error.reason.cause;
   const message =
     typeof cause === "string"
@@ -437,16 +437,17 @@ const isEndedTransactionError = (error: SqlError): boolean => {
       : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
         ? cause.message
         : "";
-  return /no transaction is active|no such savepoint/i.test(message);
+  return /no transaction is active/i.test(message);
 };
 
-// SQLite ends a transaction itself on errors like SQLITE_FULL or SQLITE_IOERR, leaving its rollback moot.
+// SQLite ends a transaction itself on errors like SQLITE_FULL or SQLITE_IOERR, leaving its ROLLBACK moot.
+// A savepoint rollback still fails then, so an enclosing transaction cannot go on writing outside one.
 const quietRollback = (
   sql: string,
   effect: Effect.Effect<ReadonlyArray<any>, SqlError>,
 ): Effect.Effect<ReadonlyArray<any>, SqlError> =>
-  /^ROLLBACK(?: TO SAVEPOINT \w+)?$/i.test(sql.trim())
-    ? Effect.catchIf(effect, isEndedTransactionError, () => Effect.succeed([]))
+  /^\s*ROLLBACK\s*$/i.test(sql)
+    ? Effect.catchIf(effect, isNoTransactionError, () => Effect.succeed([]))
     : effect;
 
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
