@@ -26,6 +26,11 @@ import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPick
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import {
+  ProviderUsageBarsMeter,
+  useProviderUsageBars,
+  useUsageBarsTooltipLines,
+} from "./ProviderUsageBars";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import {
   resolveProviderInstanceInitials,
@@ -194,6 +199,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
+  const activeUsageBars = useProviderUsageBars(activeEntry?.snapshot);
+  const activeUsageLines = useUsageBarsTooltipLines(activeUsageBars);
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
   const instanceBadgeText =
@@ -301,6 +308,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    ...(selectedEntries ? [] : activeUsageLines.map((line) => line.text)),
     shortcutLabel,
   ]
     .filter(Boolean)
@@ -388,6 +396,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
               props.triggerDetail,
+              ...(selectedEntries ? [] : activeUsageLines.map((line) => line.text)),
             ]
               .filter(Boolean)
               .join(", ")}
@@ -474,6 +483,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             >
               {triggerText}
             </SharedTooltipTrigger>
+          )}
+          {selectedEntries ? null : (
+            <ProviderUsageBarsMeter bars={activeUsageBars} className="w-7.5" />
           )}
           {props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
