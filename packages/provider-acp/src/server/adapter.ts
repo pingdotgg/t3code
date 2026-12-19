@@ -675,6 +675,7 @@ export interface AcpAdapterFlavor {
     readonly parked: ReadonlyArray<string>;
     readonly ended: ReadonlyArray<string>;
     readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
+    readonly models?: ReadonlyMap<string, string>;
   }>;
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
@@ -689,6 +690,7 @@ export interface AcpAdapterFlavor {
       readonly childSessionId: string;
       readonly title: string;
       readonly prompt: string;
+      readonly model?: string | undefined;
       readonly parked?: boolean;
     }>
   >;
@@ -5422,11 +5424,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               if (model !== undefined && model !== subagent.task.model) {
+                const current = yield* Ref.get(activeTurn);
+                const sessionScoped =
+                  current === null || subagent.task.runId !== current.input.runId;
                 subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
                 yield* emitProviderEvent({
                   type: "subagent.updated",
                   driver,
                   subagent: subagent.task,
+                  ...(sessionScoped ? { sessionScoped: true } : {}),
                 });
               }
               const previousReply = subagent.assistantText;
@@ -5515,7 +5521,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ]);
           idleOutlivingSubagents.clear();
           for (const subagent of subagents) {
-            if (subagent.task.parked) yield* setSubagentParked(subagent, false, true);
+            if (subagent.task.parked) {
+              yield* updateOutlivingSubagent(subagent, { parked: false }, true);
+            }
           }
           yield* Effect.forEach(subagents, stopSubagentTranscriptFollower, { discard: true });
         });
@@ -6510,15 +6518,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             launchTool.status === "failed"
           );
         };
-        const setSubagentParked = Effect.fnUntraced(function* (
+        const updateOutlivingSubagent = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
-          parked: boolean,
+          patch: {
+            readonly parked?: boolean;
+            readonly model?: string;
+          },
           sessionScoped: boolean,
         ) {
-          subagent.task = {
-            ...withSubagentParked(subagent.task, parked),
-            updatedAt: yield* DateTime.now,
-          };
+          let task = subagent.task;
+          if (patch.parked !== undefined) {
+            task = withSubagentParked(task, patch.parked);
+          }
+          if (patch.model !== undefined) {
+            task = { ...task, model: patch.model };
+          }
+          subagent.task = { ...task, updatedAt: yield* DateTime.now };
           yield* emitProviderEvent({
             type: "subagent.updated",
             driver,
@@ -6552,6 +6567,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const workers = reported.workerIds?.get(taskId);
             if (workers !== undefined) subagent.workerIds = workers;
+            const reportedModel = reported.models?.get(taskId);
             // A worker can finish and park again before the queued wake starts. No running
             // transcript follower will pick up its reply in that case.
             if (
@@ -6562,14 +6578,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // final drain waits on the same permit until the reply has been published.
               subagent.wakeTranscript = "retry";
               yield* drainSubagentTranscript(subagent, true);
+              if (!(yield* isTurnActive)) return;
+              if (
+                subagent.task.status !== candidate.status ||
+                subagent.lifecycleEpoch !== candidate.epoch
+              ) {
+                continue;
+              }
             }
+            const modelChanged =
+              reportedModel !== undefined && reportedModel !== subagent.task.model;
             if (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle)) {
-              if (atWork.has(taskId)) continue;
+              if (atWork.has(taskId)) {
+                if (modelChanged) {
+                  yield* updateOutlivingSubagent(
+                    subagent,
+                    { model: reportedModel },
+                    subagent.task.runId !== context.input.runId,
+                  );
+                }
+                continue;
+              }
               yield* emitSubagent(context, {
                 nativeTaskId: taskId,
                 prompt: subagent.task.prompt,
                 title: subagent.task.title,
-                model: subagent.task.model,
+                model: reportedModel ?? subagent.task.model,
                 status: "idle",
                 childSessionId: subagent.childSessionId,
                 result: null,
@@ -6580,15 +6614,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Only a recorded kill or stop unparks; an unreadable roster proves nothing.
             const nextParked =
               parked.has(taskId) || (subagent.task.parked === true && !ended.has(taskId));
+            const parkedChanged = (subagent.task.parked === true) !== nextParked;
             if (
               subagent.task.status === "idle" &&
               !atWork.has(taskId) &&
-              (subagent.task.parked === true) !== nextParked
+              (parkedChanged || modelChanged)
             ) {
               // An earlier run's subagent: that run's subscriber is gone, so persist it directly.
-              yield* setSubagentParked(
+              yield* updateOutlivingSubagent(
                 subagent,
-                nextParked,
+                {
+                  ...(parkedChanged ? { parked: nextParked } : {}),
+                  ...(modelChanged ? { model: reportedModel } : {}),
+                },
                 subagent.task.runId !== context.input.runId,
               );
               continue;
@@ -6634,7 +6672,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 nativeTaskId: taskId,
                 prompt: subagent.task.prompt,
                 title: subagent.task.title,
-                model: subagent.task.model,
+                model: reportedModel ?? subagent.task.model,
                 status: "running",
                 childSessionId: subagent.childSessionId,
                 result: null,
@@ -6702,10 +6740,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 // A cancelled offer can leave a reply pending after its worker has parked again.
                 const pendingReply = (taskId: string) =>
                   candidates.get(taskId)?.subagent.wakeTranscript === "pending";
+                const hasModelChange = (taskId: string) => {
+                  const reportedModel = reported.models?.get(taskId);
+                  return (
+                    reportedModel !== undefined &&
+                    reportedModel !== candidates.get(taskId)?.subagent.task.model
+                  );
+                };
                 if (
                   reported.atWork.length === 0 &&
                   reported.ended.length === 0 &&
-                  !reported.parked.some(pendingReply)
+                  !reported.parked.some(pendingReply) &&
+                  ![...candidates.keys()].some(hasModelChange)
                 ) {
                   continue;
                 }
@@ -6739,14 +6785,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     let sawWake = false;
                     for (const [taskId, { subagent }] of unchanged) {
                       const ended = reported.ended.includes(taskId);
+                      const reportedModel = reported.models?.get(taskId);
+                      const nextModel =
+                        reportedModel !== undefined && reportedModel !== subagent.task.model
+                          ? reportedModel
+                          : undefined;
                       if (pendingReply(taskId) && (ended || reported.parked.includes(taskId))) {
+                        if (nextModel !== undefined) {
+                          yield* updateOutlivingSubagent(subagent, { model: nextModel }, true);
+                        }
                         // Let the turn subscriber receive the final reply before we stop watching.
                         sawWake = true;
                       } else if (ended) {
-                        yield* setSubagentParked(subagent, false, true);
+                        yield* updateOutlivingSubagent(
+                          subagent,
+                          {
+                            parked: false,
+                            ...(nextModel === undefined ? {} : { model: nextModel }),
+                          },
+                          true,
+                        );
                       } else if (reported.atWork.includes(taskId)) {
+                        if (nextModel !== undefined) {
+                          yield* updateOutlivingSubagent(subagent, { model: nextModel }, true);
+                        }
                         subagent.wakeTranscript = "pending";
                         sawWake = true;
+                      } else if (nextModel !== undefined) {
+                        yield* updateOutlivingSubagent(subagent, { model: nextModel }, true);
                       }
                     }
                     if (sawWake) yield* offerContinuationRun(sessionId, "worker");
@@ -6807,7 +6873,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (!(yield* isTurnActive)) return;
                 yield* emitSubagent(context, {
                   ...child,
-                  model: null,
+                  model: child.model ?? null,
                   status: child.parked === true ? "idle" : "running",
                   result: null,
                 });

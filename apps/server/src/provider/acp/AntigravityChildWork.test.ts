@@ -1957,4 +1957,278 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect((yield* activity())?.holdsDeadline).toBe(false);
       }),
   );
+
+  it.effect(
+    "reads applied_model from swarm/members.json for single and batch workers without breaking mixed batches or invoke_subagent",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-swarm-model-" });
+        const singleWorker = "11111111-1111-4000-8000-111111111111";
+        const batchOne = "22222222-2222-4000-8000-222222222222";
+        const batchTwo = "33333333-3333-4000-8000-333333333333";
+        const classicChild = "44444444-4444-4000-8000-444444444444";
+
+        const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+          const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+        };
+        const writeTranscript = (convId: string, steps: ReadonlyArray<Record<string, unknown>>) => {
+          const file = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            convId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          );
+          return fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fs.writeFileString(
+                  file,
+                  `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const seedWorker = (input: {
+          readonly convId: string;
+          readonly descriptorRole: string;
+          readonly toolCallId: string;
+          readonly toolName: "swarm" | "invoke_subagent";
+          readonly args: Record<string, unknown>;
+          readonly content: string;
+        }) =>
+          Effect.all([
+            writeJson([ROOT, ".system_generated", "subagents", `${input.convId}.json`], {
+              conversationId: input.convId,
+              subagentDescriptor: { typeName: "self", role: input.descriptorRole },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            writeJson([input.convId, ".system_generated", "messages", "launch.json"], {
+              sender: ROOT,
+              content: input.content,
+              sourceMetadata: {
+                tool: {
+                  conversationId: ROOT,
+                  toolCall: {
+                    id: input.toolCallId,
+                    name: input.toolName,
+                    argumentsJson: JSON.stringify(input.args),
+                  },
+                },
+              },
+            }),
+          ]);
+
+        yield* seedWorker({
+          convId: singleWorker,
+          descriptorRole: "Swarm Worker (solo)",
+          toolCallId: "call_swarm_solo",
+          toolName: "swarm",
+          args: { action: "add", name: "solo", brief: "Solo brief" },
+          content: "Solo brief",
+        });
+        yield* seedWorker({
+          convId: batchOne,
+          descriptorRole: "Swarm Worker (group-1)",
+          toolCallId: "call_swarm_batch",
+          toolName: "swarm",
+          args: { action: "add", name: "group", n: 2, brief: "Batch brief" },
+          content: "Batch brief",
+        });
+        yield* seedWorker({
+          convId: batchTwo,
+          descriptorRole: "Swarm Worker (group-2)",
+          toolCallId: "call_swarm_batch",
+          toolName: "swarm",
+          args: { action: "add", name: "group", n: 2, brief: "Batch brief" },
+          content: "Batch brief",
+        });
+        yield* seedWorker({
+          convId: classicChild,
+          descriptorRole: "Researcher",
+          toolCallId: "call_classic",
+          toolName: "invoke_subagent",
+          args: { Role: "Researcher", Prompt: "Classic prompt" },
+          content: "Classic prompt",
+        });
+
+        // All transcripts still only record the old model (batchTwo has no PLANNER_RESPONSE yet).
+        yield* writeTranscript(singleWorker, [
+          { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", model: "gemini-test-low" },
+        ]);
+        yield* writeTranscript(batchOne, [
+          { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", model: "gemini-test-low" },
+        ]);
+        yield* writeTranscript(classicChild, [
+          { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", model: "gemini-test-classic" },
+        ]);
+
+        const writeMembers = (members: Record<string, unknown>) =>
+          writeJson([ROOT, ".system_generated", "swarm", "members.json"], { members });
+        const readModel = (nativeTaskId: string, childSessionId?: string) =>
+          readAntigravitySubagentTranscript({
+            profileDirectory: profile,
+            rootSessionId: ROOT,
+            nativeTaskId,
+            ...(childSessionId === undefined ? {} : { childSessionId }),
+            launch: { title: null, prompt: "" },
+            siblings: [],
+          }).pipe(Effect.map(({ model }) => model));
+
+        // Parked workers switched via `swarm action: "model"` immediately reflect `applied_model`.
+        yield* writeMembers({
+          coordinator: {
+            conversation_id: ROOT,
+            role: "coordinator",
+            wake_mode: "working",
+            applied_model: "gemini-test-high",
+          },
+          solo: {
+            conversation_id: singleWorker,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            model: "gemini-test-high",
+            desired_model: "gemini-test-high",
+            applied_model: "gemini-test-high",
+          },
+          "group-1": {
+            conversation_id: batchOne,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            model: "gemini-test-high",
+            desired_model: "gemini-test-high",
+            applied_model: "gemini-test-high",
+          },
+          "group-2": {
+            conversation_id: batchTwo,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            model: "gemini-test-high",
+            desired_model: "gemini-test-high",
+            applied_model: "gemini-test-high",
+          },
+        });
+
+        expect(yield* readModel("call_swarm_solo")).toBe("gemini-test-high");
+        expect(yield* readModel("call_swarm_unknown", singleWorker)).toBe("gemini-test-high");
+        expect(yield* readModel("call_swarm_batch")).toBe("gemini-test-high");
+        expect(yield* readModel("call_classic")).toBe("gemini-test-classic");
+
+        const atWork = yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_swarm_solo", "call_swarm_batch", "call_classic"],
+        });
+        expect(atWork.parked.toSorted()).toEqual(["call_swarm_batch", "call_swarm_solo"]);
+        expect(atWork.atWork).toEqual(["call_classic"]);
+        expect(atWork.models).toEqual(
+          new Map([
+            ["call_swarm_solo", "gemini-test-high"],
+            ["call_swarm_batch", "gemini-test-high"],
+          ]),
+        );
+
+        const detached = yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        });
+        const detachedById = new Map(detached.map((child) => [child.nativeTaskId, child]));
+        expect(detachedById.get("call_swarm_solo")).toMatchObject({
+          parked: true,
+          model: "gemini-test-high",
+        });
+        expect(detachedById.get("call_swarm_batch")).toMatchObject({
+          parked: true,
+          model: "gemini-test-high",
+        });
+        expect(detachedById.get("call_classic")?.model).toBeUndefined();
+
+        // Pending switch (`desired_model` ahead of `applied_model`) reports `applied_model`;
+        // fallback to `model` applies only when `applied_model` is unset, and `desired_model` alone is ignored.
+        yield* writeMembers({
+          solo: {
+            conversation_id: singleWorker,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            model: "gemini-test-high",
+            desired_model: "gemini-test-high",
+            applied_model: "gemini-test-low",
+          },
+          "group-1": {
+            conversation_id: batchOne,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            applied_model: null,
+            model: "gemini-test-mid",
+          },
+          "group-2": {
+            conversation_id: batchTwo,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            model: "gemini-test-mid",
+          },
+        });
+        expect(yield* readModel("call_swarm_solo")).toBe("gemini-test-low");
+        expect(yield* readModel("call_swarm_batch")).toBe("gemini-test-mid");
+
+        yield* writeMembers({
+          solo: {
+            conversation_id: singleWorker,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            applied_model: "",
+            desired_model: "gemini-test-high",
+            model: "gemini-test-high",
+          },
+        });
+        expect(yield* readModel("call_swarm_solo")).toBe("gemini-test-low");
+
+        // Mixed-model swarm batch still reports undefined instead of fabricating agreement.
+        yield* writeMembers({
+          "group-1": {
+            conversation_id: batchOne,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            applied_model: "gemini-test-high",
+          },
+          "group-2": {
+            conversation_id: batchTwo,
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            applied_model: "gemini-test-low",
+          },
+        });
+        expect(yield* readModel("call_swarm_batch")).toBeUndefined();
+        const mixedWork = yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_swarm_batch"],
+        });
+        expect(mixedWork.models).toBeUndefined();
+        const mixedDetached = yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        });
+        expect(
+          mixedDetached.find((child) => child.nativeTaskId === "call_swarm_batch")?.model,
+        ).toBeUndefined();
+      }),
+  );
 });

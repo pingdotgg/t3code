@@ -3065,6 +3065,191 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "updates displayed models for parked single and batch swarm workers after in-place model switches and on adoption",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-swarm-model-");
+        const soloId = "worker-solo";
+        const batchOne = "worker-batch-1";
+        const batchTwo = "worker-batch-2";
+        const oldStep = tStep(1, "PLANNER_RESPONSE", "Standing by.", {
+          model: "gemini-test-old",
+        });
+        const seedBatchMember = (
+          convId: string,
+          label: string,
+          toolCallId: string,
+          args: Record<string, unknown>,
+          brief: string,
+        ) =>
+          Effect.all([
+            profile.writeJson(SESSION_ID, "subagents", `${convId}.json`, {
+              conversationId: convId,
+              subagentDescriptor: { typeName: "self", role: `Swarm Worker (${label})` },
+              state: "SUBAGENT_STATE_ALIVE",
+            }),
+            profile.writeJson(convId, "messages", "launch.json", {
+              sender: SESSION_ID,
+              content: brief,
+              sourceMetadata: {
+                tool: {
+                  conversationId: SESSION_ID,
+                  toolCall: {
+                    id: toolCallId,
+                    name: "swarm",
+                    argumentsJson: encodeJson(args),
+                  },
+                },
+              },
+            }),
+            profile.writeTranscript(convId, [tStep(0, "SYSTEM_MESSAGE", brief), oldStep]),
+          ]).pipe(Effect.asVoid);
+
+        yield* seedBatchMember(
+          soloId,
+          "author",
+          "call_swarm_author",
+          { action: "add", name: "author", brief: "Solo task", model: "gemini-test-low" },
+          "Solo task",
+        );
+        yield* seedBatchMember(
+          batchOne,
+          "group-1",
+          "call_swarm_batch",
+          { action: "add", name: "group", n: 2, brief: "Batch task", model: "gemini-test-low" },
+          "Batch task",
+        );
+        yield* seedBatchMember(
+          batchTwo,
+          "group-2",
+          "call_swarm_batch",
+          { action: "add", name: "group", n: 2, brief: "Batch task", model: "gemini-test-low" },
+          "Batch task",
+        );
+        const writeRoster = (soloModel: string, batchOneModel: string, batchTwoModel: string) =>
+          profile.writeJson(SESSION_ID, "swarm", "members.json", {
+            title: "Swarm model test",
+            members: {
+              coordinator: {
+                conversation_id: SESSION_ID,
+                role: "coordinator",
+                wake_mode: "working",
+                applied_model: "gemini-test-high",
+              },
+              author: {
+                conversation_id: soloId,
+                role: "worker",
+                desired_state: "RUNNING",
+                phase: "RUNNING",
+                wake_mode: "mentions",
+                model: soloModel,
+                desired_model: soloModel,
+                applied_model: soloModel,
+              },
+              "group-1": {
+                conversation_id: batchOne,
+                role: "worker",
+                desired_state: "RUNNING",
+                phase: "RUNNING",
+                wake_mode: "mentions",
+                model: batchOneModel,
+                desired_model: batchOneModel,
+                applied_model: batchOneModel,
+              },
+              "group-2": {
+                conversation_id: batchTwo,
+                role: "worker",
+                desired_state: "RUNNING",
+                phase: "RUNNING",
+                wake_mode: "mentions",
+                model: batchTwoModel,
+                desired_model: batchTwoModel,
+                applied_model: batchTwoModel,
+              },
+            },
+          });
+
+        // Start parked on gemini-test-low; Turn 1 adopts both the single worker and the 2-worker batch.
+        yield* writeRoster("gemini-test-low", "gemini-test-low", "gemini-test-low");
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [
+              u.tc("call_status", "Run swarm", "other", "completed", { action: "status" }),
+            ],
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("check swarm");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const latestByTask = (taskId: string) =>
+          agy.harness
+            .eventsOf("subagent.updated")
+            .findLast((e) => e.subagent.nativeTaskRef?.nativeId === taskId);
+        assert.deepInclude(latestByTask("call_swarm_author")?.subagent, {
+          status: "idle",
+          parked: true,
+          model: "gemini-test-low",
+        });
+        assert.deepInclude(latestByTask("call_swarm_batch")?.subagent, {
+          status: "idle",
+          parked: true,
+          model: "gemini-test-low",
+        });
+
+        // Turn 2 switches models in-place via `swarm action: "model"` while workers stay parked on old transcripts.
+        const turn2 = yield* agy.thread.startTurn("switch models");
+        yield* writeRoster("gemini-test-high", "gemini-test-high", "gemini-test-high");
+        yield* agy.send(
+          u.tc("call_switch_models", "Run swarm", "other", "completed", {
+            action: "model",
+            name: "all",
+            model: "gemini-test-high",
+          }),
+        );
+        const switchedAuthor = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            e.subagent.model === "gemini-test-high",
+        );
+        const switchedBatch = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.subagent.nativeTaskRef?.nativeId === "call_swarm_batch" &&
+            e.subagent.model === "gemini-test-high",
+        );
+        assert.equal(switchedAuthor.sessionScoped, true);
+        assert.deepInclude(switchedAuthor.subagent, { status: "idle", parked: true });
+        assert.equal(switchedBatch.sessionScoped, true);
+        assert.deepInclude(switchedBatch.subagent, { status: "idle", parked: true });
+
+        yield* agy.send(u.msg("Switched all workers to gemini-test-high."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.releaseSteer;
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+
+        // Between turns, the parked-subagent poller picks up a roster model switch without waking a run.
+        yield* writeRoster("gemini-test-mid", "gemini-test-high", "gemini-test-low");
+        yield* agy.pollParkedSubagents;
+        const polledAuthor = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.sessionScoped === true &&
+            e.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            e.subagent.model === "gemini-test-mid",
+        );
+        assert.deepInclude(polledAuthor.subagent, { status: "idle", parked: true });
+        // Mixed-model batch does not fabricate an update; no continuation run was offered.
+        assert.equal(latestByTask("call_swarm_batch")?.subagent.model, "gemini-test-high");
+        assert.isEmpty(agy.offers);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { ending: "Stop", cancels: 1, status: "interrupted" },
     { ending: "a new message", cancels: 0, status: "interrupted" },
