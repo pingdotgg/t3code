@@ -1224,7 +1224,7 @@ export const IssuesView = Html.component({
             description: m(msg("Update this environment's T3 Code server to browse issues.")),
           })
         : Option.isNone(held) && loading
-          ? ListGhost(h, { label: m(msg("Loading pull requests")) })
+          ? ListGhost(h, { label: m(msg("Loading issues")) })
           : Option.isNone(held) && listError !== null
             ? Empty(h, {
                 icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
