@@ -401,7 +401,9 @@ function OptionMenuRow(props: {
 }) {
   const gt = useGT();
   const { descriptor, traits } = props;
+  const picker = use(DockedPickerContext);
   const [open, setOpen] = useState(false);
+  if (!picker.open && open) setOpen(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
@@ -691,8 +693,10 @@ function PermissionsMenu(props: {
   onChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
+  const picker = use(DockedPickerContext);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  if (!picker.open && menuOpen) setMenuOpen(false);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
   const CurrentIcon = current.icon;

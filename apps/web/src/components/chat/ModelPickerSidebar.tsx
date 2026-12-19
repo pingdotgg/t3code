@@ -164,14 +164,22 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     if (!content) {
       return;
     }
-    const selectedItem = Array.from(
-      content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
-    ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
-    if (!selectedItem) {
-      setSelectedIndicatorTop(null);
+    const measure = () => {
+      const selectedItem = Array.from(
+        content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
+      ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
+      setSelectedIndicatorTop(
+        selectedItem ? selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10 : null,
+      );
+    };
+    if (content.getClientRects().length > 0) {
+      measure();
       return;
     }
-    setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
+    // A kept-mounted picker reopens hidden for one commit, where every offset reads 0.
+    const view = content.ownerDocument.defaultView ?? window;
+    const frame = view.requestAnimationFrame(measure);
+    return () => view.cancelAnimationFrame(frame);
   }, [
     // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
     props.instanceEntries,
