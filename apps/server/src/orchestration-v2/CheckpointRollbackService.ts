@@ -448,6 +448,9 @@ export const layer: Layer.Layer<
         modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
         expectedDriver,
+        ...(runsToRollback.length === 0 || providerThread.nativeThreadRef?.nativeId == null
+          ? {}
+          : { initialRollbackCheckpointId: checkpoint.id }),
         ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
         ...(providerThread.nativeThreadRef?.nativeId == null
           ? {}
