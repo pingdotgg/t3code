@@ -5399,6 +5399,8 @@
   "897828fd7229e34a": "Grok、Composer 和 Auto 使用此额度。",
   "d434264a12bbb47c": "其他模型",
   "8fd193dc021bfb86": "Claude、GPT 和 Gemini 等第三方模型的用量额度。",
+  "e20c080e1e45a3f1": "支出",
+  "e905ab928b6dcf73": ["本计费周期的支出与 ", ["provider"], " 支出限额。"],
   "0f3a7823d6ec8641": [["environment"], " 上的 ", ["provider"]],
   "bab82f0afb2e27af": "允许访问用量以显示此智能体的限额。",
   "8d4299c18369f2e4": "此账户没有订阅限制。",
