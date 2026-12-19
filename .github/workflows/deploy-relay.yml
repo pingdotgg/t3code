@@ -41,36 +41,34 @@ jobs:
           filter: blob:none
           sparse-checkout: .github/workflows/deploy-relay.yml
 
-      # Diff from the last successful run, not the push's before: the concurrency
-      # group drops a pending run when a newer one queues, and its changes must
-      # not be skipped with it.
+      # Runs are serialized, so the newest earlier run is the last thing that could
+      # have touched production. Skip only when it succeeded and no relay input
+      # changed since its commit; a cancelled (displaced) or failed run, or any
+      # error here, plans.
       - name: Detect relay input changes
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.sha }}
-          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          set -uo pipefail
+          relevant=true
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            previous=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-relay.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq "[.workflow_runs[] | select(.run_number < ${RUN_NUMBER})][0] | select(.conclusion == \"success\") | .head_sha")
+            if [ -n "$previous" ] &&
+              git fetch --no-tags --depth=1 --filter=blob:none origin "$previous" &&
+              git diff --quiet --no-renames "$previous" "$HEAD_SHA" -- \
+                infra/relay packages/client-runtime packages/contracts packages/shared \
+                package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json vite.config.ts \
+                .github/workflows/deploy-relay.yml; then
+              relevant=false
+            fi
           fi
-          base_sha=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-relay.yml/runs?branch=main&status=success&per_page=20" \
-            --jq "[.workflow_runs[] | select(.id != ${RUN_ID})][0].head_sha // empty" || true)
-          if [ -z "$base_sha" ] || ! git fetch --no-tags --depth=1 --filter=blob:none origin "$base_sha"; then
-            echo "Last deployed commit unavailable; failing open."
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --name-only --no-renames "$base_sha" "$HEAD_SHA" | grep -Eq '^(infra/relay/|packages/(client-runtime|contracts|shared)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|vite\.config\.ts$|\.github/workflows/deploy-relay\.yml$)'; then
-            echo "Relay inputs changed since ${base_sha}."
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No relay inputs changed since ${base_sha}; skipping plan and deploy."
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "Base commit: ${previous:-none}; relay inputs changed: ${relevant}"
+          echo "relevant=${relevant}" >> "$GITHUB_OUTPUT"
 
       - name: Publish skipped relay deploy commit status
         if: steps.diff.outputs.relevant == 'false'
