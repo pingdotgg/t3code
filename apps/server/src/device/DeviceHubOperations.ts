@@ -14,6 +14,9 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
+// expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
+// failure response, which carries the serial needed to stop that emulator, arrives.
+const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
 // The hub's Android shutdown waits up to 30 s for the emulator to leave adb after the kill.
 const ANDROID_SHUTDOWN_TIMEOUT = Duration.seconds(45);
@@ -366,7 +369,11 @@ export const makeDeviceHubOperations = (options: {
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+    ).pipe(
+      Effect.flatMap((request) =>
+        hubJson(request, HubActionResult, "boot", HUB_BOOT_REQUEST_TIMEOUT),
+      ),
+    );
     if (!result.ok) {
       // Keep the hub's launch command and nested failure available to agents for recovery.
       const diagnostics = [

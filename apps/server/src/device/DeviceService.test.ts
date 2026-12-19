@@ -2555,62 +2555,93 @@ it.effect("stops the emulator its failed boot left running", () =>
   }),
 );
 
+const failedBoot = (options: {
+  readonly hubWait: Effect.Effect<void>;
+  readonly devices: Effect.Effect<string>;
+}) => {
+  const avd: DeviceHost.HostDevice = {
+    id: "Pixel_API_35",
+    name: "Pixel API 35",
+    version: "Android 15",
+    platform: "android",
+    booted: false,
+    physical: false,
+  };
+  const shutdowns: string[] = [];
+  const operations = makeDeviceHubOperations({
+    hostId: LOCAL_DEVICE_HOST_ID,
+    origin: "http://device.test",
+    http: HttpClient.make((request) =>
+      Effect.gen(function* () {
+        if (new URL(request.url).pathname === "/api/devices/shutdown") {
+          if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
+          shutdowns.push(new TextDecoder().decode(request.body.body));
+          return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        }
+        yield* options.hubWait;
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            ok: false,
+            id: "emulator-5554",
+            serial: "emulator-5554",
+            error: `Failed while waiting for ${avd.id} to come online`,
+          }),
+        );
+      }),
+    ),
+    run: () =>
+      Effect.map(options.devices, (devices) => ({
+        code: 0,
+        stdout: `List of devices attached\n${devices}`,
+        stderr: "",
+      })),
+    platformAvailable: () => Effect.succeed(true),
+  });
+  return {
+    boot: operations.boot(avd),
+    shutdowns: () => shutdowns.map((body) => decodeJson(body)),
+  };
+};
+
 it.effect("stops a failed boot's emulator only once adb lists it", () =>
   Effect.gen(function* () {
-    const avd: DeviceHost.HostDevice = {
-      id: "Pixel_API_35",
-      name: "Pixel API 35",
-      version: "Android 15",
-      platform: "android",
-      booted: false,
-      physical: false,
-    };
     let registered = false;
-    const shutdowns: string[] = [];
     const firstListing = yield* Deferred.make<void>();
-    const operations = makeDeviceHubOperations({
-      hostId: LOCAL_DEVICE_HOST_ID,
-      origin: "http://device.test",
-      http: HttpClient.make((request) =>
-        Effect.sync(() => {
-          if (new URL(request.url).pathname === "/api/devices/shutdown") {
-            if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
-            shutdowns.push(new TextDecoder().decode(request.body.body));
-            return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
-          }
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              ok: false,
-              id: "emulator-5554",
-              serial: "emulator-5554",
-              error: `Failed while waiting for ${avd.id} to come online`,
-            }),
-          );
-        }),
+    const { boot, shutdowns } = failedBoot({
+      hubWait: Effect.void,
+      devices: Deferred.succeed(firstListing, undefined).pipe(
+        Effect.map(() => (registered ? "emulator-5554\toffline\n" : "")),
       ),
-      run: () =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(firstListing, undefined);
-          return {
-            code: 0,
-            stdout: `List of devices attached\n${registered ? "emulator-5554\toffline\n" : ""}`,
-            stderr: "",
-          };
-        }),
-      platformAvailable: () => Effect.succeed(true),
     });
-    const booting = yield* Effect.forkChild(operations.boot(avd));
+    const booting = yield* Effect.forkChild(boot);
     yield* Deferred.await(firstListing);
     yield* TestClock.adjust(Duration.millis(1_500));
-    expect(shutdowns).toEqual([]);
+    expect(shutdowns()).toEqual([]);
 
     registered = true;
     yield* TestClock.adjust(Duration.millis(1_500));
     const error = yield* Effect.flip(Fiber.join(booting));
     expect(error._tag).toBe("DeviceBootError");
-    expect(shutdowns.map((body) => decodeJson(body))).toEqual([
-      { platform: "android", id: "emulator-5554" },
-    ]);
+    expect(shutdowns()).toEqual([{ platform: "android", id: "emulator-5554" }]);
+  }),
+);
+
+it.effect("stops the emulator when the hub's own 180 s adb wait times out", () =>
+  Effect.gen(function* () {
+    const bootStarted = yield* Deferred.make<void>();
+    const { boot, shutdowns } = failedBoot({
+      hubWait: Deferred.succeed(bootStarted, undefined).pipe(
+        Effect.andThen(Effect.sleep(Duration.seconds(185))),
+      ),
+      devices: Effect.succeed("emulator-5554\tunauthorized\n"),
+    });
+    const booting = yield* Effect.forkChild(boot);
+    yield* Deferred.await(bootStarted);
+    yield* TestClock.adjust(Duration.seconds(185));
+    yield* TestClock.adjust(Duration.seconds(5));
+    const error = yield* Effect.flip(Fiber.join(booting));
+    expect(error._tag).toBe("DeviceBootError");
+    expect(shutdowns()).toEqual([{ platform: "android", id: "emulator-5554" }]);
   }),
 );
