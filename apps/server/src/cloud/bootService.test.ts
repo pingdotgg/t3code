@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -109,6 +110,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    onCommand?: (command: string) => void;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -123,6 +125,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
       commands.push(command);
+      control.onCommand?.(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
         command === "systemctl --user stop t3code.service" ||
@@ -165,7 +168,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           control.task.enabled = input.args.includes("/ENABLE");
         }
         if (input.args[0] === "/Delete") delete control.task;
-        if (input.args[0] === "/End") control.launcher?.close();
+        // Ending a task that is not registered does not reach a launcher it started.
+        if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
       if (
         !failed &&
@@ -1162,6 +1166,29 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
+    }),
+  );
+
+  it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      delete control.task;
+      const ended = Promise.withResolvers<void>();
+      control.onCommand = (command) => {
+        if (command === `${SCHTASKS} /End /TN t3code-PC-theo`) ended.resolve();
+      };
+
+      const install = yield* service.install().pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.promise(() => ended.promise);
+      yield* TestClock.adjust(Duration.seconds(121));
+      const exit = yield* Fiber.join(install);
+      launcher.close();
+
+      expect(exit).toMatchObject({ _tag: "Success" });
     }),
   );
 
