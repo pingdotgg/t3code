@@ -28,13 +28,16 @@ const excludedThreadSql = (alias: string) => `
       json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
       OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
-      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR (
+        json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(${alias}.payload_json, '$.pinnedAt') IS NULL
+      )
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
   )
 `;
 
-/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+/** Threads eligible for thread search (not archived, deleted, unpinned delegate, subagent, side chat, workflow step, or departed). */
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
@@ -45,7 +48,10 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
     json_valid(${alias}.payload_json) IS 1
     AND (
       json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
-      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR (
+        json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(${alias}.payload_json, '$.pinnedAt') IS NULL
+      )
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )
   )
@@ -53,7 +59,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
 
 /**
  * Exclude attachment placeholders, generated notices, and non-searchable threads
- * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
+ * (subagents, unpinned remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
 export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
@@ -573,3 +579,49 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
     }),
   );
 });
+
+/**
+ * Backfill each available index for delegates pinned before the upgrade.
+ * Pinning later goes through the thread include triggers.
+ */
+export const indexPinnedDelegateMessages = Effect.fn("MessageSearchIndex.indexPinnedDelegates")(
+  function* (sql: SqlClient.SqlClient) {
+    const pinnedDelegates = sql.literal(`
+      SELECT threads.thread_id FROM orchestration_v2_projection_threads AS threads
+      WHERE json_valid(threads.payload_json)
+        AND json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
+        AND json_extract(threads.payload_json, '$.pinnedAt') IS NOT NULL
+    `);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        for (const name of [
+          "orchestration_v2_message_search",
+          "orchestration_v2_message_cjk_search",
+        ]) {
+          if (!(yield* hasTable(sql, name))) continue;
+          const cjk = name === "orchestration_v2_message_cjk_search";
+          const text = cjk ? sql`messages.cjk_bigrams` : (yield* indexedText(sql))("messages");
+          const hasText = cjk
+            ? sql`messages.cjk_bigrams IS NOT NULL`
+            : sql`json_extract(messages.payload_json, '$.text') IS NOT NULL`;
+          yield* sql`
+            DELETE FROM ${sql(name)}
+            WHERE rowid IN (
+              SELECT messages.rowid FROM orchestration_v2_projection_messages AS messages
+              WHERE messages.thread_id IN (${pinnedDelegates}) AND messages.streaming = 0
+                ${cjk ? sql`AND ${hasText}` : sql``}
+            )
+          `;
+          yield* sql`
+            INSERT INTO ${sql(name)} (rowid, text)
+            SELECT messages.rowid, ${text}
+            FROM orchestration_v2_projection_messages AS messages
+            WHERE messages.thread_id IN (${pinnedDelegates})
+              AND ${indexedMessageCondition(sql)}
+              AND ${hasText}
+          `;
+        }
+      }),
+    );
+  },
+);
