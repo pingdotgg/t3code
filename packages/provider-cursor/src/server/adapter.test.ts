@@ -1795,6 +1795,7 @@ describe("CursorAdapter", () => {
                 command: "node",
                 args: ["--enable-source-maps", "${workspaceFolder}/server.mjs"],
                 env: { ROOT: "${workspaceFolder}", TOKEN: "${env:DOCS_TOKEN}" },
+                skills: "auto",
               },
               docs: {
                 url: "https://docs.example/${workspaceFolderBasename}",
@@ -1868,6 +1869,7 @@ describe("CursorAdapter", () => {
           command: "node",
           args: ["--enable-source-maps", "${workspaceFolder}/server.mjs"],
           env: { ROOT: "${workspaceFolder}", TOKEN: "docs-token", ...env },
+          skills: "auto",
         };
         const expectedServers = {
           repro: {

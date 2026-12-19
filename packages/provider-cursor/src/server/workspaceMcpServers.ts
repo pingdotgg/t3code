@@ -30,6 +30,7 @@ const CursorMcpFile = Schema.Struct({
         env: Schema.optional(StringRecord),
         cwd: Schema.optional(Schema.String),
         startupTimeoutSec: Schema.optional(Schema.Number),
+        skills: Schema.optional(Schema.Literals(["approve", "auto", "disabled"])),
       }),
       Schema.Struct({
         type: Schema.optional(Schema.Literals(["http", "sse"])),
