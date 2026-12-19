@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -120,7 +121,16 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
+    operation: Schema.Literals([
+      "readLink",
+      "makeDirectory",
+      "readDirectory",
+      "readFile",
+      "writeFile",
+      "rename",
+      "remove",
+      "symlink",
+    ]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -259,12 +269,120 @@ const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(fun
   }
 });
 
+// The shadow home records, per entry, the link target T3 itself created. Stale removal is limited
+// to links listed there that still point at the recorded target, so a link T3 did not create (even
+// one that happens to point into the previous shared home) is never touched.
+const OWNED_LINKS_MANIFEST_NAME = ".t3-owned-links.json";
+const OWNED_LINKS_TEMP_NAME = `${OWNED_LINKS_MANIFEST_NAME}.tmp`;
+// Shadow-local bookkeeping; never shared with, or taken from, the shared home.
+const isOwnedLinksBookkeeping = (entryName: string) =>
+  entryName === OWNED_LINKS_MANIFEST_NAME || entryName === OWNED_LINKS_TEMP_NAME;
+
+type OwnedLinks = Readonly<Record<string, string>>;
+
+const OwnedLinksFromJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const decodeOwnedLinks = Schema.decodeEffect(OwnedLinksFromJson);
+
+const readOwnedLinks = Effect.fn("CodexHomeLayout.readOwnedLinks")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+}): Effect.fn.Return<OwnedLinks, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const manifestPath = path.join(input.effectiveHomePath, OWNED_LINKS_MANIFEST_NAME);
+  const raw = yield* input.fileSystem.readFileString(manifestPath).pipe(
+    Effect.map((content): string | undefined => content),
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeed<string | undefined>(undefined)
+          : new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "readFile",
+              path: manifestPath,
+              entryName: OWNED_LINKS_MANIFEST_NAME,
+              cause,
+            }),
+    }),
+  );
+  if (raw === undefined) return {};
+  // An unreadable manifest claims nothing, so nothing is removed on its account.
+  return yield* decodeOwnedLinks(raw).pipe(Effect.orElseSucceed((): OwnedLinks => ({})));
+});
+
+const writeOwnedLinks = Effect.fn("CodexHomeLayout.writeOwnedLinks")(function* (input: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly sharedHomePath: string;
+  readonly effectiveHomePath: string;
+  readonly previous: OwnedLinks;
+  readonly next: OwnedLinks;
+}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+  const path = yield* Path.Path;
+  const serialize = (links: OwnedLinks) =>
+    JSON.stringify(
+      Object.fromEntries(Object.entries(links).toSorted(([a], [b]) => (a < b ? -1 : 1))),
+    );
+  const content = serialize(input.next);
+  if (content === serialize(input.previous)) return;
+  const manifestPath = path.join(input.effectiveHomePath, OWNED_LINKS_MANIFEST_NAME);
+  const tempPath = path.join(input.effectiveHomePath, OWNED_LINKS_TEMP_NAME);
+  const fail =
+    (operation: "writeFile" | "rename", failedPath: string) =>
+    (cause: PlatformError.PlatformError) =>
+      new CodexShadowHomeFileSystemError({
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        operation,
+        path: failedPath,
+        entryName: OWNED_LINKS_MANIFEST_NAME,
+        cause,
+      });
+  // Write the whole replacement beside the manifest, then rename it over, so a failed write
+  // leaves the previous manifest intact.
+  yield* input.fileSystem
+    .writeFileString(tempPath, content)
+    .pipe(Effect.catchTags({ PlatformError: fail("writeFile", tempPath) }));
+  yield* input.fileSystem
+    .rename(tempPath, manifestPath)
+    .pipe(Effect.catchTags({ PlatformError: fail("rename", manifestPath) }));
+});
+
+const removeStaleOwnedSymlink = Effect.fn("CodexHomeLayout.removeStaleOwnedSymlink")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly ownedTarget: string;
+    readonly entryName: string;
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const link = path.join(input.effectiveHomePath, input.entryName);
+    const state = yield* readLinkState({ ...input, linkPath: link });
+    if (state._tag !== "Symlink") return;
+    if (path.resolve(path.dirname(link), state.target) !== input.ownedTarget) return;
+    yield* input.fileSystem.remove(link).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: link,
+            entryName: input.entryName,
+            cause,
+          }),
+      }),
+    );
+  },
+);
+
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
   readonly entryName: string;
-}): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+}): Effect.fn.Return<boolean, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
@@ -333,10 +451,11 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       // Codex deletes a thread lock on release, so one that is left may still guard a live
       // writer. Keep the local directory until a later setup finds none.
       if (lockNames.some((name) => name.endsWith(".lock") && name !== ".coordination.lock")) {
-        return yield* Effect.logWarning(
+        yield* Effect.logWarning(
           "Codex shadow home still has thread writer locks; it will share them on a later setup.",
           { path: link },
         );
+        return false;
       }
     }
 
@@ -353,11 +472,13 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           }),
       }),
     );
-    return yield* createLink;
+    yield* createLink;
+    return true;
   }
 
   if (state._tag === "Missing") {
-    return yield* createLink;
+    yield* createLink;
+    return true;
   }
 
   const resolvedExisting = path.resolve(path.dirname(link), state.target);
@@ -376,7 +497,9 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
       }),
     );
     yield* createLink;
+    return true;
   }
+  return false;
 });
 
 const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsPrivate")(
@@ -468,6 +591,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     if (
       !isPrivateEntryName(entryName) &&
       !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !isOwnedLinksBookkeeping(entryName) &&
       !SQLITE_ENTRY_PATTERN.test(entryName)
     ) {
       entries.add(entryName);
@@ -489,44 +613,109 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { discard: true },
   );
 
-  const isWindows = yield* HostProcess.isWindows;
-  yield* Effect.forEach(
-    entries,
-    (entryName) => {
-      if (isPrivateEntryName(entryName)) {
-        return Effect.void;
-      }
-      const linked = ensureSymlink({
-        fileSystem,
-        sharedHomePath: layout.sharedHomePath,
-        effectiveHomePath,
-        entryName,
-      });
-      // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
-      // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
-      return isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
-        ? linked.pipe(
-            Effect.catchIf(
-              (error) =>
-                error._tag === "CodexShadowHomeEntryConflictError" ||
-                (error._tag === "CodexShadowHomeFileSystemError" && error.operation === "symlink"),
-              (error) =>
-                Effect.logDebug("Codex shadow home entry is not shared.", {
-                  entryName,
-                  detail: error.message,
-                }),
-            ),
-          )
-        : linked;
-    },
-    { discard: true },
-  );
-
-  yield* ensureShadowAuthIsPrivate({
+  // Links T3 created earlier for entries absent from the new shared home must not keep pointing
+  // into the previous one. Only links recorded in the ownership manifest are considered.
+  const previousOwned = yield* readOwnedLinks({
     fileSystem,
     sharedHomePath: layout.sharedHomePath,
     effectiveHomePath,
   });
+  const nextOwned: Record<string, string> = { ...previousOwned };
+  const createdNow: string[] = [];
+  for (const [entryName, ownedTarget] of Object.entries(previousOwned)) {
+    if (entries.has(entryName) || isPrivateEntryName(entryName)) {
+      continue;
+    }
+    // Whether removed or no longer ours, the entry is dropped from the manifest.
+    yield* removeStaleOwnedSymlink({
+      fileSystem,
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+      ownedTarget,
+      entryName,
+    });
+    delete nextOwned[entryName];
+  }
+
+  // Links created before a later step fails stay on disk, so their ownership is persisted
+  // whether or not the rest of materialization succeeds.
+  const isWindows = yield* HostProcess.isWindows;
+  const materializeLinks = Effect.gen(function* () {
+    yield* Effect.forEach(
+      entries,
+      (entryName) => {
+        if (isPrivateEntryName(entryName)) {
+          return Effect.void;
+        }
+        const linked = ensureSymlink({
+          fileSystem,
+          sharedHomePath: layout.sharedHomePath,
+          effectiveHomePath,
+          entryName,
+        }).pipe(
+          Effect.map((created) => {
+            if (created) {
+              nextOwned[entryName] = path.join(layout.sharedHomePath, entryName);
+              createdNow.push(entryName);
+            }
+          }),
+        );
+        // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
+        // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
+        const tolerated =
+          isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
+            ? linked.pipe(
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "CodexShadowHomeEntryConflictError" ||
+                    (error._tag === "CodexShadowHomeFileSystemError" &&
+                      error.operation === "symlink"),
+                  (error) =>
+                    Effect.logDebug("Codex shadow home entry is not shared.", {
+                      entryName,
+                      detail: error.message,
+                    }),
+                ),
+              )
+            : linked;
+        // Creating the link and recording it must not be split by an interruption, or the
+        // finalizer would see a link on disk that it has no record of.
+        return tolerated.pipe(Effect.uninterruptible);
+      },
+      { discard: true },
+    );
+
+    yield* ensureShadowAuthIsPrivate({
+      fileSystem,
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+    });
+  });
+  // Runs on success, failure and interruption alike, so every link created by this call is
+  // either recorded as owned or removed. A setup error keeps precedence over a write error.
+  const persistOwnership = Effect.gen(function* () {
+    const persisted = yield* Effect.exit(
+      writeOwnedLinks({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        previous: previousOwned,
+        next: nextOwned,
+      }),
+    );
+    if (Exit.isFailure(persisted)) {
+      // Links that cannot be recorded would stay untracked for good, so remove them; the next
+      // setup recreates and records them.
+      yield* Effect.forEach(
+        createdNow,
+        (entryName) =>
+          fileSystem.remove(path.join(effectiveHomePath, entryName)).pipe(Effect.ignore),
+        { discard: true },
+      );
+      return yield* persisted;
+    }
+  });
+  yield* materializeLinks.pipe(Effect.onExit(() => Effect.uninterruptible(persistOwnership)));
 });
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {

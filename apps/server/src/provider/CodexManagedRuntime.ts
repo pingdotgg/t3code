@@ -59,6 +59,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     config.stateDir,
     options.instanceId,
     options.config,
+    options.environment,
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
   const resolve = Effect.gen(function* () {

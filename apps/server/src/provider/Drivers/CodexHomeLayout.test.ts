@@ -1,13 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { CodexSettings } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveManagedCodexHomeLayout } from "../CodexManagedHome.ts";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
@@ -303,6 +306,259 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
         }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "drops only the shadow links T3 created for a previous shared home",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const oldHome = yield* makeTempDir("t3code-codex-old-home-");
+          const newHome = yield* makeTempDir("t3code-codex-new-home-");
+          const elsewhere = yield* makeTempDir("t3code-codex-elsewhere-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(oldHome, "config.toml"), 'model = "old"\n');
+          yield* writeTextFile(path.join(oldHome, "rules.md"), "old\n");
+          yield* writeTextFile(path.join(elsewhere, "hooks.json"), "{}\n");
+          yield* writeTextFile(path.join(newHome, "rules.md"), "new\n");
+
+          const materialize = (homePath: string) =>
+            resolveCodexHomeLayout(
+              decodeCodexSettings({ homePath, shadowHomePath: shadowHome }),
+            ).pipe(Effect.flatMap(materializeCodexShadowHome));
+
+          // A link the user created themselves, pointing into the old home before T3 ran.
+          yield* writeTextFile(path.join(oldHome, "notes.md"), "notes\n");
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(
+            path.join(oldHome, "notes.md"),
+            path.join(shadowHome, "notes.md"),
+          );
+
+          yield* materialize(oldHome);
+          yield* writeTextFile(path.join(shadowHome, "local-note.txt"), "keep\n");
+          yield* fileSystem.symlink(
+            path.join(elsewhere, "hooks.json"),
+            path.join(shadowHome, "hooks.json"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(oldHome, "config.toml"),
+          );
+
+          // Re-materializing against the same home keeps every link.
+          yield* materialize(oldHome);
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(oldHome, "config.toml"),
+          );
+
+          yield* materialize(newHome);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "rules.md"))).toBe(
+            path.join(newHome, "rules.md"),
+          );
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "hooks.json"))).toBe(
+            path.join(elsewhere, "hooks.json"),
+          );
+          // The user-created link into the old home is not T3's to remove.
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "notes.md"))).toBe(
+            path.join(oldHome, "notes.md"),
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
+            "keep\n",
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps the ownership manifest shadow-local and replaces it atomically",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-manifest-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-manifest-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          // A shared home that was itself a shadow home carries its own bookkeeping files.
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), "x\n");
+          yield* writeTextFile(path.join(sharedHome, ".t3-owned-links.json"), '{"keep":"me"}');
+          yield* writeTextFile(path.join(sharedHome, ".t3-owned-links.json.tmp"), "{}");
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout);
+
+          expect(
+            yield* fileSystem.readFileString(path.join(sharedHome, ".t3-owned-links.json")),
+          ).toBe('{"keep":"me"}');
+          const manifest = path.join(shadowHome, ".t3-owned-links.json");
+          expect(yield* fileSystem.readLink(manifest).pipe(Effect.result)).toMatchObject({
+            _tag: "Failure",
+          });
+          const owned = JSON.parse(yield* fileSystem.readFileString(manifest));
+          expect(owned).toMatchObject({ "config.toml": path.join(sharedHome, "config.toml") });
+          expect(owned).not.toHaveProperty(".t3-owned-links.json");
+          expect(yield* fileSystem.exists(path.join(shadowHome, ".t3-owned-links.json.tmp"))).toBe(
+            false,
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "retains ownership of links created before a later step failed",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const oldHome = yield* makeTempDir("t3code-codex-partial-old-");
+          const newHome = yield* makeTempDir("t3code-codex-partial-new-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-partial-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(oldHome, "config.toml"), "old\n");
+          yield* writeTextFile(path.join(oldHome, "auth.json"), "{}\n");
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          // A linked auth.json makes materialization fail after the other links are created.
+          yield* fileSystem.symlink(
+            path.join(oldHome, "auth.json"),
+            path.join(shadowHome, "auth.json"),
+          );
+
+          const materialize = (homePath: string) =>
+            resolveCodexHomeLayout(
+              decodeCodexSettings({ homePath, shadowHomePath: shadowHome }),
+            ).pipe(Effect.flatMap(materializeCodexShadowHome));
+
+          expect((yield* materialize(oldHome).pipe(Effect.result))._tag).toBe("Failure");
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "config.toml"))).toBe(
+            path.join(oldHome, "config.toml"),
+          );
+
+          yield* fileSystem.remove(path.join(shadowHome, "auth.json"));
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), "{}\n");
+          yield* materialize(oldHome);
+          yield* materialize(newHome);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "reports a failed ownership write and leaves no untracked links behind",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-persist-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-persist-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), "x\n");
+          // A directory in the temp file's place makes the manifest write fail.
+          yield* fileSystem.makeDirectory(path.join(shadowHome, ".t3-owned-links.json.tmp"), {
+            recursive: true,
+          });
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          expect((yield* materializeCodexShadowHome(layout).pipe(Effect.result))._tag).toBe(
+            "Failure",
+          );
+          expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+
+          yield* fileSystem.remove(path.join(shadowHome, ".t3-owned-links.json.tmp"));
+          yield* materializeCodexShadowHome(layout);
+          expect(
+            JSON.parse(
+              yield* fileSystem.readFileString(path.join(shadowHome, ".t3-owned-links.json")),
+            ),
+          ).toMatchObject({ "config.toml": path.join(sharedHome, "config.toml") });
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "records a link whose creation is interrupted while symlink is in flight",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-interrupt-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-interrupt-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), "x\n");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          // The symlink call pauses after the link exists, so the interruption lands mid-flight.
+          const pausedFileSystem: FileSystem.FileSystem = {
+            ...fileSystem,
+            symlink: (target, link) =>
+              path.basename(link) === "config.toml"
+                ? fileSystem
+                    .symlink(target, link)
+                    .pipe(
+                      Effect.andThen(Deferred.succeed(started, undefined)),
+                      Effect.andThen(Deferred.await(release)),
+                    )
+                : fileSystem.symlink(target, link),
+          };
+
+          const fiber = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, pausedFileSystem),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(started);
+          const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber));
+          // Let the interruption reach the paused symlink call before it is allowed to finish.
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(interrupting);
+
+          expect(
+            JSON.parse(
+              yield* fileSystem.readFileString(path.join(shadowHome, ".t3-owned-links.json")),
+            ),
+          ).toMatchObject({ "config.toml": path.join(sharedHome, "config.toml") });
+        }),
+    );
+
+    it.effect("managed homes share the inherited CODEX_HOME instead of ~/.codex", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-env-home-");
+        const stateDir = yield* makeTempDir("t3code-codex-state-");
+        const resolve = (instanceId: string, homePath: string, environment: NodeJS.ProcessEnv) =>
+          resolveManagedCodexHomeLayout(
+            stateDir,
+            ProviderInstanceId.make(instanceId),
+            decodeCodexSettings({ homePath }),
+            environment,
+          );
+
+        expect(yield* resolve("codex", "", { CODEX_HOME: sharedHome })).toMatchObject({
+          mode: "direct",
+          sharedHomePath: sharedHome,
+          effectiveHomePath: sharedHome,
+        });
+        expect(yield* resolve("codex-work", "", { CODEX_HOME: sharedHome })).toMatchObject({
+          mode: "authOverlay",
+          sharedHomePath: sharedHome,
+          effectiveHomePath: path.join(stateDir, "providers", "codex", "codex-work", "shadow"),
+        });
+        // A configured home wins over the environment.
+        expect(
+          (yield* resolve("codex-work", "/configured/home", { CODEX_HOME: sharedHome }))
+            .sharedHomePath,
+        ).toBe("/configured/home");
+      }),
     );
 
     it.effect("rejects shadow homes that point at the shared home", () =>

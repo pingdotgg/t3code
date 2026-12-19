@@ -7,10 +7,14 @@ export const resolveManagedCodexHomeLayout = Effect.fn("resolveManagedCodexHomeL
   stateDir: string,
   instanceId: ProviderInstanceId,
   config: CodexSettings,
+  environment: NodeJS.ProcessEnv,
 ) {
   const path = yield* Path.Path;
+  // Like a CLI-mode instance, an unset home follows the inherited CODEX_HOME before `~/.codex`.
+  const environmentHome = environment.CODEX_HOME?.trim();
   return yield* resolveCodexHomeLayout({
     ...config,
+    homePath: config.homePath.trim() ? config.homePath : (environmentHome ?? config.homePath),
     shadowHomePath:
       config.shadowHomePath.trim() ||
       (instanceId === "codex"
