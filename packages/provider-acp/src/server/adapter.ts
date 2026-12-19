@@ -11936,7 +11936,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 discard: true,
               });
             }
-            const previousTurnOutcomeCheck = (yield* Ref.get(lastPromptedTurn))?.turnOutcomeCheck;
+            const previousTurn = yield* Ref.get(lastPromptedTurn);
+            const previousTurnOutcomeCheck =
+              previousTurn?.nativeThreadId === requestedSessionId
+                ? previousTurn.turnOutcomeCheck
+                : undefined;
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
@@ -12027,7 +12031,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(continuationRequested, false);
               if (previousTurnOutcomeCheck !== undefined) {
                 context.turnOutcomeCheck = previousTurnOutcomeCheck;
-                context.inactivityOutcomeCheck = previousTurnOutcomeCheck;
               }
               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),

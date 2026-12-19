@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Stop SSE test runs a loopback HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run a loopback server and read native sqlite step logs.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -86,6 +87,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput } from "./AcpAdapter.testkit.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalPresentation,
   normalizeAntigravityToolCall,
@@ -4709,39 +4711,60 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("fails a buffered continuation when the inherited check reports usage_limit", () =>
+  it.effect("fails a buffered continuation when a task notice follows the quota error", () =>
     Effect.gen(function* () {
-      const quota = {
-        class: "usage_limit",
-        message: "Quota reached.",
-        code: "RESOURCE_EXHAUSTED",
-        retryable: true,
-        resetAt: "2030-01-01T00:00:00.000Z",
-      } as const;
-      let checks = 0;
+      const fs = yield* FileSystem.FileSystem;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const conversations = NodePath.join(profile, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
       const acp = yield* openAcpHarness({
         continuation: true,
         flavor: {
           deferFinalizeForBackgroundWork: true,
           enablePostSettleContinuation: true,
-          watchPromptOutcome: () =>
-            Effect.succeed(() =>
-              Effect.sync(() =>
-                ++checks === 1
-                  ? undefined
-                  : { failure: quota, threadDisposition: "reusable" as const },
-              ),
-            ),
+          replyEndsWithUsageUpdate: true,
+          watchPromptOutcome: (sessionId) => watchAntigravityPromptOutcome(profile, sessionId),
         },
         runtime: { onPrompt: () => Effect.succeed(END_TURN) },
       });
       assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      const log = new NodeSqlite.DatabaseSync(NodePath.join(conversations, `${SESSION_ID}.db`));
+      log.exec(
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+      );
+      const insert = log.prepare(
+        "INSERT INTO steps (step_type, status, step_format, step_payload) VALUES (?, 3, 0, ?)",
+      );
+      insert.run(
+        17,
+        Buffer.from(
+          'RESOURCE_EXHAUSTED (code 429): {"error":{"reason":"QUOTA_EXHAUSTED","quotaResetTimeStamp":"2026-12-19T21:55:29Z"}}',
+        ),
+      );
+      insert.run(101, Buffer.from("Task finished with result: exited with code 101."));
+      log.close();
+      yield* acp
+        .controller()
+        .emitSessionUpdate(u.tc("call_wake_tool", "Run tests", "execute", "in_progress"));
       yield* acp.controller().emitSessionUpdate(u.msg("BUFFERED_WAKE_AFTER_QUOTA"));
       const cont = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
-      yield* TestClock.adjust("3 seconds");
+      yield* TestClock.adjust("2 minutes");
       const terminal = yield* cont.awaitTerminal();
       assert.equal(terminal.status, "failed");
-      assert.deepEqual(terminal.failure, quota);
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        message: "You have reached your Antigravity quota for this period.",
+        code: "RESOURCE_EXHAUSTED",
+        retryable: true,
+        resetAt: "2026-12-19T21:55:29.000Z",
+      });
+      assert.deepEqual(
+        acp
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId === "call_wake_tool")
+          .map((i) => i.status),
+        ["running", "failed"],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
