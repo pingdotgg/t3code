@@ -88,7 +88,8 @@ export function LoadBalancingSettings({
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         <T>
           New threads in shared projects start on the machine with the most free CPU and memory,
-          weighted by each machine's preference.
+          weighted by each machine's preference. A machine that is often offline is used only when
+          no machine that stays online can take the thread, even when set to Prefer.
         </T>
       </p>
       {environments.map((environment) => (

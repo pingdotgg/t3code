@@ -17782,7 +17782,7 @@
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
-  "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
+  "98d0edaf88ea6189": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Uma máquina que costuma ficar offline só é usada quando nenhuma máquina que permanece online pode assumir a thread, mesmo definida como Preferir.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
