@@ -1,4 +1,5 @@
 import {
+  ChatAttachmentId,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
@@ -7,8 +8,16 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+
+import { attachmentContextRecord } from "../../lib/composerContextRecords";
+import { isImageAttachment } from "../../types";
+import {
+  partitionUserMessageFiles,
+  resolveUserMessageAttachments,
+} from "../chat/TimelineUserMessageRow.logic";
 
 import {
   computePreservedUpwardScrollTop,
@@ -245,6 +254,55 @@ describe("floatingBotTimeline", () => {
       { kind: "user", text: "다시 해줘" },
       { kind: "error", id: "e5", message: rateLimit, count: 1 },
     ]);
+  });
+
+  it("keeps a message's attachments and records, so image references in its text draw as chips and its images as tiles", () => {
+    const images = ["before.png", "after.png", "diff.png"].map((name, index) => ({
+      type: "image" as const,
+      id: ChatAttachmentId.make(`att-${index}`),
+      name,
+      mimeType: "image/png",
+      sizeBytes: 1024,
+    }));
+    const records = images.map((attachment) =>
+      attachmentContextRecord({ attachment, attachmentId: attachment.id }),
+    );
+    const [before, after, diff] = records.map(formatComposerContextReference);
+    const text = `Compare ${before} with ${after}, then check ${diff} too.`;
+    const [bubble] = deriveFloatingBotBubbles({
+      visibleTurnItems: [
+        makeProjectedRow(
+          {
+            ...userMessage(baseFields("u1", 1), text),
+            attachments: images,
+            context: { version: 1, records },
+          } as OrchestrationV2TurnItem,
+          1,
+        ),
+      ],
+      optimisticMessages: [],
+      unfinishedRunIds: new Set(),
+    });
+    if (bubble?.kind !== "user") throw new Error("expected a user bubble");
+
+    // What the main timeline's row and the floating bubble both draw from.
+    const { resolvedContext, attachmentReferences, regularImages, unchippedFiles } =
+      resolveUserMessageAttachments({
+        text: bubble.text,
+        context: bubble.context,
+        userImages: bubble.attachments.filter(isImageAttachment),
+        otherUserFiles: partitionUserMessageFiles(bubble.attachments).otherUserFiles,
+      });
+    expect(attachmentReferences.map((reference) => reference.attachmentId)).toEqual(
+      images.map((image) => image.id),
+    );
+    expect(
+      attachmentReferences.every((reference) =>
+        resolvedContext.recordsById.has(reference.contextId),
+      ),
+    ).toBe(true);
+    expect(regularImages.map((image) => image.name)).toEqual(images.map((image) => image.name));
+    expect(unchippedFiles).toEqual([]);
   });
 
   it("triggers upward infinite scroll near top and preserves scroll position when older turns prepend", () => {

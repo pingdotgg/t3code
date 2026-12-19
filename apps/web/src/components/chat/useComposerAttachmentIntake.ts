@@ -43,6 +43,7 @@ import {
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import {
   nextPastedTextFileName,
@@ -137,6 +138,7 @@ export function useComposerAttachmentIntake(input: {
   }>;
 }) {
   const m = useMessages();
+  const ownerWindow = useOwnerWindow();
   const {
     activeThreadId,
     activePendingProgress,
@@ -639,6 +641,8 @@ It is referenced in your text; removing it also removes every reference.`,
             ),
           ),
       { variant: "destructive" },
+      // The window this composer is in: the floating bot's panel is no thread pop-out.
+      ownerWindow,
     );
     if (!confirmation) {
       removeComposerImageFromDraft(imageId);
