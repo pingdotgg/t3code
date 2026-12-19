@@ -4,10 +4,12 @@ import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type {
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
+  ScheduledTaskId,
 } from "@t3tools/contracts";
 import {
   botMessageFromToolItem,
@@ -29,6 +31,15 @@ export interface FloatingBotOptimisticMessage {
   readonly id: string;
   readonly text: string;
   readonly attachments: ReadonlyArray<FloatingBotAttachmentChip>;
+  readonly createdAt: string;
+}
+
+export interface FloatingBotAutomationRun {
+  readonly id: string;
+  /** Absent on a prompt from before messages named their task. */
+  readonly scheduledTaskId?: ScheduledTaskId;
+  /** The prompt's first line, shown when the task's title is not known. */
+  readonly summary: string;
   readonly createdAt: string;
 }
 
@@ -56,8 +67,15 @@ export type FloatingBotBubble =
       /** The first of the merged errors, so a repeat updates the bubble in place. */
       readonly id: string;
       readonly message: string;
-      /** How many times in a row the error came, with no other bubble in between. */
+      /** How many times in a row the error came, with no message in between. */
       readonly count: number;
+    }
+  | {
+      readonly kind: "automation";
+      /** The first of the merged runs, so another run updates the row in place. */
+      readonly id: string;
+      /** The scheduled prompts that came in a row, with no message in between. */
+      readonly runs: ReadonlyArray<FloatingBotAutomationRun>;
     };
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
@@ -127,8 +145,25 @@ function unsentReplyItemIds(
 }
 
 /**
- * What the floating bot shows of a conversation: what the user wrote and what the bot sent them.
- * The bot's other text and its tool calls stay out; the feed shows a working indicator for them.
+ * The row a new error or automation run joins: the nearest one that matches, looking back over
+ * errors and automation rows only. A task that fails on every run thus stays two rows.
+ */
+function mergeTargetIndex(
+  bubbles: ReadonlyArray<FloatingBotBubble>,
+  matches: (bubble: FloatingBotBubble) => boolean,
+): number {
+  for (let index = bubbles.length - 1; index >= 0; index -= 1) {
+    const bubble = bubbles[index];
+    if (bubble === undefined || (bubble.kind !== "error" && bubble.kind !== "automation")) break;
+    if (matches(bubble)) return index;
+  }
+  return -1;
+}
+
+/**
+ * What the floating bot shows of a conversation: what the user wrote, what the bot sent them, and
+ * a light row for each scheduled prompt. The bot's other text and its tool calls stay out; the
+ * feed shows a working indicator for them.
  */
 export function deriveFloatingBotBubbles(input: {
   readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
@@ -165,6 +200,29 @@ export function deriveFloatingBotBubbles(input: {
       if (item.inputIntent === "queued_turn" && item.status === "pending") continue;
       if (foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId) continue;
       committedMessageIds.add(item.messageId);
+      const presentation = resolveUserMessagePresentation({
+        ...item,
+        id: item.messageId,
+        role: "user",
+      });
+      if (presentation.attribution === "automation") {
+        const run: FloatingBotAutomationRun = {
+          id: item.id,
+          ...(presentation.scheduledTaskId !== undefined
+            ? { scheduledTaskId: presentation.scheduledTaskId }
+            : {}),
+          summary: presentation.text.trim().split(/\r?\n/, 1)[0] ?? "",
+          createdAt,
+        };
+        const index = mergeTargetIndex(bubbles, (bubble) => bubble.kind === "automation");
+        const previous = bubbles[index];
+        if (previous?.kind === "automation") {
+          bubbles[index] = { ...previous, runs: [...previous.runs, run] };
+        } else {
+          bubbles.push({ kind: "automation", id: item.id, runs: [run] });
+        }
+        continue;
+      }
       if (!isWrittenByUser(item)) continue;
       const attachments: FloatingBotAttachmentChip[] = (item.attachments ?? []).map(
         (attachment) => ({
@@ -219,9 +277,13 @@ export function deriveFloatingBotBubbles(input: {
       });
     } else if (item.type === "error") {
       const message = item.failure.message || m(msg("Turn failed"));
-      const previous = bubbles.at(-1);
-      if (previous?.kind === "error" && previous.message === message) {
-        bubbles[bubbles.length - 1] = { ...previous, count: previous.count + 1 };
+      const index = mergeTargetIndex(
+        bubbles,
+        (bubble) => bubble.kind === "error" && bubble.message === message,
+      );
+      const previous = bubbles[index];
+      if (previous?.kind === "error") {
+        bubbles[index] = { ...previous, count: previous.count + 1 };
       } else {
         bubbles.push({ kind: "error", id: item.id, message, count: 1 });
       }

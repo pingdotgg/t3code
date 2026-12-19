@@ -42,6 +42,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { BotEmotionDotButton, BotEmotionInspector } from "../chat/BotEmotionDot";
 import { Spinner } from "../ui/spinner";
+import { FloatingBotAutomationRow } from "./FloatingBotAutomationRow";
 import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
@@ -184,9 +185,18 @@ export function FloatingBotFeed({
     lastBubble?.kind === "user"
       ? working || lastBubble.pending
       : working && !(lastBubble?.kind === "assistant" && lastBubble.botMessage?.final === true);
-  // A repeated error changes no id and no length, yet its bubble can grow wider.
-  const lastErrorCount = lastBubble?.kind === "error" ? lastBubble.count : 0;
-  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${lastErrorCount}|${threadHistory.loading ? "1" : "0"}|${showWorking ? "1" : "0"}`;
+  // A merged error or automation run changes no id and no length, yet its row can grow.
+  const mergedCount = bubbles.reduce(
+    (sum, bubble) =>
+      sum +
+      (bubble.kind === "error"
+        ? bubble.count
+        : bubble.kind === "automation"
+          ? bubble.runs.length
+          : 0),
+    0,
+  );
+  const feedLayoutKey = `${firstBubbleId ?? ""}|${lastBubbleId ?? ""}|${bubbles.length}|${mergedCount}|${threadHistory.loading ? "1" : "0"}|${showWorking ? "1" : "0"}`;
   const hasMoreHistory = threadHistory.hasMoreHistory;
   const historyGaps = threadHistory.gaps ?? [];
   const hasAnyEarlier = hasMoreHistory || historyGaps.length > 0;
@@ -509,7 +519,9 @@ export function FloatingBotFeed({
         scroller.scrollTop = scroller.scrollHeight;
       }
       updateScrollFlags(scroller);
-      onGeometryChange();
+      // Measured in this frame, after the scroll above: a row that unfolds resizes in every frame,
+      // and a frame later the glass would sit one step off its row.
+      onGeometryFrame();
     });
     const stopScroller = observeResize(scroller, () => {
       if (stickToBottomRef.current && !prependActiveRef.current) {
@@ -523,7 +535,7 @@ export function FloatingBotFeed({
       stopScroller();
       endGlide();
     };
-  }, [scrollRef, updateScrollFlags, onGeometryChange, followTail, endGlide]);
+  }, [scrollRef, updateScrollFlags, onGeometryChange, onGeometryFrame, followTail, endGlide]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers upward infinite scroll automatically whenever the top sentinel enters the pre-fetch band
   useEffect(() => {
@@ -721,6 +733,8 @@ function FloatingBotBubbleRow({
           </span>
         </div>
       );
+    case "automation":
+      return <FloatingBotAutomationRow bubble={bubble} environmentId={threadRef.environmentId} />;
   }
 }
 
