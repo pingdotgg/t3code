@@ -1141,7 +1141,7 @@ export class UserVaultStore {
 
     // Schedule retry alarm before external cleanup calls so isolate eviction cannot strand outbox items.
     await this.scheduleAlarmAt(nowMs + DELETION_RETRY_DELAY_MS);
-    await this.processDeletionOutbox(nowIso, nowMs);
+    await this.runLinkOperation(() => this.processDeletionOutbox(nowIso, nowMs));
   }
 
   async processDeletionOutbox(
@@ -1511,9 +1511,7 @@ export class UserVaultDO implements DurableObject {
           this.store.deleteMobileDevice(String(body.deviceId));
           return Response.json({ ok: true });
         case "/internal/account/delete":
-          await this.store.runLinkOperation(() =>
-            this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs),
-          );
+          await this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs);
           return Response.json({ ok: true });
         default:
           return new Response("Not Found", { status: 404 });

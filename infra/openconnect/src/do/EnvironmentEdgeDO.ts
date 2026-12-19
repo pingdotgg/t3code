@@ -395,16 +395,17 @@ export class EnvironmentEdgeCore {
         revision,
       );
     }
-    const activeRow = this.sql
-      .exec(
-        `SELECT 1 FROM linked_accounts
-         WHERE user_id = ? AND environment_public_key = ? AND revoked_at IS NULL
-         LIMIT 1`,
-        input.userId,
-        input.environmentPublicKey,
-      )
-      .toArray()[0];
-    if (!activeRow || stale) {
+    const activeKeys = stale
+      ? []
+      : this.sql
+          .exec(
+            `SELECT DISTINCT environment_public_key FROM linked_accounts
+             WHERE user_id = ? AND revoked_at IS NULL`,
+            input.userId,
+          )
+          .toArray()
+          .map((row) => String(row.environment_public_key));
+    if (activeKeys.length === 0) {
       const totalRemaining = this.sql
         .exec(`SELECT COUNT(*) AS cnt FROM linked_accounts WHERE revoked_at IS NULL`)
         .toArray()[0];
@@ -414,38 +415,41 @@ export class EnvironmentEdgeCore {
       };
     }
 
+    // Revoke every active key held by this user so a racing key-changing re-link cannot strand the old key.
     this.sql.exec(
       `UPDATE linked_accounts SET revoked_at = ?, updated_at = ?
-       WHERE user_id = ? AND environment_public_key = ? AND revoked_at IS NULL`,
+       WHERE user_id = ? AND revoked_at IS NULL`,
       input.nowIso,
       input.nowIso,
       input.userId,
-      input.environmentPublicKey,
     );
     this.cachedWebhookHoldAny = null;
     this.webhookHoldByEndpoint.clear();
-    const countsRow = this.sql
-      .exec(
-        `SELECT COUNT(*) AS total_remaining,
-                SUM(CASE WHEN environment_public_key = ? THEN 1 ELSE 0 END) AS key_remaining
-         FROM linked_accounts
-         WHERE revoked_at IS NULL`,
-        input.environmentPublicKey,
-      )
-      .toArray()[0];
-    const remainingForKeyCount = Number(countsRow?.key_remaining ?? 0);
-    const totalRemainingCount = Number(countsRow?.total_remaining ?? 0);
 
     let revokedCredential = false;
-    if (remainingForKeyCount === 0) {
-      this.sql.exec(
-        `UPDATE env_credentials SET revoked_at = ?
-         WHERE environment_public_key = ? AND revoked_at IS NULL`,
-        input.nowIso,
-        input.environmentPublicKey,
-      );
-      revokedCredential = true;
+    for (const key of activeKeys) {
+      const keyRemainingRow = this.sql
+        .exec(
+          `SELECT COUNT(*) AS key_remaining
+           FROM linked_accounts
+           WHERE environment_public_key = ? AND revoked_at IS NULL`,
+          key,
+        )
+        .toArray()[0];
+      if (Number(keyRemainingRow?.key_remaining ?? 0) === 0) {
+        this.sql.exec(
+          `UPDATE env_credentials SET revoked_at = ?
+           WHERE environment_public_key = ? AND revoked_at IS NULL`,
+          input.nowIso,
+          key,
+        );
+        revokedCredential = true;
+      }
     }
+    const totalRemainingRow = this.sql
+      .exec(`SELECT COUNT(*) AS total_remaining FROM linked_accounts WHERE revoked_at IS NULL`)
+      .toArray()[0];
+    const totalRemainingCount = Number(totalRemainingRow?.total_remaining ?? 0);
     if (totalRemainingCount === 0) {
       this.sql.exec(`DELETE FROM held_hooks`);
       this.cachedUplinkSocket = null;

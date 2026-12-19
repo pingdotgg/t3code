@@ -4663,4 +4663,286 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
       env.USER_VAULT.get = origVaultGet;
     }
   });
+
+  it("sanitizes Vault 500 error text on GET /v2/client/devices", async () => {
+    const { env } = await createTestHarness();
+    const handler = createOpenConnectFetchHandler();
+    const opt = (await (
+      await handler(
+        new Request("https://relay.example.com/v1/auth/passkey/signup/options", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://app.example.com" },
+          body: JSON.stringify({
+            email: "devices-check@example.com",
+            bootstrapToken: "bootstrap-secret-123",
+          }),
+        }),
+        env,
+      )
+    ).json()) as { signupTicket: string; publicKey: { challenge: string } };
+    const reg = await makePasskeyRegistrationPayload(
+      opt.publicKey.challenge,
+      "https://app.example.com",
+    );
+    const dpopKp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ]);
+    const verifyUrl = "https://relay.example.com/v1/auth/passkey/signup/verify";
+    const owner = (await (
+      await handler(
+        new Request(verifyUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://app.example.com",
+            dpop: await makeDpopHeader(dpopKp, "POST", verifyUrl),
+          },
+          body: JSON.stringify({ signupTicket: opt.signupTicket, credential: reg.credential }),
+        }),
+        env,
+      )
+    ).json()) as { access_token: string };
+    const origVaultGet = env.USER_VAULT.get;
+    env.USER_VAULT.get = (id: DurableObjectId) => {
+      const stub = origVaultGet(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/internal/devices/list")) {
+            return Response.json({ error: "SQLITE_IOERR: disk read failed" }, { status: 500 });
+          }
+          return stub.fetch(input, init);
+        },
+      } as unknown as DurableObjectStub;
+    };
+    try {
+      const devicesUrl = "https://relay.example.com/v2/client/devices";
+      const res = await handler(
+        new Request(devicesUrl, {
+          method: "GET",
+          headers: {
+            authorization: `DPoP ${owner.access_token}`,
+            dpop: await makeDpopHeader(dpopKp, "GET", devicesUrl, owner.access_token),
+          },
+        }),
+        env,
+      );
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "devices_list_failed" });
+    } finally {
+      env.USER_VAULT.get = origVaultGet;
+    }
+  });
+
+  it("serializes DO alarm and account-deletion outbox behind runLinkOperation while revoking sessions immediately (F2)", async () => {
+    const { env, vaults } = await createTestHarness();
+    const vaultStub = env.USER_VAULT.get(env.USER_VAULT.idFromName("usr_f2"));
+    await vaultStub.fetch("https://vault.internal/internal/links/list");
+    const vaultEntry = vaults.get("usr_f2")!;
+    vaultEntry.state.storage.sql.exec(
+      `INSERT OR IGNORE INTO user_profile (user_id, email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+      "usr_f2",
+      "f2@example.com",
+      "F2",
+      TEST_NOW_ISO,
+      TEST_NOW_ISO,
+    );
+    vaultEntry.state.storage.sql.exec(
+      `INSERT OR IGNORE INTO refresh_sessions (token_hash, family_id, client_id, scope, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      "hash_f2",
+      "fam_f2",
+      "client_1",
+      "openid",
+      Math.floor(Date.parse("2030-01-01T00:00:00.000Z") / 1_000),
+      TEST_NOW_ISO,
+    );
+    vaultEntry.state.storage.sql.exec(
+      `INSERT OR REPLACE INTO deletion_outbox (id, kind, payload_json, created_at, completed_at) VALUES (?, 'unlink_env', ?, ?, NULL)`,
+      "unlink:env-f2",
+      JSON.stringify({
+        userId: "usr_f2",
+        environmentId: "env-f2",
+        environmentPublicKey: "pk-f2",
+        endpointKey: "0123456789abcdef",
+        revision: "1",
+      }),
+      TEST_NOW_ISO,
+    );
+
+    let edgeUnlinkCalls = 0;
+    const origEdgeGet = env.ENV_EDGE.get;
+    env.ENV_EDGE.get = (id: DurableObjectId) => {
+      const stub = origEdgeGet(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/internal/unlink-account")) edgeUnlinkCalls += 1;
+          return stub.fetch(input, init);
+        },
+      } as unknown as DurableObjectStub;
+    };
+    let releaseBlocker!: () => void;
+    const blockerGate = new Promise<void>((resolve) => {
+      releaseBlocker = resolve;
+    });
+    let alarmFinished = false;
+    let deleteFinished = false;
+    try {
+      const blocker = vaultEntry.store.runLinkOperation(() => blockerGate);
+      const alarmPromise = vaultEntry.doInstance.alarm().then(() => {
+        alarmFinished = true;
+      });
+      const deletePromise = vaultStub
+        .fetch("https://vault.internal/internal/account/delete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ userId: "usr_f2" }),
+        })
+        .then((r) => {
+          expect(r.status).toBe(200);
+          deleteFinished = true;
+        });
+      // Flush microtasks thoroughly (fake timers are active in this suite).
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      const profileNow = vaultEntry.state.storage.sql
+        .exec(`SELECT deleted_at FROM user_profile WHERE user_id = ?`, "usr_f2")
+        .toArray()[0]!;
+      const sessionNow = vaultEntry.state.storage.sql
+        .exec(`SELECT revoked_at FROM refresh_sessions WHERE token_hash = ?`, "hash_f2")
+        .toArray()[0]!;
+      expect(profileNow.deleted_at).toBeTruthy();
+      expect(sessionNow.revoked_at).toBeTruthy();
+      expect(edgeUnlinkCalls).toBe(0);
+      expect(alarmFinished).toBe(false);
+      expect(deleteFinished).toBe(false);
+      releaseBlocker();
+      await Promise.all([blocker, alarmPromise, deletePromise]);
+      expect(edgeUnlinkCalls).toBeGreaterThanOrEqual(1);
+      expect(alarmFinished).toBe(true);
+      expect(deleteFinished).toBe(true);
+    } finally {
+      env.ENV_EDGE.get = origEdgeGet;
+    }
+  });
+
+  it("revokes previous active key when account deletion races with a key-changing re-link (F1)", async () => {
+    const { env, edges, vaults } = await createTestHarness();
+    const f1EnvId = "env-f1";
+    const f1User = "usr_f1";
+    const f1VaultStub = env.USER_VAULT.get(env.USER_VAULT.idFromName(f1User));
+    await f1VaultStub.fetch("https://vault.internal/internal/links/list");
+    const f1Vault = vaults.get(f1User)!;
+    f1Vault.state.storage.sql.exec(
+      `INSERT OR IGNORE INTO user_profile (user_id, email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+      f1User,
+      "f1@example.com",
+      "F1",
+      TEST_NOW_ISO,
+      TEST_NOW_ISO,
+    );
+    const baseProvision = {
+      userId: f1User,
+      environmentId: f1EnvId,
+      label: "F1 Env",
+      endpointKey: "fedcba9876543210",
+      hostname: "fedcba9876543210.env.example.com",
+      endpointHttpBaseUrl: "https://fedcba9876543210.env.example.com",
+      endpointWsBaseUrl: "wss://fedcba9876543210.env.example.com",
+      endpointProviderKind: "t3_relay",
+      e2eeSupported: true,
+      notificationsEnabled: false,
+      liveActivitiesEnabled: false,
+      managedTunnelsEnabled: true,
+      holdWebhooksWhileOffline: false,
+      lanHints: [],
+    };
+    const pA = await f1VaultStub.fetch("https://vault.internal/internal/links/provision", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...baseProvision,
+        environmentPublicKey: "pk-A",
+        rawCredential: "cred-A",
+      }),
+    });
+    expect(pA.status).toBe(200);
+    const f1Edge = edges.get(f1EnvId)!;
+    expect((await f1Edge.core.verifyEnvironmentCredential("cred-A"))?.environmentPublicKey).toBe(
+      "pk-A",
+    );
+
+    let enteredEdgeRegister!: () => void;
+    const edgeRegisterEntered = new Promise<void>((resolve) => {
+      enteredEdgeRegister = resolve;
+    });
+    let releaseEdgeRegister!: () => void;
+    const edgeRegisterGate = new Promise<void>((resolve) => {
+      releaseEdgeRegister = resolve;
+    });
+    const origGetF1 = env.ENV_EDGE.get;
+    env.ENV_EDGE.get = (id: DurableObjectId) => {
+      const stub = origGetF1(id);
+      return {
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (id.toString() === f1EnvId && url.endsWith("/internal/register")) {
+            enteredEdgeRegister();
+            await edgeRegisterGate;
+          }
+          return stub.fetch(input, init);
+        },
+      } as unknown as DurableObjectStub;
+    };
+    try {
+      const pBPromise = f1VaultStub.fetch("https://vault.internal/internal/links/provision", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...baseProvision,
+          environmentPublicKey: "pk-B",
+          rawCredential: "cred-B",
+        }),
+      });
+      await edgeRegisterEntered;
+      const delPromise = f1VaultStub.fetch("https://vault.internal/internal/account/delete", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: f1User }),
+      });
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      releaseEdgeRegister();
+      const [pBRes, delRes] = await Promise.all([pBPromise, delPromise]);
+      expect([403, 409, 502]).toContain(pBRes.status);
+      expect(delRes.status).toBe(200);
+      expect(await f1Edge.core.verifyEnvironmentCredential("cred-A")).toBeNull();
+      const edgeSql = (f1Edge.core as unknown as { sql: MemorySqliteStorage }).sql;
+      expect(
+        Number(
+          edgeSql
+            .exec(`SELECT COUNT(*) AS cnt FROM linked_accounts WHERE revoked_at IS NULL`)
+            .toArray()[0]?.cnt,
+        ),
+      ).toBe(0);
+      expect(
+        Number(
+          edgeSql
+            .exec(`SELECT COUNT(*) AS cnt FROM env_credentials WHERE revoked_at IS NULL`)
+            .toArray()[0]?.cnt,
+        ),
+      ).toBe(0);
+      expect(
+        Number(
+          f1Vault.state.storage.sql
+            .exec(`SELECT COUNT(*) AS cnt FROM deletion_outbox WHERE completed_at IS NULL`)
+            .toArray()[0]?.cnt,
+        ),
+      ).toBe(0);
+    } finally {
+      env.ENV_EDGE.get = origGetF1;
+    }
+  });
 });
