@@ -3769,6 +3769,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               buildRuntimeInstructions({
                 harness: "OpenCode",
                 model: turn.modelSelection.model,
+                reasoningEffort: variant,
                 agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
                 runtimePolicy: turn.runtimePolicy,
               }),

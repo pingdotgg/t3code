@@ -104,3 +104,9 @@ export function cursorSdkModelSelection(
     ...(cursorSdkMaxMode(sdkModel, params) ? { maxMode: true } : {}),
   };
 }
+
+/** The effort level a run sends; models name it `effort` or `reasoning`. */
+export function cursorSdkReasoningEffort(selection: CursorSdkModelSelection): string | undefined {
+  return selection.params?.find((param) => param.id === "effort" || param.id === "reasoning")
+    ?.value;
+}

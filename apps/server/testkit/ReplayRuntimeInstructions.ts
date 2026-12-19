@@ -1,5 +1,6 @@
 import type { ProviderDriverKind, ProviderReplayTranscript } from "@t3tools/contracts";
 
+import { isAcpThoughtLevelOption } from "@t3tools/provider-acp/server/sessionConfig";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
@@ -17,13 +18,17 @@ export function materializeReplayTranscriptRuntimeInstructions(
             ? "fx"
             : undefined;
   if (harness === undefined) return transcript;
-  const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
-  // The notes name the model, so each prompt expects the ones for its session's current model.
+  // The notes name the model and effort, so each prompt expects the ones its session runs with.
   const sessionModels = new Map<unknown, string>();
-  const notesFor = (sessionId: unknown) => {
-    const model = sessionModels.get(sessionId) ?? runtime.model;
-    return model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
-  };
+  // ACP sessions report effort as the current value of their thought-level config option.
+  const sessionEfforts = new Map<unknown, string>();
+  let lastRequestSessionId: unknown;
+  const notesFor = (sessionId: unknown) =>
+    buildRuntimeInstructions({
+      harness,
+      model: sessionModels.get(sessionId) ?? runtime.model,
+      reasoningEffort: sessionEfforts.get(sessionId),
+    });
   // Like the adapter: notes go out until a prompt carrying that text succeeds, and a new runtime
   // or compaction resets that. Not mirrored, as no recording has them: Copilot compaction events,
   // child-session compactions, and ACP v2 prompts that settle through an idle `state_update`.
@@ -152,6 +157,32 @@ export function materializeReplayTranscriptRuntimeInstructions(
           frame?.method === "session/update" && isRecord(frame.params)
             ? frame.params.update
             : undefined;
+        const configOptions =
+          isRecord(frame?.result) && Array.isArray(frame.result.configOptions)
+            ? {
+                sessionId: frame.result.sessionId ?? lastRequestSessionId,
+                options: frame.result.configOptions,
+              }
+            : isRecord(update) &&
+                update.sessionUpdate === "config_option_update" &&
+                Array.isArray(update.configOptions) &&
+                isRecord(frame?.params)
+              ? { sessionId: frame.params.sessionId, options: update.configOptions }
+              : undefined;
+        if (configOptions !== undefined) {
+          const thoughtLevel = configOptions.options.find(
+            (option: unknown) =>
+              isRecord(option) &&
+              option.type === "select" &&
+              typeof option.category === "string" &&
+              isAcpThoughtLevelOption({ type: "select", category: option.category }),
+          );
+          if (isRecord(thoughtLevel) && typeof thoughtLevel.currentValue === "string") {
+            sessionEfforts.set(configOptions.sessionId, thoughtLevel.currentValue);
+          } else {
+            sessionEfforts.delete(configOptions.sessionId);
+          }
+        }
         if (
           isRecord(update) &&
           update.sessionUpdate === "compaction_update" &&
@@ -209,8 +240,20 @@ export function materializeReplayTranscriptRuntimeInstructions(
               isRecord(options?.model) && typeof options.model.id === "string"
                 ? options.model.id
                 : runtime.model;
-            const expected =
-              model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
+            const params = isRecord(options?.model) ? options.model.params : undefined;
+            const effortParam = Array.isArray(params)
+              ? params.find(
+                  (param) => isRecord(param) && (param.id === "effort" || param.id === "reasoning"),
+                )
+              : undefined;
+            const expected = buildRuntimeInstructions({
+              harness,
+              model,
+              reasoningEffort:
+                isRecord(effortParam) && typeof effortParam.value === "string"
+                  ? effortParam.value
+                  : undefined,
+            });
             const recorded = frame.message.endsWith(expected);
             const resend = !recorded && deliveredNotes.get(cursorSessionKey) !== expected;
             interruptedCursorNotes = undefined;
@@ -244,6 +287,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
         return entry;
       }
       const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
+      if (params !== undefined && "sessionId" in params) lastRequestSessionId = params.sessionId;
       const selectedModel =
         "method" in frame && frame.method === "session/set_config_option"
           ? params?.configId === "model"
