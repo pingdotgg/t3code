@@ -760,8 +760,10 @@ function answerValueToStrings(value: unknown): ReadonlyArray<string> {
   return [JSON.stringify(value)];
 }
 
-// Granular Full access has no switch for these questions, and `never` would also reject
-// browser and app prompts. Answer only Codex's own tool approvals; leave the model's questions.
+// Exception: granular policy cannot auto-allow MCP tool approvals, and `never` would also
+// reject browser/app prompts. With `tool_call_mcp_elicitation` off they arrive here instead of
+// as elicitations, so Full access answers only Codex's own approvals, like its command and
+// elicitation approvals. The model's own questions still go to the user.
 const CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX = "mcp_tool_call_approval_";
 const CODEX_MCP_TOOL_APPROVAL_ALLOW = "Allow";
 
