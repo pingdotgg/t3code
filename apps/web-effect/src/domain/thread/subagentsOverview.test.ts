@@ -9,6 +9,7 @@ import {
   deriveSubagentsSummary,
   descendantSubagentShells,
   hiddenThreadIds,
+  formatCompactPreview,
 } from "./subagentsOverview.ts";
 import { hiddenThreadTags } from "../../model.ts";
 
@@ -132,4 +133,13 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
     assert.strictEqual(panel(["private"]).rows.length, 0);
     assert.strictEqual(panel(["work"]).rows.length, 2);
   });
+});
+
+it("a compact row drops the whole model notice for a dotted version, as apps/web (#59493)", () => {
+  assert.strictEqual(
+    formatCompactPreview(
+      "Requested model gpt-5.5; the provider reported running gpt-5.4-mini. Found the bug.",
+    ),
+    "Found the bug.",
+  );
 });
