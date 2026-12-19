@@ -6,6 +6,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
+import type * as NodeDns from "node:dns";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,8 +18,10 @@ import * as Result from "effect/Result";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as BrowserSession from "./BrowserSession.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
 
 const addressPort = (server: NodeNet.Server | NodeWS.WebSocketServer) =>
@@ -95,6 +99,10 @@ const makeTunnel = (
   /** A function answers each access request with its current value. */
   tunnelUrl: string | null | (() => string | null),
   host?: HostLayer,
+  resolveSystemProxy: (
+    url: string,
+  ) => Effect.Effect<string, BrowserSession.BrowserSessionProxyResolveError> = () =>
+    Effect.succeed("QUIC 127.0.0.1:1"),
 ) =>
   Effect.gen(function* () {
     const accessRequests = yield* Queue.unbounded<string>();
@@ -111,6 +119,10 @@ const makeTunnel = (
           Layer.mergeAll(
             Layer.mock(ElectronWindow.ElectronWindow, {
               currentMainOrFirst: Effect.succeedSome(window as unknown as Electron.BrowserWindow),
+            }),
+            Layer.mock(BrowserSession.BrowserSession, {
+              isPartition: () => false,
+              resolveSystemProxy,
             }),
             host ?? Layer.empty,
             NodeCrypto.layerSecureRandom,
@@ -135,9 +147,15 @@ const makeTunnel = (
   });
 
 /** Routes a stand-in session through the tunnel and returns its SOCKS listener port. */
-const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
+const routeThroughTunnel = (
+  tunnelUrl: string | null,
+  host?: HostLayer,
+  resolveSystemProxy?: (
+    url: string,
+  ) => Effect.Effect<string, BrowserSession.BrowserSessionProxyResolveError>,
+) =>
   Effect.gen(function* () {
-    const tunnel = yield* makeTunnel(tunnelUrl, host);
+    const tunnel = yield* makeTunnel(tunnelUrl, host, resolveSystemProxy);
     let proxyRules = "";
     const session = {
       setProxy: async (config: Electron.ProxyConfig) => {
@@ -180,6 +198,40 @@ const tcpTablesWithMovedAddress = (column: 1 | 2) =>
     }),
   ).pipe(Layer.provide(NodeFileSystem.layer));
 
+/**
+ * Makes this machine's resolver answer `name` with 127.0.0.1. It replaces the `lookup` Node's own
+ * connects read from the module object, so a dial that skips the tunnel's check resolves too.
+ */
+const resolveToLoopback = (name: string) => {
+  const dns = process.getBuiltinModule("node:dns");
+  const lookup = dns.lookup;
+  const answer = (
+    host: string,
+    options: NodeDns.LookupOptions,
+    callback: (
+      error: NodeJS.ErrnoException | null,
+      address: string | Array<NodeDns.LookupAddress>,
+      family?: number,
+    ) => void,
+  ) => {
+    if (host !== name) return lookup(host, options, callback);
+    if (options.all) return callback(null, [{ address: "127.0.0.1", family: 4 }]);
+    callback(null, "127.0.0.1", 4);
+  };
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      const spy = vi.spyOn(dns, "lookup").mockImplementation(answer as typeof lookup);
+      NodeModule.syncBuiltinESMExports();
+      return spy;
+    }),
+    (spy) =>
+      Effect.sync(() => {
+        spy.mockRestore();
+        NodeModule.syncBuiltinESMExports();
+      }),
+  );
+};
+
 /** Greets the SOCKS listener and sends a CONNECT for `host:port`; resolves with the reply. */
 const socksConnect = (proxyPort: number, host: string, port: number) =>
   Effect.acquireRelease(
@@ -220,7 +272,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost"])(
+it.effect.each(["localhost", "[::ffff:127.0.0.1]", "127.1"])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {
@@ -247,45 +299,75 @@ it.effect.each(["localhost"])(
 );
 
 it.effect.each([
-  { case: "a non-loopback destination", host: "192.168.1.20", tunnel: "endpoint" },
+  { case: "an unspecified IPv4 destination", host: "0.0.0.0", tunnel: "endpoint" },
+  {
+    case: "an injected HTTP header in ATYP=3 domain",
+    host: "evil.test\r\nInjected: 1",
+    tunnel: "endpoint",
+  },
+  {
+    case: "a direct dial of a name that resolves to loopback",
+    host: "rebound.test",
+    tunnel: "endpoint",
+    systemProxy: "DIRECT",
+    resolvesToLoopback: true,
+    closesOnOpening: true,
+  },
+  {
+    case: "an empty system proxy lookup result",
+    host: "empty.test",
+    tunnel: "endpoint",
+    systemProxy: "",
+    closesOnOpening: true,
+  },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
   { case: "another OS user's client", host: "localhost", tunnel: "other-user" },
   { case: "a TCP row whose client address differs", host: "localhost", tunnel: "moved-client" },
   { case: "a TCP row whose listener address differs", host: "localhost", tunnel: "moved-listener" },
   { case: "no TCP row and no user id to compare", host: "localhost", tunnel: "no-user-id" },
-] as const)("fails the SOCKS request for $case without dialling locally", ({ host, tunnel }) =>
-  Effect.gen(function* () {
-    const decoy = yield* listenDecoy;
-    const endpoint = yield* listenEndpoint;
-    const endpointPort =
-      tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
-    const proxyPort = yield* routeThroughTunnel(
-      tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
-      // This process owns the client, so a different user id here makes it another user's.
-      tunnel === "other-user"
-        ? Layer.mergeAll(
-            Layer.succeed(HostProcess.Platform, "linux"),
-            Layer.succeed(HostProcess.UserId, (process.getuid?.() ?? 0) + 1),
-          )
-        : tunnel === "moved-client" || tunnel === "moved-listener"
+] as const)(
+  "fails the SOCKS request for $case without dialling locally",
+  ({ host, tunnel, ...rest }) =>
+    Effect.gen(function* () {
+      const decoy = yield* listenDecoy;
+      const endpoint = yield* listenEndpoint;
+      const endpointPort =
+        tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
+      const systemProxy = "systemProxy" in rest ? rest.systemProxy : undefined;
+      if ("resolvesToLoopback" in rest) yield* resolveToLoopback(host);
+      const proxyPort = yield* routeThroughTunnel(
+        tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
+        // This process owns the client, so a different user id here makes it another user's.
+        tunnel === "other-user"
           ? Layer.mergeAll(
               Layer.succeed(HostProcess.Platform, "linux"),
-              tcpTablesWithMovedAddress(tunnel === "moved-client" ? 1 : 2),
+              Layer.succeed(HostProcess.UserId, (process.getuid?.() ?? 0) + 1),
             )
-          : tunnel === "no-user-id"
+          : tunnel === "moved-client" || tunnel === "moved-listener"
             ? Layer.mergeAll(
                 Layer.succeed(HostProcess.Platform, "linux"),
-                Layer.succeed(HostProcess.UserId, undefined),
-                tcpTablesWithMovedAddress(1),
+                tcpTablesWithMovedAddress(tunnel === "moved-client" ? 1 : 2),
               )
-            : undefined,
-    );
-    const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
-    expect(reply[1]).not.toBe(0);
-    expect(endpoint.requests).toEqual([]);
-    expect(decoy.connections()).toBe(0);
-  }),
+            : tunnel === "no-user-id"
+              ? Layer.mergeAll(
+                  Layer.succeed(HostProcess.Platform, "linux"),
+                  Layer.succeed(HostProcess.UserId, undefined),
+                  tcpTablesWithMovedAddress(1),
+                )
+              : undefined,
+        systemProxy !== undefined ? () => Effect.succeed(systemProxy) : undefined,
+      );
+      const { socket, reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
+      if ("closesOnOpening" in rest) {
+        expect(reply[1]).toBe(0);
+        expect((yield* readUntilClose(socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      } else {
+        expect(reply[1]).not.toBe(0);
+      }
+      expect(endpoint.requests).toEqual([]);
+      expect(decoy.connections()).toBe(0);
+    }),
 );
 
 /** Stands in for the system's own tools: each command prints what `print` returns for it. */
@@ -611,5 +693,192 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
         );
         expect(yield* refusesConnections(remotePort)).toBe(true);
       }
+    }),
+);
+
+/**
+ * Local HTTP forward proxy, like Squid's default: it answers absolute-form requests, refuses
+ * CONNECT to port 80 or `denied.test`, wants credentials for `auth.test`, and echoes tunnelled
+ * bytes behind 0xc0. Records each request line and raw request head.
+ */
+const listenHttpProxy = Effect.acquireRelease(
+  Effect.promise(
+    () =>
+      new Promise<{ server: NodeNet.Server; requests: string[]; heads: string[] }>((resolve) => {
+        const requests: string[] = [];
+        const heads: string[] = [];
+        const server = NodeNet.createServer((socket) => {
+          let headerBuffer = Buffer.alloc(0);
+          let connected = false;
+          let closed = false;
+          socket.on("data", (chunk) => {
+            if (closed) return;
+            if (connected) {
+              socket.write(Buffer.concat([Uint8Array.of(0xc0), chunk]));
+              return;
+            }
+            headerBuffer = Buffer.concat([headerBuffer, chunk]);
+            let end = headerBuffer.indexOf("\r\n\r\n");
+            while (end !== -1 && !connected && !closed) {
+              const rawHead = headerBuffer.subarray(0, end).toString("latin1");
+              const requestLine = rawHead.split("\r\n")[0]!;
+              headerBuffer = headerBuffer.subarray(end + 4);
+              requests.push(requestLine);
+              heads.push(rawHead);
+              if (
+                /^CONNECT \S+:80 /.test(requestLine) ||
+                requestLine.startsWith("CONNECT denied.test:")
+              ) {
+                closed = true;
+                socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+                return;
+              }
+              if (requestLine.startsWith("CONNECT auth.test:")) {
+                closed = true;
+                socket.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
+                return;
+              }
+              if (requestLine.startsWith("CONNECT ")) {
+                connected = true;
+                socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+                if (headerBuffer.length > 0) {
+                  socket.write(Buffer.concat([Uint8Array.of(0xc0), headerBuffer]));
+                }
+                return;
+              }
+              if (/^connection:\s*close$/im.test(rawHead)) {
+                closed = true;
+                socket.end("HTTP/1.1 204 No Content\r\n\r\n");
+                return;
+              }
+              socket.write("HTTP/1.1 204 No Content\r\n\r\n");
+              end = headerBuffer.indexOf("\r\n\r\n");
+            }
+          });
+        });
+        server.listen(0, "127.0.0.1", () => resolve({ server, requests, heads }));
+      }),
+  ),
+  ({ server }) => closeServer(server),
+);
+
+/** Writes `bytes` on a connected SOCKS client and resolves with the first reply chunk. */
+const exchangeOnSocket = (socket: NodeNet.Socket, bytes: Uint8Array | string) =>
+  Effect.promise(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        socket.once("data", resolve);
+        socket.write(bytes);
+      }),
+  );
+
+/** Writes `bytes` and resolves with everything received until the peer closes the socket. */
+const readUntilClose = (socket: NodeNet.Socket, bytes: Uint8Array | string) =>
+  Effect.promise(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        const chunks: Buffer[] = [];
+        socket.on("data", (chunk) => chunks.push(chunk));
+        socket.once("close", () => resolve(Buffer.concat(chunks)));
+        socket.write(bytes);
+      }),
+  );
+
+it.effect("routes tunnelled sessions without bypassing external hosts directly", () =>
+  Effect.gen(function* () {
+    const tunnel = yield* makeTunnel(null);
+    const configs: Array<Electron.ProxyConfig> = [];
+    const session = {
+      setProxy: async (config: Electron.ProxyConfig) => {
+        configs.push(config);
+      },
+      closeAllConnections: async () => undefined,
+      webRequest: { onBeforeRequest: () => undefined },
+    };
+    yield* tunnel.route({
+      environmentId: "remote",
+      session: session as unknown as Electron.Session,
+      tunnelled: true,
+    });
+    expect(configs).toEqual([
+      {
+        mode: "fixed_servers",
+        proxyRules: expect.stringMatching(/^socks5:\/\/127\.0\.0\.1:\d+$/),
+        proxyBypassRules: "<-loopback>,169.254.0.0/16,fe80::/10",
+      },
+    ]);
+    yield* tunnel.route({
+      environmentId: "remote",
+      session: session as unknown as Electron.Session,
+      tunnelled: false,
+    });
+    expect(configs.at(-1)).toEqual({ mode: "system" });
+  }),
+);
+
+it.effect(
+  "forwards external requests through the first working system proxy hop, skipping its own listener",
+  () =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenEndpoint;
+      const httpProxy = yield* listenHttpProxy;
+      const deadPort = yield* unusedPort;
+      const resolvedUrls: string[] = [];
+      let listenerPort = 0;
+      listenerPort = yield* routeThroughTunnel(
+        `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
+        undefined,
+        (url) =>
+          Effect.sync(() => {
+            resolvedUrls.push(url);
+            const tail = url.includes("denied.test") ? "; DIRECT" : "";
+            return `PROXY 127.0.0.1:${listenerPort}; PROXY 127.0.0.1:${deadPort}; PROXY 127.0.0.1:${addressPort(httpProxy.server)}${tail}`;
+          }),
+      );
+      const https = yield* socksConnect(listenerPort, "example.test", 443);
+      expect(https.reply[1]).toBe(0);
+      expect([...(yield* exchangeOnSocket(https.socket, Uint8Array.of(1, 2, 3)))]).toEqual([
+        0xc0, 1, 2, 3,
+      ]);
+      // A TLS handshake on another port resolves as https:// and still runs CONNECT inside the
+      // failover loop; plain HTTP goes in absolute form and forces Connection: close on chunked.
+      const tls = yield* socksConnect(listenerPort, "[2001:db8::1]", 8443);
+      expect([...(yield* exchangeOnSocket(tls.socket, Uint8Array.of(0x16, 3)))]).toEqual([
+        0xc0, 0x16, 3,
+      ]);
+      const http = yield* socksConnect(listenerPort, "example.test", 80);
+      expect(http.reply[1]).toBe(0);
+      yield* exchangeOnSocket(http.socket, "GET /a?b HTTP/1.1\r\nHost: example.test\r\n\r\n");
+      yield* exchangeOnSocket(
+        http.socket,
+        "POST /c HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n0\r\n\r\n",
+      );
+      expect(httpProxy.heads.at(-1)).toContain("\r\nConnection: close");
+      expect(httpProxy.heads.at(-1)).not.toContain("Connection: keep-alive");
+      // 407 falls back to DIRECT even on non-443 ports; 403 is a terminal denial and never does.
+      const lookup = yield* resolveToLoopback("auth.test");
+      const auth = yield* socksConnect(listenerPort, "auth.test", 8443);
+      expect((yield* readUntilClose(auth.socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      const denied = yield* socksConnect(listenerPort, "denied.test", 8443);
+      expect((yield* readUntilClose(denied.socket, Uint8Array.of(0x16, 3))).length).toBe(0);
+      const lookedUp = lookup.mock.calls.map(([host]) => host);
+      expect(lookedUp).toContain("auth.test");
+      expect(lookedUp).not.toContain("denied.test");
+      expect(resolvedUrls).toEqual([
+        "https://example.test/",
+        "https://[2001:db8::1]:8443/",
+        "http://example.test/",
+        "https://auth.test:8443/",
+        "https://denied.test:8443/",
+      ]);
+      expect(httpProxy.requests).toEqual([
+        "CONNECT example.test:443 HTTP/1.1",
+        "CONNECT [2001:db8::1]:8443 HTTP/1.1",
+        "GET http://example.test/a?b HTTP/1.1",
+        "POST http://example.test/c HTTP/1.1",
+        "CONNECT auth.test:8443 HTTP/1.1",
+        "CONNECT denied.test:8443 HTTP/1.1",
+      ]);
+      expect(endpoint.requests).toEqual([]);
     }),
 );
