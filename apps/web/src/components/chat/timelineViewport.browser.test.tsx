@@ -5,6 +5,32 @@ import { render } from "../../../test/render";
 import { attachTimelineViewport } from "./timelineViewport";
 
 describe("attachTimelineViewport", () => {
+  it("hears upward wheel and keyboard navigation in the thread pop-out's DOM", () => {
+    const popout = window.open("about:blank", "", "popup,width=400,height=300");
+    if (!popout) throw new Error("could not open test pop-out");
+    using _popout = { [Symbol.dispose]: () => popout.close() };
+    const view = popout as typeof window;
+    const timeline = view.document.createElement("div");
+    const message = view.document.createElement("p");
+    view.document.body.append(timeline);
+    timeline.append(message);
+    expect(message).not.toBeInstanceOf(Element);
+    const viewport = attachTimelineViewport(timeline);
+    using _viewport = { [Symbol.dispose]: viewport.dispose };
+    const navigations: unknown[] = [];
+    viewport.subscribe((navigation) => navigations.push(navigation));
+    message.dispatchEvent(new view.WheelEvent("wheel", { bubbles: true, deltaY: -80 }));
+    message.dispatchEvent(new view.KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }));
+    view.document.body.dispatchEvent(
+      new view.KeyboardEvent("keydown", { bubbles: true, key: "Home" }),
+    );
+    expect(navigations).toEqual([
+      { source: "wheel", direction: "up" },
+      { source: "key", key: "PageUp", direction: "up" },
+      { source: "key", key: "Home", direction: "up" },
+    ]);
+  });
+
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
     await using screen = await render(
       <div

@@ -5,6 +5,7 @@ import {
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
+  usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   isOrchestrationV2WorkActive,
@@ -696,13 +697,29 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
-export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+export function threadLimitNoticeResetAt(thread: EnvironmentThreadShell, nowMs: number) {
+  return usageLimitNoticeResetAt({
+    runId: thread.latestRun?.runId,
+    resetAt: thread.runtime?.usageLimitResetAt,
+    stoppedAtMs: Date.parse(
+      thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
+    ),
+    recovery: thread.limitRecovery,
+    snoozedUntilMs: thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null,
+    nowMs,
+  });
+}
+
+export function threadLimitRecoveryOwnsSnooze(
+  thread: EnvironmentThreadShell,
+  nowMs: number,
+): boolean {
   return (
     thread.runtime?.status === "failed" &&
     thread.runtime.lastErrorClass === "usage_limit" &&
     limitRecoveryOwnsSnooze({
       runId: thread.latestRun?.runId,
-      resetAt: thread.runtime.usageLimitResetAt,
+      resetAt: threadLimitNoticeResetAt(thread, nowMs),
       recovery: thread.limitRecovery,
       snoozedUntil: thread.snoozedUntil,
     })

@@ -78,17 +78,19 @@ export function MissingWorkspaceCard(props: {
               })
             }
           />
-          <Button
-            label={m(msg("Continue without project"))}
-            fullWidth
-            onPress={() =>
-              navigation.push("ThreadWorkspace", {
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-                mode: "scratch",
-              })
-            }
-          />
+          {thread.lineage.sideChat !== true ? (
+            <Button
+              label={m(msg("Continue without project"))}
+              fullWidth
+              onPress={() =>
+                navigation.push("ThreadWorkspace", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                  mode: "scratch",
+                })
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Button

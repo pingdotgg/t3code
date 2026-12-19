@@ -11,10 +11,7 @@ const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
 
 const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
-  client.provider.list(locationOf(directory)).pipe(
-    Effect.timeout(PROVIDER_NAME_TIMEOUT),
-    Effect.map((list) => list.data),
-  );
+  client.provider.list(locationOf(directory)).pipe(Effect.map((list) => list.data));
 
 const readCatalog = <E>(
   client: OpenCodeClient,
@@ -62,10 +59,16 @@ export const loadOpenCode2Catalog = (client: OpenCodeClient, directory: string |
   readCatalog(
     client,
     directory,
-    listProviders(client, directory).pipe(Effect.orElseSucceed(() => [])),
+    listProviders(client, directory).pipe(
+      Effect.timeout(PROVIDER_NAME_TIMEOUT),
+      Effect.orElseSucceed(() => []),
+    ),
   );
 
-/** Missing provider names would relabel every model, so a read nothing settles needs them. */
+/**
+ * Missing provider names would relabel every model, so a read nothing settles needs them. A cold
+ * location can take longer than the name timeout, so they share the caller's bound with the models.
+ */
 export const loadOpenCode2DirectoryCatalog = Effect.fn(
   "OpenCodeRuntime.loadOpenCode2DirectoryCatalog",
 )((client: OpenCodeClient, directory: string | undefined) =>

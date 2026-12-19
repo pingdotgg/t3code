@@ -164,7 +164,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
     primary: snoozed

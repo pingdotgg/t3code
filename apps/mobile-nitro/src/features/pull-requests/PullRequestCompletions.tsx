@@ -48,10 +48,14 @@ export function usePullRequestCompletions(input: {
 }) {
   const ref = useRef<TextInputRef>(null);
   const [caret, setCaret] = useState<Caret>(null);
-  const trigger =
+  // A mention completed before `)` leaves the caret where it still triggers; the list stays
+  // closed there until the text changes.
+  const [closed, setClosed] = useState<{ text: string; rangeStart: number } | null>(null);
+  const detected =
     input.support === null || caret === null
       ? null
       : detectPullRequestComposerTrigger(caret.text, caret.at, input.support);
+  const trigger = closed !== null && closed.rangeStart === detected?.rangeStart ? null : detected;
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebounced(key, SEARCH_DELAY_MS);
   const sent =
@@ -98,6 +102,8 @@ export function usePullRequestCompletions(input: {
       ref,
       onTextChanged: (change: Parameters<typeof track>[0]) => {
         input.onChangeText(change.text);
+        // Compared by text because the native input may echo `setText` back as a change.
+        setClosed((current) => (current?.text === change.text ? current : null));
         track(change);
       },
       onSelectionChanged: track,
@@ -107,6 +113,7 @@ export function usePullRequestCompletions(input: {
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
       ref.current?.setText(next.text);
       input.onChangeText(next.text);
+      setClosed(next.stillTriggers ? { text: next.text, rangeStart: trigger.rangeStart } : null);
       setCaret({ text: next.text, at: next.cursor });
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);

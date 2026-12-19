@@ -164,6 +164,7 @@ export function useSettingsEnvironmentMenu(): {
     readonly onSelect: (id: string) => void;
   } | null;
   readonly noServerTargets: boolean;
+  readonly hasAgentFeedback: boolean;
 } {
   const m = useMessages();
   const {
@@ -221,6 +222,9 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
+    hasAgentFeedback:
+      selectedProjectKey === null &&
+      selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
     filters:
       items.length === 0
         ? null

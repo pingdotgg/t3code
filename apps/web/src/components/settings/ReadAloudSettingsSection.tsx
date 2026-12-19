@@ -10,6 +10,7 @@ import {
   isSpeechModelBusyError,
   linkSpeechSynthesisModels,
   removeSpeechSynthesisModel,
+  speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
@@ -140,7 +141,8 @@ function LocalSpeechModel({
         isSpeechModelBusyError(cause)
           ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
           : action === "download"
-            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            ? (speechModelDownloadErrorDetail(cause) ??
+              gt`Could not download the model. Check the environment’s connection and disk space.`)
             : gt`Could not change the model. Try again.`,
       );
     }
@@ -313,7 +315,8 @@ function WordTimingRow({
         isSpeechModelBusyError(cause)
           ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
           : action === "download"
-            ? gt`Could not download the model. Check the environment’s connection and disk space.`
+            ? (speechModelDownloadErrorDetail(cause) ??
+              gt`Could not download the model. Check the environment’s connection and disk space.`)
             : gt`Could not change the model. Try again.`,
       );
     }
@@ -413,7 +416,8 @@ function LocalSpeechModelLink({
               setError(
                 isSpeechModelBusyError(cause)
                   ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
-                  : gt`No speech model file was found at that path.`,
+                  : (speechModelDownloadErrorDetail(cause) ??
+                      gt`No speech model file was found at that path.`),
               ),
           )
           .finally(() => {

@@ -883,6 +883,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           placeholder: true,
         },
         { name: "Docs", status: "skipped", description: null, url: null },
+        { name: "Preview", status: "neutral", description: null, url: null },
       ],
     };
     const reviewThread = (id: string, isResolved: boolean) => ({
@@ -951,7 +952,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(compact).toMatchObject({
           visibility: "private",
           headSha: "abc123",
-          checks: { passed: 2, pending: 1, failed: ["Lint", "E2E"], incomplete: true },
+          checks: {
+            passed: 1,
+            skipped: 1,
+            neutral: 1,
+            pending: 1,
+            failed: ["Lint", "E2E"],
+            incomplete: true,
+          },
           unresolvedThreads: 1,
         });
         expect(compact.body).toBeUndefined();
