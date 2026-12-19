@@ -31,13 +31,17 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // Its own file: the app's shell subscription outlives a test, and it must list this thread.
-it("a model picked for an existing thread reaches the server before any message is sent", async () => {
+it("a queued follow-up leaves the thread model free to change before it starts", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
     options: [{ id: "reasoningEffort", value: "high" }],
   };
-  const thread = { ...threadWithHistory("thread-model-pick", 1), modelSelection: stored };
+  const history = threadWithHistory("thread-model-pick", 1, stored);
+  const thread = {
+    ...history,
+    runs: history.runs.map((run) => ({ ...run, status: "running" as const, completedAt: null })),
+  };
   const aliasThread = {
     ...threadWithHistory("thread-model-alias", 1),
     modelSelection: { ...stored, model: "gpt-5-codex" },
@@ -45,6 +49,7 @@ it("a model picked for an existing thread reaches the server before any message 
   using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "queue",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -56,6 +61,14 @@ it("a model picked for an existing thread reaches the server before any message 
     router: false,
   });
   await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.type(editor, "follow up");
+  await userEvent.keyboard("{Enter}");
+  const dispatch = () =>
+    dispatchedCommands().find((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(dispatch()?.dispatchMode.type).toBe("queue_after_active"));
+  expect(dispatch()?.modelSelection).toBeUndefined();
 
   const modelSets = () =>
     dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");

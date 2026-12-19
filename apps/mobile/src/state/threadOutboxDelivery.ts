@@ -1052,7 +1052,10 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        // Resolving a model for availability checks must not pin an inherited follow-up.
+        ...(queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection
+          ? {}
+          : { modelSelection: sendSettings.modelSelection }),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
