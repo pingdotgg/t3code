@@ -519,10 +519,10 @@ describe("GitHubIssueTracker", () => {
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
 
       const issue = yield* api.getIssue(target);
-      expect(issue.state).toEqual({ category: "open", name: "In review" });
+      expect(issue.state).toEqual({ category: "open", name: "In review", inProgress: true });
       expect(issue.states).toEqual([
         { category: "open", name: "Backlog" },
-        { category: "open", name: "In review" },
+        { category: "open", name: "In review", inProgress: true },
         { category: "closed", name: "Done", closeReason: "completed" },
         { category: "closed", name: "Duplicate", closeReason: "duplicate" },
       ]);

@@ -285,11 +285,11 @@ describe("JiraIssueTracker", () => {
         viewer: "Julius",
         commentCount: 51,
         commentsCursor: "1",
-        state: { category: "open", name: "In Progress" },
+        state: { category: "open", name: "In Progress", inProgress: true },
         // The current status sits among the ones it can move to, in board order.
         states: [
           { category: "open", name: "To Do" },
-          { category: "open", name: "In Progress" },
+          { category: "open", name: "In Progress", inProgress: true },
           { category: "closed", name: "Done" },
         ],
         viewerPermissions: {

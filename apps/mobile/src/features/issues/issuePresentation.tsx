@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import { issueWriteAccess, issueStateKind } from "@t3tools/client-runtime/issue-presentation";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,8 +18,8 @@ import { pullRequestLabelColor } from "../pull-requests/pullRequestList";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { issueTarget, type IssueParams } from "./issueParams";
 
-// Open and completed wear the pull request colors for open and merged; closed any other way
-// than completed is grey, because work that stopped must not look like work that finished.
+// Open and completed wear the pull request colors for open and merged; in-progress work wears
+// amber, and closed any other way than completed is grey, because stopped work must not look finished.
 export function issueStatus(state: IssueState): {
   readonly label: string;
   readonly icon: AppSymbolName;
@@ -27,14 +27,22 @@ export function issueStatus(state: IssueState): {
   readonly text: string;
 } {
   const label = state.name;
-  if (state.category === "open")
+  const kind = issueStateKind(state);
+  if (kind === "in-progress")
+    return {
+      label,
+      icon: "clock",
+      tint: "accent-adaptive-amber-700-300",
+      text: "text-adaptive-amber-700-300",
+    };
+  if (kind === "open")
     return {
       label,
       icon: "git.issue",
       tint: "accent-adaptive-emerald-600-400",
       text: "text-adaptive-emerald-600-400",
     };
-  if (state.closeReason !== undefined && state.closeReason !== "completed")
+  if (kind === "canceled")
     return {
       label,
       icon: "slash.circle",

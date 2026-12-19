@@ -26,7 +26,7 @@ import {
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import {
   azureDevOpsReactionType,
-  closedStateNames,
+  projectStates,
   workItemStates,
   decodeCommentsJson,
   decodeUpdatesJson,
@@ -34,7 +34,7 @@ import {
   decodeWorkItemsJson,
   pullRequestNumberOf,
   type AzureDevOpsWorkItem,
-  type ClosedStates,
+  type ProjectStates,
 } from "./azureDevOpsIssueJson.ts";
 import { decodePullRequestJson } from "./azureDevOpsPullRequestJson.ts";
 
@@ -177,7 +177,9 @@ function involvementClause(involvement: IssueInvolvement): string {
   }
 }
 
-function stateClause(state: "all" | "open" | "closed", closedStates: ClosedStates): string {
+const EMPTY_PROJECT_STATES: ProjectStates = { closed: new Set(), inProgress: new Set() };
+
+function stateClause(state: "all" | "open" | "closed", closedStates: ReadonlySet<string>): string {
   const closed = `(${[...closedStates].map(quoted).join(", ")})`;
   switch (state) {
     case "open":
@@ -384,14 +386,14 @@ export const make: Effect.Effect<
     (key: string) => {
       const [cwd, organization, project] = JSON.parse(key) as [string, string, string];
       return workItemTypes({ cwd, organization, project, operation: "listIssues" }).pipe(
-        Effect.map(closedStateNames),
-        Effect.tap((closed) => Cache.set(listClosedStates, key, closed)),
+        Effect.map(projectStates),
+        Effect.tap((states) => Cache.set(listProjectStates, key, states)),
       );
     },
     { capacity: Infinity, timeToLive: () => Duration.zero },
   );
   // Each `az` call costs seconds of startup, and a project's states rarely change.
-  const listClosedStates: Cache.Cache<string, ClosedStates, IssueTrackerError> =
+  const listProjectStates: Cache.Cache<string, ProjectStates, IssueTrackerError> =
     yield* Cache.makeWith((key: string) => Cache.get(workflowReads, key), {
       capacity: 256,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? CLOSED_STATES_TTL : Duration.zero),
@@ -424,14 +426,14 @@ export const make: Effect.Effect<
     input: {
       readonly operation: string;
       readonly project: string;
-      readonly closed: Effect.Effect<ClosedStates, IssueTrackerError>;
+      readonly states: Effect.Effect<ProjectStates, IssueTrackerError>;
     },
     raw: Effect.Effect<string, IssueTrackerError>,
   ): Effect.Effect<AzureDevOpsWorkItem, IssueTrackerError> =>
     raw.pipe(
       Effect.flatMap((raw) =>
-        Effect.flatMap(input.closed, (closed) => {
-          const decoded = decodeWorkItemJson(raw, closed);
+        Effect.flatMap(input.states, (states) => {
+          const decoded = decodeWorkItemJson(raw, states);
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(unreadable(input.operation, decoded.failure));
@@ -455,7 +457,7 @@ export const make: Effect.Effect<
     readonly organization: string;
     readonly project: string;
     readonly number: number;
-    readonly closed: Effect.Effect<ClosedStates, IssueTrackerError>;
+    readonly states: Effect.Effect<ProjectStates, IssueTrackerError>;
   }) => toWorkItem(input, run({ ...input, args: workItemArgs(input) }));
 
   /** The work item as `az` addresses it, or a not-found for a key that names no id. */
@@ -513,7 +515,7 @@ export const make: Effect.Effect<
     readonly organization: string;
     readonly project: string;
     readonly number: number;
-    readonly closed: Effect.Effect<ClosedStates, IssueTrackerError>;
+    readonly states: Effect.Effect<ProjectStates, IssueTrackerError>;
   }) {
     const events: IssueEvent[] = [];
     for (let page = 0; page < UPDATE_PAGE_LIMIT; page += 1) {
@@ -527,7 +529,7 @@ export const make: Effect.Effect<
           query: [`$top=${PAGE_SIZE}`, ...(page === 0 ? [] : [`$skip=${page * PAGE_SIZE}`])],
         }),
       });
-      const decoded = decodeUpdatesJson(raw, yield* input.closed);
+      const decoded = decodeUpdatesJson(raw, yield* input.states);
       if (Result.isFailure(decoded)) return yield* unreadable("getIssue", decoded.failure);
       const answer = decoded.success;
       events.push(...answer.events);
@@ -669,10 +671,12 @@ export const make: Effect.Effect<
         Effect.flatMap((scope) => {
           const key = JSON.stringify([input.cwd, scope.organization, scope.project]);
           const refresh = cursor === undefined && input.refresh === true;
-          const closed = refresh ? Cache.get(workflowReads, key) : Cache.get(listClosedStates, key);
-          return closed.pipe(Effect.map((closed) => ({ scope, closed })));
+          const states = refresh
+            ? Cache.get(workflowReads, key)
+            : Cache.get(listProjectStates, key);
+          return states.pipe(Effect.map((states) => ({ scope, states })));
         }),
-        Effect.flatMap(({ scope, closed }) =>
+        Effect.flatMap(({ scope, states }) =>
           invokeWithBody({
             cwd: input.cwd,
             operation: "listIssues",
@@ -686,7 +690,7 @@ export const make: Effect.Effect<
             body: {
               query:
                 `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quoted(scope.project)}` +
-                stateClause(input.state, closed) +
+                stateClause(input.state, states.closed) +
                 involvementClause(input.involvement) +
                 (text.length === 0 ? "" : ` AND [System.Title] CONTAINS ${quoted(text)}`) +
                 (input.labels ?? [])
@@ -722,7 +726,7 @@ export const make: Effect.Effect<
                     },
                   }).pipe(
                     Effect.flatMap((raw) => {
-                      const decoded = decodeWorkItemsJson(raw, closed);
+                      const decoded = decodeWorkItemsJson(raw, states);
                       return Result.isSuccess(decoded)
                         ? Effect.succeed(decoded.success)
                         : Effect.fail(unreadable("listIssues", decoded.failure));
@@ -758,7 +762,7 @@ export const make: Effect.Effect<
             const typesRead = yield* Effect.cached(
               Cache.get(detailTypes, encodeJson([input.cwd, scope.organization, scope.project])),
             );
-            const closed = Effect.map(typesRead, closedStateNames);
+            const workflowStates = Effect.map(typesRead, projectStates);
             // Every `az` call costs seconds of startup, so nothing that needs only the id waits on
             // another read. A failed workflow read still decides the error, then the item's own.
             const [types, [itemRead, conversationRead], eventsRead] = yield* Effect.all(
@@ -773,12 +777,14 @@ export const make: Effect.Effect<
                   .pipe(
                     Effect.flatMap(([item, conversation]) =>
                       Effect.all([
-                        Effect.result(toWorkItem({ ...at, closed }, ran("getIssue", item))),
+                        Effect.result(
+                          toWorkItem({ ...at, states: workflowStates }, ran("getIssue", item)),
+                        ),
                         Effect.result(toComments("getIssue", ran("getIssue", conversation))),
                       ]),
                     ),
                   ),
-                Effect.result(updates({ ...at, closed })),
+                Effect.result(updates({ ...at, states: workflowStates })),
               ],
               { concurrency: "unbounded" },
             );
@@ -839,11 +845,9 @@ export const make: Effect.Effect<
                 : fieldArgs("create", {
                     ...(input.labels.length === 0 ? {} : { labels: input.labels }),
                     ...(input.assignees.length === 0 ? {} : { assignees: input.assignees }),
-                  }).pipe(
-                    Effect.map((fields) => ({ type, fields, closed: closedStateNames(types) })),
-                  );
+                  }).pipe(Effect.map((fields) => ({ type, fields, states: projectStates(types) })));
             }),
-            Effect.flatMap(({ type, fields, closed }) =>
+            Effect.flatMap(({ type, fields, states }) =>
               read({
                 cwd: input.cwd,
                 operation: "create",
@@ -864,7 +868,7 @@ export const make: Effect.Effect<
                   ...(fields.length === 0 ? [] : ["--fields", ...fields]),
                 ],
                 stdin: title.stdin ?? body?.stdin,
-                decode: (raw) => decodeWorkItemJson(raw, closed),
+                decode: (raw) => decodeWorkItemJson(raw, states),
               }),
             ),
             Effect.filterOrFail(
@@ -919,7 +923,7 @@ export const make: Effect.Effect<
             ...scope,
             cwd: input.cwd,
             operation: "update",
-            closed: Effect.succeed(new Set()),
+            states: Effect.succeed(EMPTY_PROJECT_STATES),
           }).pipe(Effect.map((item) => ({ scope, fields, bodyField: item.bodyField }))),
         ),
         Effect.flatMap(({ scope, fields, bodyField }) => {
@@ -970,7 +974,7 @@ export const make: Effect.Effect<
             ...scope,
             cwd: input.cwd,
             operation: "setState",
-            closed: Effect.succeed(new Set()),
+            states: Effect.succeed(EMPTY_PROJECT_STATES),
           }).pipe(
             Effect.zipWith(
               workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }),

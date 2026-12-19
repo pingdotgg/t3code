@@ -1,6 +1,13 @@
+import { issueStateKind } from "@t3tools/client-runtime/issue-presentation";
 import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleSlashIcon,
+  ClockIcon,
+  TicketIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
@@ -26,20 +33,26 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
 }
 
 /**
- * Open and completed borrow the ink the pull-request states use for open and merged, so green
- * and violet mean the same thing on both pages; closed any other way than completed wears a
- * draft's grey, because work that stopped must not look like work that finished. The tracker's own state name is the label,
- * so a workflow tracker's "In Review" reads as itself.
+ * Open and completed reuse pull-request open/merged ink; in-progress wears amber, and closed
+ * non-completed wears draft grey so stopped work never looks finished. Labels keep `state.name`.
  */
 export function issueStatePresentation(state: IssueState) {
-  if (state.category === "open") {
+  const kind = issueStateKind(state);
+  if (kind === "in-progress") {
+    return {
+      label: state.name,
+      toneClassName: "text-amber-700 dark:text-amber-300",
+      Icon: ClockIcon,
+    };
+  }
+  if (kind === "open") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.open,
       label: state.name,
       Icon: CircleDotIcon,
     };
   }
-  if (state.closeReason !== undefined && state.closeReason !== "completed") {
+  if (kind === "canceled") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
       label: state.name,

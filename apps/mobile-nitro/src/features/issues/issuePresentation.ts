@@ -1,20 +1,21 @@
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issueStateKind } from "@t3tools/client-runtime/issue-presentation";
 import type { IssueComment, IssueDetail, IssueEvent, IssueState } from "@t3tools/contracts";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 
 import type { Tone } from "../pull-requests/pullRequestPresentation.ts";
 
-// Open and completed wear the pull request colors for open and merged; closed any other way
-// than completed is grey, because work that stopped must not look like work that finished.
+// Open and completed wear the pull request colors for open and merged; in-progress work wears
+// warning amber, and closed any other way than completed is grey, because stopped work must not look finished.
 export function issueStatus(state: IssueState): {
   readonly label: string;
   readonly icon: string;
   readonly tone: Tone;
 } {
-  if (state.category === "open")
-    return { label: state.name, icon: "git.issue", tone: "success" } as const;
-  if (state.closeReason !== undefined && state.closeReason !== "completed")
+  const kind = issueStateKind(state);
+  if (kind === "in-progress") return { label: state.name, icon: "clock", tone: "warning" } as const;
+  if (kind === "open") return { label: state.name, icon: "git.issue", tone: "success" } as const;
+  if (kind === "canceled")
     return { label: state.name, icon: "slash.circle", tone: "muted" } as const;
   return { label: state.name, icon: "checkmark.circle", tone: "merged" } as const;
 }
