@@ -501,6 +501,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("leaves an existing file alone when asked not to overwrite", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, ".env", "TOKEN=target\n");
+
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: ".env",
+          contents: "TOKEN=source\n",
+          overwrite: false,
+        });
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "apps/web/.env",
+          contents: "TOKEN=source\n",
+          overwrite: false,
+        });
+
+        expect(yield* fileSystem.readFileString(path.join(cwd, ".env"))).toBe("TOKEN=target\n");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "apps/web/.env"))).toBe(
+          "TOKEN=source\n",
+        );
+      }),
+    );
+
     it.effect("rejects writes outside the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

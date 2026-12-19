@@ -36,10 +36,12 @@ import {
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import { cloneUrlForProtocol, cloneUrlProtocol, remoteUrlEndpoint } from "@t3tools/shared/cloneUrl";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -50,8 +52,10 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
+    /** `acceptExistingCheckout` lets a destination that already holds this repository pass. */
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
+      options?: { readonly acceptExistingCheckout?: boolean },
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
     readonly cloneRepository: (
       input: SourceControlCloneRepositoryInput,
@@ -74,6 +78,8 @@ export interface SourceControlPreparedClone {
   readonly remoteUrl: string;
   readonly cloneUrl: string;
   readonly repository: SourceControlRepositoryInfo | null;
+  /** The destination already is a checkout of this repository, so there is nothing to clone. */
+  readonly existingCheckout: boolean;
 }
 
 export interface SourceControlCloneOptions {
@@ -260,12 +266,49 @@ function selectRemoteUrl(
   }
 }
 
+export const destinationNotEmpty = () =>
+  new SourceControlRepositoryError({
+    operation: "cloneRepository",
+    provider: SourceControlProviderKind.make("unknown"),
+    detail: "Destination path already exists and is not empty.",
+  });
+
+/**
+ * Repository keys drop the port, but one host can serve different repositories on two ports, so
+ * remotes on one transport must also share a port. Across transports the ports always differ and
+ * the key decides. A remote that names no host, such as a local path, never matches.
+ */
+function isSameRepository(
+  checkout: { readonly canonicalKey: string; readonly remoteUrl?: string },
+  remoteUrl: string,
+): boolean {
+  if (checkout.remoteUrl === undefined || parseGitRemoteRepository(remoteUrl) === null) {
+    return false;
+  }
+  // The canonical key has an SSH config alias resolved; a request that spells the same alias
+  // matches the remote as written.
+  const key = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+  if (
+    key !== checkout.canonicalKey &&
+    key !== sourceControlDefinitions.repositoryKeyFromRemote(checkout.remoteUrl)
+  ) {
+    return false;
+  }
+  const checkoutEndpoint = remoteUrlEndpoint(checkout.remoteUrl);
+  const endpoint = remoteUrlEndpoint(remoteUrl);
+  if (checkoutEndpoint === null || endpoint === null) return false;
+  return (
+    checkoutEndpoint.transport !== endpoint.transport || checkoutEndpoint.port === endpoint.port
+  );
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
 
   const ensureConcreteProvider = (input: {
@@ -321,6 +364,7 @@ export const make = Effect.gen(function* () {
   const prepareDestination = Effect.fn("SourceControlRepositoryService.prepareDestination")(
     function* (destinationPath: string) {
       const normalizedDestination = yield* normalizeDestinationPath(destinationPath);
+      let occupied = false;
       if (yield* fileSystem.exists(normalizedDestination)) {
         const entries = yield* fileSystem
           .readDirectory(normalizedDestination, { recursive: false })
@@ -335,13 +379,7 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-        if (entries.length > 0) {
-          return yield* new SourceControlRepositoryError({
-            operation: "cloneRepository",
-            provider: SourceControlProviderKind.make("unknown"),
-            detail: "Destination path already exists and is not empty.",
-          });
-        }
+        occupied = entries.length > 0;
       } else {
         // Skip existing parents: recursive mkdir on a Windows drive root fails with EPERM.
         const parentPath = path.dirname(normalizedDestination);
@@ -354,14 +392,41 @@ export const make = Effect.gen(function* () {
         destinationPath: normalizedDestination,
         parentPath: path.dirname(normalizedDestination),
         directoryName: path.basename(normalizedDestination),
+        occupied,
       };
     },
   );
 
+  const isCheckoutOf = Effect.fn("SourceControlRepositoryService.isCheckoutOf")(
+    function* (destinationPath: string, remoteUrl: string) {
+      // A bare repository has no `.git` entry and no files to open a project on.
+      if (!(yield* fileSystem.exists(path.join(destinationPath, ".git")))) return false;
+      const identity = yield* repositoryIdentities.resolve(destinationPath, { refresh: true });
+      if (identity?.rootPath === undefined) return false;
+      // A folder below another checkout's root is not that checkout.
+      const [root, destination] = yield* Effect.all([
+        fileSystem.realPath(identity.rootPath),
+        fileSystem.realPath(destinationPath),
+      ]);
+      if (root !== destination) return false;
+      // Only the repository the checkout is of, or the fork it is pushed to: a remote added to
+      // review someone's branch does not make the checkout theirs.
+      return [
+        { canonicalKey: identity.canonicalKey, remoteUrl: identity.locator.remoteUrl },
+        ...(identity.origin ? [identity.origin] : []),
+      ].some((checkout) => isSameRepository(checkout, remoteUrl));
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const prepareClone = Effect.fn("SourceControlRepositoryService.prepareClone")(function* (
     input: SourceControlCloneRepositoryInput,
+    options?: { readonly acceptExistingCheckout?: boolean },
   ) {
     const preparedDestination = yield* prepareDestination(input.destinationPath);
+    if (preparedDestination.occupied && options?.acceptExistingCheckout !== true) {
+      return yield* destinationNotEmpty();
+    }
     let repository: SourceControlRepositoryInfo | null = null;
     let remoteUrl = input.remoteUrl?.trim() ?? null;
     let provider: SourceControlProviderKind =
@@ -385,11 +450,19 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    if (
+      preparedDestination.occupied &&
+      !(yield* isCheckoutOf(preparedDestination.destinationPath, remoteUrl))
+    ) {
+      return yield* destinationNotEmpty();
+    }
+
     return {
       destinationPath: preparedDestination.destinationPath,
       remoteUrl: redactRemoteUrl(remoteUrl),
       cloneUrl: remoteUrl,
       repository,
+      existingCheckout: preparedDestination.occupied,
     } satisfies SourceControlPreparedClone;
   });
 
@@ -698,8 +771,8 @@ export const make = Effect.gen(function* () {
         mapRepositoryError("lookupRepository", input.provider),
       );
     }),
-    prepareClone: Effect.fnUntraced(function* (input) {
-      return yield* prepareClone(input).pipe(
+    prepareClone: Effect.fnUntraced(function* (input, options) {
+      return yield* prepareClone(input, options).pipe(
         mapRepositoryError(
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),

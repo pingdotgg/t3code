@@ -208,6 +208,32 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
+/** The folder a project opens at in a checkout: `subdirectory` when the checkout has it. */
+export const clonedProjectRoot = Effect.fn("ProjectService.clonedProjectRoot")(function* (
+  checkoutRoot: string,
+  subdirectory: string | null,
+) {
+  if (subdirectory === null) return checkoutRoot;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const nested = path.join(checkoutRoot, subdirectory);
+  if (!isWithinRoot(path, nested, checkoutRoot)) return checkoutRoot;
+  // A directory link can lead out of the checkout, and a project root is a folder files are
+  // written to: only a directory that resolves inside the checkout is opened.
+  const inside = yield* Effect.all([
+    fileSystem.realPath(nested),
+    fileSystem.realPath(checkoutRoot),
+  ]).pipe(
+    Effect.flatMap(([realNested, realRoot]) =>
+      isWithinRoot(path, realNested, realRoot)
+        ? Effect.map(fileSystem.stat(realNested), (stat) => stat.type === "Directory")
+        : Effect.succeed(false),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+  return inside ? nested : checkoutRoot;
+});
+
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -790,16 +816,10 @@ export const make = Effect.gen(function* () {
   const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
     "ProjectService.finishClone",
   )(function* (input) {
-    const nested =
-      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
-    const inside =
-      nested !== null &&
-      isWithinRoot(path, nested, input.workspaceRoot) &&
-      (yield* fileSystem.stat(nested).pipe(
-        Effect.map((stat) => stat.type === "Directory"),
-        Effect.orElseSucceed(() => false),
-      ));
-    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    const workspaceRoot = yield* clonedProjectRoot(input.workspaceRoot, input.subdirectory).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
     const project = yield* update({
       commandId: CommandId.make(`project-clone-done:${input.projectId}`),

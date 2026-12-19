@@ -177,6 +177,7 @@ export async function addProjectToMachine(
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
         ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
+        adoptExistingCheckout: true,
       },
     },
     { label: "Add project to machine", reportFailure: false },
@@ -185,7 +186,7 @@ export async function addProjectToMachine(
     setFileCopy(requestedKey, null);
     throw new Error(failureMessage(started, await getMessages()));
   }
-  // The server clones for the existing project when one already owns the empty destination.
+  // The server answers with the existing project when one already owns the destination.
   const { projectId } = started.value;
   const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
@@ -218,21 +219,35 @@ export async function addProjectToMachine(
         failed.push(`${read.relativePath}: ${read.error}`);
         continue;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
+      const { contents } = read;
+      const write = (cwd: string, relativePath: string) =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            // A checkout that was already on the machine keeps its own files.
+            input: { cwd, relativePath, contents, overwrite: false },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+      // Anchored at the checkout, where the server refuses a path that resolves outside it. A
+      // nested project registers only its subdirectory, which the server opened after checking
+      // it lies inside the checkout, so the write names that folder once the root is refused.
+      const { cwd } = started.value;
+      let written = await write(
+        cwd,
+        input.subdirectory ? `${input.subdirectory}/${read.relativePath}` : read.relativePath,
       );
+      if (written._tag === "Failure" && input.subdirectory) {
+        const error = squashAtomCommandFailure(written);
+        const unregistered =
+          typeof error === "object" &&
+          error !== null &&
+          "failure" in error &&
+          error.failure === "workspace_path_outside_root";
+        if (unregistered) written = await write(`${cwd}/${input.subdirectory}`, read.relativePath);
+      }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }

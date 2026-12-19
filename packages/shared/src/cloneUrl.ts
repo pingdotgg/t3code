@@ -57,6 +57,36 @@ export function withoutRemoteUrlCredentials(url: string): string {
   return `${scheme}${user ? `${user}@` : ""}${address}`;
 }
 
+const DEFAULT_PORTS = { ssh: 22, http: 80, https: 443, git: 9418 } as const;
+
+/**
+ * The transport and port git connects on for a remote, or null when the remote does not say:
+ * a local path, a `<helper>::<address>`, or a scheme with no port of its own.
+ */
+export function remoteUrlEndpoint(
+  url: string,
+): { readonly transport: keyof typeof DEFAULT_PORTS; readonly port: number } | null {
+  const trimmed = url.trim();
+  if (isWindowsDrivePath(trimmed) || /^[a-z][a-z0-9+.-]*::/i.test(trimmed)) return null;
+  const parts = /^([a-z][a-z0-9+.-]*):\/\/([^/]*)/i.exec(trimmed);
+  if (parts) {
+    const scheme = parts[1]!.toLowerCase();
+    const transport = scheme === "git+ssh" || scheme === "ssh+git" ? "ssh" : scheme;
+    if (!Object.hasOwn(DEFAULT_PORTS, transport)) return null;
+    const known = transport as keyof typeof DEFAULT_PORTS;
+    // Userinfo may contain `:`; the port follows the host, which is bracketed when it has colons.
+    const address = parts[2]!.slice(parts[2]!.lastIndexOf("@") + 1);
+    const port = /^(?:\[[^\]]*\]|[^:[\]]*)(?::(\d*))?$/.exec(address);
+    if (!port) return null;
+    return { transport: known, port: port[1] ? Number(port[1]) : DEFAULT_PORTS[known] };
+  }
+  const scp = SCP_LIKE_URL.exec(trimmed);
+  if (!scp) return null;
+  // Git reads `[host:port]:path` as a port; an address with more colons is IPv6.
+  const bracketed = /^\[[^:\]]+:(\d+)\]$/.exec(scp[1]!);
+  return { transport: "ssh", port: bracketed ? Number(bracketed[1]) : DEFAULT_PORTS.ssh };
+}
+
 export function isScpLikeCloneUrl(url: string): boolean {
   const trimmed = url.trim();
   return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);

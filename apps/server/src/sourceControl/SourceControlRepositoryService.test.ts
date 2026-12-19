@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -69,6 +70,7 @@ function layer(input: {
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerService = SourceControlRepositoryService.layer.pipe(
+    Layer.provide(RepositoryIdentityResolver.layer.pipe(Layer.provide(NodeServices.layer))),
     Layer.provide(
       Layer.succeed(
         SourceControlProviderRegistry.SourceControlProviderRegistry,
@@ -483,6 +485,82 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
     }).pipe(Effect.provide(layer({})));
     assert.equal(result.remoteUrl, "https://github.com/octocat/t3code.git");
     assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/t3code.git");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("accepts an occupied destination only when it is a checkout of the same repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-existing-" });
+    const checkout = path.join(parent, "t3code");
+    const gitDir = path.join(checkout, ".git");
+    yield* fs.makeDirectory(path.join(gitDir, "objects"), { recursive: true });
+    yield* fs.makeDirectory(path.join(gitDir, "refs"));
+    yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+    const reviewed = "git@github.com:reviewed/t3code.git";
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const accept = { acceptExistingCheckout: true };
+      const prepare = (
+        remoteUrl: string,
+        origin: string,
+        options = accept,
+        destinationPath = checkout,
+      ) =>
+        fs
+          .writeFileString(
+            path.join(gitDir, "config"),
+            `[remote "origin"]\n\turl = ${origin}\n[remote "reviewed"]\n\turl = ${reviewed}\n`,
+          )
+          .pipe(
+            Effect.andThen(service.prepareClone({ remoteUrl, destinationPath }, options)),
+            Effect.map((prepared) => prepared.existingCheckout),
+            Effect.catchTags({
+              SourceControlRepositoryError: (error) => Effect.succeed(error.detail),
+            }),
+          );
+      const refused = "Destination path already exists and is not empty.";
+      const selfHosted = "git@git.example.org:org/repo.git";
+
+      assert.deepStrictEqual(
+        yield* Effect.all([
+          prepare(CLONE_URLS.sshUrl, "https://github.com/OctoCat/t3code"),
+          prepare(CLONE_URLS.sshUrl, "https://github.com/OctoCat/t3code", {
+            acceptExistingCheckout: false,
+          }),
+          prepare(CLONE_URLS.sshUrl, "git@github.com:octocat/other.git"),
+          prepare(
+            "https://dev.azure.com/octo/project/_git/t3code",
+            "git@ssh.dev.azure.com:v3/octo/project/t3code",
+          ),
+          // One host can serve another repository of the same name on a second SSH port.
+          prepare(selfHosted, "ssh://git@git.example.org:2222/org/repo.git"),
+          prepare(selfHosted, "ssh://git@git.example.org:22/org/repo.git"),
+          prepare(selfHosted, "https://git.example.org:8443/org/repo.git"),
+          prepare("https://git.example.org/org/repo", "https://git.example.org:8443/org/repo"),
+          // A remote added to review a contributor's branch does not make the checkout theirs.
+          prepare(reviewed, CLONE_URLS.url),
+        ]),
+        [true, refused, refused, true, refused, true, true, refused, refused],
+      );
+
+      const nested = path.join(checkout, "apps");
+      yield* fs.makeDirectory(path.join(nested, "web"), { recursive: true });
+      assert.strictEqual(
+        yield* prepare(CLONE_URLS.sshUrl, CLONE_URLS.url, accept, nested),
+        refused,
+      );
+
+      const empty = path.join(parent, "empty");
+      yield* fs.makeDirectory(empty);
+      const fresh = yield* service.prepareClone(
+        { remoteUrl: CLONE_URLS.sshUrl, destinationPath: empty },
+        accept,
+      );
+      assert.strictEqual(fresh.existingCheckout, false);
+    }).pipe(Effect.provide(layer({})));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
