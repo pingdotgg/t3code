@@ -669,6 +669,13 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    "Error: <stdin>: syntax error in line 3 near ';'",
+    "Error:  g.dot: syntax error in line 3 near ';'",
+  ])("does not open a Graphviz error line without a plain leading file name %j", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
+
+  it.each([
     ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
     ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
     ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
