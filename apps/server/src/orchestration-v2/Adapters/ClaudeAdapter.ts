@@ -6002,6 +6002,8 @@ interface ClaudeLiveQueryContext {
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
+  readonly taskOutputCwd: string | null;
+  readonly taskOutputProjectBySession: Map<string, string>;
 }
 
 interface ActiveClaudeToolCall {
@@ -13453,6 +13455,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   root: liveQuery.taskOutputRoot,
                   sessionId: message.session_id,
                   taskId: message.task_id,
+                  cwd: liveQuery.taskOutputCwd,
+                  projectCache: liveQuery.taskOutputProjectBySession,
                   stop,
                   onChunk: (chunk) =>
                     emitProviderEvent({
@@ -15707,6 +15711,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
+            taskOutputCwd: resolvedTurnCwd,
+            taskOutputProjectBySession: new Map(),
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
