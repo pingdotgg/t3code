@@ -1,5 +1,8 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestRepositoryUrl,
+  referenceAutolinkerForRepository,
+} from "@t3tools/client-runtime/pull-request-references";
+import type { IssueDetail } from "@t3tools/contracts";
 import type { Nodes } from "hast";
 
 import {
@@ -143,26 +146,60 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
  * One extension object per repository, so every comment of a pull request shares one markdown
  * renderer and its parse cache instead of parsing again on each render.
  */
-export function pullRequestMarkdownExtensions(
-  changeRequest: { readonly provider: string; readonly url: string } | null,
+function repositoryMarkdownExtensions(
+  provider: string | null,
+  repositoryUrl: string | null,
 ): MarkdownExtensions {
-  if (changeRequest === null) return NO_EXTENSIONS;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
-  const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
+  if (provider === null || repositoryUrl === null) return NO_EXTENSIONS;
+  const key = `${provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
     extensions = {
       changeRequest: {
+        provider,
         repositoryUrl,
-        autolinks: changeRequestReferenceAutolinker(changeRequest),
+        autolinks: referenceAutolinkerForRepository(provider, repositoryUrl),
       },
-      githubEmoji: changeRequest.provider === "github",
+      githubEmoji: provider === "github",
     };
     markdownExtensions.set(key, extensions);
   }
   return extensions;
+}
+
+/**
+ * One extension object per repository, so every comment of a change request shares one markdown
+ * renderer and its parse cache instead of parsing again on each render.
+ */
+export function pullRequestMarkdownExtensions(
+  changeRequest: { readonly provider: string; readonly url: string } | null,
+): MarkdownExtensions {
+  if (changeRequest === null) return NO_EXTENSIONS;
+  return repositoryMarkdownExtensions(
+    changeRequest.provider,
+    changeRequestRepositoryUrl(changeRequest),
+  );
+}
+
+const issueExtensions = new Map<string, MarkdownExtensions>();
+
+/**
+ * Issue bodies only take their repository's media context, so root-relative uploads resolve on
+ * the host; references and line breaks keep the plain issue rendering.
+ */
+export function issueMarkdownContext(detail: Pick<IssueDetail, "tracker" | "scope" | "url">) {
+  const repositoryUrl = changeRequestRepositoryUrl(
+    { provider: detail.tracker, url: detail.url },
+    detail.scope,
+  );
+  if (repositoryUrl === null) return { extensions: NO_EXTENSIONS, repository: null };
+  const key = `${detail.tracker}\u0000${repositoryUrl}`;
+  let extensions = issueExtensions.get(key);
+  if (extensions === undefined) {
+    extensions = { changeRequest: { provider: detail.tracker, repositoryUrl, autolinks: null } };
+    issueExtensions.set(key, extensions);
+  }
+  return { extensions, repository: detail.scope };
 }
 
 const PREVIEW_MARKDOWN = {

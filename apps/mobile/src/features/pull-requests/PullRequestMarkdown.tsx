@@ -15,7 +15,8 @@ import {
 import { videoMimeType } from "@t3tools/shared/video";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
-  changeRequestReferenceAutolinker,
+  changeRequestRepositoryUrl,
+  referenceAutolinkerForRepository,
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
   withHttpsScheme,
@@ -48,7 +49,10 @@ const AutolinksContext = createContext<((text: string) => ReadonlyArray<Referenc
 );
 const LineBreaksContext = createContext(false);
 const GithubEmojiContext = createContext(false);
-const ChangeRequestUrlContext = createContext<string | null>(null);
+const ChangeRequestUrlContext = createContext<{
+  readonly provider: string | undefined;
+  readonly repositoryUrl: string;
+} | null>(null);
 
 export function PullRequestMarkdownRepository(props: {
   /** The change request the markdown belongs to, whose host decides what its text links. */
@@ -57,11 +61,11 @@ export function PullRequestMarkdownRepository(props: {
   readonly children: ReactNode;
 }) {
   const provider = props.changeRequest?.provider;
-  const url = props.changeRequest?.url;
+  const repositoryUrl = changeRequestRepositoryUrl(props.changeRequest, props.params.repository);
   const autolinks =
-    provider === undefined || url === undefined
+    provider === undefined || repositoryUrl === null
       ? null
-      : changeRequestReferenceAutolinker({ provider, url });
+      : referenceAutolinkerForRepository(provider, repositoryUrl);
   const lineBreaks = sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false;
   const target = pullRequestTarget(props.params);
   const project = useProject({
@@ -76,7 +80,9 @@ export function PullRequestMarkdownRepository(props: {
     <AutolinksContext value={autolinks}>
       <GithubEmojiContext value={provider === "github"}>
         <LineBreaksContext value={lineBreaks}>
-          <ChangeRequestUrlContext value={url ?? null}>
+          <ChangeRequestUrlContext
+            value={repositoryUrl === null ? null : { provider, repositoryUrl }}
+          >
             <PullRequestMediaContext value={media}>{props.children}</PullRequestMediaContext>
           </ChangeRequestUrlContext>
         </LineBreaksContext>
@@ -85,9 +91,17 @@ export function PullRequestMarkdownRepository(props: {
   );
 }
 
-function resolvePullRequestMediaUrl(href: string, changeRequestUrl: string | null) {
+function resolvePullRequestMediaUrl(
+  href: string,
+  changeRequest: {
+    readonly provider: string | undefined;
+    readonly repositoryUrl: string;
+  } | null,
+) {
   const url = withHttpsScheme(href);
-  return changeRequestUrl ? resolveChangeRequestMediaUrl(url, changeRequestUrl) : url;
+  return changeRequest
+    ? resolveChangeRequestMediaUrl(url, changeRequest.repositoryUrl, changeRequest.provider)
+    : url;
 }
 
 function MarkdownImage(props: {
@@ -133,7 +147,7 @@ export function PullRequestMarkdown(props: {
   }) => boolean;
 }) {
   const mediaContext = useContext(PullRequestMediaContext);
-  const changeRequestUrl = useContext(ChangeRequestUrlContext);
+  const changeRequest = useContext(ChangeRequestUrlContext);
   const segments = useMemo(
     () => splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
     [props.markdown],
@@ -142,7 +156,7 @@ export function PullRequestMarkdown(props: {
   const gallery: FilePreviewItem[] = markdownImageSources(
     props.imageGroupMarkdown ?? props.markdown,
   )
-    .map((href) => resolvePullRequestMediaUrl(href, changeRequestUrl))
+    .map((href) => resolvePullRequestMediaUrl(href, changeRequest))
     .filter(
       (uri) =>
         /^https?:\/\//i.test(uri) &&
@@ -180,6 +194,7 @@ function PullRequestBodySegmentView(props: {
   const { segment, onTaskListChange } = props;
   const autolinks = useContext(AutolinksContext);
   const githubEmoji = useContext(GithubEmojiContext);
+  const changeRequest = useContext(ChangeRequestUrlContext);
   if (segment.kind === "markdown") {
     const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
     return (
@@ -212,10 +227,11 @@ function PullRequestBodySegmentView(props: {
     );
   }
   if (segment.kind === "attachment") {
+    const url = resolvePullRequestMediaUrl(segment.url, changeRequest);
     return (
       <PullRequestMedia
-        key={segment.url}
-        url={segment.url}
+        key={url}
+        url={url}
         kind={segment.media}
         {...(segment.label ? { caption: segment.label } : {})}
       />
@@ -249,8 +265,8 @@ function PullRequestMarkdownContent(props: {
 }) {
   const hostLineBreaks = useContext(LineBreaksContext);
   const mediaContext = useContext(PullRequestMediaContext);
-  const changeRequestUrl = useContext(ChangeRequestUrlContext);
-  const resolveMediaUrl = (href: string) => resolvePullRequestMediaUrl(href, changeRequestUrl);
+  const changeRequest = useContext(ChangeRequestUrlContext);
+  const resolveMediaUrl = (href: string) => resolvePullRequestMediaUrl(href, changeRequest);
   const openPullRequest = useOpenPullRequest();
   const openLink = (href: string) => {
     const link = resolveRelativeArtifactLink(href, props.artifactUrl);

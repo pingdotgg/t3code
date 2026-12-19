@@ -75,6 +75,7 @@ import {
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
+import { issueMarkdownContext } from "../pullRequest/pullRequestMarkdown.logic";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
 import {
@@ -563,6 +564,7 @@ export function IssueDetailPanel({
   const currentState = issueStatePresentation(detail.state);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
+  const markdownContext = issueMarkdownContext(detail);
   const openEventSource = (source: IssueEventReference) => {
     if (source.kind === "pull-request") {
       if (!onSelectPullRequest) return false;
@@ -877,6 +879,8 @@ export function IssueDetailPanel({
                 completionScope={null}
                 saving={saving}
                 allowEmpty
+                extensions={markdownContext.extensions}
+                repository={markdownContext.repository}
                 onSave={(next) => void save({ body: next })}
                 onCancel={() => cancelEditing("body")}
               />
@@ -886,6 +890,8 @@ export function IssueDetailPanel({
                 cwd={cwd}
                 environmentId={environmentId}
                 threadRef={threadRef}
+                extensions={markdownContext.extensions}
+                repository={markdownContext.repository}
               />
             )}
             {detail.reactions !== undefined ? (
@@ -1057,6 +1063,8 @@ export function IssueDetailPanel({
                     cwd={cwd}
                     environmentId={environmentId}
                     threadRef={threadRef}
+                    extensions={markdownContext.extensions}
+                    repository={markdownContext.repository}
                   />
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar

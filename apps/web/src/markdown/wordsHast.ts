@@ -50,6 +50,7 @@ export interface MarkdownExtensions {
   };
   /** A change request's body: root-relative media resolve on its host, and references link. */
   readonly changeRequest?: {
+    readonly provider?: string | undefined;
     readonly repositoryUrl: string;
     readonly autolinks: ((text: string) => ReadonlyArray<ReferenceAutolink>) | null;
   };
@@ -968,7 +969,11 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "img" && typeof props.src === "string") {
       const changeRequest = walk.options.extensions.changeRequest;
       const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
+        ? resolveChangeRequestMediaUrl(
+            props.src,
+            changeRequest.repositoryUrl,
+            changeRequest.provider,
+          )
         : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
     } else if (tagName === "code" && isElement(node, "pre")) {

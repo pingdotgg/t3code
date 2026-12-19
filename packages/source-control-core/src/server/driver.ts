@@ -69,6 +69,11 @@ export interface SourceControlDriverInstance {
     HttpClientError.HttpClientError,
     Scope.Scope
   >;
+  /**
+   * Whether `fetchMedia` can serve the claimed `url`, such as a host it holds no login for. When
+   * false, the media is not signed and clients load the original URL. Absent means always.
+   */
+  readonly canFetchMedia?: (url: string) => Effect.Effect<boolean>;
   readonly signIn?: SourceControlSignIn;
   /** Whether the server's account on `host` starred `repository` (`owner/name`). */
   readonly isRepositoryStarred?: (host: string, repository: string) => Effect.Effect<boolean>;

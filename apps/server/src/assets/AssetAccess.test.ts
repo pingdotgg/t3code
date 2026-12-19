@@ -1667,6 +1667,36 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   );
 
   it.effect(
+    "does not sign media its driver says it cannot fetch, so clients load it directly",
+    () => {
+      const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
+      const instance = {
+        ...fakeSourceControlDriverInstance(gitHubMedia.kind, {
+          pullRequests: null,
+          fetchMedia: () => Effect.die("must not fetch"),
+        }),
+        canFetchMedia: () => Effect.succeed(false),
+      };
+      return Effect.gen(function* () {
+        const error = yield* issueAssetUrl({
+          resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
+        }).pipe(Effect.flip);
+        expect(error._tag).toBe("AssetGitHubMediaUrlValidationError");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest,
+            Layer.succeed(
+              BuiltInDrivers.SourceControlDrivers,
+              BuiltInDrivers.fromInstances([instance]),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "forwards conditional validators and returns upstream 304 through the real GitHub and TanStack Source media drivers",
     () => {
       const seenRequests: Array<{

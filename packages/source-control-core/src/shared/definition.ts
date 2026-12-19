@@ -437,6 +437,11 @@ export interface SourceControlDefinition {
    */
   readonly mediaUrl?: (url: URL) => SourceControlMediaUrl | null;
   /**
+   * Resolves root-relative media a host stores below the repository rather than at its origin.
+   * Null when the repository-independent origin resolution already gives the right URL.
+   */
+  readonly resolveRootRelativeMediaUrl?: (url: string, repositoryUrl: string) => string | null;
+  /**
    * A URL `mediaUrl` claims for the bytes of `path` at full commit `sha` in the repository at
    * `repositoryUrl`. Null or absent when the host cannot serve one.
    */

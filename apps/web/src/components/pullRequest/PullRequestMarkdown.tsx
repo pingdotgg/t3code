@@ -100,6 +100,8 @@ function PullRequestBodySegmentView({
   cwd,
   environmentId,
   threadRef,
+  extensions,
+  repository,
   lineBreaks,
   onTaskListChange,
 }: {
@@ -107,13 +109,13 @@ function PullRequestBodySegmentView({
   cwd: string;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef | undefined;
+  extensions: MarkdownExtensions | undefined;
+  repository: string | undefined;
   lineBreaks: boolean;
   onTaskListChange: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
 }) {
   const gt = useGT();
-  const context = useContext(PullRequestMarkdownContext);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
-  const repository = context?.repository ?? undefined;
   if (segment.kind === "table") {
     return (
       <div className="space-y-3">
@@ -137,6 +139,8 @@ function PullRequestBodySegmentView({
                     cwd={cwd}
                     environmentId={environmentId}
                     threadRef={threadRef}
+                    extensions={extensions}
+                    repository={repository}
                     lineBreaks={lineBreaks}
                     onTaskListChange={onTaskListChange}
                   />
@@ -163,9 +167,9 @@ function PullRequestBodySegmentView({
         pullRequestPanelRef={threadRef ?? listPanelRef}
         environmentId={environmentId}
         {...(segment.kind === "markdown" && segment.footnotes
-          ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
-          : context
-            ? { extensions: context.extensions }
+          ? { extensions: pullRequestFootnoteExtensions(extensions, segment.footnotes) }
+          : extensions
+            ? { extensions }
             : {})}
         lineBreaks={lineBreaks}
         sourceControlMedia
@@ -267,6 +271,8 @@ export function PullRequestMarkdown({
   environmentId,
   threadRef,
   lineBreaks,
+  extensions,
+  repository,
   className,
   onTaskListChange,
 }: {
@@ -274,7 +280,10 @@ export function PullRequestMarkdown({
   cwd: string;
   environmentId: EnvironmentId;
   threadRef?: ScopedThreadRef | null;
-  lineBreaks?: boolean;
+  lineBreaks?: boolean | undefined;
+  extensions?: MarkdownExtensions | undefined;
+  /** The change request's `owner/name`; defaults to the surrounding markdown context. */
+  repository?: string | null | undefined;
   className?: string;
   /** `markerOffset` is into `text`. Checkboxes stay read-only without it. */
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
@@ -282,6 +291,8 @@ export function PullRequestMarkdown({
   const segments = splitPullRequestBody(text);
   const context = useContext(PullRequestMarkdownContext);
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
+  const resolvedExtensions = extensions ?? context?.extensions;
+  const resolvedRepository = repository ?? context?.repository ?? undefined;
   return (
     <div
       className={cn(
@@ -297,6 +308,8 @@ export function PullRequestMarkdown({
           cwd={cwd}
           environmentId={environmentId}
           threadRef={resolvedThreadRef}
+          extensions={resolvedExtensions}
+          repository={resolvedRepository}
           lineBreaks={lineBreaks ?? context?.lineBreaks ?? false}
           onTaskListChange={onTaskListChange}
         />
