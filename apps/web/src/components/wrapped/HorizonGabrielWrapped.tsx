@@ -281,14 +281,20 @@ const HG_CSS = `
 .hg-root .hz-themes button[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
 .hg-root .hz-swatch{box-shadow:inset 0 0 0 1px rgba(128,132,144,.7)}
 
-.hg-curtain{position:absolute;inset:0;z-index:35;background:var(--hg-bg);pointer-events:none;will-change:clip-path}
+.hg-curtain{position:absolute;inset:0;z-index:35;overflow:hidden;pointer-events:none;contain:layout style paint;will-change:transform}
+.hg-curtain-inner{position:absolute;inset:0;background:var(--hg-bg);will-change:transform}
 .hg-curtain.next{animation:hgNext ${CURTAIN} forwards}
+.hg-curtain.next .hg-curtain-inner{animation:hgNextInner ${CURTAIN} forwards}
 .hg-curtain.prev{animation:hgPrev ${CURTAIN} forwards}
+.hg-curtain.prev .hg-curtain-inner{animation:hgPrevInner ${CURTAIN} forwards}
 .hg-root .hg-curtain .hz-transport{pointer-events:none}
-@keyframes hgNext{from{clip-path:inset(0 0 0 0)}to{clip-path:inset(0 0 0 100%)}}
-@keyframes hgPrev{from{clip-path:inset(0 0 0 0)}to{clip-path:inset(0 100% 0 0)}}
-@keyframes hgRise{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0 0 0 0)}}
-.hg-rise{clip-path:inset(100% 0 0 0);animation:hgRise 1100ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards}
+@keyframes hgNext{from{transform:translate3d(0,0,0)}to{transform:translate3d(100%,0,0)}}
+@keyframes hgNextInner{from{transform:translate3d(0,0,0)}to{transform:translate3d(-100%,0,0)}}
+@keyframes hgPrev{from{transform:translate3d(0,0,0)}to{transform:translate3d(-100%,0,0)}}
+@keyframes hgPrevInner{from{transform:translate3d(0,0,0)}to{transform:translate3d(100%,0,0)}}
+@media (prefers-reduced-motion:reduce){
+  .hg-curtain,.hg-curtain-inner{animation-duration:1ms !important}
+}
 `;
 
 function Count({
@@ -302,22 +308,39 @@ function Count({
   readonly dur?: number;
   readonly fmt?: (v: number) => string;
 }) {
-  const [v, setV] = useState(() => (prefersReducedMotion() ? to : 0));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drive one-shot requestAnimationFrame count-up on beat mount
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const formatValue = useStableCallback((value: number) =>
+    fmt ? fmt(value) : Math.round(value).toLocaleString("en-US"),
+  );
+  const initialVal = prefersReducedMotion() ? to : 0;
+  const initialText = fmt ? fmt(initialVal) : Math.round(initialVal).toLocaleString("en-US");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drive one-shot 120fps requestAnimationFrame count-up directly on the DOM text node without React re-renders
   useEffect(() => {
-    if (prefersReducedMotion()) return;
+    const el = spanRef.current;
+    if (!el) return;
+    if (prefersReducedMotion()) {
+      el.textContent = formatValue(to);
+      return;
+    }
     let raf = 0;
     let start = 0;
+    let lastText = el.textContent ?? "";
     const tick = (now: number) => {
       if (!start) start = now;
       const t = clamp(0, (now - start - ms) / dur, 1);
-      setV(to * (1 - Math.pow(1 - t, 4)));
+      const nextText = formatValue(to * (1 - Math.pow(1 - t, 4)));
+      if (nextText !== lastText) {
+        lastText = nextText;
+        el.textContent = nextText;
+      }
       if (t < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [to, ms, dur]);
-  return <>{fmt ? fmt(v) : Math.round(v).toLocaleString("en-US")}</>;
+  }, [to, ms, dur, formatValue]);
+
+  return <span ref={spanRef}>{initialText}</span>;
 }
 
 /* ───────────────────────── 01 · Cover ───────────────────────── */
@@ -1303,23 +1326,23 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
 
         {fleet.map((g, gi) =>
           g.peaks.map((peak) => (
-            <g
-              key={peak.key}
-              className="hz-lit"
-              style={{
-                ...d(peak.delay),
-                ...(active !== null && active !== gi ? { filter: "opacity(0.3)" } : {}),
-              }}
-            >
-              <circle
-                cx={peak.x}
-                cy={peak.y}
-                r={peak.trunk ? 6.5 : 5}
-                fill="#153CC6"
-                stroke={peak.trunk ? "#FFFFFF" : SKY}
-                strokeWidth="2"
-              />
-              <circle cx={peak.x} cy={peak.y} r={peak.trunk ? 3 : 2.2} fill="#FFFFFF" />
+            <g key={peak.key} className="hz-lit" style={d(peak.delay)}>
+              <g
+                style={{
+                  opacity: active !== null && active !== gi ? 0.3 : 1,
+                  transition: "opacity 180ms ease",
+                }}
+              >
+                <circle
+                  cx={peak.x}
+                  cy={peak.y}
+                  r={peak.trunk ? 6.5 : 5}
+                  fill="#153CC6"
+                  stroke={peak.trunk ? "#FFFFFF" : SKY}
+                  strokeWidth="2"
+                />
+                <circle cx={peak.x} cy={peak.y} r={peak.trunk ? 3 : 2.2} fill="#FFFFFF" />
+              </g>
             </g>
           )),
         )}
@@ -3172,17 +3195,19 @@ export function HorizonGabrielWrapped({
               if (e.target === e.currentTarget) setCurtain(null);
             }}
           >
-            <Chrome
-              year={model.year}
-              index={curtain.from}
-              run={curtain.key}
-              live={false}
-              paused={paused}
-              hold
-              isFirst={curtain.from === firstBeat}
-              isLast={curtain.from === lastBeat}
-              copy={copy}
-            />
+            <div className="hg-curtain-inner">
+              <Chrome
+                year={model.year}
+                index={curtain.from}
+                run={curtain.key}
+                live={false}
+                paused={paused}
+                hold
+                isFirst={curtain.from === firstBeat}
+                isLast={curtain.from === lastBeat}
+                copy={copy}
+              />
+            </div>
           </div>
         ) : null}
       </div>

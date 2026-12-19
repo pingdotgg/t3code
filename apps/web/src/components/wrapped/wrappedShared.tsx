@@ -43,8 +43,8 @@ export const HZ_CSS = `
 .hz-grain{background-image:${GRAIN_URL};background-size:240px 240px;opacity:.035;mix-blend-mode:overlay;z-index:30}
 .hz-horizon{position:absolute;left:0;top:0;width:100%;height:1px;background:#fff;pointer-events:none;transition:transform 850ms ${EASE},opacity 850ms ${EASE};will-change:transform}
 
-.hz-beat{position:absolute;inset:0}
-.hz-exit{animation:hzOut 240ms ease forwards;pointer-events:none}
+.hz-beat{position:absolute;inset:0;contain:layout style paint;transform:translateZ(0)}
+.hz-exit{animation:hzOut 240ms ease forwards;pointer-events:none;will-change:opacity}
 .hz-abs{position:absolute}
 
 .hz-mono{font-family:${MONO};font-feature-settings:normal;font-weight:500;text-transform:uppercase;letter-spacing:.1em;font-size:clamp(14px,1.2cqw,18px);line-height:1;color:rgba(245,246,248,.56);white-space:nowrap}
@@ -65,30 +65,30 @@ export const HZ_CSS = `
 
 .hz-mask{display:block;overflow:hidden;padding:.06em .1em .16em 0;margin:-.06em -.1em -.16em 0}
 .hz-up{display:block;transform:translate3d(0,112%,0);animation:hzUp 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
-.hz-fade{opacity:0;animation:hzFade 700ms ${EASE} var(--d,0ms) forwards}
-.hz-in{opacity:0;animation:hzIn 600ms ease var(--d,0ms) forwards}
-.hz-growx{transform:scaleX(0);transform-origin:left center;animation:hzGrowX 900ms ${EASE} var(--d,0ms) forwards}
-.hz-growy{transform:scaleY(0);transform-origin:center bottom;animation:hzGrowY 900ms ${EASE} var(--d,0ms) forwards}
-.hz-wipe{clip-path:inset(0 100% 0 0);animation:hzWipe 1100ms ${EASE} var(--d,0ms) forwards}
-.hz-pop{opacity:0;transform:scale(.4);animation:hzPop 420ms ${EASE} var(--d,0ms) forwards}
+.hz-fade{opacity:0;animation:hzFade 700ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
+.hz-in{opacity:0;animation:hzIn 600ms ease var(--d,0ms) forwards;will-change:opacity}
+.hz-growx{transform:scale3d(0,1,1);transform-origin:left center;animation:hzGrowX 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
+.hz-growy{transform:scale3d(1,0,1);transform-origin:center bottom;animation:hzGrowY 900ms ${EASE} var(--d,0ms) forwards;will-change:transform}
+.hz-wipe{opacity:0;transform:scale3d(0,1,1);transform-origin:left center;animation:hzWipe 900ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
+.hz-pop{opacity:0;transform:scale3d(.4,.4,1);animation:hzPop 420ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
 .hz-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:hzDraw 1000ms ${EASE} var(--d,0ms) forwards}
-.hz-lit{opacity:0;animation:hzLit 380ms ease-out var(--d,0ms) forwards}
-.hz-scan{transform:translate3d(var(--from,-40cqw),0,0);opacity:0;animation:hzScan 820ms ${EASE} var(--d,0ms) forwards}
+.hz-lit{opacity:0;animation:hzLit 380ms ease-out var(--d,0ms) forwards;will-change:opacity}
+.hz-scan{transform:translate3d(var(--from,-40cqw),0,0);opacity:0;animation:hzScan 820ms ${EASE} var(--d,0ms) forwards;will-change:transform,opacity}
 .hz-ink{display:inline-block;padding:.05em .07em .16em 0;margin:-.05em -.07em -.16em 0;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 
 @keyframes hzUp{to{transform:translate3d(0,0,0)}}
 @keyframes hzFade{from{opacity:0;transform:translate3d(0,10px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
 @keyframes hzIn{to{opacity:1}}
 @keyframes hzOut{to{opacity:0}}
-@keyframes hzGrowX{to{transform:scaleX(1)}}
-@keyframes hzGrowY{to{transform:scaleY(1)}}
-@keyframes hzWipe{to{clip-path:inset(0 0 0 0)}}
-@keyframes hzPop{to{opacity:1;transform:scale(1)}}
+@keyframes hzGrowX{to{transform:scale3d(1,1,1)}}
+@keyframes hzGrowY{to{transform:scale3d(1,1,1)}}
+@keyframes hzWipe{from{opacity:0;transform:scale3d(0,1,1)}30%{opacity:1}to{opacity:1;transform:scale3d(1,1,1)}}
+@keyframes hzPop{to{opacity:1;transform:scale3d(1,1,1)}}
 @keyframes hzDraw{to{stroke-dashoffset:0}}
 @keyframes hzLit{to{opacity:1}}
 @keyframes hzScan{from{opacity:0}30%{opacity:1}to{opacity:1;transform:translate3d(0,0,0)}}
 @keyframes hzRing{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
-@keyframes hzCard{from{opacity:0;transform:translate3d(0,26px,0) scale(.965)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes hzCard{from{opacity:0;transform:translate3d(0,26px,0) scale3d(.965,.965,1)}to{opacity:1;transform:translate3d(0,0,0) scale3d(1,1,1)}}
 
 .hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(19px,1.85cqw,26px);font-weight:600;letter-spacing:-.02em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
 .hz-head.electron{top:clamp(50px,5.6cqh,60px)}
@@ -115,8 +115,8 @@ export const HZ_CSS = `
 .hz-transport{position:absolute;left:50%;bottom:clamp(14px,3cqh,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;z-index:20}
 .hz-root .hz-tbtn{position:relative;overflow:hidden;height:44px;padding:0 20px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;color:#F5F6F8;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -10px rgba(0,0,0,.7);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 160ms ease,transform 160ms ease,opacity 160ms ease}
 @container hz (max-width: 360px){.hz-transport{gap:6px}.hz-root .hz-tbtn{height:40px;padding:0 13px;font-size:13px;gap:5px}}
-@keyframes hzPillProg{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-.hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);opacity:.16;pointer-events:none}
+@keyframes hzPillProg{from{transform:scale3d(0,1,1)}to{transform:scale3d(1,1,1)}}
+.hz-pill-prog{position:absolute;inset:0;transform-origin:left center;transform:scale3d(0,1,1);opacity:.16;pointer-events:none;will-change:transform}
 .hz-pill-prog.run{animation:hzPillProg var(--dur,7000ms) linear forwards}
 .hz-pill-prog.hold{animation-play-state:paused}
 .hz-root .hz-tbtn:hover{background:rgba(38,40,48,.72)}
@@ -141,7 +141,7 @@ export const HZ_CSS = `
 
 .hz-vessel-ticks{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden}
 .hz-stage{position:absolute;inset:0}
-.hz-card-wrap{position:absolute;animation:hzCard 900ms ${EASE} 140ms both}
+.hz-card-wrap{position:absolute;animation:hzCard 900ms ${EASE} 140ms both;will-change:transform,opacity}
 .hz-card{position:relative;overflow:hidden;transition:transform 220ms ease-out;will-change:transform;box-shadow:0 50px 120px -40px rgba(0,0,0,.85),0 18px 40px -18px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.09)}
 .hz-card svg{width:100%;height:100%}
 .hz-card-sheen{position:absolute;inset:0;pointer-events:none;background:radial-gradient(520px circle at var(--px,30%) var(--py,0%),rgba(255,255,255,.07),transparent 62%)}

@@ -49,7 +49,7 @@ function T3HeaderMark() {
 }
 
 const APPLE_FADE_CSS = `
-@keyframes wrappedHorizonSweep{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@keyframes wrappedHorizonSweep{0%{transform:translate3d(-100%,0,0)}100%{transform:translate3d(260%,0,0)}}
 @keyframes wrappedCanvasIn{
   0%{opacity:0}
   100%{opacity:1}
@@ -78,13 +78,13 @@ const APPLE_FADE_CSS = `
   0%{opacity:0;transform:scale(.99)}
   100%{opacity:1;transform:scale(1)}
 }
-[data-wrapped-canvas="in"]{animation:wrappedCanvasIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
-[data-wrapped-canvas="out"]{animation:wrappedCanvasOut 340ms cubic-bezier(.32,.72,0,1) 90ms both;will-change:opacity;pointer-events:none}
+[data-wrapped-canvas="in"]{contain:layout style paint;animation:wrappedCanvasIn 420ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
+[data-wrapped-canvas="out"]{contain:layout style paint;animation:wrappedCanvasOut 340ms cubic-bezier(.32,.72,0,1) 90ms both;will-change:opacity;pointer-events:none}
 [data-wrapped-stage="in"]{animation:wrappedStageIn 780ms cubic-bezier(.16,1,.3,1) 90ms both;will-change:transform,opacity}
 [data-wrapped-stage="out"]{animation:wrappedStageOut 260ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
 [data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 720ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform,opacity}
 [data-wrapped-reflection]{animation:wrappedReflectionIn 820ms cubic-bezier(.16,1,.3,1) 180ms both;will-change:transform,opacity}
-[data-wrapped-story-bloom]{position:absolute;inset:0;animation:wrappedStoryFadeIn 520ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
+[data-wrapped-story-bloom]{position:absolute;inset:0;contain:layout style paint;animation:wrappedStoryFadeIn 520ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
 @media (prefers-reduced-motion:reduce){
   [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-story-bloom]{animation:none !important}
 }
@@ -125,6 +125,7 @@ function GraphicWrappedShell({
               background:
                 "linear-gradient(90deg, rgba(244,239,230,0) 0%, rgba(199,210,254,0.95) 50%, rgba(244,239,230,0) 100%)",
               animation: "wrappedHorizonSweep 1.35s cubic-bezier(.4,0,.2,1) infinite",
+              willChange: "transform",
             }}
           />
         ) : null}
