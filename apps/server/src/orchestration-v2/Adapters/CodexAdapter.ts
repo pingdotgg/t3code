@@ -1802,7 +1802,11 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
-  /** The user's own `shell_environment_policy.set.GIT_CONFIG_PARAMETERS`, which a thread override replaces. */
+  /**
+   * What the thread's shells need set to keep Git auto-maintenance off: the user's own
+   * `shell_environment_policy.set` value with the two settings added, or the settings alone when
+   * the policy would drop the inherited variable. Unset when shells inherit it as it is.
+   */
   readonly shellGitConfigParameters?: string;
 }
 
@@ -1812,14 +1816,21 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
+// The server's own value stays out: the user's policy decides what shells inherit, and it can
+// hold credentials such as `http.extraHeader`.
 function codexShellGitConfigParameters(config: Readonly<Record<string, unknown>>) {
-  const value = readCodexProtocolPath(
-    config,
-    "shell_environment_policy",
-    "set",
-    GIT_CONFIG_PARAMETERS,
-  );
-  return typeof value === "string" ? { shellGitConfigParameters: value } : {};
+  const policy = (...path: ReadonlyArray<string>) =>
+    readCodexProtocolPath(config, "shell_environment_policy", ...path);
+  const own = policy("set", GIT_CONFIG_PARAMETERS);
+  if (typeof own === "string") return { shellGitConfigParameters: withGitAutoMaintenanceOff(own) };
+  const inherit = policy("inherit");
+  const filters = (name: string) => {
+    const patterns = policy(name);
+    return Array.isArray(patterns) ? patterns.length > 0 : patterns != null;
+  };
+  const inheritsAll =
+    (inherit == null || inherit === "all") && !["exclude", "include_only", "filters"].some(filters);
+  return inheritsAll ? {} : { shellGitConfigParameters: withGitAutoMaintenanceOff(undefined) };
 }
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -1857,7 +1868,6 @@ function codexThreadRuntimeParams(input: {
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
-  readonly gitConfigParameters: string | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1909,15 +1919,11 @@ function codexThreadRuntimeParams(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
-      // A shell policy that inherits less than the whole environment would drop the server's Git
-      // settings, which turn off auto-maintenance. `set` applies after the policy's filters.
-      ...(input.gitConfigParameters === undefined
+      ...(input.mcpServerNames?.shellGitConfigParameters === undefined
         ? {}
         : {
             [`shell_environment_policy.set.${GIT_CONFIG_PARAMETERS}`]:
-              input.mcpServerNames?.shellGitConfigParameters === undefined
-                ? input.gitConfigParameters
-                : withGitAutoMaintenanceOff(input.mcpServerNames.shellGitConfigParameters),
+              input.mcpServerNames.shellGitConfigParameters,
           }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
@@ -2222,7 +2228,9 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
     normalized.endsWith("apikey") ||
     normalized.endsWith("token") ||
     normalized.endsWith("password") ||
-    normalized.endsWith("secret")
+    normalized.endsWith("secret") ||
+    // Git settings can carry credentials, such as `http.extraHeader`.
+    normalized.endsWith("gitconfigparameters")
   );
 }
 
@@ -2484,11 +2492,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
-        const gitConfigParameters = (
-          resolvedRuntime?.environment ??
-          adapterOptions.environment ??
-          (yield* HostProcess.Environment)
-        )[GIT_CONFIG_PARAMETERS];
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -9113,7 +9116,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  gitConfigParameters,
                   threadId: turnInput.threadId,
                   mcpSession,
                   mcpServerNames,
@@ -9578,7 +9580,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
-                      gitConfigParameters,
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
@@ -9778,7 +9779,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
-                      gitConfigParameters,
                       threadId: threadInput.threadId,
                       mcpSession,
                       mcpServerNames,
@@ -9842,7 +9842,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  gitConfigParameters,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   mcpServerNames,
@@ -11185,7 +11184,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...codexThreadRuntimeParams({
                     backgroundCompaction: asyncCompaction,
                     lateBackgroundCompaction: supportsCompactionThreshold,
-                    gitConfigParameters,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
@@ -11243,7 +11241,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: forkBackgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
-                  gitConfigParameters,
                   threadId: threadInput.targetThreadId,
                   mcpSession,
                   mcpServerNames,

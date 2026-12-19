@@ -407,6 +407,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            config: { [GIT_PARAMETERS_KEY]: "'http.extraHeader=Authorization: Bearer secret-git'" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -436,6 +437,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              config: { [GIT_PARAMETERS_KEY]: "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -609,6 +611,7 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.m
   cwd: "/workspace",
 });
 const T3_THREAD_ENV_KEY = "shell_environment_policy.set.T3CODE_THREAD_ID";
+const GIT_PARAMETERS_KEY = "shell_environment_policy.set.GIT_CONFIG_PARAMETERS";
 const threadEnvOf = (params: unknown) =>
   Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, T3_THREAD_ENV_KEY)
     ? params.config[T3_THREAD_ENV_KEY]
@@ -677,7 +680,11 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: { GIT_CONFIG_PARAMETERS: "'maintenance.auto=false' 'gc.auto=0'" },
+    // The server's own Git settings can hold credentials and never go into a request.
+    environment: {
+      GIT_CONFIG_PARAMETERS:
+        "'http.extraHeader=Authorization: Bearer ambient' 'maintenance.auto=false' 'gc.auto=0'",
+    },
     clientFactory: {
       open: () =>
         Effect.succeed(
@@ -1818,6 +1825,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
+                    shell_environment_policy: { inherit: "core" },
                   },
                   origins: {},
                 })
@@ -1828,6 +1836,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
+      // A policy that drops the inherited variable gets the two settings and nothing ambient.
+      assert.equal(config[GIT_PARAMETERS_KEY], "'maintenance.auto=false' 'gc.auto=0'");
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       assert.deepEqual(config["mcp_servers.shared"], {
@@ -3169,13 +3179,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         resumeRequests.map((r) => threadEnvOf(r.params)),
         [thread.threadId, undefined, explicitThreadId],
       );
-      // Codex shells that inherit less than the whole environment still get the Git guard.
+      // Shells that inherit everything already get the server's Git settings.
       assert.isTrue(
         resumeRequests.every(
           (r) =>
-            (r.params as { readonly config: Record<string, unknown> }).config[
-              "shell_environment_policy.set.GIT_CONFIG_PARAMETERS"
-            ] === "'maintenance.auto=false' 'gc.auto=0'",
+            !Object.hasOwn((r.params as { readonly config: object }).config, GIT_PARAMETERS_KEY),
         ),
       );
       assert.isTrue(
