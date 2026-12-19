@@ -99,7 +99,7 @@ export function CitationCardTitle({ children }: { children: ReactNode }) {
 
 /**
  * The card a response shows as inside a message. Clicking it goes to the source; a comment follows
- * as text. `leading` and `trailing` say it starts or ends its block, which already has spacing.
+ * it. `leading` and `trailing` say it starts or ends its block, which already has spacing.
  */
 function ResponseCard({
   citation,
@@ -118,7 +118,7 @@ function ResponseCard({
   label: string;
   title?: string | undefined;
   preview: ReactNode;
-  comment?: string | undefined;
+  comment?: { text: string; content: ReactNode } | undefined;
   leading: boolean;
   trailing: boolean;
 }) {
@@ -145,8 +145,11 @@ function ResponseCard({
         </span>
       </Link>
       {comment ? (
-        <span className="mt-1.5 block whitespace-pre-wrap" dir={textDirection(comment)}>
-          {comment}
+        <span
+          className="mt-1.5 block [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+          dir={textDirection(comment.text)}
+        >
+          {comment.content}
         </span>
       ) : null}
     </span>
@@ -158,10 +161,13 @@ export function AssistantCitationEmbed({
   citation,
   leading,
   trailing,
+  renderComment,
 }: {
   citation: AssistantCitation;
   leading: boolean;
   trailing: boolean;
+  /** Renders the comment as the Markdown of the message that holds it. */
+  renderComment: (comment: string) => ReactNode;
 }) {
   const gt = useGT();
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
@@ -172,7 +178,7 @@ export function AssistantCitationEmbed({
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
       label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
-      comment={comment}
+      comment={comment ? { text: comment, content: renderComment(comment) } : undefined}
       leading={leading}
       trailing={trailing}
       preview={

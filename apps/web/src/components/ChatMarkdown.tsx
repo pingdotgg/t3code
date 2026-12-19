@@ -1419,6 +1419,7 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+const ChatMarkdownParseContext = React.createContext<MarkdownParseOptions>(null!);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1631,13 +1632,29 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const { extensions, ...markdownFlags } = use(ChatMarkdownParseContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
     const leading = before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
     const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
-      return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+      return (
+        <AssistantCitationEmbed
+          citation={citation}
+          leading={leading}
+          trailing={trailing}
+          renderComment={(comment) => (
+            // Read-aloud offsets index the message's text, which the comment's own offsets don't.
+            <MarkdownSource
+              text={comment}
+              offset={0}
+              markdown={parseOptions(extensions, { ...markdownFlags, speechOffsets: false })}
+              cache
+            />
+          )}
+        />
+      );
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
     if (threadLink) {
@@ -2518,11 +2535,13 @@ const MarkdownSource = memo(function MarkdownSource({
   }, [render, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
   return (
-    <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
-    </ChatMarkdownTextContext>
+    <ChatMarkdownParseContext value={markdown}>
+      <ChatMarkdownTextContext value={text}>
+        {islandState
+          ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+          : render.element(entry)}
+      </ChatMarkdownTextContext>
+    </ChatMarkdownParseContext>
   );
 });
 
