@@ -31,8 +31,7 @@ export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntim
 
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
-  createUrl: assetEnvironment.createUrl,
-  preparedConnection: environmentSession.preparedConnectionValueAtom,
+  runtime: connectionAtomRuntime,
 });
 
 function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {

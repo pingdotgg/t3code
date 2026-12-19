@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
@@ -278,12 +279,15 @@ export function ScheduledTaskBranchScreen() {
   );
 }
 
+// Only this screen reads it, so it reseeds from live rows each time the screen opens.
+const destinationThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+
 export function ScheduledTaskThreadScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
   const session = useAtomValue(scheduledTaskEditorAtom);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(destinationThreadShellsAtom);
   const [query, setQuery] = useState("");
 
   const environmentId = session?.environmentId ?? null;
