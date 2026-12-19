@@ -2693,7 +2693,7 @@ export const DiffPanelNoDeps = Html.component({
                     icon: FlaskConicalOff,
                   })
                 : null,
-              all.length > 0
+              visible.length > 0
                 ? toggle({
                     id: "file-tree",
                     label: model.preferences.fileTreeOpen
