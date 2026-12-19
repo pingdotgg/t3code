@@ -1,4 +1,5 @@
 // Pi frames are LF-delimited with trailing CR stripped; readline also splits U+2028/U+2029 and corrupts them.
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -230,7 +231,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        env: options.env,
+        env: { ...options.env, ...gitMaintenanceEnv(options.env, platform) },
         extendEnv: false,
         shell: spawnCommand.shell,
         detached: platform !== "win32",

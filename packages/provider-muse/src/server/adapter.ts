@@ -1,3 +1,5 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
 import {
   MUSE_DEFAULT_MODEL,
@@ -1756,7 +1758,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               binaryPath: launch.command,
               launchArgs: launch.args,
               cwd,
-              environment,
+              environment: {
+                ...environment,
+                ...gitMaintenanceEnv(environment, yield* HostProcess.Platform),
+              },
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 stopAfterExit = stopper.stop(exit.signal === "SIGKILL");
