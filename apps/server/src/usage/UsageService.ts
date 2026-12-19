@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
-  providerInstanceConfigEnabledFlag,
+  providerInstanceEnabledSetting,
   type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -190,12 +190,7 @@ const CachedSource = Schema.Struct({
 function grokInstanceEnabled(
   instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
 ): boolean {
-  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
-  return (
-    instance.enabled !== false &&
-    configEnabled !== false &&
-    (instance.enabled === true || configEnabled === true)
-  );
+  return providerInstanceEnabledSetting(instance) ?? false;
 }
 
 function usageInstanceEnabled(

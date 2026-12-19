@@ -13,6 +13,7 @@ import {
   defaultInstanceIdForDriver,
   isProviderDriverKind,
   ProviderDriverKind,
+  providerInstanceEnabledSetting,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   ResponseStreamingMode,
@@ -98,7 +99,6 @@ const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-// Conflicting flags resolve to false to preserve user disables.
 const normalizeProviderInstances = (settings: ServerSettings): ServerSettings => {
   let changed = false;
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
@@ -117,14 +117,10 @@ const normalizeProviderInstances = (settings: ServerSettings): ServerSettings =>
     const { enabled: configEnabled, ...restConfig } = config as Record<string, unknown> & {
       readonly enabled: boolean;
     };
-    const resolved =
-      instance.enabled === false || configEnabled === false
-        ? false
-        : (instance.enabled ?? configEnabled);
     changed = true;
     providerInstances[instanceId] = {
       ...instance,
-      enabled: resolved,
+      enabled: instance.enabled ?? configEnabled,
       config: restConfig,
     } satisfies ProviderInstanceConfig;
   }
@@ -723,7 +719,7 @@ function migrateLegacyProviderSettings(
     [ProviderInstanceId, ProviderInstanceConfig]
   >) {
     providerInstances[instanceId] =
-      instance.enabled === undefined &&
+      providerInstanceEnabledSetting(instance) === undefined &&
       HISTORY_RESTORED_DRIVERS.has(instance.driver) &&
       usedProviderInstances.has(instanceId)
         ? { ...instance, enabled: true }

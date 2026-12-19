@@ -1757,7 +1757,8 @@ describe("UsageService", () => {
                 },
                 [ProviderInstanceId.make("grok-work")]: {
                   driver: ProviderDriverKind.make("grok"),
-                  config: { customModels: "not-a-list" },
+                  enabled: true,
+                  config: { enabled: false, customModels: "not-a-list" },
                   environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
                 },
               },

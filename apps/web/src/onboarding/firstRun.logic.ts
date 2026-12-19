@@ -75,10 +75,17 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
     return false;
   }
 
+  // Welcome can identify reused bootstrap targets before the shell lists them.
+  if (
+    (input.bootstrapProjectId !== undefined && input.bootstrapProjectCreated !== true) ||
+    (input.bootstrapThreadId !== undefined && input.bootstrapThreadCreated !== true)
+  ) {
+    return false;
+  }
+
   const bootstrapProject = input.projects[0];
   if (bootstrapProject !== undefined) {
     if (
-      input.bootstrapProjectCreated !== true ||
       input.bootstrapProjectId !== bootstrapProject.id ||
       input.serverCwd === null ||
       bootstrapProject.environmentId !== input.primaryEnvironmentId ||
@@ -96,7 +103,6 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
 
   return (
     bootstrapProject !== undefined &&
-    input.bootstrapThreadCreated === true &&
     input.bootstrapThreadId === bootstrapThread.id &&
     bootstrapThread.environmentId === input.primaryEnvironmentId &&
     bootstrapThread.projectId === bootstrapProject.id &&
