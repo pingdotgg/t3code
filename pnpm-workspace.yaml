@@ -350,6 +350,9 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # react-native PR 60066: the generated loadReactNative() loads native libraries through the
+  # dynamic linker instead of SoLoader parsing their ELF dependencies in Java at launch.
+  "@react-native/gradle-plugin@0.88.2": patches/@react-native__gradle-plugin@0.88.2.patch
   # Apply Expo's module Gradle plugin, whose compiler plugin keeps Android module setup off
   # kotlin-reflect at launch.
   expo-quick-actions@6.0.2: patches/expo-quick-actions@6.0.2.patch
