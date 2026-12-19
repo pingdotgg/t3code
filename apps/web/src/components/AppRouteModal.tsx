@@ -29,10 +29,13 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 export function AppRouteModal({
   label,
   actionsRef,
+  onEscapeBack,
   children,
 }: {
   label: string;
   actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
+  /** Set while the page shows a detail view: Esc goes back a level instead of closing. */
+  onEscapeBack?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const closeAppModal = useCloseAppModal();
@@ -100,6 +103,15 @@ export function AppRouteModal({
           !popupRef.current?.contains(target)
         ) {
           return eventDetails.cancel();
+        }
+        if (eventDetails.reason === "escape-key" && onEscapeBack) {
+          eventDetails.cancel();
+          eventDetails.event.preventDefault();
+          // The focused control unmounts with the detail view. Moving focus first also commits
+          // a commit-on-blur field.
+          popupRef.current?.focus();
+          onEscapeBack();
+          return;
         }
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
@@ -181,7 +193,7 @@ function blurFocusedWithin(container: HTMLElement | null) {
   if (focused instanceof HTMLElement && container?.contains(focused)) focused.blur();
 }
 
-export function AppRouteModalClose() {
+export function AppRouteModalClose({ escapeCloses = true }: { escapeCloses?: boolean }) {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
@@ -191,11 +203,7 @@ export function AppRouteModalClose() {
           render={<Button size="icon-sm" variant="ghost" />}
         />
       }
-      label={
-        <>
-          <T>Close (Esc)</T>
-        </>
-      }
+      label={<>{escapeCloses ? <T>Close (Esc)</T> : <T>Close</T>}</>}
       side="bottom"
     >
       <XIcon />
