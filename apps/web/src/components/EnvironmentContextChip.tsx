@@ -1,10 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentContextRecord, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentContextRecord } from "@t3tools/contracts";
 
 import { useGT } from "gt-react";
 
-import { environmentCatalog } from "~/connection/catalog";
-import { environmentPresentations } from "~/state/presentation";
+import { useEnvironmentLabel, useEnvironmentMachine } from "~/state/environments";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -18,14 +16,8 @@ export function EnvironmentContextChip(props: {
   copyMarkdown?: string;
 }) {
   const gt = useGT();
-  const knownLabel = useAtomValue(
-    environmentCatalog.catalogValueAtom,
-    (catalog) => catalog.entries.get(props.record.environmentId)?.target.label ?? null,
-  );
-  const machineKind = useAtomValue(
-    environmentPresentations.presentationAtom(props.record.environmentId),
-    (presentation) => resolveEnvironmentMachineKind(presentation?.serverConfig ?? null),
-  );
+  const knownLabel = useEnvironmentLabel(props.record.environmentId);
+  const machineKind = useEnvironmentMachine(props.record.environmentId);
   const label = knownLabel?.trim() || props.record.label;
   return (
     <SharedTooltipTrigger
