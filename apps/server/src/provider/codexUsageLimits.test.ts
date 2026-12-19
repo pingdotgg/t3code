@@ -9,6 +9,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   activeCodexUsageLimit,
+  codexAccountRead,
+  isCodexUsageBlocked,
   codexMessageResetAt,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
@@ -242,7 +244,7 @@ describe("blocked Codex accounts", () => {
     ).toBe(true);
   });
 
-  it("gives a blocked account no reset", () => {
+  it("gives a workspace block no reset", () => {
     expect(
       activeCodexUsageLimit({
         limitId: "codex",
@@ -250,16 +252,61 @@ describe("blocked Codex accounts", () => {
         secondary: weekAt(100),
       }),
     ).toEqual({ resetAt: null });
-    expect(
-      activeCodexUsageLimit({ limitId: "codex", ordinaryUsageAllowed: false, primary: weekAt(0) }),
-    ).toEqual({ resetAt: null });
-    expect(
-      activeCodexUsageLimit({
-        limitId: "codex",
+  });
+
+  const readAt = Date.parse(checkedAt);
+  const afterReset = DateTime.makeUnsafe("2026-07-23T10:00:00.000Z");
+
+  it("does not turn a timed limit into a denial once its window expires in the same session", () => {
+    const session = mergeCodexRateLimits(
+      undefined,
+      codexAccountRead(
+        {
+          ordinaryUsageAllowed: false,
+          rateLimits: {
+            limitId: "codex",
+            rateLimitReachedType: "rate_limit_reached",
+            primary: weekAt(100),
+          },
+        },
+        readAt,
+      ),
+    );
+    expect(activeCodexUsageLimit(session)).toEqual({ resetAt: "2026-07-22T10:00:00.000Z" });
+    // Nothing is active after the reset, so a later failure's own reset time is used.
+    expect(isCodexUsageBlocked(session)).toBe(false);
+    expect(activeCodexUsageLimit(session, afterReset)).toBeUndefined();
+  });
+
+  it("keeps a read's denial when a notification clears only the workspace block", () => {
+    const denied = codexAccountRead(
+      {
         ordinaryUsageAllowed: false,
-        primary: weekAt(100),
-      }),
-    ).toEqual({ resetAt: "2026-07-22T10:00:00.000Z" });
+        rateLimits: {
+          limitId: "codex",
+          rateLimitReachedType: "workspace_member_credits_depleted",
+          secondary: weekAt(100),
+        },
+      },
+      readAt,
+    );
+    const notified = mergeCodexRateLimits(denied, {
+      limitId: "codex",
+      rateLimitReachedType: null,
+      secondary: weekAt(100),
+    });
+    expect(isCodexUsageBlocked(notified)).toBe(true);
+    expect(activeCodexUsageLimit(notified)).toEqual({ resetAt: null });
+    const read = (ordinaryUsageAllowed: boolean | null) =>
+      mergeCodexRateLimits(
+        notified,
+        codexAccountRead(
+          { ordinaryUsageAllowed, rateLimits: { limitId: "codex", secondary: weekAt(100) } },
+          readAt,
+        ),
+      );
+    expect(isCodexUsageBlocked(read(null))).toBe(true);
+    expect(activeCodexUsageLimit(read(true))).toEqual({ resetAt: "2026-07-22T10:00:00.000Z" });
   });
 });
 

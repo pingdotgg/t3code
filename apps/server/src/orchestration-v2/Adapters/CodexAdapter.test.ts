@@ -4303,6 +4303,55 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #60456 a denial that a full window explained is not a block once the window expires
+  it.effect("uses a later failure's reset time after a timed limit expires in the session", () =>
+    Effect.gen(function* () {
+      const messages = [
+        "Usage limit reached",
+        "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+      ];
+      const { thread } = yield* openCodexHarness({
+        scenario: "timed-limit-expires-in-session",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({
+              threadId,
+              turnId,
+              status: "failed",
+              error: { message: messages.shift()!, codexErrorInfo: "usageLimitExceeded" },
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "account/rateLimits/read"
+              ? Effect.succeed({
+                  ordinaryUsageAllowed: false,
+                  rateLimits: {
+                    limitId: "codex",
+                    rateLimitReachedType: "rate_limit_reached",
+                    primary: { usedPercent: 100, resetsAt: 60, windowDurationMins: 300 },
+                  },
+                })
+              : fallback(),
+        },
+      });
+      const first = yield* thread.turn("Continue.");
+      assert.equal(
+        first.terminal.status === "failed" ? first.terminal.failure.resetAt : undefined,
+        "1970-01-01T00:01:00.000Z",
+      );
+      yield* TestClock.adjust("2 minutes");
+      const second = yield* thread.turn("Continue.");
+      assert.equal(
+        second.terminal.status === "failed" ? second.terminal.failure.resetAt : undefined,
+        DateTime.formatIso(
+          DateTime.makeZonedUnsafe(
+            { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+            { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
   it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",

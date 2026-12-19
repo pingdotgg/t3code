@@ -45,6 +45,7 @@ import {
   codexTimeZone,
   codexUsageLimitResetAt,
   activeCodexUsageLimit,
+  codexAccountRead,
   isCodexUsageBlocked,
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
@@ -1507,7 +1508,7 @@ function failureResetAt(
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
   // A blocked account has no reset, whatever time the message names.
-  if (isCodexUsageBlocked(snapshot, text?.failedAt)) return null;
+  if (isCodexUsageBlocked(snapshot)) return null;
   return (
     activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
     (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
@@ -6030,10 +6031,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const response = yield* client
             .request("account/rateLimits/read", null)
             .pipe(Effect.timeout("10 seconds"));
-          const read = {
-            ...(response.rateLimitsByLimitId?.codex ?? response.rateLimits),
-            ordinaryUsageAllowed: response.ordinaryUsageAllowed,
-          };
+          const read = codexAccountRead(response, DateTime.toEpochMillis(yield* DateTime.now));
           // A notification that landed during the read is newer than it.
           yield* Ref.update(rateLimitSnapshot, (current) =>
             current === sent ? mergeCodexRateLimits(current, read) : current,
@@ -7797,7 +7795,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               failure: {
                 ...event.failure,
                 // The account read can find a block that outlasts the time the message named.
-                resetAt: isCodexUsageBlocked(snapshot, yield* DateTime.now)
+                resetAt: isCodexUsageBlocked(snapshot)
                   ? null
                   : (event.failure.resetAt ?? failureResetAt(event.failure, snapshot)),
               },
