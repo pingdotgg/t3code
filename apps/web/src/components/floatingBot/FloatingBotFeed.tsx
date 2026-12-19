@@ -6,6 +6,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
@@ -772,6 +773,7 @@ export function FloatingBotFeed({
             ? "pointer-events-auto"
             : "pointer-events-none",
         )}
+        style={{ "--floating-bot-feed-dock-inset": `${dockInset}px` } as CSSProperties}
       >
         <div
           className={cn(

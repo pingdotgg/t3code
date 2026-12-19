@@ -2978,12 +2978,13 @@ html[data-floating-bot-window="true"] body {
   padding-block: 0.25rem 0.625rem;
 }
 
-/* The floating feed's scrollbar is the app's 6px one, shown on hover, and its track starts below
-   the box outline's 30px corner. Unlayered like the app's scrollbar rules. Firefox has no
-   ::-webkit-scrollbar, so it gets the thin standard one, also shown on hover. */
+/* The floating feed's scrollbar is the app's 6px one, shown on hover. Its track runs from below
+   the box outline's 30px corner to the top of the dock the bubbles scroll behind. Unlayered like
+   the app's scrollbar rules. Firefox has no ::-webkit-scrollbar, so it gets the thin standard
+   one, also shown on hover. */
 .floating-bot-feed:not([data-pane])::-webkit-scrollbar-track {
   margin-top: 30px;
-  margin-bottom: var(--floating-bot-feed-overscan);
+  margin-bottom: calc(var(--floating-bot-feed-overscan) + var(--floating-bot-feed-dock-inset));
 }
 
 .floating-bot-feed:not([data-pane])::-webkit-scrollbar-thumb {
