@@ -76,16 +76,21 @@ export function focusedFloatingBotWindow(): Window | undefined {
   return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
+let headroomSettleTimer: ReturnType<typeof setTimeout> | undefined;
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
   const surface = useFloatingBotStore.getState().surface;
   if (!surface) return;
   surface.box.style.top = `${headroom}px`;
-  // Viewport units and innerHeight still count the headroom, so previews subtract it as a caption strip.
-  surface.window.document.documentElement.style.setProperty(
-    "--native-titlebar-height",
-    `${headroom}px`,
-  );
-  surface.window.dispatchEvent(new Event("resize"));
+  // Viewport units and innerHeight still count the headroom, so previews subtract it as a caption
+  // strip. A root custom property restyles the whole panel, too slow for every drag step.
+  clearTimeout(headroomSettleTimer);
+  headroomSettleTimer = setTimeout(() => {
+    surface.window.document.documentElement.style.setProperty(
+      "--native-titlebar-height",
+      `${headroom}px`,
+    );
+    surface.window.dispatchEvent(new Event("resize"));
+  }, 100);
 });
 
 function mirrorFloatingBotStyles(child: Document): () => void {
