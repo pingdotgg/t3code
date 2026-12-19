@@ -40,6 +40,7 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
     ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
@@ -47,6 +48,12 @@ describe("extractTerminalLinks", () => {
   ])("links %s%s across its full terminal range", (prefix, raw, text) => {
     expect(extractTerminalLinks(prefix + raw)).toEqual([
       { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it("ends an escaped-space path at an unescaped shell operator", () => {
+    expect(extractTerminalLinks("cat my\\ app/a.ts|grep x").map((link) => link.text)).toEqual([
+      "my app/a.ts",
     ]);
   });
 
@@ -286,6 +293,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
+    ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
+  ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     [
       'Parse error: syntax error, unexpected end of file, expecting "," or ";" in bad.php on line 3',
       "bad.php",
@@ -514,6 +531,17 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    ["a_test.cc:3: Failure", "a_test.cc:3"],
+    ["c_test.cpp:2", "c_test.cpp:2"],
+    ["d_test.cpp:3:", "d_test.cpp:3"],
+    ["bad.c:3: error: ';' expected (got \"return\")", "bad.c:3"],
+  ])("opens the C or C++ source of the test or tcc failure %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
@@ -547,6 +575,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["m2.i:2: Error: Syntax error in input(1).", "m2.i:2"],
+    ["ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.", "ex.i:3"],
+  ])("opens the file of the SWIG message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
@@ -568,6 +605,15 @@ describe("extractTerminalLinks", () => {
   ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
+    ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
   });
 
