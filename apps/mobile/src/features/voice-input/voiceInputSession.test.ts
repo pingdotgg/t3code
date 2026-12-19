@@ -351,7 +351,7 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
-  it.each(["spoken", "silent", "cancelled", "left"] as const)(
+  it.each(["spoken", "silent", "cancelled", "left", "moved"] as const)(
     "sends a dictated draft only once the transcript lands (%s)",
     async (outcome) => {
       const { session, prepare } = createSession();
@@ -393,10 +393,12 @@ describe("global voice input", () => {
       if (outcome === "cancelled") session.cancel("first");
       // Leaving the draft's screen drops the queued send but keeps the transcript.
       if (outcome === "left") session.setOwnerFocused("first", false);
+      // A moved thread's draft arriving drops the queued send but keeps the transcript.
+      if (outcome === "moved") session.cancelPendingSend("first");
       finishTranscript(outcome === "silent" ? "" : "spoken text");
       await settled;
 
-      const transcribed = outcome === "spoken" || outcome === "left";
+      const transcribed = outcome === "spoken" || outcome === "left" || outcome === "moved";
       expect(sentDrafts).toEqual(outcome === "spoken" ? ["hello spoken text"] : []);
       expect(draft).toBe(transcribed ? "hello spoken text" : "hello");
       expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
