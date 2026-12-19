@@ -150,7 +150,6 @@ export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string
         strict: true,
         preserveOwner: false,
         keep: true,
-        codecs: [],
         filter: (name, entry) => {
           const relative = name.replace(/^\.\//, "").replace(/\/$/, "");
           if (name === "./" && "type" in entry && entry.type === "Directory") return false;

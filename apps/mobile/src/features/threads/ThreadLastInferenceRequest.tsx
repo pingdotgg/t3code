@@ -53,7 +53,7 @@ function LastRequest(props: ThreadKey) {
           </Text>
         ))}
         <Text className="text-xs text-foreground-muted">
-          <T>Measured by T3&apos;s gateway</T>
+          <T>Measured by the gateway</T>
         </Text>
       </View>
     </>

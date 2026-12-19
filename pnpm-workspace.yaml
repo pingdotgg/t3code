@@ -112,7 +112,7 @@ catalog:
 overrides:
   "cross-spawn@7": 7.1.2
   "ws@7": 7.5.15
-  "tar@7": 8.1.7
+  "tar@7": 7.5.24
   "dompurify@3": 3.5.1
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.

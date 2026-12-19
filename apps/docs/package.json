@@ -8,7 +8,7 @@
     "build": "blume build",
     "check": "blume validate"
   },
-  "dependencies": {
+  "devDependencies": {
     "blume": "2.2.7"
   }
 }
