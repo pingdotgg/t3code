@@ -831,21 +831,25 @@ describe("sparse ServerSettings wire encoding", () => {
     const {
       promptSuggestionsEnabled: _,
       autoAssignScratchThreads: __,
+      threadSupervisorMode: ___,
       ...oldServerWire
     } = encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<string, unknown>;
     const decodedOld = decodeServerSettingsUpdateResult(oldServerWire);
     expect(decodedOld.promptSuggestionsEnabled).toBe(false);
     expect(decodedOld.autoAssignScratchThreads).toBe(false);
+    expect(decodedOld.threadSupervisorMode).toBe("off");
     const decodedSparseWire = decodeServerSettingsUpdateResult({
       _tag: "SparseServerSettings",
       settings: {},
     });
     expect(decodedSparseWire.promptSuggestionsEnabled).toBe(true);
     expect(decodedSparseWire.autoAssignScratchThreads).toBe(true);
+    expect(decodedSparseWire.threadSupervisorMode).toBe("shadow");
     expect(decodeSparseServerSettings({}).promptSuggestionsEnabled).toBe(true);
     expect(decodeSparseServerSettings({}).autoAssignScratchThreads).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.autoAssignScratchThreads).toBe(true);
+    expect(DEFAULT_SERVER_SETTINGS.threadSupervisorMode).toBe("shadow");
   });
 
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {
