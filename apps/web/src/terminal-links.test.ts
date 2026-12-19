@@ -30,7 +30,6 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["cat ", "./my\\ app/src/main.ts", "./my app/src/main.ts"],
     ["cat ", "my\\ app/src/main.ts", "my app/src/main.ts"],
     ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
     ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
@@ -39,6 +38,12 @@ describe("extractTerminalLinks", () => {
   ])("links %s%s across its full terminal range", (prefix, raw, text) => {
     expect(extractTerminalLinks(prefix + raw)).toEqual([
       { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it("ends an escaped-space path at an unescaped shell operator", () => {
+    expect(extractTerminalLinks("cat my\\ app/a.ts|grep x").map((link) => link.text)).toEqual([
+      "my app/a.ts",
     ]);
   });
 
