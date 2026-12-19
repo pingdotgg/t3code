@@ -1276,3 +1276,33 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
 });
+
+it("clicking outside the composer closes its pull request drawer and keeps the #", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("pr-drawer-outside", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("#");
+  const notice = page.getByText(/^Pull requests (are not available|could not be read)/);
+  await expect.element(notice.last()).toBeVisible();
+
+  await userEvent.click(page.getByRole("region", { name: "Conversation" }), {
+    position: { x: 20, y: 20 },
+  });
+  await expect.element(editor).not.toHaveFocus();
+  await expect.element(notice.last()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("#");
+});
