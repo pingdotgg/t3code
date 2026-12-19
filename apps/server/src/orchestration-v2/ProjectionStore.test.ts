@@ -1719,6 +1719,217 @@ it.effect("command reads narrow records and prompts without compaction", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads command prompts through the conversation index without scanning work rows", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:command-prompts-conversation-index");
+    const now = DateTime.makeUnsafe("2026-09-29T12:00:00.000Z");
+    const at = (minutes: number) => DateTime.add(now, { minutes });
+    const runId = (ordinal: number) => RunId.make(`run:command-prompts-index:${ordinal}`);
+    const nodeId = (ordinal: number) => NodeId.make(`node:command-prompts-index:${ordinal}`);
+    let eventSeq = 0;
+    const nextEventId = () => EventId.make(`event:command-prompts-index:${++eventSeq}`);
+    let itemSeq = 0;
+
+    yield* store.apply(recordsThreadCreated(threadId));
+
+    const addRun = (ordinal: number, userMessageId: MessageId, freshContext: boolean) =>
+      store.apply({
+        id: nextEventId(),
+        type: "run.created",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        providerInstanceId,
+        occurredAt: at(ordinal),
+        payload: {
+          id: runId(ordinal),
+          threadId,
+          ordinal,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId,
+          rootNodeId: nodeId(ordinal),
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: at(ordinal),
+          startedAt: at(ordinal),
+          completedAt: at(ordinal),
+          checkpointId: null,
+          contextHandoffId: null,
+          ...(freshContext ? { freshContext: true } : {}),
+        },
+      });
+
+    const addPrompt = (ordinal: number, messageId: MessageId, text: string) => {
+      const itemOrdinal = ++itemSeq;
+      return store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        providerInstanceId,
+        occurredAt: at(ordinal),
+        payload: {
+          id: TurnItemId.make(`item:command-prompts-index:prompt:${itemOrdinal}`),
+          type: "user_message",
+          threadId,
+          runId: runId(ordinal),
+          nodeId: nodeId(ordinal),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: itemOrdinal,
+          status: "completed",
+          title: null,
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          inputIntent: "turn_start",
+          text,
+          attachments: [],
+          startedAt: at(ordinal),
+          completedAt: at(ordinal),
+          updatedAt: at(ordinal),
+        },
+      });
+    };
+
+    const addWork = (ordinal: number, kind: "command_execution" | "dynamic_tool") => {
+      const itemOrdinal = ++itemSeq;
+      const id = TurnItemId.make(`item:command-prompts-index:${kind}:${itemOrdinal}`);
+      const common = {
+        id,
+        type: kind,
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: itemOrdinal,
+        status: "completed" as const,
+        startedAt: at(ordinal),
+        completedAt: at(ordinal),
+        updatedAt: at(ordinal),
+      };
+      return store.apply({
+        id: nextEventId(),
+        type: "turn-item.updated",
+        threadId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        driver,
+        providerInstanceId,
+        occurredAt: at(ordinal),
+        payload:
+          kind === "dynamic_tool"
+            ? {
+                ...common,
+                type: "dynamic_tool",
+                title: "tool",
+                toolName: "tool",
+                input: null,
+                output: "ok",
+              }
+            : {
+                ...common,
+                type: "command_execution",
+                title: `step ${itemOrdinal}`,
+                input: `echo ${itemOrdinal}`,
+                output: "ok",
+                exitCode: 0,
+              },
+      });
+    };
+
+    const firstPrompt = MessageId.make("message:command-prompts-index:first");
+    const freshPrompt = MessageId.make("message:command-prompts-index:fresh");
+    const oldPrompt = MessageId.make("message:command-prompts-index:old");
+    const latestPrompt = MessageId.make("message:command-prompts-index:latest");
+
+    yield* addRun(1, firstPrompt, false);
+    yield* addRun(2, freshPrompt, true);
+    yield* addRun(3, oldPrompt, false);
+    yield* addRun(4, latestPrompt, false);
+
+    yield* addPrompt(1, firstPrompt, "First prompt");
+    yield* addWork(1, "command_execution");
+    yield* addPrompt(2, freshPrompt, "Fresh prompt");
+    for (let index = 0; index < 40; index += 1) {
+      yield* addWork(2, "command_execution");
+    }
+    for (let index = 0; index < 15; index += 1) yield* addWork(2, "dynamic_tool");
+    yield* addPrompt(3, oldPrompt, "Old prompt");
+    for (let index = 0; index < 40; index += 1) {
+      yield* addWork(3, "command_execution");
+    }
+    yield* addPrompt(4, latestPrompt, "Latest prompt");
+    yield* addWork(4, "dynamic_tool");
+
+    const trace = traceSqlStatements();
+    const records = yield* store
+      .getThreadRecords(threadId, ["runs", "turnItems"], {
+        recentCommandRuns: { keepRunIds: [] },
+      })
+      .pipe(Effect.withTracer(trace.tracer));
+    assert.deepEqual(
+      records.turnItems.map((item) =>
+        item.type === "user_message" ? [item.runId, item.messageId, item.text] : [item.type],
+      ),
+      [
+        [runId(1), firstPrompt, "First prompt"],
+        [runId(2), freshPrompt, "Fresh prompt"],
+        [runId(4), latestPrompt, "Latest prompt"],
+      ],
+    );
+    const promptStatements = trace.statements.filter(
+      (query) =>
+        query.includes("FROM orchestration_v2_projection_turn_items") &&
+        query.includes("type = 'user_message'") &&
+        query.includes("json_each"),
+    );
+    assert.lengthOf(promptStatements, 1, trace.statements.join("\n"));
+    const plan = yield* queryPlan(promptStatements[0]);
+    assert.isTrue(
+      plan.some((detail) =>
+        detail.includes("orchestration_v2_projection_turn_items_conversation_idx"),
+      ),
+      plan.join("\n"),
+    );
+    assert.isFalse(
+      plan.some((detail) =>
+        detail.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+      ),
+      plan.join("\n"),
+    );
+
+    const emptyThreadId = ThreadId.make("thread:command-prompts-conversation-index:empty");
+    yield* store.apply(recordsThreadCreated(emptyThreadId));
+    const emptyTrace = traceSqlStatements();
+    const empty = yield* store
+      .getThreadRecords(emptyThreadId, ["runs", "turnItems"], {
+        recentCommandRuns: { keepRunIds: [] },
+      })
+      .pipe(Effect.withTracer(emptyTrace.tracer));
+    assert.isEmpty(empty.runs);
+    assert.isEmpty(empty.turnItems);
+    assert.isEmpty(
+      emptyTrace.statements.filter(
+        (query) =>
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("record reads filter notification sources without dropping matching message bodies", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -5044,13 +5044,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
 
     const readCommandPrompts = (threadId: ThreadId, runIds: ReadonlyArray<string>) =>
-      sql<PayloadRow>`
-        SELECT payload_json
-        FROM orchestration_v2_projection_turn_items
-          INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
-        WHERE thread_id = ${threadId} AND type = 'user_message'
-          AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
-      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+      runIds.length === 0
+        ? Effect.succeed([])
+        : sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+            WHERE thread_id = ${threadId}
+              AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+              AND type = 'user_message'
+              AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
+          `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
 
     const completedCommandRunFloor = Effect.fn("ProjectionStore.completedCommandRunFloor")(
       function* (threadId: ThreadId) {
