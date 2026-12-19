@@ -491,6 +491,28 @@ describe("document preview contents", () => {
     }
   });
 
+  it("keeps raised and lowered numbers in ODS cells", async () => {
+    // LibreOffice Calc saves a raised or lowered character as a span with an automatic text style.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Units"><table:table-row><table:table-cell office:value-type="string"><text:p>10 m<text:span text:style-name="T1">2</text:span></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>H<text:span text:style-name="T2">2</text:span>O</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["10 m²", "H₂O"]);
+  });
+
+  it("keeps raised and lowered ion charges in ODS cells", async () => {
+    // LibreOffice Calc saves a raised charge such as the 2+ of Ca²⁺ as one span with a text style.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-position="0% 100%"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Ions"><table:table-row><table:table-cell office:value-type="string"><text:p>Ca<text:span text:style-name="T1">2+</text:span></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>Na<text:span text:style-name="T1">+</text:span></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>SO<text:span text:style-name="T2">4</text:span><text:span text:style-name="T1">2−</text:span></text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>a<text:span text:style-name="T1"><text:span text:style-name="T3">+</text:span></text:span>b</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>x<text:span text:style-name="T1"><text:span text:style-name="T1">2</text:span><text:span text:style-name="T3">+</text:span></text:span>y</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["Ca²⁺", "Na⁺", "SO₄²⁻", "a+b", "x²+y"]);
+  });
+
   it("keeps ODS ruby readings apart from their cell text", async () => {
     const cells = [
       "<text:p><text:ruby><text:ruby-base>漢字</text:ruby-base><text:ruby-text>かんじ</text:ruby-text></text:ruby>の話</text:p>",
@@ -555,7 +577,7 @@ describe("document preview contents", () => {
     ]);
   });
 
-  it("keeps counting ODP list numbers across adjacent lists until the shape, cell or a paragraph ends", async () => {
+  it("keeps counting ODP list numbers across adjacent lists until the shape or cell ends", async () => {
     // LibreOffice saves a numbered list from a PowerPoint deck as two lists; Impress shows 1, 2, 3.
     const numbered = (name: string) =>
       `<text:list-style style:name="${name}"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="1"/></text:list-style>`;
@@ -569,7 +591,7 @@ describe("document preview contents", () => {
     const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]?.html).toBe(
-      '<ol><li><p>First</p></li></ol><ol start="2"><li><p>Second</p></li><li><p>Third</p></li></ol><p>Note</p><ol><li><p>Fresh</p></li></ol><ol><li><p>Fresh too</p></li></ol><ol start="7"><li><p>Seven</p></li></ol><ol><li><p>Shape</p></li></ol><table><tr><td><ol><li><p>A</p></li></ol></td><td><ol><li><p>B</p></li></ol></td></tr></table>',
+      '<ol><li><p>First</p></li></ol><ol start="2"><li><p>Second</p></li><li><p>Third</p></li></ol><p>Note</p><ol start="4"><li><p>Fresh</p></li></ol><ol><li><p>Fresh too</p></li></ol><ol start="7"><li><p>Seven</p></li></ol><ol><li><p>Shape</p></li></ol><table><tr><td><ol><li><p>A</p></li></ol></td><td><ol><li><p>B</p></li></ol></td></tr></table>',
     );
   });
 
@@ -586,7 +608,7 @@ describe("document preview contents", () => {
     const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]?.html).toBe(
-      '<ol><li><p>One</p></li><li><p>Two</p></li></ol><ol type="a"><li><p>Alpha</p></li><li><p>Beta</p></li></ol><ol><li><p>Three</p></li></ol>',
+      '<ol><li><p>One</p></li><li><p>Two</p></li></ol><ol type="a"><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Alpha</p></li><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Beta</p></li></ol><ol><li><p>Three</p></li></ol>',
     );
   });
 
@@ -656,6 +678,32 @@ describe("document preview contents", () => {
     const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
+  });
+
+  it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
+    // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // The browser's own markers always end in "."; a level that ends in "." keeps them.
+    expect(result.pages[0]!.html).toBe(
+      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol>',
+    );
+  });
+
+  it("keeps the blank lines of empty ODT paragraphs", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:text><text:p>Dear team,</text:p><text:p/><text:p><text:soft-page-break/></text:p><text:p><text:bookmark text:name="_GoBack"/></text:p><text:p><text:span text:style-name="T2"/></text:p><text:p><text:span text:style-name="T1">Draft</text:span></text:p><text:p>Thanks</text:p><text:h text:outline-level="1"/></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Dear team,</p><p><br></p><p><br></p><p><br></p><p><br></p><p></p><p>Thanks</p><h1><br></h1>",
+    );
   });
 
   it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
@@ -817,6 +865,24 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type=" Application/XHTML+XML "/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter text</p></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain("Chapter text");
+  });
+
   it("preserves EPUB table column and column group spans", async () => {
     const archive = new JSZip()
       .file(
@@ -968,6 +1034,41 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area and π");
   });
 
+  it("keeps raised and lowered numbers in EPUB chapter titles", async () => {
+    // Pandoc writes H~2~O and m^2^ headings into nav.xhtml as <sub> and <sup>.
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Water is H<sub>2</sub>O</a></li>
+          <li><a href="b.xhtml">Area in m<sup>2</sup> and Na<sup>+</sup></a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>')
+      .file(
+        "b.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Area in m<sup>2</sup></h1></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Water is H₂O" },
+      { index: 1, title: "Area in m² and Na⁺" },
+    ]);
+    expect((await book.page(1)).title).toBe("Area in m²");
+  });
+
   it("leaves MathML annotations out of EPUB chapter titles", async () => {
     const math = (tex: string, body: string) =>
       `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`;
@@ -1008,6 +1109,65 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area and π");
   });
 
+  it("leaves the metadata, description and style sheet of an inline SVG out of EPUB chapter titles", async () => {
+    // Inkscape saves RDF metadata in every SVG, Sketch a description and Illustrator a style sheet;
+    // the page shows none of them.
+    const icon = (name: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:cc="http://creativecommons.org/ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" viewBox="0 0 10 10"><title>${name}</title><desc>Created with Sketch.</desc><metadata><rdf:RDF><cc:Work rdf:about=""><dc:format>image/svg+xml</dc:format></cc:Work></rdf:RDF></metadata><defs><style>.cls-1{fill:none}</style></defs><circle class="cls-1" cx="5" cy="5" r="4"/></svg>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">${icon("Star")} Getting started</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
+      )
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>${icon("Leaf")} Plants<script>init()</script><noscript>No JS</noscript><template>Tpl</template></h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    // The SVG's own title names it, as an image's alt text does.
+    expect(book.contents).toEqual([{ index: 0, title: "Star Getting started" }]);
+    expect((await book.page(1)).title).toBe("Leaf Plants");
+  });
+
+  it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
+    // Inkscape marks each text element, not the drawing, with xml:space="preserve".
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "a.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text></svg></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain(
+      '<text x="0" y="15" xml:space="preserve"><tspan x="0" y="15">Total:    42</tspan></text>',
+    );
+  });
+
   it("names an EPUB chapter from the alt text of an image heading", async () => {
     const archive = new JSZip()
       .file(
@@ -1042,6 +1202,37 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "One" }]);
     expect(book.chapters[1]?.title).toBeUndefined();
     expect((await book.page(1)).title).toBe("Prologue");
+  });
+
+  it("names EPUB contents links by the elements their aria-labelledby references", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
+          <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
+          <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
+        </ol></nav><span id="north">North</span><span id="route">Route</span>
+        <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
+      )
+      .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
+      .file("b.xhtml", "<html><body>Second</body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Route North" },
+      { index: 1, title: "South" },
+      { index: 0, anchor: "more", title: "Appendix" },
+    ]);
+    expect(book.chapters[0]?.title).toBe("Route North");
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {

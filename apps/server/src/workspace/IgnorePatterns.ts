@@ -1,7 +1,7 @@
 /**
  * Gitignore-syntax matching for `.ignore` files, which git cannot evaluate for us. Patterns come
  * from the repository, so each runs as an NFA over the path (O(pattern × path)): a backtracking
- * regex stalls for seconds on `a*a*a*…b`. POSIX `[:class:]` names are not supported.
+ * regex stalls for seconds on `a*a*a*…b`. Named classes use Git's ASCII byte classes.
  */
 
 type Token =
@@ -14,28 +14,56 @@ type Token =
   | { readonly type: "folders" };
 
 interface Pattern {
+  readonly basenameOnly: boolean;
+  readonly prefix: string;
   readonly tokens: ReadonlyArray<Token>;
+  readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
   readonly folderOnly: boolean;
 }
 
 export type IgnoreDecision = "ignored" | "included";
 
-const utf8 = new TextEncoder();
-
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-const globBytes = (value: string) =>
-  Array.from(utf8.encode(value), (byte) => String.fromCharCode(byte));
+const globBytes = (value: string) => Buffer.from(value).toString("latin1");
 
-function parseClass(chars: ReadonlyArray<string>, start: number) {
+const namedClasses = new Map<string, string>([
+  ["alnum", "09AZaz"],
+  ["alpha", "AZaz"],
+  ["blank", "\t\t  "],
+  ["cntrl", "\x00\x1f\x7f\x7f"],
+  ["digit", "09"],
+  ["graph", "!~"],
+  ["lower", "az"],
+  ["print", " ~"],
+  ["punct", "!/:@[`{~"],
+  ["space", "\t\n\r\r  "],
+  ["upper", "AZ"],
+  ["xdigit", "09AFaf"],
+]);
+
+function parseClass(chars: string, start: number) {
   let index = start + 1;
   const negated = chars[index] === "!" || chars[index] === "^";
   if (negated) index += 1;
   const ranges: string[] = [];
+  // Each `[:` reads up to the next `]`, as in Git. Reusing that position keeps parsing linear.
+  let close = -1;
   for (let first = true; index < chars.length; first = false) {
     let char = chars[index]!;
     if (char === "]" && !first)
       return { token: { type: "class", negated, ranges } as const, end: index };
+    if (char === "[" && chars[index + 1] === ":") {
+      if (close < index + 2) close = chars.indexOf("]", index + 2);
+      if (close === -1) return undefined;
+      if (close > index + 2 && chars[close - 1] === ":") {
+        const named = namedClasses.get(chars.slice(index + 2, close - 1));
+        if (!named) return undefined;
+        ranges.push(...named);
+        index = close + 1;
+        continue;
+      }
+    }
     if (char === "\\" && index + 1 < chars.length) char = chars[++index]!;
     if (chars[index + 1] === "-" && index + 2 < chars.length && chars[index + 2] !== "]") {
       let last = chars[index + 2]!;
@@ -54,6 +82,22 @@ function isTrailingCharacterEscaped(line: string): boolean {
   let backslashes = 0;
   while (line[line.length - 2 - backslashes] === "\\") backslashes += 1;
   return backslashes % 2 === 1;
+}
+
+// ASCII-only `literal`, `**/literal` and `*suffix` rules compare the same on UTF-16 and UTF-8,
+// so they can skip encoding the path.
+function compileFastMatcher(tokens: ReadonlyArray<Token>) {
+  const start = tokens[0]?.type === "folders" ? (tokens[1]?.type === "star" ? 2 : 1) : 0;
+  let literal = "";
+  for (const token of tokens.slice(start)) {
+    if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) return undefined;
+    literal += token.char;
+  }
+  if (start === 0) return (rel: string) => rel === literal;
+  if (start === 2)
+    return literal && !literal.includes("/") ? (rel: string) => rel.endsWith(literal) : undefined;
+  const suffix = `/${literal}`;
+  return (rel: string) => rel === literal || rel.endsWith(suffix);
 }
 
 function parseLine(rawLine: string): Pattern | undefined {
@@ -102,14 +146,27 @@ function parseLine(rawLine: string): Pattern | undefined {
       tokens.push({ type: "char", char: chars[++index]! });
     } else tokens.push({ type: "char", char });
   }
-  return { tokens, negated, folderOnly };
+  const fast = compileFastMatcher(tokens);
+  let prefix = "";
+  if (!fast) {
+    // Only leading ASCII literals compare identically before UTF-8 encoding.
+    for (const token of tokens) {
+      if (token.type !== "char" || token.char.charCodeAt(0) > 0x7f) break;
+      prefix += token.char;
+    }
+  }
+  // After the leading `folders`, no token of a slash-free rule can consume `/`, so it can only
+  // match the last segment.
+  const basenameOnly =
+    !anchored && !line.includes("/") && !tokens.some((token) => token.type === "any");
+  return { tokens, fast, prefix, negated, folderOnly, basenameOnly };
 }
 
 /**
  * States are token positions. A `folders` token that has consumed part of a segment is `~position`
  * instead: it may only finish after the next `/`, so an inner globstar never matches `xbar` as `bar`.
  */
-function matches(tokens: ReadonlyArray<Token>, path: ReadonlyArray<string>): boolean {
+function matches(tokens: ReadonlyArray<Token>, path: string): boolean {
   let states = new Set<number>();
   const add = (set: Set<number>, position: number) => {
     // Wildcards also match nothing, so reaching one reaches the token after it.
@@ -168,11 +225,21 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
   const patterns = contents.split("\n").flatMap((line) => parseLine(line) ?? []);
   return {
     decide: (relativePath, isFolder) => {
-      const path = globBytes(relativePath);
+      let path: string | undefined;
+      let basename: string | undefined;
       for (let index = patterns.length - 1; index >= 0; index -= 1) {
         const pattern = patterns[index]!;
         if (pattern.folderOnly && !isFolder) continue;
-        if (matches(pattern.tokens, path)) return pattern.negated ? "included" : "ignored";
+        if (pattern.prefix && !relativePath.startsWith(pattern.prefix)) continue;
+        const matched = pattern.fast
+          ? pattern.fast(relativePath)
+          : matches(
+              pattern.tokens,
+              pattern.basenameOnly
+                ? (basename ??= globBytes(relativePath.slice(relativePath.lastIndexOf("/") + 1)))
+                : (path ??= globBytes(relativePath)),
+            );
+        if (matched) return pattern.negated ? "included" : "ignored";
       }
       return undefined;
     },

@@ -28,6 +28,7 @@ import * as Persistence from "../platform/persistence.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentServers from "../state/environmentServers.ts";
 import { runAtomCommand } from "../state/runtime.ts";
 import { createServerEnvironmentAtoms } from "../state/server.ts";
 import { createEnvironmentSessionAtoms } from "../state/session.ts";
@@ -298,6 +299,14 @@ describe("server plugin atoms & toggle command", () => {
         const runtime = Atom.runtime(
           Layer.mergeAll(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+            Layer.succeed(EnvironmentServers.EnvironmentServers, {
+              subscription: { runtimePlugins: true },
+              projection: () => Stream.never,
+              config: () => Stream.never,
+              lifecycle: () => Stream.never,
+              workspaceSnapshots: () => Stream.never,
+              skillMentions: () => Stream.never,
+            } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
             Layer.succeed(Persistence.EnvironmentCacheStore, {
               loadServerConfig: () => Effect.succeedNone,
             } as unknown as Persistence.EnvironmentCacheStore["Service"]),
@@ -328,7 +337,6 @@ describe("server plugin atoms & toggle command", () => {
 
         const atoms = createServerEnvironmentAtoms(runtime, {
           initialConfigValueAtom: () => configAtom,
-          runtimePlugins: true,
         });
         const registry = yield* Effect.acquireRelease(
           Effect.sync(() =>

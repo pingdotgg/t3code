@@ -4,23 +4,25 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
   adjacentGroupMembers,
+  threadGroupIcons,
   threadGroupCollapsed,
   threadGroups,
   threadGroupPullRequestCount,
 } from "./threadGroups.ts";
 import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
-import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import {
+  sameThreadGroup,
+  isListedThreadLineage,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
-import {
-  threadRuntimeCanArchive,
-  resolveThreadProviderStack,
-  type EnvironmentThreadShell,
-} from "./models.ts";
+import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
+import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
@@ -165,6 +167,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   const snoozed = effectiveSnoozed(thread, { now });
   if (snoozed && threadLimitRecoveryOwnsSnooze(thread)) return null;
   return {
+    pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
     primary: snoozed
       ? "unsnoozeThread"
       : thread.settledOverride === "settled"
@@ -296,7 +299,7 @@ export function changeThreadSwipe(
 export function resolveThreadSwipeButtons(
   defaults: ReturnType<typeof resolveThreadListSwipeActions>,
   preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
-  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime">,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime" | "source">,
   canOperate: boolean,
   pinningSupported: boolean,
 ) {
@@ -306,11 +309,7 @@ export function resolveThreadSwipeButtons(
     if (id === "snooze") return defaults.secondary;
     if (!canOperate) return null;
     if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
-    if (
-      id === "mark-unread" &&
-      !(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime))
-    )
-      return null;
+    if (id === "mark-unread" && !canMarkThreadUnread(thread)) return null;
     return id;
   }
   // A missing primary leaves the second button tap-only.
@@ -442,7 +441,8 @@ function resolveThreadListWokeAt(
   // Older servers cannot persist an acknowledgement.
   if (thread.lastVisitedAt === undefined || thread.settledOverride === "settled") return null;
   const wokeAt = threadWokeAt(thread, options);
-  const wokeAtMs = Date.parse(wokeAt ?? "");
+  if (wokeAt === null) return null;
+  const wokeAtMs = Date.parse(wokeAt);
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt ?? "");
   return !Number.isNaN(wokeAtMs) && (Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs)
     ? wokeAt
@@ -457,8 +457,6 @@ export function getThreadListOrderedSection(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly delegatedUnderParent?: ReadonlySet<string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
@@ -466,11 +464,8 @@ export function getThreadListOrderedSection(input: {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
-    const snoozed =
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now });
+    const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
       queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true;
     return (
@@ -714,7 +709,7 @@ export interface ThreadListGroupHeadingPlacement {
 export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadListGroupHeading) {
   return (
     a.key === b.key &&
-    a.group.name === b.group.name &&
+    sameThreadGroup(a.group, b.group) &&
     a.count === b.count &&
     a.partial === b.partial &&
     a.collapsed === b.collapsed &&
@@ -732,6 +727,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
  * the shelf when `threads` shows part of it.
  */
 export function layoutThreadGroupSection(input: {
+  readonly groupIcons: ReturnType<typeof threadGroupIcons>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
@@ -748,7 +744,7 @@ export function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  const outlines = threadGroupRows(threads);
+  const outlines = threadGroupRows(threads, input.groupIcons);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
   for (const thread of threads) {
@@ -770,11 +766,12 @@ export function layoutThreadGroupSection(input: {
       const last = collapsed ? selected : members.at(-1);
       if (last) ends.add(last);
       if (selected) activeIds.add(group.id);
+      const icon = input.groupIcons.get(group.id);
       headings.push({
         index: input.startIndex + shown.length,
         heading: {
           key: `group:${section}:${group.id}`,
-          group: members[0]!.group!,
+          group: icon ? { ...group, icon } : group,
           section,
           count: members.length,
           partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
@@ -1358,8 +1355,6 @@ export function buildThreadListItems(input: {
   /** Titles a search also matches, by `environmentId:projectId`; leave scratch projects out. */
   readonly projectTitleByKey?: ReadonlyMap<string, string>;
   readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string>;
-  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly settledLimit?: number;
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
@@ -1403,8 +1398,6 @@ export function buildThreadListItems(input: {
     environmentId: input.environmentId,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
-    settlementEnvironmentIds: input.settlementEnvironmentIds,
-    snoozeEnvironmentIds: input.snoozeEnvironmentIds,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
     sortActiveBySend: projectFolders !== null,
@@ -1499,6 +1492,7 @@ export function buildThreadListItems(input: {
 
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
+  const groupIcons = threadGroupIcons(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -1511,6 +1505,7 @@ export function buildThreadListItems(input: {
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
+            groupIcons,
             loaded,
             section,
             startIndex: items.length,

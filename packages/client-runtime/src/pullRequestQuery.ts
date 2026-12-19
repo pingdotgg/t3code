@@ -127,7 +127,7 @@ export function parsePullRequestQuery(raw: string): {
         if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
-        if (!value.startsWith("/")) {
+        if (!value.startsWith("/") && !/^[A-Za-z]:\\/.test(token)) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
           const names = boundedNames(
             splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)

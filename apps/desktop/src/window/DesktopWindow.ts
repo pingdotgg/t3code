@@ -525,6 +525,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
+        scrollBounce: true,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,
@@ -893,7 +894,12 @@ export const make = Effect.gen(function* () {
         }
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => concealPendingQuitWindow(window),
+      concealWindow: () => {
+        concealPendingQuitWindow(window);
+        for (const popout of threadPopouts.values()) {
+          concealPendingQuitWindow(popout);
+        }
+      },
       quit: () => {
         void runPromise(electronApp.quit);
       },
@@ -963,20 +969,24 @@ export const make = Effect.gen(function* () {
           });
     if (altMenuTap) {
       window.on("blur", altMenuTap.reset);
-      // A focused Browser page receives the keys instead of the app page.
-      window.webContents.on("did-attach-webview", (_event, contents) => {
-        contents.on("before-input-event", (_inputEvent, input) => {
-          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
-            return;
-          }
-          altMenuTap.onKey(input);
-        });
+    }
+    // A focused Browser page receives the keys instead of the app page.
+    window.webContents.on("did-attach-webview", (_event, contents) => {
+      contents.on("before-input-event", (inputEvent, input) => {
+        // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+        if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+          return;
+        }
+        quitShortcutHandler(inputEvent, input);
+        if (window.isDestroyed()) return;
+        altMenuTap?.onKey(input);
+      });
+      if (altMenuTap) {
         contents.on("input-event", (_inputEvent, input) => {
           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
         });
-      });
-    }
+      }
+    });
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;

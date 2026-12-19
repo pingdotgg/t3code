@@ -171,6 +171,7 @@ function LabsWarningPoint(props: {
 
 function LabsSettings() {
   const m = useMessages();
+  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const boringSidebarSettledProjectFolders = useAtomValue(
     preferencesAtom,
@@ -216,6 +217,11 @@ function LabsSettings() {
             }
           />
         ) : null}
+        <ToggleRow
+          title={m(msg("Group color background"))}
+          value={groupTint}
+          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
