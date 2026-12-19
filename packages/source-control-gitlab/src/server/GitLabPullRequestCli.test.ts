@@ -32,6 +32,20 @@ function output(stdout: string, stdoutTruncated = false, stdoutInvalidUtf8 = fal
   };
 }
 
+const projectPathNotFound = new GitLabCli.GitLabCliCommandError({
+  operation: "execute",
+  command: "glab",
+  cwd: "/w",
+  cause: new VcsProcessExitError({
+    operation: "GitLabCli.execute",
+    command: "glab",
+    cwd: "/w",
+    exitCode: 1,
+    detail: "404 Not Found",
+    failureKind: "not-found",
+  }),
+});
+
 function mergeRequests(count: number, firstNumber: number): string {
   return JSON.stringify(
     Array.from({ length: count }, (_, index) => ({
@@ -1677,6 +1691,130 @@ layer("GitLabPullRequestCli.layer", (it) => {
       expect(mockedExecute).toHaveBeenCalledTimes(1);
       expect(JSON.parse(callAt(0).stdin ?? "")).toEqual({ remove_labels: "bug" });
     }),
+  );
+
+  it.effect(
+    "reuses the project ID for related reads after encoded paths return 404 on a self-managed host",
+    () =>
+      Effect.gen(function* () {
+        const host = "project-id-cache.example.com:8443";
+        const repository = "acme/nested/web";
+        const url = `https://${host}/${repository}/-/merge_requests/7`;
+        mockedExecute.mockImplementation((input) => {
+          switch (input.args[1]) {
+            case "projects/acme%2Fnested%2Fweb/merge_requests/7?include_diverged_commits_count=true":
+            case "projects/acme%2Fnested%2Fweb?license=false":
+              return Effect.fail(projectPathNotFound);
+            case "projects/123/merge_requests/7?include_diverged_commits_count=true":
+              expect(input.host).toBe(host);
+              return Effect.succeed(output(mergeRequestJson({ web_url: url, state: "opened" })));
+            case "projects/123?license=false":
+              expect(input.host).toBe(host);
+              return Effect.succeed(output(JSON.stringify({ merge_method: "merge" })));
+            case "graphql":
+              if (input.stdin?.includes("project(fullPath: $fullPath) { id }")) {
+                expect(input.host).toBe(host);
+                expect(JSON.parse(input.stdin).variables).toEqual({ fullPath: repository });
+                return Effect.succeed(
+                  output(JSON.stringify({ data: { project: { id: "gid://gitlab/Project/123" } } })),
+                );
+              }
+              return Effect.succeed(labelPermission);
+            default:
+              throw new Error(`Unexpected glab request: ${input.args[1]}`);
+          }
+        });
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const detail = yield* cli.getMergeRequestDetail({ cwd: "/w", host, repository, number: 7 });
+        const capabilities = yield* cli.getProjectMergeCapabilities({
+          cwd: "/w",
+          host,
+          repository,
+        });
+
+        expect(detail).toMatchObject({ number: 7, state: "open", url });
+        expect(capabilities.merge).toBe(true);
+        expect(
+          mockedExecute.mock.calls.filter(([input]) =>
+            input.stdin?.includes("project(fullPath: $fullPath) { id }"),
+          ),
+        ).toHaveLength(1);
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "the original 404 when GraphQL finds no project",
+      lookup: Effect.succeed(output(JSON.stringify({ data: { project: null } }))),
+      expected: projectPathNotFound,
+    },
+    ...[GitLabCli.GitLabCliRateLimitError, GitLabCli.GitLabCliAuthenticationError].map(
+      (ErrorClass) => {
+        const error = new ErrorClass({
+          operation: "execute",
+          command: "glab",
+          cwd: "/w",
+          cause: null,
+        });
+        return { name: error._tag, lookup: Effect.fail(error), expected: error };
+      },
+    ),
+  ])("returns $name during a project ID lookup", ({ lookup, expected }) =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(({ args }) =>
+        args[1] === "graphql" ? lookup : Effect.fail(projectPathNotFound),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const read = cli
+        .getProjectMergeCapabilities({
+          cwd: "/w",
+          host: "gitlab.example.com",
+          repository: "acme/web",
+        })
+        .pipe(Effect.flip);
+
+      expect(yield* read).toBe(expected);
+      expect(yield* read).toBe(expected);
+      expect(mockedExecute).toHaveBeenCalledTimes(4);
+    }),
+  );
+
+  it.effect("returns an encoded-path 404 without retrying a merge request write", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(Effect.fail(projectPathNotFound));
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const error = yield* cli
+        .commentOnMergeRequest({
+          cwd: "/w",
+          host: "gitlab.example.com",
+          repository: "acme/web",
+          number: 7,
+          body: "A review comment",
+        })
+        .pipe(Effect.flip);
+
+      expect(error).toBe(projectPathNotFound);
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect.each(["", "gitlab.com:443", "altssh.gitlab.com:443"])(
+    "skips project ID lookup for host %j",
+    (host) =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValue(Effect.fail(projectPathNotFound));
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const error = yield* cli
+          .getProjectMergeCapabilities({ cwd: "/w", host, repository: "acme/web" })
+          .pipe(Effect.flip);
+
+        expect(error).toBe(projectPathNotFound);
+        expect(mockedExecute).toHaveBeenCalledTimes(1);
+      }),
   );
 
   it.effect.each([{ answer: sourceBranchJson({}), expected: true }])(
