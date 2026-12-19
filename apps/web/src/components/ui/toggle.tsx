@@ -11,6 +11,9 @@ const toggleVariants = cva(
       variant: "default",
     },
     variants: {
+      pressFeedback: {
+        true: "motion-safe:transition-[box-shadow,scale] motion-safe:enabled:active:scale-97",
+      },
       size: {
         compact:
           "h-7 min-w-7 rounded-md px-[calc(--spacing(1)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
@@ -39,11 +42,12 @@ function Toggle({
   className,
   variant,
   size,
+  pressFeedback,
   ...props
 }: TogglePrimitive.Props & VariantProps<typeof toggleVariants>) {
   return (
     <TogglePrimitive
-      className={cn(toggleVariants({ className, size, variant }))}
+      className={cn(toggleVariants({ className, size, variant, pressFeedback }))}
       data-slot="toggle"
       {...props}
     />

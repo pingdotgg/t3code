@@ -1,10 +1,4 @@
-import {
-  PanelBottomIcon,
-  PanelRightIcon,
-  SquareMenuIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-} from "lucide-react";
+import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
@@ -14,6 +8,7 @@ import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
+import { PanelIcon } from "../PanelIcon";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -67,13 +62,14 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
+      pressFeedback
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={gt`Toggle thread details panel`}
       variant="ghost"
       size="sm"
     >
-      <SquareMenuIcon className="size-4" />
+      <PanelIcon panel="details" open={threadPanelOpen} />
     </Toggle>
   );
   const threadPanelControl = (
@@ -114,6 +110,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
+            pressFeedback
             pressed={terminalOpen}
             onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
@@ -123,7 +120,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!terminalAvailable}
           >
-            <PanelBottomIcon className="size-4" />
+            <PanelIcon panel="bottom" open={terminalOpen} />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -141,6 +138,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
         >
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
+            pressFeedback
             pressed={rightPanelOpen}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
@@ -163,7 +161,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelRightIcon className="size-4" />
+            <PanelIcon panel="right" open={rightPanelOpen} />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -192,6 +190,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
       render={
         <Toggle
           className="shrink-0 [-webkit-app-region:no-drag]"
+          pressFeedback
           pressed={maximized}
           onPressedChange={onToggle}
           aria-label={label}
