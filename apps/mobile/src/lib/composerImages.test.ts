@@ -117,11 +117,14 @@ vi.mock("expo-crypto", () => ({
   digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
 }));
 
+const imagePicker = vi.hoisted(() => ({ launchImageLibraryAsync: vi.fn() }));
+vi.mock("expo-image-picker", () => imagePicker);
+
 vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments } from "./composerImages";
+import { convertPastedImagesToAttachments, pickComposerMedia } from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -243,6 +246,30 @@ describe("native pasted image cleanup", () => {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
+  });
+});
+
+describe("picked image repeats", () => {
+  beforeEach(() => {
+    files.clear();
+  });
+
+  it("gives a photo picked twice the same content digest so the draft drops the repeat", async () => {
+    const uri = "file:///private/var/mobile/tmp/ImagePicker/IMG_4477.jpg";
+    files.set(uri, { base64: "aGVsbG8=", deleted: false, mimeType: "image/jpeg" });
+    imagePicker.launchImageLibraryAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri, type: "image", mimeType: "image/jpeg", fileName: "IMG_4477.jpg" }],
+    });
+
+    const first = await pickComposerMedia({ existingCount: 0 });
+    const second = await pickComposerMedia({ existingCount: 1 });
+
+    expect(first.attachments[0]).toHaveProperty("contentDigest");
+    expect(second.attachments[0]).toHaveProperty(
+      "contentDigest",
+      (first.attachments[0] as { contentDigest?: string }).contentDigest,
+    );
   });
 });
 
