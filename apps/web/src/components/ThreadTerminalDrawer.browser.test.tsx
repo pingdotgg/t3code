@@ -38,6 +38,7 @@ const fixture = vi.hoisted(() => ({
   }>,
   messages: [] as string[],
   resets: [] as string[],
+  renderedOutput: "",
   sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
   resetSessions: () => {},
   terminalMetadata: (
@@ -47,10 +48,11 @@ const fixture = vi.hoisted(() => ({
   setMetadataPid: (_thread: ScopedThreadRef, _pid: number) => {},
   setSession: (
     _thread: ScopedThreadRef,
-    _status: "closed" | "starting" | "running" | "error",
+    _status: "closed" | "starting" | "running" | "exited" | "error",
     _version: number,
     _generation?: number,
     _error?: string | null,
+    _exitCode?: number | null,
   ) => {},
   setPendingSession: (_thread: ScopedThreadRef) => {},
   sessionEvent: (
@@ -59,6 +61,8 @@ const fixture = vi.hoisted(() => ({
     _pid = 123,
     _options?: {
       readonly history?: string;
+      readonly status?: "running" | "exited";
+      readonly exitCode?: number | null;
       readonly incremental?: boolean;
       readonly sessionGeneration?: string;
       readonly sequence?: number;
@@ -96,8 +100,14 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
       focus: () => {
         if (fixture.emitFocusInput) options.onData("\u001b[I");
       },
-      write: (data: string) => fixture.messages.push(data),
-      resetAndWrite: (data: string) => fixture.resets.push(data),
+      write: (data: string) => {
+        fixture.messages.push(data);
+        fixture.renderedOutput += data;
+      },
+      resetAndWrite: (data: string) => {
+        fixture.resets.push(data);
+        fixture.renderedOutput = data;
+      },
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
       // The real surface re-reports its measured grid.
@@ -148,6 +158,7 @@ vi.mock("../state/terminalSessions", async () => {
       pid: 123,
       supportsConditionalWrites: fixture.supportsConditionalWrites,
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
+      exitCode: fixture.statusByThreadId.get(threadId) === "exited" ? 0 : null,
       version: 1,
     }).pipe(Atom.keepAlive);
   let sessions = new Map<string, ReturnType<typeof makeSession>>();
@@ -173,12 +184,13 @@ vi.mock("../state/terminalSessions", async () => {
       metadata(thread.environmentId),
       AsyncResult.waiting(AsyncResult.success([summary(thread.threadId, pid)])),
     );
-  fixture.setSession = (thread, status, version, generation, error = null) => {
+  fixture.setSession = (thread, status, version, generation, error = null, exitCode = null) => {
     appAtomRegistry.set(session(thread.environmentId, thread.threadId), {
       ...EMPTY_TERMINAL_SESSION_STATE,
       status,
       version,
       error,
+      exitCode,
       ...(generation === undefined
         ? {}
         : { output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation } }),
@@ -221,7 +233,7 @@ vi.mock("../state/terminalSessions", async () => {
                   terminalId: "term-1",
                   cwd: "/repo",
                   worktreePath: null,
-                  status: "running",
+                  status: options.status ?? "running",
                   pid,
                   supportsConditionalWrites: fixture.supportsConditionalWrites,
                   history: options.history ?? "",
@@ -235,7 +247,7 @@ vi.mock("../state/terminalSessions", async () => {
                   ...(options.cols === undefined ? {} : { cols: options.cols }),
                   ...(options.rows === undefined ? {} : { rows: options.rows }),
                   ...(options.error === undefined ? {} : { error: options.error }),
-                  exitCode: null,
+                  exitCode: options.exitCode ?? null,
                   exitSignal: null,
                   label: "Terminal 1",
                   updatedAt: "2026-11-15T00:00:00.000Z",
@@ -397,6 +409,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.writeFramings = [];
   fixture.messages = [];
   fixture.resets = [];
+  fixture.renderedOutput = "";
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
@@ -423,6 +436,52 @@ it("accepts focus reports when a terminal finishes loading while focused", async
   await vi.waitFor(() =>
     expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
   );
+});
+
+it("keeps a failed terminal open so its output can be inspected", async () => {
+  const { other: threadRef } = setup();
+  const onCloseTerminal = vi.fn();
+  await using _screen = await render(
+    <Drawer threadRef={threadRef} onCloseTerminal={onCloseTerminal} />,
+  );
+  using _timers = fakeTimers();
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.setSession(threadRef, "exited", 2, undefined, null, 17);
+  });
+  await act(async () => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(fixture.messages).toContain("\r\n[terminal] Process exited (17)\r\n");
+  expect(onCloseTerminal).not.toHaveBeenCalled();
+});
+
+it("restores the exit message after replaying a failed terminal snapshot", async () => {
+  const { other: threadRef } = setup();
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      status: "exited",
+      exitCode: 17,
+      history: "startup failed\r\n",
+      sessionGeneration: "gen-1",
+    });
+  });
+  expect(fixture.renderedOutput).toBe("startup failed\r\n\r\n[terminal] Process exited (17)\r\n");
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      status: "exited",
+      exitCode: 17,
+      history: "startup failed\r\n",
+      sessionGeneration: "gen-2",
+    });
+  });
+  expect(fixture.renderedOutput).toBe("startup failed\r\n\r\n[terminal] Process exited (17)\r\n");
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

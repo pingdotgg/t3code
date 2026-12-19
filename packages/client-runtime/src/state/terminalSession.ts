@@ -35,6 +35,8 @@ export interface TerminalGrid {
 export interface TerminalSessionState {
   readonly summary: TerminalSummary | null;
   readonly pid: number | null;
+  readonly exitCode: number | null;
+  readonly exitSignal: number | null;
   readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   /** Null when the server predates shared terminal geometry. */
@@ -52,6 +54,8 @@ export interface TerminalSessionState {
 
 export interface TerminalBufferState {
   readonly pid: number | null;
+  readonly exitCode: number | null;
+  readonly exitSignal: number | null;
   readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   readonly grid: TerminalGrid | null;
@@ -86,6 +90,8 @@ export function selectRunningSubprocessTerminalIds(
 
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
   pid: null,
+  exitCode: null,
+  exitSignal: null,
   supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
@@ -102,6 +108,8 @@ export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
 export const EMPTY_TERMINAL_SESSION_STATE = Object.freeze<TerminalSessionState>({
   summary: null,
   pid: null,
+  exitCode: null,
+  exitSignal: null,
   supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
@@ -141,6 +149,8 @@ function terminalBufferStateFromSnapshot(
 ): TerminalBufferState {
   return {
     pid: snapshot.pid,
+    exitCode: snapshot.exitCode,
+    exitSignal: snapshot.exitSignal,
     supportsConditionalWrites: snapshot.supportsConditionalWrites === true,
     output: resetOutput(current.output, snapshot, maxBufferBytes),
     grid: nextGrid(current.grid, snapshot),
@@ -178,6 +188,8 @@ export function combineTerminalSessionState(
   return {
     summary,
     pid: buffer.pid,
+    exitCode: buffer.version > 0 ? buffer.exitCode : (summary?.exitCode ?? null),
+    exitSignal: buffer.version > 0 ? buffer.exitSignal : (summary?.exitSignal ?? null),
     supportsConditionalWrites: buffer.supportsConditionalWrites,
     output: buffer.output,
     grid: buffer.grid,
@@ -215,6 +227,8 @@ export function applyTerminalAttachStreamEvent(
         return {
           ...current,
           pid: event.snapshot.pid,
+          exitCode: event.snapshot.exitCode,
+          exitSignal: event.snapshot.exitSignal,
           supportsConditionalWrites: event.snapshot.supportsConditionalWrites === true,
           output:
             !alreadyApplied && event.snapshot.history.length > 0
@@ -276,6 +290,8 @@ export function applyTerminalAttachStreamEvent(
       return {
         ...current,
         status: "exited",
+        exitCode: event.exitCode,
+        exitSignal: event.exitSignal,
         error: null,
         version: current.version + 1,
       };
@@ -283,6 +299,8 @@ export function applyTerminalAttachStreamEvent(
       return {
         ...current,
         status: "closed",
+        exitCode: null,
+        exitSignal: null,
         error: null,
         version: current.version + 1,
         sessionGeneration: null,

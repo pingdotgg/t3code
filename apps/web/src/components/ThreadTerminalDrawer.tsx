@@ -174,6 +174,16 @@ function writeSystemMessage(
   terminal.write(`\r\n[terminal] ${message}\r\n`);
 }
 
+function terminalExitMessage(
+  session: Pick<TerminalSessionState, "status" | "exitCode">,
+  resolve: M,
+): string {
+  if (session.status === "closed") return resolve(msg("Terminal closed"));
+  return session.exitCode !== null && session.exitCode !== 0
+    ? resolve(msg`Process exited (${{ exitCode: session.exitCode }})`)
+    : resolve(msg("Process exited"));
+}
+
 export function writeTerminalOutputUpdate(
   terminal: Pick<GhosttyTerminalSurface, "resetAndWrite" | "write">,
   update: TerminalOutputUpdate,
@@ -516,6 +526,7 @@ interface TerminalViewportProps {
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
+  keepFailedSessionOpen?: boolean;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
@@ -552,6 +563,7 @@ function TerminalSessionViewport({
   runtimeEnv,
   providerInstanceId,
   onSessionExited,
+  keepFailedSessionOpen = false,
   onAddTerminalContext,
   autoFocus = false,
   visible,
@@ -722,7 +734,8 @@ function TerminalSessionViewport({
   // Null until a surface sees its first session, so one already closed while loading still closes.
   const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
   const synchronizeTerminalStatus = useEffectEvent(
-    (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
+    (terminal: GhosttyTerminalSurface, session: TerminalSessionState) => {
+      const { status, version } = session;
       const synchronized = synchronizedStatusRef.current;
       if (version > 0 && status === "running") {
         hasHandledExitRef.current = false;
@@ -730,15 +743,16 @@ function TerminalSessionViewport({
         shouldHandleTerminalExit(status, synchronized, hasHandledExitRef.current, version)
       ) {
         hasHandledExitRef.current = true;
-        writeSystemMessage(
-          terminal,
-          status === "closed" ? m(msg("Terminal closed")) : m(msg("Process exited")),
-        );
-        window.setTimeout(() => {
-          if (hasHandledExitRef.current) {
-            handleSessionExited();
-          }
-        }, 0);
+        writeSystemMessage(terminal, terminalExitMessage(session, m));
+        const failed =
+          status === "exited" && (session.exitCode !== 0 || (session.exitSignal ?? 0) !== 0);
+        if (!keepFailedSessionOpen || !failed) {
+          window.setTimeout(() => {
+            if (hasHandledExitRef.current) {
+              handleSessionExited();
+            }
+          }, 0);
+        }
       }
       if (version > 0) synchronizedStatusRef.current = status;
     },
@@ -851,7 +865,7 @@ function TerminalSessionViewport({
       if (latestSession.error !== null)
         writeSystemMessage(terminal, readMessages()(latestSession.error));
       synchronizedStatusRef.current = null;
-      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
+      synchronizeTerminalStatus(terminal, latestSession);
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
@@ -875,14 +889,26 @@ function TerminalSessionViewport({
           }
           previousSession = session;
           terminal.setSharedGrid(session.grid);
-          synchronizeTerminalStatus(terminal, session.status, session.version);
+          const cursor = outputCursorRef.current;
+          const exitShown = hasHandledExitRef.current;
           outputCursorRef.current = synchronizeTerminalSession(
             terminal,
             previous,
             session,
-            outputCursorRef.current,
+            cursor,
             readMessages(),
           );
+          // A reset clears the exit notice of a failed session the drawer keeps open.
+          if (
+            exitShown &&
+            (session.status === "exited" || session.status === "closed") &&
+            (outputCursorRef.current.generation !== cursor.generation ||
+              outputCursorRef.current.resetVersion !== cursor.resetVersion)
+          ) {
+            writeSystemMessage(terminal, terminalExitMessage(session, readMessages()));
+          }
+          // After the output, so the exit notice of a session that ends with a reset follows it.
+          synchronizeTerminalStatus(terminal, session);
         }),
       );
       const clearSelectionAction = () => {
@@ -1636,6 +1662,7 @@ function TerminalSplitPanes({
                   ? { runtimeEnv: terminalLaunchLocation.runtimeEnv }
                   : {})}
                 onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
+                keepFailedSessionOpen
                 onAddTerminalContext={onAddTerminalContext}
                 visible={visible}
                 keybindings={keybindings}
