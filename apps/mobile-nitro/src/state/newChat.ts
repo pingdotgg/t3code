@@ -368,36 +368,44 @@ export async function startNewChat(input: {
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
   const title = newChatTitle(text, input.attachments);
-  const outcome = await enqueueNewChat({
-    environmentId,
-    threadId: draft.threadId,
-    messageId: MessageId.make(randomUUID()),
-    commandId: CommandId.make(randomUUID()),
-    text: chips.text,
-    ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(workspaceMode === "worktree" && draft.pullRequestReference
-      ? { pullRequestReference: draft.pullRequestReference }
-      : {}),
-    attachments: input.attachments,
-    title,
-    modelSelection,
-    runtimeMode,
-    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-    projectId: project.id,
-    projectTitle: project.title,
-    projectCwd: project.workspaceRoot,
-    workspaceMode,
-    branch,
-    startFromOrigin,
-    ...(workspaceMode === "worktree" && draft.repositories !== null
-      ? { repositories: draft.repositories }
-      : {}),
-    createdAt: new Date().toISOString(),
-  });
+  let outcome: Awaited<ReturnType<typeof enqueueNewChat>>;
+  try {
+    outcome = await enqueueNewChat({
+      environmentId,
+      threadId: draft.threadId,
+      messageId: MessageId.make(randomUUID()),
+      commandId: CommandId.make(randomUUID()),
+      text: chips.text,
+      ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
+      ...(workspaceMode === "worktree" && draft.pullRequestReference
+        ? { pullRequestReference: draft.pullRequestReference }
+        : {}),
+      attachments: input.attachments,
+      title,
+      modelSelection,
+      runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      projectId: project.id,
+      projectTitle: project.title,
+      projectCwd: project.workspaceRoot,
+      workspaceMode,
+      branch,
+      startFromOrigin,
+      ...(workspaceMode === "worktree" && draft.repositories !== null
+        ? { repositories: draft.repositories }
+        : {}),
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    // setOutbox publishes before writing, so a write rejection leaves this chat in memory.
+    chips.commit();
+    throw error;
+  }
   if (outcome === null) {
     chips.restore();
     return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
+  chips.commit();
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,

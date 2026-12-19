@@ -1233,6 +1233,7 @@ export const Composer = memo(function Composer(props: {
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
+      reviewComments.commit();
       settle(null);
       armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
@@ -1290,6 +1291,7 @@ export const Composer = memo(function Composer(props: {
       reviewComments.restore();
       setSentOverSuggestion(composerKey, null);
     } else {
+      reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
