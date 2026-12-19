@@ -1127,6 +1127,12 @@ export function collectProviderUsageLimits(
   if (!selected) return null;
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
   const hubs = instanceHubs(selected, sources);
+  // Hubs at several paths on its origin: which accounts the instance reaches is unknown, so it is
+  // neither treated as hubless nor given another hub's accounts or reset credits.
+  const endpoint = selected.auth.endpoint;
+  if (hubs.length === 0 && endpoint !== undefined && sources.some((s) => s.origin === endpoint)) {
+    return null;
+  }
   const routes =
     hubs.length > 0
       ? hubRoutes(hubs, selected.driver, model)

@@ -1182,6 +1182,13 @@ describe("/usage-limits", () => {
       accountId: "oss",
       creditId: "oss-credit",
     });
+    // Two hubs at different paths on the instance's origin: which one serves it is unknown.
+    const split = hubs.flatMap((source) => [
+      { ...source, endpoint: `${source.origin}/a` },
+      { ...source, id: UsageLimitSourceId.make("other-hub"), endpoint: `${source.origin}/b` },
+    ]);
+    const proxied = { ...selected, auth: { ...selected.auth, endpoint: "http://hub:8317" } };
+    expect(collectProviderUsageLimits(selected.instanceId, [proxied], split, now)).toBeNull();
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {
