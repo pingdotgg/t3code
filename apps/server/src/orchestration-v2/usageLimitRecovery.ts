@@ -1,8 +1,73 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type ProviderInstanceId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+export const LIMIT_FAILOVER_WINDOW_MS = 10 * 60 * 1000;
+
+export function usageLimitFailoverChainState(
+  runs: ReadonlyArray<
+    Pick<OrchestrationV2Run, "id" | "providerInstanceId" | "usageLimitContinuationOfRunId">
+  >,
+  failedRunId: RunId,
+): {
+  readonly switchCount: number;
+  readonly attemptedInstanceIds: ReadonlySet<ProviderInstanceId>;
+} {
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  const attemptedInstanceIds = new Set<ProviderInstanceId>();
+  const visited = new Set<RunId>();
+  let switchCount = 0;
+  let current = byId.get(failedRunId);
+  while (current !== undefined && !visited.has(current.id)) {
+    visited.add(current.id);
+    attemptedInstanceIds.add(current.providerInstanceId);
+    const parentId = current.usageLimitContinuationOfRunId;
+    if (parentId === undefined) break;
+    const parent = byId.get(parentId);
+    if (parent !== undefined && parent.providerInstanceId !== current.providerInstanceId) {
+      switchCount += 1;
+    }
+    current = parent;
+  }
+  return { switchCount, attemptedInstanceIds };
+}
+
+export function limitFailoverCommand(input: {
+  readonly threadId: ThreadId;
+  readonly failedRunId: RunId;
+  readonly targetSelection: ModelSelection;
+  readonly fromLabel: string;
+  readonly toLabel: string;
+  readonly hadSideEffects: boolean;
+}): OrchestrationV2Command {
+  const text = input.hadSideEffects
+    ? `The previous provider account (${input.fromLabel}) reached its usage limit mid-turn. You are continuing on ${input.toLabel} via context handoff. Some commands, edits, or tool calls may have already executed before the limit hit: inspect current workspace and git state before repeating any side-effecting action, then continue where you left off.`
+    : `The previous provider account (${input.fromLabel}) reached its usage limit. Continue where you left off.`;
+  const identity = `${input.threadId}:${input.failedRunId}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`limit-failover:${identity}`),
+    messageId: MessageId.make(`limit-failover:${identity}`),
+    threadId: input.threadId,
+    usageLimitContinuationOfRunId: input.failedRunId,
+    modelSelection: input.targetSelection,
+    text,
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

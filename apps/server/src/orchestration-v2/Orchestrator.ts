@@ -265,7 +265,12 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { isAccountRotationEligibleForInstance } from "@t3tools/shared/accountRotation";
+import {
+  LIMIT_FAILOVER_WINDOW_MS,
+  limitRecoveryCommand,
+  usageLimitFailoverChainState,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -8445,7 +8450,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      if (
+      const isProviderFailover =
+        command.modelSelection !== undefined &&
+        run !== null &&
+        command.modelSelection.instanceId !== run.providerInstanceId;
+      if (isProviderFailover) {
+        const snoozeOwnedByRecovery =
+          recovery?.runId === run.id &&
+          recovery.snooze === true &&
+          projection.thread.snoozedUntil != null &&
+          DateTime.formatIso(projection.thread.snoozedUntil) === recovery.resetAt;
+        const blockedBySnooze =
+          projection.thread.snoozedUntil != null &&
+          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now) &&
+          !snoozeOwnedByRecovery;
+        const stopped = yield* stopReachedRun(command, command.threadId, run.id);
+        if (
+          run.id !== command.usageLimitContinuationOfRunId ||
+          failure?.class !== "usage_limit" ||
+          threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
+          projection.thread.archivedAt !== null ||
+          projection.thread.deletedAt !== null ||
+          projection.thread.settledOverride === "settled" ||
+          projection.thread.providerInstanceId !== run.providerInstanceId ||
+          projection.runtimeRequests.some((request) => request.status === "pending") ||
+          blockedBySnooze ||
+          stopped
+        ) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: projection.thread,
+          });
+          return;
+        }
+        if (recovery?.runId === run.id || snoozeOwnedByRecovery) {
+          const clearedThread: OrchestrationV2AppThread = {
+            ...projection.thread,
+            ...(recovery?.runId === run.id ? { limitRecovery: null } : {}),
+            ...(snoozeOwnedByRecovery ? { snoozedUntil: null, snoozedAt: null } : {}),
+            updatedAt: now,
+          };
+          const event = yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            providerInstanceId: clearedThread.providerInstanceId,
+            occurredAt: now,
+            payload: clearedThread,
+          });
+          projection = applyToProjection(projection, event);
+        }
+      } else if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -18422,6 +18484,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
             const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
             const now = yield* DateTime.now;
+            const nowMs = DateTime.toEpochMillis(now);
+            if (
+              settings.accountRotation.enabled &&
+              settings.accountRotation.autoSwitchOnUsageLimit &&
+              DateTime.toEpochMillis(latest.completedAt ?? thread.updatedAt) >=
+                nowMs - LIMIT_FAILOVER_WINDOW_MS &&
+              !(yield* stopReachedRun(command, thread.id, latest.id)) &&
+              usageLimitFailoverChainState(runs, latest.id).switchCount <
+                settings.accountRotation.maxAutoSwitchesPerChain
+            ) {
+              const adapterIds = yield* providerAdapters.list();
+              const providerDrivers = yield* Effect.forEach(adapterIds, (instanceId) => {
+                const driverEffect = providerAdapters.getMetadata
+                  ? providerAdapters.getMetadata(instanceId).pipe(Effect.map((meta) => meta.driver))
+                  : providerAdapters.get(instanceId).pipe(Effect.map((adapter) => adapter.driver));
+                return driverEffect.pipe(
+                  Effect.map((driver) => ({ instanceId, driver })),
+                  Effect.orElseSucceed(() => null),
+                );
+              });
+              const knownProviders = providerDrivers.filter(
+                (entry): entry is NonNullable<typeof entry> => entry !== null,
+              );
+              const currentDriver = knownProviders.find(
+                (entry) => entry.instanceId === thread.providerInstanceId,
+              )?.driver;
+              if (
+                isAccountRotationEligibleForInstance({
+                  instanceId: thread.providerInstanceId,
+                  driver: currentDriver,
+                  config: settings.accountRotation,
+                  providers: knownProviders,
+                  fallbackModelSelection: settings.fallbackModelSelection,
+                })
+              ) {
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "The delegated thread is waiting for usage-limit account failover.",
+                });
+              }
+            }
             const recoveries = yield* projectionStore
               .getLimitRecoveryCandidates({
                 threadId: thread.id,
@@ -18437,7 +18541,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               limitRecoveryCommand(
                 recovery,
                 settings.autoResumeLimitedThreads,
-                DateTime.toEpochMillis(now),
+                nowMs,
                 settings.snoozeLimitedThreads,
               );
             const armed =

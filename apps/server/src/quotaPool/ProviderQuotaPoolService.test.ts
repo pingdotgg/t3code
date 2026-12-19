@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_ACCOUNT_ROTATION_CONFIG,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderQuotaPools,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,12 +20,15 @@ const BASE_NOW_MS = Date.parse(NOW);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
-const makeTestLayer = (providerQuotaPools: ProviderQuotaPools = {}) =>
+const makeTestLayer = (
+  providerQuotaPools: ProviderQuotaPools = {},
+  extraSettings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   ProviderQuotaPoolService.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
-        ServerSettings.layerTest({ providerQuotaPools }),
+        ServerSettings.layerTest({ providerQuotaPools, ...extraSettings }),
       ),
     ),
   );
@@ -328,4 +333,65 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "rotates delegation away from a cooled-down preferred instance when accountRotation is enabled",
+  () => {
+    const codexA = ProviderInstanceId.make("codex-a");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const makeCodexProvider = (instanceId: ProviderInstanceId, usedPercent: number) =>
+      ({
+        instanceId,
+        driver: CODEX_DRIVER,
+        displayName: instanceId,
+        enabled: true,
+        installed: true,
+        availability: "available",
+        status: "ready",
+        checkedAt: NOW,
+        auth: { status: "authenticated", email: `${instanceId}@example.com` },
+        models: [{ slug: "gpt-6.2-sol", name: "Sol", isCustom: false, capabilities: null }],
+        usageLimits: {
+          checkedAt: NOW,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent,
+              resetsAt: "2026-11-28T16:00:00.000Z",
+            },
+          ],
+        },
+      }) as unknown as ServerProvider;
+
+    return Effect.gen(function* () {
+      const pool = yield* ProviderQuotaPoolService.ProviderQuotaPoolService;
+      yield* pool.recordUsageLimit({ instanceId: codexA, nowMs: BASE_NOW_MS });
+
+      const selected = yield* pool.selectInstanceForDelegation({
+        provider: CODEX_DRIVER,
+        preferredInstanceId: codexA,
+        model: "gpt-6.2-sol",
+        providers: [makeCodexProvider(codexA, 10), makeCodexProvider(codexB, 25)],
+        nowMs: BASE_NOW_MS + 1_000,
+      });
+      assert.equal(selected, codexB);
+      assert.isTrue((yield* pool.getCooldownInstanceIds(BASE_NOW_MS + 1_000)).has(codexA));
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(
+          {},
+          {
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [codexA, codexB],
+            },
+          },
+        ),
+      ),
+    );
+  },
 );

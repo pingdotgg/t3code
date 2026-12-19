@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_ACCOUNT_ROTATION_CONFIG,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -10,6 +11,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -28,6 +30,8 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ProviderQuotaPoolService from "../quotaPool/ProviderQuotaPoolService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
@@ -444,6 +448,660 @@ describe("limitRecoveryCommand arming", () => {
             ),
             resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
           );
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+});
+
+describe("automatic account failover", () => {
+  const makeServerProvider = (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+    displayName: string,
+    model: string,
+    usedPercent: number,
+  ): ServerProvider =>
+    ({
+      instanceId,
+      driver,
+      displayName,
+      enabled: true,
+      installed: true,
+      availability: "available",
+      status: "ready",
+      checkedAt: "2026-10-19T12:00:00.000Z",
+      auth: { status: "authenticated", email: `${instanceId}@example.com` },
+      models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+      usageLimits: {
+        checkedAt: "2026-10-19T12:00:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent,
+            resetsAt: "2026-10-19T16:00:00.000Z",
+          },
+        ],
+      },
+    }) as unknown as ServerProvider;
+
+  it.effect(
+    "switches a root thread after a mid-turn tool execution even with resetAt=null and autoResume=false",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("antigravity");
+        const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
+        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const model = "gemini-4-neon";
+        const cwd = yield* checkpointWorkspace("failover-agy-mid-turn");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapterA = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyBerlin,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const adapterB = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyPersonal,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const providers = [
+          makeServerProvider(agyBerlin, driver, "agy-berlin", model, 100),
+          makeServerProvider(agyPersonal, driver, "agy-mvnevesbrb", model, 15),
+        ];
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        const base = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-failover-agy-",
+          name: "failover-agy",
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapterA, adapterB]),
+          providerRegistry: ProviderRegistryMock.layer(providers),
+          settings: {
+            autoResumeLimitedThreads: false,
+            snoozeLimitedThreads: false,
+            providerInstances: {
+              [agyBerlin]: { driver, enabled: true },
+              [agyPersonal]: { driver, enabled: true },
+            },
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [agyBerlin, agyPersonal],
+              autoSwitchOnUsageLimit: true,
+            },
+          },
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:failover-agy"),
+            "Failover Agy",
+          ),
+        });
+        const layerQuota = ProviderQuotaPoolService.layer.pipe(Layer.provideMerge(base));
+        const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                }),
+            }),
+          ),
+          Layer.provideMerge(layerQuota),
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadId = ThreadId.make("thread:failover-agy");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-agy"),
+            threadId,
+            projectId: ProjectId.make("project:failover-agy"),
+            title: "Agy Failover",
+            modelSelection: { instanceId: agyBerlin, model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
+          const turnRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-agy"),
+            threadId,
+            messageId: MessageId.make("message:start-agy"),
+            text: "Run tests and fix failures",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(turnRunning);
+
+          const initial = turns[0]!;
+          const projectionBefore = yield* orchestrator.getThreadProjection(threadId);
+          const providerTurn = projectionBefore.providerTurns[0]!;
+          const rootRun = projectionBefore.runs[0]!;
+          const now = yield* DateTime.now;
+          // Record a completed command execution so side-effect handoff wording is used.
+          yield* eventSink.write({
+            events: [
+              turnItemUpdatedEvent(
+                "event:failover-agy:cmd",
+                {
+                  id: TurnItemId.make("item:failover-agy:cmd"),
+                  threadId,
+                  runId: rootRun.id,
+                  nodeId: rootRun.rootNodeId!,
+                  providerThreadId: providerTurn.providerThreadId,
+                  providerTurnId: providerTurn.id,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "completed",
+                  title: "Run tests",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "command_execution",
+                  input: "vp test",
+                },
+                now,
+              ),
+            ],
+          });
+
+          const runFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === rootRun.id &&
+              event.payload.status === "failed",
+          );
+          yield* Queue.offer(initial.events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...providerTurn, status: "failed", completedAt: now },
+          });
+          yield* Queue.offer(initial.events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: providerTurn.providerThreadId,
+            providerTurnId: providerTurn.id,
+            runOrdinal: initial.turn.runOrdinal,
+            failureItemOrdinal: 3,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Antigravity quota exhausted.",
+              code: "QUOTA_EXHAUSTED",
+              retryable: true,
+              resetAt: null,
+            },
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(runFailed);
+          yield* worker.drain();
+
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(after.thread.providerInstanceId, agyPersonal);
+          assert.lengthOf(after.runs, 2);
+          assert.equal(after.runs[1]!.providerInstanceId, agyPersonal);
+          assert.equal(after.runs[1]!.usageLimitContinuationOfRunId, rootRun.id);
+          const continuationMessage = after.messages.find(
+            (message) => message.id === after.runs[1]!.userMessageId,
+          );
+          assert.include(
+            continuationMessage?.text ?? "",
+            "inspect current workspace and git state before repeating any side-effecting action",
+          );
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "walks codex_a -> codex_b -> pi deepseek in order and stops at maxAutoSwitchesPerChain",
+    () =>
+      Effect.gen(function* () {
+        const codexDriver = ProviderDriverKind.make("codex");
+        const piDriver = ProviderDriverKind.make("pi");
+        const codexA = ProviderInstanceId.make("codex_a");
+        const codexB = ProviderInstanceId.make("codex_b");
+        const pi = ProviderInstanceId.make("pi");
+        const codexModel = "gpt-6.2-sol";
+        const piModel = "opencode-go/deepseek-v4.1-flash";
+        const cwd = yield* checkpointWorkspace("failover-chain");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapterA = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: codexA,
+          driver: codexDriver,
+          model: codexModel,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const adapterB = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: codexB,
+          driver: codexDriver,
+          model: codexModel,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const adapterPi = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: pi,
+          driver: piDriver,
+          model: piModel,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const providers = [
+          makeServerProvider(codexA, codexDriver, "codex-a", codexModel, 50),
+          makeServerProvider(codexB, codexDriver, "codex-b", codexModel, 20),
+          makeServerProvider(pi, piDriver, "Pi", piModel, 5),
+        ];
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        const base = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-failover-chain-",
+          name: "failover-chain",
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+            adapterA,
+            adapterB,
+            adapterPi,
+          ]),
+          providerRegistry: ProviderRegistryMock.layer(providers),
+          settings: {
+            autoResumeLimitedThreads: false,
+            providerInstances: {
+              [codexA]: { driver: codexDriver, enabled: true },
+              [codexB]: { driver: codexDriver, enabled: true },
+              [pi]: { driver: piDriver, enabled: true },
+            },
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [codexA, codexB],
+              fallbackChain: [{ instanceId: pi, model: piModel }],
+              autoSwitchOnUsageLimit: true,
+              maxAutoSwitchesPerChain: 2,
+            },
+          },
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:failover-chain"),
+            "Failover Chain",
+          ),
+        });
+        const layerQuota = ProviderQuotaPoolService.layer.pipe(Layer.provideMerge(base));
+        const layerTest = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                }),
+            }),
+          ),
+          Layer.provideMerge(layerQuota),
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadId = ThreadId.make("thread:failover-chain");
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
+          const failTurn = (turnIndex: number, driver: ProviderDriverKind) =>
+            Effect.gen(function* () {
+              const started = turns[turnIndex]!;
+              const proj = yield* orchestrator.getThreadProjection(threadId);
+              const run = proj.runs.find((entry) => entry.id === started.turn.runId)!;
+              const pTurn = proj.providerTurns.find(
+                (entry) => entry.runAttemptId === run.activeAttemptId && entry.status !== "failed",
+              )!;
+              const now = yield* DateTime.now;
+              const failed = yield* watch(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === started.turn.runId &&
+                  event.payload.status === "failed",
+              );
+              yield* Queue.offer(started.events, {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: { ...pTurn, status: "failed", completedAt: now },
+              });
+              yield* Queue.offer(started.events, {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: pTurn.providerThreadId,
+                providerTurnId: pTurn.id,
+                runOrdinal: started.turn.runOrdinal,
+                failureItemOrdinal: 2,
+                status: "failed",
+                failure: {
+                  class: "usage_limit",
+                  message: "Usage limit hit.",
+                  code: null,
+                  retryable: true,
+                  resetAt: null,
+                },
+                threadDisposition: "reusable",
+              });
+              yield* Fiber.join(failed);
+              yield* worker.drain();
+            });
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-chain"),
+            threadId,
+            projectId: ProjectId.make("project:failover-chain"),
+            title: "Chain Failover",
+            modelSelection: { instanceId: codexA, model: codexModel },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const firstRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-chain"),
+            threadId,
+            messageId: MessageId.make("message:start-chain"),
+            text: "Continue chain",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(firstRunning);
+
+          const secondRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* failTurn(0, codexDriver);
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+          yield* Fiber.join(secondRunning);
+
+          const thirdRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* failTurn(1, codexDriver);
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+          yield* Fiber.join(thirdRunning);
+
+          yield* failTurn(2, piDriver);
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+
+          const finalProjection = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            finalProjection.runs.map((run) => [run.providerInstanceId, run.modelSelection.model]),
+            [
+              [codexA, codexModel],
+              [codexB, codexModel],
+              [pi, piModel],
+            ],
+          );
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "blocks premature auto-settle on a limited delegated subagent and never switches a stopped run",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("antigravity");
+        const agyBerlin = ProviderInstanceId.make("antigravity_berlin");
+        const agyPersonal = ProviderInstanceId.make("antigravity_mvnevesbrb");
+        const model = "gemini-4-neon";
+        const cwd = yield* checkpointWorkspace("failover-subagent");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const adapterA = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyBerlin,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const adapterB = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: agyPersonal,
+          driver,
+          model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        });
+        const providers = [
+          makeServerProvider(agyBerlin, driver, "agy-berlin", model, 100),
+          makeServerProvider(agyPersonal, driver, "agy-mvnevesbrb", model, 10),
+        ];
+        const sweeps = new Map<string, Effect.Effect<void>>();
+        const base = McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: "t3-failover-subagent-",
+          name: "failover-subagent",
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapterA, adapterB]),
+          providerRegistry: ProviderRegistryMock.layer(providers),
+          settings: {
+            autoResumeLimitedThreads: false,
+            providerInstances: {
+              [agyBerlin]: { driver, enabled: true },
+              [agyPersonal]: { driver, enabled: true },
+            },
+            accountRotation: {
+              ...DEFAULT_ACCOUNT_ROTATION_CONFIG,
+              enabled: true,
+              instanceIds: [agyBerlin, agyPersonal],
+              autoSwitchOnUsageLimit: true,
+            },
+          },
+          environmentDescriptor: descriptorOf(
+            EnvironmentId.make("environment:failover-subagent"),
+            "Failover Subagent",
+          ),
+        });
+        const layerQuota = ProviderQuotaPoolService.layer.pipe(Layer.provideMerge(base));
+        const layerTest = Layer.merge(
+          OrchestratorMcpService.layer,
+          UsageLimitRecoveryWorker.layer.pipe(
+            Layer.provide(
+              Layer.succeed(Scheduler.Scheduler, {
+                register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                  Effect.gen(function* () {
+                    const context = yield* Effect.context<R>();
+                    sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
+                  }),
+              }),
+            ),
+          ),
+        ).pipe(Layer.provideMerge(layerQuota));
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const parentThreadId = ThreadId.make("thread:failover-parent");
+          const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent-fo"),
+            threadId: parentThreadId,
+            projectId: ProjectId.make("project:failover-subagent"),
+            title: "Parent",
+            modelSelection: { instanceId: agyBerlin, model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent-fo"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-parent-fo"),
+            text: "Delegate work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+          const childRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-fo"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Finish subagent work",
+            modelSelection: { instanceId: agyBerlin, model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+
+          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+          const childThreadId = task.childThreadId!;
+          const childTurnStarted = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+          const childProviderTurn = (yield* orchestrator.getThreadProjection(childThreadId))
+            .providerTurns[0]!;
+          const now = yield* DateTime.now;
+          const childFailed = yield* watch(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === childTurnStarted.turn.runId &&
+              event.payload.status === "failed",
+          );
+          yield* Queue.offer(childTurnStarted.events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: { ...childProviderTurn, status: "failed", completedAt: now },
+          });
+          yield* Queue.offer(childTurnStarted.events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: childProviderTurn.providerThreadId,
+            providerTurnId: childProviderTurn.id,
+            runOrdinal: childTurnStarted.turn.runOrdinal,
+            failureItemOrdinal: 1,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Quota exhausted.",
+              code: null,
+              retryable: true,
+              resetAt: null,
+            },
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(childFailed);
+          yield* worker.drain();
+
+          const settleAttempt = yield* Effect.exit(
+            orchestrator.dispatch({
+              type: "thread.auto-settle",
+              commandId: CommandId.make("auto-settle-child-fo"),
+              threadId: childThreadId,
+              snapshotAt: yield* DateTime.now,
+            }),
+          );
+          assert.isTrue(settleAttempt._tag === "Failure");
+
+          // Stopping the child prevents automatic failover.
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-child-fo"),
+            threadId: childThreadId,
+          });
+          yield* sweeps.get("usage-limit-recovery")!;
+          yield* worker.drain();
+
+          const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(childAfter.thread.providerInstanceId, agyBerlin);
+          assert.lengthOf(childAfter.runs, 1);
         }).pipe(Effect.provide(layerTest));
       }),
   );

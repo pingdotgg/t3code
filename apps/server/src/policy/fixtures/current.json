@@ -26,6 +26,16 @@
     "textGenerationFallback": { "value": "local", "locked": true },
     "textGenerationModelSelectionExplicit": { "value": false, "locked": true },
     "training": { "value": { "defaultPauseLocalInference": true }, "locked": true },
+    "accountRotation": {
+      "value": {
+        "enabled": false,
+        "instanceIds": [],
+        "fallbackChain": [],
+        "autoSwitchOnUsageLimit": true,
+        "maxAutoSwitchesPerChain": 5
+      },
+      "locked": true
+    },
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },

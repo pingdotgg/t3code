@@ -1,8 +1,12 @@
-import type {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderQuotaPoolConfig,
+import {
+  EnvironmentId,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ProviderQuotaPoolConfig,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import { chooseRotatedProviderInstance } from "@t3tools/shared/accountRotation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -164,11 +168,18 @@ export class ProviderQuotaPoolService extends Context.Service<
       instanceId: ProviderInstanceId,
       nowMs?: number,
     ) => Effect.Effect<boolean>;
+    readonly getCooldownInstanceIds: (
+      nowMs?: number,
+    ) => Effect.Effect<ReadonlySet<ProviderInstanceId>>;
+    readonly getActiveRunCounts: () => Effect.Effect<ReadonlyMap<ProviderInstanceId, number>>;
     readonly recordRunStarted: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly recordRunEnded: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly selectInstanceForDelegation: (input: {
       readonly provider: ProviderDriverKind;
       readonly preferredInstanceId?: ProviderInstanceId;
+      readonly model?: string;
+      readonly projectId?: ProjectId | null;
+      readonly providers?: ReadonlyArray<ServerProvider>;
       readonly nowMs?: number;
     }) => Effect.Effect<ProviderInstanceId | null>;
     readonly hasExecutedSideEffects: (
@@ -251,6 +262,27 @@ const make = Effect.gen(function* () {
     return isEntryInCooldown(state.instances.get(instanceId), now);
   });
 
+  const getCooldownInstanceIds = Effect.fn("ProviderQuotaPoolService.getCooldownInstanceIds")(
+    function* (nowMs?: number) {
+      const now = yield* resolveNowMs(nowMs);
+      const state = yield* Ref.get(stateRef);
+      const cooling = new Set<ProviderInstanceId>();
+      for (const [instanceId, entry] of state.instances) {
+        if (isEntryInCooldown(entry, now)) cooling.add(instanceId);
+      }
+      return cooling;
+    },
+  );
+
+  const getActiveRunCounts = Effect.fn("ProviderQuotaPoolService.getActiveRunCounts")(function* () {
+    const state = yield* Ref.get(stateRef);
+    const counts = new Map<ProviderInstanceId, number>();
+    for (const [instanceId, entry] of state.instances) {
+      if (entry.activeRuns > 0) counts.set(instanceId, entry.activeRuns);
+    }
+    return counts;
+  });
+
   const recordRunStarted = Effect.fn("ProviderQuotaPoolService.recordRunStarted")(function* (
     instanceId: ProviderInstanceId,
   ) {
@@ -286,12 +318,41 @@ const make = Effect.gen(function* () {
   )(function* (input: {
     readonly provider: ProviderDriverKind;
     readonly preferredInstanceId?: ProviderInstanceId;
+    readonly model?: string;
+    readonly projectId?: ProjectId | null;
+    readonly providers?: ReadonlyArray<ServerProvider>;
     readonly nowMs?: number;
   }) {
     const now = yield* resolveNowMs(input.nowMs);
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
     const pool = settings?.providerQuotaPools[input.provider];
     if (pool === undefined || !pool.enabled || pool.instanceIds.length === 0) {
+      if (
+        settings?.accountRotation.enabled &&
+        input.preferredInstanceId !== undefined &&
+        input.model !== undefined &&
+        input.providers !== undefined &&
+        input.providers.length > 0
+      ) {
+        const state = yield* Ref.get(stateRef);
+        const markedIds = new Set(settings.accountRotation.instanceIds);
+        if (markedIds.has(input.preferredInstanceId)) {
+          const providersWithCooldown = input.providers.map((provider) => ({
+            ...provider,
+            enabled:
+              provider.enabled && !isEntryInCooldown(state.instances.get(provider.instanceId), now),
+          }));
+          return chooseRotatedProviderInstance({
+            selection: { instanceId: input.preferredInstanceId, model: input.model },
+            environmentId: EnvironmentId.make("local"),
+            providers: providersWithCooldown,
+            ...(input.projectId ? { project: { settings, projectId: input.projectId } } : {}),
+            eligibleInstanceIds: markedIds,
+            threads: [],
+            now,
+          });
+        }
+      }
       return input.preferredInstanceId ?? null;
     }
 
@@ -437,6 +498,8 @@ const make = Effect.gen(function* () {
   return ProviderQuotaPoolService.of({
     recordUsageLimit,
     isInCooldown,
+    getCooldownInstanceIds,
+    getActiveRunCounts,
     recordRunStarted,
     recordRunEnded,
     selectInstanceForDelegation,
