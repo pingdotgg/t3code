@@ -5814,7 +5814,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
-      const cwd = NodePath.resolve("/synthetic/project");
+      const cwd = "/synthetic/project";
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         runtimePolicy: { cwd },
@@ -5827,11 +5827,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
-      assert.include(terminal.failure.message, "run `claude auth login`");
-      assert.include(terminal.failure.message, configDir);
-      assert.include(terminal.failure.message, encodeJsonString(cwd));
+      assert.include(
+        terminal.failure.message,
+        `CLAUDE_CONFIG_DIR='${configDir}' claude auth login`,
+      );
+      assert.notInclude(terminal.failure.message, cwd);
       assert.notInclude(terminal.failure.message, "repeated API errors");
-    }).pipe(Effect.provide(layerAdapterTest)),
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
