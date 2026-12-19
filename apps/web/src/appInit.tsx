@@ -32,7 +32,7 @@ import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
-  subscribeMovedThreadDrafts,
+  subscribeMovedComposerDrafts,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import { environmentCatalog } from "./connection/catalog";
@@ -323,7 +323,7 @@ export function startAppServices(): AppRouter {
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
-  subscribeMovedThreadDrafts({
+  subscribeMovedComposerDrafts({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     threadRefsAtom: environmentThreadShells.threadRefsAtom,

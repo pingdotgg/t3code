@@ -75,7 +75,7 @@ import {
   resolveDraftPromotionNavigationTarget,
   restoreFailedDraftThread,
   subscribeDraftThreadPromotion,
-  subscribeMovedThreadDrafts,
+  subscribeMovedComposerDrafts,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   composerFileNeedsReattach,
@@ -1421,7 +1421,7 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   });
   onTestFinished(() => registry.dispose());
   onTestFinished(
-    subscribeMovedThreadDrafts({
+    subscribeMovedComposerDrafts({
       registry,
       threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([here]),
       threadShellAtom: () => shellAtom,
