@@ -3663,7 +3663,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each(["text=auto", "core.autocrlf=true"])(
+    it.effect.each(["text=auto", "core.autocrlf=2"])(
       "confirms CRLF patch fingerprints against the index with %s",
       (source) =>
         Effect.gen(function* () {

@@ -59,6 +59,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
+import { gitBool } from "./checkpointCaptureIndex.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -7805,7 +7806,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const key = newlineIndex === -1 ? record : record.slice(0, newlineIndex);
         const value = newlineIndex === -1 ? null : record.slice(newlineIndex + 1);
         if (key === "core.autocrlf") {
-          autoCrlf = value === null || /^(?:true|yes|on|1|input)$/i.test(value);
+          autoCrlf = value?.toLowerCase() === "input" || gitBool(value);
         }
         if (!key.startsWith("filter.")) continue;
         // Treat valueless keys (omitting `\n`) as active so malformed config fails closed;
