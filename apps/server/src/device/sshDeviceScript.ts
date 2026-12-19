@@ -70,58 +70,64 @@ const ensureStateDir = () => {
   }
   const fail = (reason) => { throw Error(stateDirErrorPrefix + state + ': ' + reason); };
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  const stat = (dir) => {
-    try { return fs.lstatSync(dir, { throwIfNoEntry: false }); }
-    catch (error) { fail('could not inspect ' + dir + ' (' + (error.code || error.message) + ').'); }
-  };
-  const ensureCreated = (dir) => {
-    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
-    catch (error) { fail('could not create ' + dir + ' (' + (error.code || error.message) + ').'); }
-  };
-  let t3Info = stat(t3Dir);
-  if (!t3Info) {
-    ensureCreated(t3Dir);
-    t3Info = stat(t3Dir);
-  }
-  if (!t3Info) fail(t3Dir + ' could not be verified.');
-  if (t3Info.isDirectory()) {
-    const owned = uid === undefined || t3Info.uid === uid;
-    if ((t3Info.mode & 0o022) !== 0) {
-      if (!owned) fail(t3Dir + ' is writable by group or others and is not owned by the current user.');
-      try { fs.chmodSync(t3Dir, (t3Info.mode & 0o7777) & ~0o022); }
-      catch (error) { fail('could not update permissions on ' + t3Dir + ' (' + (error.code || error.message) + ').'); }
-    } else if (!owned && t3Info.uid !== 0) {
-      fail(t3Dir + ' is owned by another user.');
+  const dirFlags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
+  const openDir = (dir) => {
+    try { return fs.openSync(dir, dirFlags); }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
+        let isLink = error.code === 'ELOOP';
+        if (!isLink) { try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {} }
+        fail(dir + (isLink ? ' is a symbolic link.' : ' is not a directory.'));
+      }
+      fail('could not inspect ' + dir + ' (' + (error.code || error.message) + ').');
     }
-  } else if (!t3Info.isSymbolicLink()) {
-    fail(t3Dir + ' is not a directory.');
-  }
+  };
+  const ensureDir = (dir, policy) => {
+    let fd = openDir(dir);
+    if (fd === null) {
+      try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+      catch (error) { fail('could not create ' + dir + ' (' + (error.code || error.message) + ').'); }
+      fd = openDir(dir);
+      if (fd === null) fail(dir + ' could not be verified.');
+    }
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isDirectory()) fail(dir + ' is not a directory.');
+      const owned = uid === undefined || info.uid === uid;
+      if (policy === 'strip-write') {
+        if ((info.mode & 0o022) !== 0) {
+          if (!owned) fail(dir + ' is writable by group or others and is not owned by the current user.');
+          try { fs.fchmodSync(fd, (info.mode & 0o7777) & ~0o022); }
+          catch (error) { fail('could not update permissions on ' + dir + ' (' + (error.code || error.message) + ').'); }
+        } else if (!owned && info.uid !== 0) {
+          fail(dir + ' is owned by another user.');
+        }
+        return;
+      }
+      if (!owned) {
+        if (dir === state || info.uid !== 0) fail(dir + ' is owned by another user.');
+        if ((info.mode & 0o022) !== 0) fail(dir + ' is writable by group or others and is not owned by the current user.');
+        return;
+      }
+      if ((info.mode & 0o777) !== 0o700) {
+        try { fs.fchmodSync(fd, 0o700); }
+        catch (error) { fail('could not update permissions on ' + dir + ' (' + (error.code || error.message) + ').'); }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  ensureDir(t3Dir, 'strip-write');
   let current = t3Dir;
   for (const part of ['device', 'hosts', owner]) {
     current = path.join(current, part);
-    let info = stat(current);
-    if (!info) {
-      ensureCreated(current);
-      info = stat(current);
-    }
-    if (!info) fail(current + ' could not be verified.');
-    if (info.isSymbolicLink()) fail(current + ' is a symbolic link.');
-    if (!info.isDirectory()) fail(current + ' is not a directory.');
-    const owned = uid === undefined || info.uid === uid;
-    if (!owned) {
-      if (current === state || info.uid !== 0) fail(current + ' is owned by another user.');
-      if ((info.mode & 0o022) !== 0) fail(current + ' is writable by group or others and is not owned by the current user.');
-      continue;
-    }
-    if ((info.mode & 0o777) !== 0o700) {
-      try { fs.chmodSync(current, 0o700); }
-      catch (error) { fail('could not update permissions on ' + current + ' (' + (error.code || error.message) + ').'); }
-    }
+    ensureDir(current, 'private');
   }
 };
 const sanitizeDetail = (value) => value
-  .replace(/(Bearer\s+)\S+/gi, '$1[redacted]')
-  .replace(/("(?:access_token|bearerToken|credential|pairingToken|token)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2')
+  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[redacted]')
+  .replace(/("(?:access_token|authToken|bearerToken|credential|pairingToken|token)"\s*:\s*")[^"]+(")/gi, '$1[redacted]$2')
   .replace(/\b((?:auth_?)?token=)[^\s,&;]+/gi, '$1[redacted]')
   .replace(/\s+/g, ' ')
   .trim()

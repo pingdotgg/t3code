@@ -404,6 +404,14 @@ if (args[0] === "--serve-daemon") {
           expect(symlinked.status).toBe(1);
           expect(symlinked.stderr).toContain(`${hostsDir} is a symbolic link.`);
           expect(sshStartFailureMessage(symlinked.stderr)).toBe(symlinked.stderr.trim());
+
+          // A symlinked ~/.t3 is also refused before creating device state under the link target.
+          await NodeFSP.rm(t3Dir, { recursive: true, force: true });
+          await NodeFSP.symlink(home, t3Dir);
+          const symlinkedRoot = run("agent-start");
+          expect(symlinkedRoot.status).toBe(1);
+          expect(symlinkedRoot.stderr).toContain(`${t3Dir} is a symbolic link.`);
+          expect(sshStartFailureMessage(symlinkedRoot.stderr)).toBe(symlinkedRoot.stderr.trim());
         } finally {
           if (daemonPid !== undefined) {
             try {
