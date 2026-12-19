@@ -53,7 +53,7 @@ export function ConnectionEnvironmentRow(props: {
   readonly opensDetails?: boolean;
   readonly onToggle: () => void;
   readonly onReconnect: (environmentId: EnvironmentId) => void;
-  readonly onRemove: (environmentId: EnvironmentId) => void;
+  readonly onRemove?: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
   readonly draftUrl?: string | undefined;
@@ -256,7 +256,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
+              {gt`This environment connects through ${{ product: "T3 Connect" }}, so its address can't be edited here.`}
             </Text>
           ) : (
             <ConnectionFormField
@@ -291,12 +291,14 @@ export function ConnectionEnvironmentRow(props: {
                 disabled={!enabled}
                 onPress={() => props.onReconnect(props.environment.environmentId)}
               />
-              <IconButton
-                accessibilityLabel={gt`Remove environment`}
-                icon="trash"
-                variant="danger"
-                onPress={() => props.onRemove(props.environment.environmentId)}
-              />
+              {props.onRemove ? (
+                <IconButton
+                  accessibilityLabel={gt`Remove environment`}
+                  icon="trash"
+                  variant="danger"
+                  onPress={() => props.onRemove?.(props.environment.environmentId)}
+                />
+              ) : null}
             </View>
           ) : (
             <View className="flex-row justify-end gap-2">
@@ -333,19 +335,21 @@ export function ConnectionEnvironmentRow(props: {
                 />
               </Pressable>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Remove environment`}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
-                onPress={() => props.onRemove(props.environment.environmentId)}
-              >
-                <SymbolView
-                  name="trash"
-                  size={14}
-                  tintColorClassName="accent-danger-foreground"
-                  type="monochrome"
-                />
-              </Pressable>
+              {props.onRemove ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Remove environment`}
+                  className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
+                  onPress={() => props.onRemove?.(props.environment.environmentId)}
+                >
+                  <SymbolView
+                    name="trash"
+                    size={14}
+                    tintColorClassName="accent-danger-foreground"
+                    type="monochrome"
+                  />
+                </Pressable>
+              ) : null}
             </View>
           )}
         </View>

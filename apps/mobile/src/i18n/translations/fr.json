@@ -2391,10 +2391,10 @@
   "cd6d6c0e481568bc": "L’environnement n’a pas pu être mis à jour.",
   "4d740e0fd35a516f": ["Nouvelle tentative · essai ", ["attempt"]],
   "2ca15ba9ec14d00b": "Copier l’ID de trace",
-  "67e439ff3d0be9b6": [
-    "Géré par ",
+  "70ad1163f8600e5b": [
+    "Cet environnement se connecte via ",
     ["product"],
-    ". Les détails du tunnel se mettent à jour automatiquement."
+    ", son adresse ne peut donc pas être modifiée ici."
   ],
   "cecfa113874fcc15": "Disponible · Relais en ligne",
   "f2435b5aff67d882": "Le relais est hors ligne.",

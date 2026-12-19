@@ -241,12 +241,10 @@ function PillButton(props: {
 
 function SquareButton(props: {
   readonly icon: string;
-  readonly tone: "neutral" | "danger";
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const danger = props.tone === "danger";
   const disabled = props.disabled === true;
   return (
     <Pressable
@@ -259,13 +257,13 @@ function SquareButton(props: {
         borderWidth: 1,
       }}
       style={{
-        background: danger ? theme.dangerBackground : theme.groupedCard,
-        borderColor: danger ? theme.dangerBorder : theme.inputBorder,
+        background: theme.groupedCard,
+        borderColor: theme.inputBorder,
         cornerRadius: 14,
         opacity: disabled ? 0.4 : 1,
       }}
     >
-      <Icon name={props.icon} size={14} color={danger ? theme.danger : theme.iconMuted} />
+      <Icon name={props.icon} size={14} color={theme.iconMuted} />
     </Pressable>
   );
 }
@@ -315,7 +313,7 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
 
 /**
  * apps/mobile's ConnectionEnvironmentRow: status, the enable switch, and (expanded) the
- * diagnosis, label and URL fields, Save, Reconnect and Remove. With `opensDetails` the row opens
+ * diagnosis, label and URL fields, Save and Reconnect. With `opensDetails` the row opens
  * the environment's page instead of expanding.
  */
 export function ConnectionEnvironmentRow(props: {
@@ -323,7 +321,6 @@ export function ConnectionEnvironmentRow(props: {
   readonly expanded: boolean;
   readonly opensDetails?: boolean;
   readonly onToggle: () => void;
-  readonly onRemoved?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -479,7 +476,7 @@ export function ConnectionEnvironmentRow(props: {
           {relay ? (
             <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
               {m(
-                msg`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`,
+                msg`This environment connects through ${{ product: "T3 Connect" }}, so its address can't be edited here.`,
               )}
             </Text>
           ) : (
@@ -512,18 +509,8 @@ export function ConnectionEnvironmentRow(props: {
             )}
             <SquareButton
               icon="arrow.clockwise"
-              tone="neutral"
               disabled={!status.enabled}
               onPress={() => reconnectEnvironment(environmentId)}
-            />
-            <SquareButton
-              icon="trash"
-              tone="danger"
-              onPress={() =>
-                void removeEnvironment(environmentId).then((removed) => {
-                  if (removed) props.onRemoved?.();
-                })
-              }
             />
           </View>
         </View>

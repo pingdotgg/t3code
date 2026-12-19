@@ -12,11 +12,15 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { environmentSession } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
-import { ConnectionEnvironmentRow, setEnvironmentPinned } from "./EnvironmentRows.tsx";
+import {
+  ConnectionEnvironmentRow,
+  removeEnvironment,
+  setEnvironmentPinned,
+} from "./EnvironmentRows.tsx";
 
 /** apps/mobile's environment detail page: connection, routes, T3 Code updates and providers. */
 export function EnvironmentScreen() {
@@ -71,13 +75,22 @@ export function EnvironmentScreen() {
           presentation={presentation}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
-          onRemoved={() => navigation.goBack()}
         />
         <ToggleRow
           title={m(msg({ context: "verb, keep the environment at the top" })`Pin`)}
           description={m(msg("Pinned environments come first in environment pickers."))}
           value={entry.pinned === true}
           onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
+        />
+        <GroupedRow
+          icon="trash"
+          title={m(msg("Remove environment"))}
+          tint={theme.danger}
+          onPress={() => {
+            void removeEnvironment(environmentId).then((removed) => {
+              if (removed) navigation.goBack();
+            });
+          }}
         />
       </GroupedSection>
       <RoutesSection environmentId={environmentId} />
