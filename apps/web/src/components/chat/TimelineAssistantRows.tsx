@@ -27,6 +27,7 @@ import { readResponseSubagents, useAssistantMessageText } from "../../state/enti
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
+import { ResponseStatsStrip } from "./ResponseStatsStrip";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
@@ -117,6 +118,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <AssistantStatusBadge status="interrupted" />
           </div>
         ) : null}
+        <ResponseStatsStrip message={row.message} />
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
             className="mt-1.5"

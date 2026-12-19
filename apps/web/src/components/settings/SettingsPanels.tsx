@@ -521,6 +521,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
+    ...(settings.responseStatsEnabled ? [gt`Response usage stats`] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
       : []),
@@ -724,6 +725,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+      responseStatsEnabled: DEFAULT_UNIFIED_SETTINGS.responseStatsEnabled,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
@@ -1188,6 +1190,36 @@ export function GeneralSettingsPanel() {
                 updateSettings({ usageLimitsShowUsed: Boolean(checked) })
               }
               aria-label={gt`Show usage consumed`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("response-stats-enabled")}
+          description={
+            <T>
+              Show tokens and timing under each response on hover. Providers that don't report usage
+              are skipped.
+            </T>
+          }
+          resetAction={
+            settings.responseStatsEnabled !== DEFAULT_UNIFIED_SETTINGS.responseStatsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset response usage stats to default`}
+                onClick={() =>
+                  updateSettings({
+                    responseStatsEnabled: DEFAULT_UNIFIED_SETTINGS.responseStatsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.responseStatsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ responseStatsEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Response usage stats`}
             />
           }
         />
