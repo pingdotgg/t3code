@@ -74,7 +74,8 @@ const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
-const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
+// The path runs to the line, spaces included.
+const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
 // gcc and clang name each including file as compiled, e.g. `In file included from main.c:1:` and
 // gcc's `                 from main.c:1:` under it. The rest of the line is the path, spaces included.
 const INCLUDE_LOCATION_PATTERN = new RegExp(
@@ -82,8 +83,9 @@ const INCLUDE_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // gdb names a frame's source as compiled after its arguments, e.g. `#0  f (p=0x0) at m.c:3`.
+// The path runs to the line, spaces included.
 const GDB_FRAME_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=\) at )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
+  String.raw`(?<=\) at )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
   "u",
 );
 // valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
@@ -92,8 +94,9 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
+// The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^psql:)${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  String.raw`(?<=^psql:)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
   "u",
 );
 // libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
@@ -167,6 +170,8 @@ const PHP_ERROR_PATTERN = new RegExp(
 const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 // The go command names a module or workspace file it cannot parse as `go.mod:4: unknown directive: x`.
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
+// Bash names the failing script before `: line N:` and does not quote paths with spaces.
+const BASH_SPACED_SCRIPT_PATTERN = /^(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash)(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -181,9 +186,11 @@ const ROUTE_GROUP = String.raw`\([\p{L}\p{M}\p{N}.,_-]+\)(?=[\\/])`;
 // Next.js `(..)` can prefix a segment. TanStack allows `{-$param}` and `{$}`, never `${dir}`.
 const PATH_SEGMENTS = String.raw`(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|(?<!\$)\{-?\$[\p{L}\p{M}\p{N}_]*\}|${ROUTE_GROUP})+)+`;
 const PATH_LOCATION = String.raw`(?:(?::\d+){1,2}|\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|${D_PASCAL_SEVERITY}))`;
+// Shells escape spaces in unquoted POSIX paths. Keep the raw span for the terminal.
+const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${BARE_CHAR})${BARE_CHAR}+\/)${LINK_CHAR}+(?:(?<=\\) ${LINK_CHAR}+)+)`;
 // A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C# (including CA, IDE and StyleCop SA analyzers), F#, VB, MSVC, D, Free Pascal or Nim location, a Sass ` 3:10  ` after `.scss` or `.sass`, an assembler, Autoconf, Automake, zsh, COBOL, Go, Haxe, Java, flex, Lua, M4, gettext, ninja, Python, Ruby or Texinfo `:12: ` after `.ac`, `.am`, `.asm`, `.s`, `.S`, `.sh`, `.bash`, `.zsh`, `.cob`, `.cbl`, `.go`, `.hx`, `.java`, `.l`, `.ll`, `.lua`, `.m4`, `.ninja`, `.po`, `.pot`, `.py`, `.rb`, `.erb`, `.rake`, `.texi`, `.texinfo` or `.txi`, a Ruby or ERB frame's `:12:in `, a CMake `:12 (` after `CMakeLists.txt` or `.cmake`, a markdownlint `:12 MD` or `:12 error MD` or mdl `:12: MD` after `.md` or `.markdown`, or at line start a Bash `: line N:` or JSHint `: line N,`, Terraform `on ... line N,`, ShellCheck `In ... line N:`, GNU Make `:N: ***`, after `at ` a Perl ` line N.`, after `sed: file ` a sed ` line N:`, or after `awk: `, `gawk: ` or `mawk: ` a gawk `:N: ` or mawk `: line N:`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|ninja|pot?|pyi?|rake|e?rb|t(?:exi(?:nfo)?|xi)|[sS])):\d+: |(?<=\.(?:rake|e?rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+(?: (?:(?:error|warning) )?MD\d+\/|: MD\d{3} )))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
+  String.raw`${MAKE_LOCATION}|${PERL_LOCATION}|${SED_LOCATION}|${AWK_LOCATION}|${PRETTIER_FILE}|${GLIBC_ASSERT_LOCATION}|${MACOS_ASSERT_LOCATION}|${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${D_PASCAL_SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${D_PASCAL_SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:|\(\d+(?:, ?\d+)?\)${D_PASCAL_SEVERITY}|(?<=\.s[ac]ss) \d+:\d+ {2}|(?<=\.(?:ac|am|asm|(?:ba|z)?sh|[cC][bB][lL]|[cC][oO][bB]|go|hx|java|ll?|lua|m4|ninja|pot?|pyi?|rake|e?rb|t(?:exi(?:nfo)?|xi)|[sS])):\d+: |(?<=\.(?:rake|e?rb)):\d+:in |(?<=CMakeLists\.txt|\.cmake):\d+ \(|(?<=\.(?:md|markdown)):\d+(?: (?:(?:error|warning) )?MD\d+\/|: MD\d{3} )))${PATH_LOCATION}?)|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+[:,])|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])|(?<=^In )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -248,7 +255,18 @@ const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+
 // The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
 // column counts from 0, so only the line is read.
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
-const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
+// `SyntaxError: `, or a `[plugin:<name>] ` tag whose name is `[\w:-]+`, ending where the candidate
+// starts. Tested from the end rather than with one unanchored `$`, which makes the engine try every
+// start position in the prefix: with a candidate every few characters that is quadratic.
+const BABEL_PLUGIN_NAME_PATTERN = /^[\w:-]+$/u;
+function isBabelPrefix(before: string): boolean {
+  if (before.endsWith("SyntaxError: ")) return true;
+  if (!before.endsWith("] ")) return false;
+  const open = before.lastIndexOf("[plugin:", before.length - 2);
+  if (open === -1) return false;
+  const name = before.slice(open + "[plugin:".length, before.length - 2);
+  return name.length > 0 && BABEL_PLUGIN_NAME_PATTERN.test(name);
+}
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
 // its column counts from 1, so both are read.
 const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
@@ -434,6 +452,20 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
+  // Accepted matches never overlap, so sorted by `start` they are sorted by `end`: a candidate can
+  // only collide with a contiguous run, found by binary search. Candidates keep their own order, so
+  // the first one offered still wins.
+  const accepted = [...existing].sort((a, b) => a.start - b.start);
+  const firstOverlapping = (candidate: { start: number; end: number }): number => {
+    let low = 0;
+    let high = accepted.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (accepted[middle]!.end > candidate.start) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
@@ -493,19 +525,20 @@ function collectMatches(
         ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
         : undefined;
     const afterPath = line.slice(start + trimmed.length);
+    const before = line.slice(0, start);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
         ? (quotedPath !== undefined
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
-              (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
+              (!continues && isBabelPrefix(before)
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^\[error\] $/u.test(line.slice(0, start))
+              (!continues && /^\[error\] $/u.test(before)
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
-              (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
+              (!continues && /^(?:ERROR|WARNING) in $/u.test(before)
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (continues ? null : ROLLUP_POSITION_AFTER_PATH_PATTERN.exec(afterPath)) ??
@@ -535,10 +568,26 @@ function collectMatches(
               : {}),
     };
 
-    const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
+    if (rawMatch.groups?.escaped) {
+      candidate.text = candidate.text.replaceAll("\\ ", " ");
+      if (candidate.fallback)
+        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+    }
+
+    const from = firstOverlapping(candidate);
+    let collides = false;
+    for (let index = from; index < accepted.length; index += 1) {
+      const other = accepted[index]!;
+      if (other.start >= candidate.end) break;
+      if (overlaps(candidate, other)) {
+        collides = true;
+        break;
+      }
+    }
     if (collides) continue;
 
     matches.push(candidate);
+    accepted.splice(from, 0, candidate);
   }
 
   return matches;
@@ -589,6 +638,8 @@ export function extractTerminalLinks(
   folder?: string,
   continues = false,
 ): TerminalLinkMatch[] {
+  // No supported path, URL or diagnostic has only plain text and spaces.
+  if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
   if (!location || line.startsWith("file:", location[0])) {
@@ -659,6 +710,7 @@ function extractUnframedLinks(
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
+    BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc path or Go frame may instead separate a build prefix or other paths, so
   // its bare paths stay fallbacks.

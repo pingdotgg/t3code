@@ -416,7 +416,10 @@ export function priceUsageWithCacheSavings(
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
   const reported =
-    override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
+    override === undefined &&
+    reportedCostUsd !== null &&
+    reportedCostUsd >= 0 &&
+    Number.isFinite(reportedCostUsd)
       ? reportedCostUsd
       : null;
   const unsplit = (

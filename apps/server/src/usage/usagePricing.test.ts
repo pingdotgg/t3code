@@ -54,6 +54,21 @@ describe("usage pricing", () => {
     expect(cacheSavingsUsd(table, record("example-model"), overrides)).toBe(1.5);
   });
 
+  it("falls back to estimates for negative costs but respects a reported zero", () => {
+    const table = parseRateTable({ "example-model": rate(1e-6) });
+    expect(priceUsage(table, record("example-model", -1))).toEqual(
+      priceUsage(table, record("example-model")),
+    );
+    expect(priceUsage(table, record("unknown-model", -1))).toMatchObject({
+      costUsd: 0,
+      costSource: "unpriced",
+    });
+    expect(priceUsage(table, record("example-model", 0))).toMatchObject({
+      costUsd: 0,
+      costSource: "providerReported",
+    });
+  });
+
   it("splits cost by category and prices the speed premium", () => {
     const table = parseRateTable({
       "claude-opus-5-5": {
