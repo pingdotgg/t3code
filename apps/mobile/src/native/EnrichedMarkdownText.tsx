@@ -9,6 +9,10 @@ import {
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -232,7 +236,7 @@ function codeBlockElement(
   return undefined;
 }
 
-export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+function RenderedEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
@@ -551,6 +555,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     </Menu>
   ) : (
     renderMarkdown()
+  );
+}
+
+export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
+  return (
+    <RenderedEnrichedMarkdownText
+      {...props}
+      markdown={
+        isNativeMarkdownTooLarge(props.markdown)
+          ? nativeMarkdownSnippetAsMarkdown(props.markdown)
+          : props.markdown
+      }
+    />
   );
 }
 

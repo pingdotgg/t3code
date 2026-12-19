@@ -1,3 +1,7 @@
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback } from "react";
 import { Platform } from "nitro-ui-core";
@@ -10,6 +14,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   joinLinksJson,
   type MarkdownImage,
+  type MarkdownPart,
   markdownLinksJson,
   markdownParts,
   markdownWithHtmlImages,
@@ -89,7 +94,7 @@ export function prewarmMarkdown(
     readonly windowsDrivePaths?: boolean;
   },
 ): void {
-  if (text.trim().length === 0) return;
+  if (text.trim().length === 0 || isNativeMarkdownTooLarge(text)) return;
   prewarmHost ??= new T3MarkdownView();
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const windowsDrivePaths = options?.windowsDrivePaths;
@@ -143,8 +148,31 @@ export interface MarkdownProps {
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
+function markdownImageIndexes(parts: ReadonlyArray<MarkdownPart>): ReadonlyArray<number> {
+  const indexes: number[] = [];
+  let imageIndex = 0;
+  for (const part of parts) {
+    if (part.kind === "image") {
+      indexes.push(imageIndex);
+      imageIndex += 1;
+    } else {
+      indexes.push(-1);
+    }
+  }
+  return indexes;
+}
+
 /** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  if (isNativeMarkdownTooLarge(props.text)) {
+    return (
+      <MarkdownText
+        text={nativeMarkdownSnippetAsMarkdown(props.text)}
+        variant={props.variant}
+        windowsDrivePaths={props.windowsDrivePaths}
+      />
+    );
+  }
   const parts = props.renderImage ? markdownParts(props.text) : null;
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
@@ -167,13 +195,13 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  let imageIndex = 0;
+  const imageIndexes = markdownImageIndexes(parts);
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image, imageIndex++)}
+            {props.renderImage!(part.image, imageIndexes[index]!)}
           </View>
         ) : (
           <MarkdownText
