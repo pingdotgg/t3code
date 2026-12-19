@@ -170,6 +170,8 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** Moves a started thread, whose machine is otherwise fixed. */
+  onMoveThread?: (() => void) | undefined;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string, m: M) {
@@ -222,6 +224,7 @@ interface RunContextSelectorProps {
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
+  onMoveThread: (() => void) | undefined;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
   onEnvModeChange: (mode: EnvMode) => void;
@@ -247,6 +250,7 @@ const RunContextSelector = memo(function RunContextSelector({
   showEnvironmentPicker,
   showEnvironmentIndicator: showToolbarMachine,
   onEnvironmentChange,
+  onMoveThread,
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
   onEnvModeChange,
@@ -363,6 +367,31 @@ const RunContextSelector = memo(function RunContextSelector({
       {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}
     </>
   );
+
+  if (isLocked && onMoveThread && showEnvironmentIndicator) {
+    const moveProps = {
+      onClick: onMoveThread,
+      onContextMenu: handleContextMenu,
+      "aria-haspopup": "dialog",
+      "aria-label": panelLabel,
+      "aria-description": gt`Continue on another machine`,
+      "data-composer-context-control": true,
+      "data-composer-shortcut": "composer.host",
+    } as const;
+    return isPanel ? (
+      <ThreadDetailsControl part="select" {...moveProps}>
+        {triggerContent}
+      </ThreadDetailsControl>
+    ) : (
+      <ComposerControl
+        size="xs"
+        className="min-w-0 max-w-[48%] flex-initial justify-start"
+        {...moveProps}
+      >
+        {triggerContent}
+      </ComposerControl>
+    );
+  }
 
   if (isLocked) {
     return (
@@ -759,6 +788,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   composerTarget,
   availableEnvironments,
   onEnvironmentChange,
+  onMoveThread,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -854,6 +884,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     showEnvironmentPicker,
     showEnvironmentIndicator,
     onEnvironmentChange,
+    onMoveThread,
     effectiveEnvMode,
     activeWorktreePath,
     onEnvModeChange,
@@ -939,6 +970,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
+                onMoveThread={onMoveThread}
               />
               {showGitControls ? (
                 <Separator
