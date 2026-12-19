@@ -1,10 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import {
+  readableClaudeSettingSources,
+  readClaudeFileString,
+  readOptionalClaudeFileString,
+} from "./claudeSettingsFile.ts";
 import { discoverClaudeSkills as discoverSkills } from "./ClaudeSkills.ts";
 
 // Windows makes the managed directory fixture-controlled without reading host policy or skills.
@@ -759,6 +769,207 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled]),
         [["probe-alias", false]],
+      );
+    }),
+  );
+
+  // regression: #58756 macOS iCloud placeholders and non-regular files must not wedge libuv workers
+  it.effect(
+    "skips macOS cloud placeholders and non-regular files in skill settings without opening them",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+        const configDir = path.join(tempDir, "claude-home");
+        const workspace = path.join(tempDir, "workspace");
+        const localSettingsPath = path.join(workspace, ".claude", "settings.local.json");
+        const gitDirPath = path.join(workspace, ".git");
+
+        yield* fs.makeDirectory(gitDirPath, { recursive: true });
+        yield* writeSkill(path.join(workspace, ".claude", "skills"), "kept", "# Kept");
+        yield* fs.writeFileString(localSettingsPath, '{ "skillOverrides": { "kept": "off" } }');
+
+        const opened: Array<string> = [];
+        let simulatedType: FileSystem.File.Type = "File";
+        const placeholderFs: FileSystem.FileSystem = {
+          ...fs,
+          stat: (target) =>
+            fs.stat(target).pipe(
+              Effect.map((info) =>
+                target === localSettingsPath
+                  ? {
+                      ...info,
+                      type: simulatedType,
+                      blocks: Option.some(0n),
+                    }
+                  : info,
+              ),
+            ),
+          readFileString: (target, encoding) =>
+            Effect.suspend(() => {
+              opened.push(target);
+              return fs.readFileString(target, encoding);
+            }),
+        };
+
+        const darwinSkills = yield* discoverSkills({ homePath: configDir }, workspace, {}).pipe(
+          Effect.provideService(FileSystem.FileSystem, placeholderFs),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        assert.deepEqual(
+          darwinSkills.map((skill) => [skill.name, skill.enabled]),
+          [["kept", true]],
+        );
+        assert.isFalse(opened.includes(localSettingsPath));
+        assert.isFalse(opened.includes(gitDirPath));
+
+        const sdkSources = yield* readableClaudeSettingSources({
+          cwd: workspace,
+          settingSources: ["project", "local"],
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, placeholderFs),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        assert.deepEqual(sdkSources.readable, ["project"]);
+        assert.deepEqual(sdkSources.blockedFile, {
+          path: localSettingsPath,
+          reason: "cloud-placeholder",
+        });
+
+        opened.length = 0;
+        simulatedType = "FIFO";
+        const fifoSkills = yield* discoverSkills({ homePath: configDir }, workspace, {}).pipe(
+          Effect.provideService(FileSystem.FileSystem, placeholderFs),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+        assert.deepEqual(
+          fifoSkills.map((skill) => [skill.name, skill.enabled]),
+          [["kept", true]],
+        );
+        assert.isFalse(opened.includes(localSettingsPath));
+
+        opened.length = 0;
+        simulatedType = "File";
+        const linuxSkills = yield* discoverSkills({ homePath: configDir }, workspace, {}).pipe(
+          Effect.provideService(FileSystem.FileSystem, placeholderFs),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+        assert.deepEqual(
+          linuxSkills.map((skill) => [skill.name, skill.enabled]),
+          [["kept", false]],
+        );
+        assert.isTrue(opened.includes(localSettingsPath));
+      }),
+  );
+
+  // regression: #58756 stalled reads stay bounded, never reach the SDK, and leave launch reads alone
+  it.effect("bounds stalled settings reads without starving launch reads or reaching the SDK", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const workspace = path.join(tempDir, "workspace");
+      const localSettingsPath = path.join(workspace, ".claude", "settings.local.json");
+      const launchSettingsPath = path.join(tempDir, "launch.json");
+
+      yield* writeSkill(path.join(workspace, ".claude", "skills"), "kept", "# Kept");
+      yield* fs.writeFileString(localSettingsPath, '{ "skillOverrides": { "kept": "off" } }');
+      yield* fs.writeFileString(launchSettingsPath, "{}");
+
+      const allStatted = yield* Deferred.make<void>();
+      const heldAgainStatted = yield* Deferred.make<void>();
+      const readStarted = yield* Queue.unbounded<void>();
+      const releaseRead = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(releaseRead, undefined));
+
+      let statCount = 0;
+      let stalledReads = 0;
+      let activeReads = 0;
+      let maxActiveReads = 0;
+      let shouldStall = true;
+      const stallingFs: FileSystem.FileSystem = {
+        ...fs,
+        stat: (target) => {
+          if (target !== localSettingsPath || !shouldStall) return fs.stat(target);
+          return fs.stat(target).pipe(
+            Effect.tap(() => {
+              statCount += 1;
+              if (statCount === 4) return Deferred.succeed(allStatted, undefined);
+              return statCount === 6 ? Deferred.succeed(heldAgainStatted, undefined) : Effect.void;
+            }),
+          );
+        },
+        readFileString: (target, encoding) => {
+          if (target !== localSettingsPath || !shouldStall) {
+            return fs.readFileString(target, encoding);
+          }
+          return Effect.gen(function* () {
+            stalledReads += 1;
+            activeReads += 1;
+            maxActiveReads = Math.max(maxActiveReads, activeReads);
+            yield* Queue.offer(readStarted, undefined);
+            yield* Deferred.await(releaseRead);
+            return yield* fs.readFileString(target, encoding);
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                activeReads -= 1;
+              }),
+            ),
+          );
+        },
+      };
+      const withStallingFs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(FileSystem.FileSystem, stallingFs),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+
+      const fibers = yield* Effect.forEach([0, 1, 2, 3], () =>
+        Effect.forkChild(withStallingFs(readOptionalClaudeFileString(localSettingsPath))),
+      );
+      yield* Deferred.await(allStatted);
+      yield* Queue.take(readStarted);
+      // A launch file does not wait behind stalled discovery.
+      assert.equal(yield* withStallingFs(readClaudeFileString(launchSettingsPath)), "{}");
+      yield* TestClock.adjust("5 seconds");
+      const results = yield* Effect.forEach(fibers, Fiber.join);
+      assert.equal(stalledReads, 1);
+      assert.deepEqual(results, [undefined, undefined, undefined, undefined]);
+
+      // The SDK reads setting sources synchronously, so a stalled one is withheld from it.
+      const sdkSourcesFiber = yield* Effect.forkChild(
+        withStallingFs(
+          readableClaudeSettingSources({ cwd: workspace, settingSources: ["project", "local"] }),
+        ),
+      );
+      yield* Queue.take(readStarted);
+      yield* TestClock.adjust("5 seconds");
+      const sdkSources = yield* Fiber.join(sdkSourcesFiber);
+      assert.deepEqual(sdkSources.readable, ["project"]);
+      assert.deepEqual(sdkSources.blockedFile, { path: localSettingsPath, reason: "timeout" });
+      // With that required read still held, another required path reads and the held path is not
+      // read a second time.
+      assert.equal(yield* withStallingFs(readClaudeFileString(launchSettingsPath)), "{}");
+      const heldAgain = yield* Effect.forkChild(
+        withStallingFs(readClaudeFileString(localSettingsPath).pipe(Effect.flip)),
+      );
+      yield* Deferred.await(heldAgainStatted);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* Fiber.join(heldAgain)).reason, "timeout");
+      assert.equal(stalledReads, 2);
+      assert.equal(maxActiveReads, 2);
+
+      shouldStall = false;
+      yield* Deferred.succeed(releaseRead, undefined);
+      const recovered = yield* withStallingFs(
+        discoverSkills({ homePath: configDir }, workspace, {}),
+      );
+      assert.deepEqual(
+        recovered.map((skill) => [skill.name, skill.enabled]),
+        [["kept", false]],
       );
     }),
   );

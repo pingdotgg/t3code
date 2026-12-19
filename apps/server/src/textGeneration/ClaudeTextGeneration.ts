@@ -284,6 +284,14 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             yield* readClaudeUserSettings(claudeSettings, workingDirectory, claudeEnvironment).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
+              Effect.mapError(
+                (cause) =>
+                  new TextGenerationError({
+                    operation,
+                    detail: "Claude user settings could not be read.",
+                    cause,
+                  }),
+              ),
             ),
             launchArgSettings,
           )

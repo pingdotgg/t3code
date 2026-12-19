@@ -30,7 +30,7 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -39,6 +39,7 @@ import type * as Stream from "effect/Stream";
 
 import type * as ServerConfig from "../../config.ts";
 import type * as PortScanner from "../../preview/PortScanner.ts";
+import { readClaudeFileString } from "../../provider/Drivers/claudeSettingsFile.ts";
 import { claudeLaunchArgParseOptions } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 
@@ -425,7 +426,8 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
       input.cwd ?? ".",
       expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
     );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
+    return (yield* readClaudeFileString(filePath).pipe(
+      Effect.provideService(FileSystem.FileSystem, input.fileSystem),
       Effect.flatMap(decodeClaudeLaunchArgSettings),
       Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
     )) as ClaudeSdkSettings;
