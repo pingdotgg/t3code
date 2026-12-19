@@ -2642,6 +2642,106 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect.each<{
+    readonly name: string;
+    readonly placementProfile?: string;
+    readonly pinned?: boolean;
+    readonly tags?: ReadonlyArray<string>;
+    readonly rejected?: string;
+  }>([
+    { name: "the review profile", placementProfile: "review", tags: ["placement:review"] },
+    { name: "a profile named by label", placementProfile: "REVIEW", tags: ["placement:review"] },
+    { name: "a model it names", pinned: true, tags: [] },
+    { name: "a pinned model", placementProfile: "", pinned: true, tags: [] },
+    {
+      name: "a profile and a model",
+      placementProfile: "review",
+      pinned: true,
+      rejected: "not both",
+    },
+    { name: "an unknown profile", placementProfile: "anthropic", rejected: '"review" (Review)' },
+  ])("delegating with $name sets the child's placement profile", (asked) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+      const entries = [{ selection: modelSelection, enabled: true }];
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-delegation-placement",
+        adapters: [makeStubAdapter(codexInstanceId, driver)],
+        providers: [providerSnapshot({ ...modelSelection, driver })],
+        settings: {
+          providerInstances: { [codexInstanceId]: { driver, enabled: true } },
+          placementProfiles: {
+            default: { label: "Default", entries },
+            review: { label: "Review", entries },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("parent:placement"),
+          threadId: parentThreadId,
+          tag: "placement:default",
+          tagged: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Delegate a review.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const delegated = service.delegateTask(scope, {
+          task: "Review the change.",
+          role: "review",
+          ...(asked.placementProfile === undefined
+            ? {}
+            : { placementProfile: asked.placementProfile }),
+          ...(asked.pinned
+            ? { target: { providerInstanceId: codexInstanceId, model: modelSelection.model } }
+            : {}),
+          mode: "async",
+          clientRequestId: "placement-child",
+        });
+        if (asked.rejected !== undefined) {
+          const error = yield* Effect.flip(delegated);
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, asked.rejected);
+          assert.isEmpty((yield* orchestrator.getThreadProjection(parentThreadId)).subagents);
+          return;
+        }
+        const result = yield* delegated;
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const childThreadId = parent.subagents.find(
+          (subagent) => subagent.id === result.taskId,
+        )?.childThreadId;
+        if (!childThreadId) return yield* Effect.die("Delegation did not create a child thread");
+        const child = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(child.thread.tags ?? [], asked.tags);
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
   // docs/user/multi-repo-projects.md: each repository branches from the thread's base branch.
   it.effect(
     "starts a worktree child of a multi-repository project from the parent task folder's branch",

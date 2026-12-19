@@ -8,6 +8,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  PLACEMENT_INSTANCE_ID,
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
@@ -29,7 +30,17 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { launchSelection } from "../../../placement/placementLaunch.ts";
+import { resolvePlacementPick } from "../../../placement/placementPick.ts";
+import {
+  placementProfileChoices,
+  placementTag,
+  resolvePlacementProfileId,
+} from "@t3tools/shared/placement";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -596,9 +607,51 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
+      const placementSettings =
+        input.placementProfile === undefined || input.placementProfile === "" || replaying
+          ? null
+          : yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.mapError(unavailable),
+            );
+      if (placementSettings !== null && input.modelSelection !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
+        });
+      }
+      const placementProfileId =
+        placementSettings === null
+          ? null
+          : resolvePlacementProfileId(placementSettings.placementProfiles, input.placementProfile!);
+      if (placementSettings !== null && placementProfileId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `No placement profile "${input.placementProfile}". Pass one of: ${placementProfileChoices(placementSettings.placementProfiles)}.`,
+        });
+      }
+      const placedSelection =
+        placementProfileId === null || placementSettings === null
+          ? null
+          : yield* launchSelection({
+              profileId: placementProfileId,
+              settings: placementSettings,
+              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+                Effect.flatMap((registry) => registry.getProviders),
+              ),
+              projectId,
+            });
+      if (placementProfileId !== null && placedSelection === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "model_unavailable",
+          message: `No account in the "${placementProfileId}" profile can run: each one is turned off or unavailable.`,
+        });
+      }
       const modelSelection =
         launchedModel ??
         validatedModelSelection ??
+        placedSelection ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
@@ -698,6 +751,22 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      if (placementProfileId !== null) {
+        yield* ThreadManagement.ThreadManagementService.pipe(
+          Effect.flatMap((threads) =>
+            threads.dispatch({
+              type: "thread.tag.set",
+              commandId: CommandId.make(`${commandId}:placement-tag`),
+              threadId: thread.id,
+              tag: placementTag(placementProfileId),
+              tagged: true,
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.launch-tag-failed", { threadId: thread.id, cause }),
+          ),
+        );
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
@@ -787,7 +856,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         const handoffs = yield* HandoffImport.HandoffImport;
         const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
-        const { projectId, workspace: scratch } = yield* handoffs.destination(input, uploadOwner);
+        const fenced = linkOrigin !== undefined && linkOriginIsFenced(linkOrigin);
+        const { projectId, workspace: scratch } = yield* handoffs.destination(
+          input,
+          uploadOwner,
+          fenced,
+        );
         const projects = yield* access;
         const project = yield* projects
           .getById(projectId)
@@ -812,8 +886,31 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? undefined
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
+        // Its profile there, matched here by id, else by label, picks the account it lands on.
+        const profiles =
+          input.placementProfile === undefined
+            ? undefined
+            : (yield* ServerSettings.ServerSettingsService.pipe(
+                Effect.flatMap((settings) => settings.getSettings),
+                Effect.orElseSucceed(() => null),
+              ))?.placementProfiles;
+        const profileId =
+          input.placementProfile === undefined || profiles === undefined
+            ? null
+            : profiles[input.placementProfile.id] !== undefined
+              ? input.placementProfile.id
+              : resolvePlacementProfileId(profiles, input.placementProfile.label);
+        const placed =
+          profileId === null
+            ? null
+            : yield* resolvePlacementPick({
+                selection: { instanceId: PLACEMENT_INSTANCE_ID, model: profileId },
+                projectId,
+                current: input.modelSelection,
+              });
+        const modelSelection = placed?.selection ?? input.modelSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        const { instanceId, options } = input.modelSelection;
+        const { instanceId, options } = modelSelection;
         let providers = yield* registry.getProviders;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
@@ -827,16 +924,20 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
+          // The profile's own options are the user's, not a pick from there.
+          picked: modelSelection === input.modelSelection ? modelSelection.options : undefined,
           descriptors: providerOptionDescriptors(provider),
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
+          modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
+        const claimContext = yield* Effect.context<
+          ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
+        >();
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
@@ -846,16 +947,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   projectId,
                   repoRoot: project.workspaceRoot,
                   handoffId: input.source.handoffId,
-                  fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
+                  fenced,
                   bundle,
                   subagentBranches: input.subagentBranches,
                   uploadOwner,
                 });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, ...moved } = input;
+        const { group, scratch: _scratch, placementProfile: _placementProfile, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            modelSelection,
+            ...(placed === null ? {} : { placementProfileId: placed.profileId }),
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
@@ -863,6 +966,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            attachments: {
+              claim: (threadId, attachments) =>
+                Claims.claimPendingAttachments({ threadId, attachments }).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+              release: (claimedPaths) =>
+                Claims.releaseClaimedAttachments(claimedPaths).pipe(
+                  Effect.provideContext(claimContext),
+                ),
+            },
           })
           .pipe(
             Effect.mapError((error) =>

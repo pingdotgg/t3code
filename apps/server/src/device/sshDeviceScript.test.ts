@@ -116,68 +116,82 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
-it.effect("starts the hub requiring a session token and reports the one it printed", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
-    yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
-      const run = (mode: "start" | "stop") =>
-        NodeChildProcess.spawnSync(process.execPath, [], {
-          input: remoteDeviceScript("owner", mode),
-          env: {
-            HOME: home,
-            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
-            ANDROID_HOME: NodePath.join(home, "sdk"),
-          },
-          encoding: "utf8",
-        });
-      try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
-        const install = NodePath.join(
-          home,
-          ".t3/device/tools",
-          `expo-device-hub@${DEVICE_HUB_VERSION}`,
-        );
-        const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
-        await completeSdk(NodePath.join(home, "sdk"));
-        await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
-        // Stands in for the hub: it serves /readyz and prints its startup link.
+it.effect.each([
+  { host: "linux", userArgs: undefined, emulatorArgs: "" },
+  { host: "darwin", userArgs: "-no-snapshot", emulatorArgs: "-gpu host -no-snapshot" },
+  { host: "darwin", userArgs: "-gpu host", emulatorArgs: "-gpu host" },
+] as const)(
+  "starts the hub requiring a session token and reports the one it printed, on $host with $userArgs",
+  ({ host, userArgs, emulatorArgs }) =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      yield* Effect.promise(async () => {
+        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
+        // The remote script reads process.platform; this stands the test machine in for a Mac.
+        const preload = NodePath.join(home, "platform.cjs");
         await NodeFSP.writeFile(
-          entry,
-          `import * as http from "node:http";
+          preload,
+          `Object.defineProperty(process, "platform", { value: ${JSON.stringify(host)} });`,
+        );
+        const run = (mode: "start" | "stop") =>
+          NodeChildProcess.spawnSync(process.execPath, ["--require", preload], {
+            input: remoteDeviceScript("owner", mode),
+            env: {
+              HOME: home,
+              PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+              ANDROID_HOME: NodePath.join(home, "sdk"),
+              ...(userArgs === undefined ? {} : { EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: userArgs }),
+            },
+            encoding: "utf8",
+          });
+        try {
+          const state = NodePath.join(home, ".t3/device/hosts/owner");
+          const install = NodePath.join(
+            home,
+            ".t3/device/tools",
+            `expo-device-hub@${DEVICE_HUB_VERSION}`,
+          );
+          const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
+          await completeSdk(NodePath.join(home, "sdk"));
+          await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
+          // Stands in for the hub: it serves /readyz and prints its startup link.
+          await NodeFSP.writeFile(
+            entry,
+            `import * as http from "node:http";
 const args = process.argv.slice(2);
 const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
+  console.log("emulator-args=" + process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS);
 });`,
-        );
+          );
 
-        // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
-        await NodeFSP.mkdir(state, { recursive: true });
-        await NodeFSP.writeFile(
-          NodePath.join(state, "hub.log"),
-          "“Get Display Info” is not supported\n".repeat(20),
-          { mode: 0o600 },
-        );
+          // Earlier hub runs log multibyte text, such as Apple's curly-quoted CoreDevice errors.
+          await NodeFSP.mkdir(state, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(state, "hub.log"),
+            "“Get Display Info” is not supported\n".repeat(20),
+            { mode: 0o600 },
+          );
 
-        const started = run("start");
-        expect(started.stderr).toBe("");
-        expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
-        expect(
-          JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
-        ).toBe("printed-token");
-        expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
-        expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
-          `state-dir=${state}\n`,
-        );
-      } finally {
-        run("stop");
-        await NodeFSP.rm(home, { recursive: true, force: true });
-      }
-    });
-  }),
+          const started = run("start");
+          expect(started.stderr).toBe("");
+          expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
+          expect(
+            JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
+          ).toBe("printed-token");
+          expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
+          const log = await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8");
+          expect(log).toContain(`state-dir=${state}\n`);
+          expect(log).toContain(`emulator-args=${emulatorArgs}\n`);
+        } finally {
+          run("stop");
+          await NodeFSP.rm(home, { recursive: true, force: true });
+        }
+      });
+    }),
 );
 
 it.effect("stop kills a hub that ignores SIGTERM instead of leaving it running", () =>

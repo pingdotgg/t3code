@@ -93,6 +93,7 @@ import {
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
+import { PlacementCooldownExchange } from "./placement.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,
@@ -1273,6 +1274,16 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
     headers: OptionalBearerHeaders,
     payload: PeerLinkClientPairingRequest,
     success: PeerLinkClientPairingCredential,
+    error: [
+      EnvironmentHttpUnauthorizedError,
+      EnvironmentHttpForbiddenError,
+      EnvironmentHttpInternalServerError,
+    ],
+  }),
+  HttpApiEndpoint.post("placementCooldowns", "/api/peer-link/placement-cooldowns", {
+    headers: OptionalBearerHeaders,
+    payload: PlacementCooldownExchange,
+    success: PlacementCooldownExchange,
     error: [
       EnvironmentHttpUnauthorizedError,
       EnvironmentHttpForbiddenError,
