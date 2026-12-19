@@ -11,8 +11,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.ColorSpace
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -34,7 +32,10 @@ import android.util.Base64
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.RequiresApi
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -453,79 +454,39 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun getSystemColorPalettesJson(): String {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
     val ctx = AndroidHost.context
-    return "{\"light\":${systemColorScheme(ctx, false)},\"dark\":${systemColorScheme(ctx, true)}}"
+    return "{\"light\":${systemColorScheme(dynamicLightColorScheme(ctx))},\"dark\":${systemColorScheme(dynamicDarkColorScheme(ctx))}}"
   }
 
-  // Compose's dynamicLightColorScheme/dynamicDarkColorScheme, which apps/mobile reads through @expo/ui.
-  // Android 14+ publishes the scheme's roles; 12 and 13 publish only tonal palettes, whose steps
-  // (0, 10, 50, 100, ..., 900) skip the surface tones Material 3 uses, so those are derived.
-  @RequiresApi(Build.VERSION_CODES.S)
-  private fun systemColorScheme(ctx: Context, dark: Boolean): String {
-    fun color(resId: Int) = ctx.getColor(resId)
-    fun pick(darkId: Int, lightId: Int) = color(if (dark) darkId else lightId)
-    val roles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      mapOf(
-        "primary" to pick(android.R.color.system_primary_dark, android.R.color.system_primary_light),
-        "onPrimary" to pick(android.R.color.system_on_primary_dark, android.R.color.system_on_primary_light),
-        "primaryContainer" to pick(android.R.color.system_primary_container_dark, android.R.color.system_primary_container_light),
-        "onPrimaryContainer" to pick(android.R.color.system_on_primary_container_dark, android.R.color.system_on_primary_container_light),
-        "inversePrimary" to pick(android.R.color.system_primary_light, android.R.color.system_primary_dark),
-        "secondaryContainer" to pick(android.R.color.system_secondary_container_dark, android.R.color.system_secondary_container_light),
-        "onSecondaryContainer" to pick(android.R.color.system_on_secondary_container_dark, android.R.color.system_on_secondary_container_light),
-        "tertiary" to pick(android.R.color.system_tertiary_dark, android.R.color.system_tertiary_light),
-        "tertiaryContainer" to pick(android.R.color.system_tertiary_container_dark, android.R.color.system_tertiary_container_light),
-        "onTertiaryContainer" to pick(android.R.color.system_on_tertiary_container_dark, android.R.color.system_on_tertiary_container_light),
-        "surface" to pick(android.R.color.system_surface_dark, android.R.color.system_surface_light),
-        "onSurface" to pick(android.R.color.system_on_surface_dark, android.R.color.system_on_surface_light),
-        "onSurfaceVariant" to pick(android.R.color.system_on_surface_variant_dark, android.R.color.system_on_surface_variant_light),
-        "surfaceContainer" to pick(android.R.color.system_surface_container_dark, android.R.color.system_surface_container_light),
-        "surfaceContainerHigh" to pick(android.R.color.system_surface_container_high_dark, android.R.color.system_surface_container_high_light),
-        "surfaceContainerHighest" to pick(android.R.color.system_surface_container_highest_dark, android.R.color.system_surface_container_highest_light),
-        "surfaceContainerLow" to pick(android.R.color.system_surface_container_low_dark, android.R.color.system_surface_container_low_light),
-        "surfaceContainerLowest" to pick(android.R.color.system_surface_container_lowest_dark, android.R.color.system_surface_container_lowest_light),
-        "outline" to pick(android.R.color.system_outline_dark, android.R.color.system_outline_light),
-        "outlineVariant" to pick(android.R.color.system_outline_variant_dark, android.R.color.system_outline_variant_light),
-      )
-    } else {
-      fun neutralVariant(tone: Float, nearestStep: Int) = withLstar(color(nearestStep), tone)
-      mapOf(
-        "primary" to pick(android.R.color.system_accent1_200, android.R.color.system_accent1_600),
-        "onPrimary" to pick(android.R.color.system_accent1_800, android.R.color.system_accent1_0),
-        "primaryContainer" to pick(android.R.color.system_accent1_700, android.R.color.system_accent1_100),
-        "onPrimaryContainer" to pick(android.R.color.system_accent1_100, android.R.color.system_accent1_900),
-        "inversePrimary" to pick(android.R.color.system_accent1_600, android.R.color.system_accent1_200),
-        "secondaryContainer" to pick(android.R.color.system_accent2_700, android.R.color.system_accent2_100),
-        "onSecondaryContainer" to pick(android.R.color.system_accent2_100, android.R.color.system_accent2_900),
-        "tertiary" to pick(android.R.color.system_accent3_200, android.R.color.system_accent3_600),
-        "tertiaryContainer" to pick(android.R.color.system_accent3_700, android.R.color.system_accent3_100),
-        "onTertiaryContainer" to pick(android.R.color.system_accent3_100, android.R.color.system_accent3_900),
-        "surface" to if (dark) neutralVariant(6f, android.R.color.system_neutral2_900) else neutralVariant(98f, android.R.color.system_neutral2_10),
-        "onSurface" to pick(android.R.color.system_neutral1_100, android.R.color.system_neutral1_900),
-        "onSurfaceVariant" to pick(android.R.color.system_neutral2_200, android.R.color.system_neutral2_700),
-        "surfaceContainer" to if (dark) neutralVariant(12f, android.R.color.system_neutral2_900) else neutralVariant(94f, android.R.color.system_neutral2_50),
-        "surfaceContainerHigh" to if (dark) neutralVariant(17f, android.R.color.system_neutral2_800) else neutralVariant(92f, android.R.color.system_neutral2_100),
-        "surfaceContainerHighest" to if (dark) neutralVariant(22f, android.R.color.system_neutral2_800) else color(android.R.color.system_neutral2_100),
-        "surfaceContainerLow" to if (dark) color(android.R.color.system_neutral2_900) else neutralVariant(96f, android.R.color.system_neutral2_50),
-        "surfaceContainerLowest" to if (dark) neutralVariant(4f, android.R.color.system_neutral2_900) else color(android.R.color.system_neutral2_0),
-        "outline" to pick(android.R.color.system_neutral2_400, android.R.color.system_neutral2_500),
-        "outlineVariant" to pick(android.R.color.system_neutral2_700, android.R.color.system_neutral2_200),
-      )
-    }
+  // The same Compose dynamic schemes apps/mobile reads through @expo/ui's getMaterialColors.
+  private fun systemColorScheme(scheme: ColorScheme): String {
+    val roles = mapOf(
+      "primary" to scheme.primary,
+      "onPrimary" to scheme.onPrimary,
+      "primaryContainer" to scheme.primaryContainer,
+      "onPrimaryContainer" to scheme.onPrimaryContainer,
+      "inversePrimary" to scheme.inversePrimary,
+      "secondaryContainer" to scheme.secondaryContainer,
+      "onSecondaryContainer" to scheme.onSecondaryContainer,
+      "tertiary" to scheme.tertiary,
+      "tertiaryContainer" to scheme.tertiaryContainer,
+      "onTertiaryContainer" to scheme.onTertiaryContainer,
+      "surface" to scheme.surface,
+      "onSurface" to scheme.onSurface,
+      "onSurfaceVariant" to scheme.onSurfaceVariant,
+      "surfaceContainer" to scheme.surfaceContainer,
+      "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+      "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+      "surfaceContainerLow" to scheme.surfaceContainerLow,
+      "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+      "errorContainer" to scheme.errorContainer,
+      "onErrorContainer" to scheme.onErrorContainer,
+      "outline" to scheme.outline,
+      "outlineVariant" to scheme.outlineVariant,
+      "scrim" to scheme.scrim,
+    )
     val json = JSONObject()
-    for ((role, argb) in roles) json.put(role, String.format("#%06X", 0xFFFFFF and argb))
-    json.put("errorContainer", if (dark) "#93000A" else "#FFDAD6")
-    json.put("onErrorContainer", if (dark) "#FFDAD6" else "#410002")
-    json.put("scrim", "#000000")
+    for ((role, color) in roles) json.put(role, String.format("#%06X", 0xFFFFFF and color.toArgb()))
     return json.toString()
-  }
-
-  /** The color at CIE L* [lstar] (Material's tone) with [argb]'s hue and chroma, as Compose's setLuminance does. */
-  private fun withLstar(argb: Int, lstar: Float): Int {
-    val lab = ColorSpace.get(ColorSpace.Named.CIE_LAB)
-    val source = Color.valueOf(argb).convert(lab)
-    return Color.valueOf(floatArrayOf(lstar, source.getComponent(1), source.getComponent(2), 1f), lab)
-      .convert(ColorSpace.get(ColorSpace.Named.SRGB))
-      .toArgb()
   }
 
   override fun deviceManufacturer(): String = Build.MANUFACTURER ?: ""

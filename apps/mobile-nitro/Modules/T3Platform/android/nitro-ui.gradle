@@ -3,4 +3,6 @@ dependencies {
   implementation("com.google.firebase:firebase-messaging:24.1.0")
   implementation("androidx.core:core:1.17.0")
   implementation("androidx.lifecycle:lifecycle-process:2.9.3")
+  // Material You reads Compose's dynamic color schemes, the version apps/mobile's @expo/ui uses.
+  implementation("androidx.compose.material3:material3:1.5.0-beta01")
 }

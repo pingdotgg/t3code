@@ -164,14 +164,14 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     appearance,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
-  const resolved =
-    themeId === "material-you" && systemPalettes !== null
-      ? materialYouPaletteToMobileThemeVariables(
-          systemPalettes[appearance],
-          appearance,
-          baseVariables,
-        )
-      : baseVariables;
+  const materialYou = themeId === "material-you" && systemPalettes !== null;
+  const resolved = materialYou
+    ? materialYouPaletteToMobileThemeVariables(
+        systemPalettes[appearance],
+        appearance,
+        baseVariables,
+      )
+    : baseVariables;
   // Material You keeps its palette's own selection roles, as it does in apps/mobile.
   const v =
     Platform.OS !== "android"
@@ -184,6 +184,8 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   return {
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
+    /** Whether the wallpaper palette applied, so chrome follows apps/mobile's Material You math. */
+    materialYou,
     clerkPage: clerk["--color-sheet-solid"],
     clerkForeground: clerk["--color-foreground"],
     clerkForegroundMuted: clerk["--color-foreground-muted"],
@@ -347,6 +349,29 @@ function androidDockedNavColors(colors: MobileThemeVariables) {
   };
 }
 
+/** apps/mobile's docked bottom bar: a header-colored bar lifted by a faint foreground overlay. */
+function materialYouDockedNavColors(colors: MobileThemeVariables) {
+  const header = flattenThemeColor(colors["--color-header"], colors["--color-screen"]);
+  const containerColor = flattenThemeColor(
+    themeColorWithAlpha(colors["--color-header-foreground"], 0.05),
+    header,
+  );
+  const indicatorColor = themeColorWithContrast(
+    flattenThemeColor(colors["--color-secondary"], containerColor),
+    containerColor,
+    1.5,
+  );
+  return {
+    containerColor,
+    indicatorColor,
+    selectedColor: themeColorWithContrast(
+      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
+      [indicatorColor, containerColor],
+    ),
+    unselectedColor: flattenThemeColor(colors["--color-header-foreground"], containerColor),
+  };
+}
+
 /** Native popup menus: a grouped card over the page, with the selected row in the accent color. */
 function androidMenuColors(v: MobileThemeVariables) {
   const screen = v["--color-screen"];
@@ -379,7 +404,7 @@ export function buildAndroidChromeConfigJson(input: {
   const headerMuted = flattenThemeColor(v["--color-foreground-muted"], headerBg);
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
-  const docked = androidDockedNavColors(v);
+  const docked = theme.materialYou ? materialYouDockedNavColors(v) : androidDockedNavColors(v);
   return JSON.stringify({
     dark: theme.appearance === "dark",
     headerBg,
