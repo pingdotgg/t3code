@@ -2556,6 +2556,32 @@ function* wordNoteParagraphs(node: XmlNode): Generator<XmlNode, void> {
   }
 }
 
+// Keep descriptions as inline pictures so the same spacing rules apply inside a note as in the body.
+function wordNoteBody(note: XmlNode): XmlNode["children"] {
+  const body: XmlNode["children"] = [];
+  let run = "";
+  for (const paragraph of wordNoteParagraphs(note)) {
+    for (const part of separateMathExpressions(text(paragraph))) {
+      if (typeof part === "string") run += part;
+      else if (typeof part === "object" && "imageDescription" in part) {
+        const before = body.length ? run : run.trimStart();
+        if (before) body.push(before);
+        body.push({
+          name: "pic",
+          attrs: {},
+          children: [],
+          imageDescription: part.imageDescription,
+        });
+        run = "";
+      }
+    }
+    run += "\n";
+  }
+  const tail = body.length ? run.trimEnd() : run.trim();
+  if (tail) body.push(tail);
+  return body;
+}
+
 // PowerPoint keeps the cells a merge covers and flags them with hMerge or vMerge.
 const drawingMergeCovered = (cell: XmlNode) =>
   cell.name === "tc" &&
@@ -3393,25 +3419,20 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const noteTarget = relationTarget(`${kind}s`);
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
-        const bodies = new Map<string, string>();
+        const bodies = new Map<string, XmlNode["children"]>();
         const notes = readText(notePath, styleRunHidden);
         notesCut ||= notes.truncated === true;
         if (styles) applyWordStyleScripts(notes, styles);
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           applyTasks?.(note);
-          const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
-            [...separateMathExpressions(text(paragraph))]
-              .filter((part) => typeof part === "string")
-              .join(""),
-          )
-            .join("\n")
-            .trim();
-          if (note.attrs.id !== undefined && body) bodies.set(note.attrs.id, body);
+          const body = wordNoteBody(note);
+          if (note.attrs.id !== undefined && body.length)
+            bodies.set(note.attrs.id, ["[Note: ", ...body, "]"]);
         }
         for (const reference of all(doc, `${kind}Reference`)) {
           const body = bodies.get(reference.attrs.id ?? "");
-          if (body) reference.children = [`[Note: ${body}]`];
+          if (body) reference.children = body;
         }
       }
       applyTasks?.(doc);
