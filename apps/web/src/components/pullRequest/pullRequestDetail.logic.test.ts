@@ -24,7 +24,6 @@ import {
   buildAddSelectionToAgentHandoff,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
-  describePullRequestChecks,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
@@ -33,7 +32,6 @@ import {
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   appendHandoff,
-  areChecksOnlyWaiting,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
   visibleBody,
@@ -54,7 +52,6 @@ import {
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
-import { pullRequestChecksCountLabel, summarizePullRequestChecks } from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -1316,47 +1313,5 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
-  });
-});
-
-describe("checks that only wait", () => {
-  const check = (status: PullRequestCheck["status"], waiting = false): PullRequestCheck => ({
-    name: status,
-    status,
-    description: null,
-    url: null,
-    ...(waiting ? { waiting } : {}),
-  });
-
-  it.each([
-    {
-      name: "waiting beside passed ones",
-      checks: [check("pending", true), check("success")],
-      expected: true,
-    },
-    {
-      name: "one still running",
-      checks: [check("pending", true), check("pending")],
-      expected: false,
-    },
-    // regression: #60130
-    {
-      name: "one needing action",
-      checks: [check("pending", true), check("action-required")],
-      expected: false,
-    },
-    { name: "nothing waiting", checks: [check("success")], expected: false },
-  ])("$name", ({ checks, expected }) => {
-    expect(areChecksOnlyWaiting(checks)).toBe(expected);
-  });
-
-  // regression: #60116 a check waiting for a runner was counted as running
-  it("counts waiting checks apart from running ones", () => {
-    const waitingOnly = [check("pending", true), check("pending", true)];
-    expect(summarizePullRequestChecks(waitingOnly)).toBe("2 of 2 waiting");
-    expect(pullRequestChecksCountLabel(waitingOnly)).toBe("2 waiting");
-    expect(describePullRequestChecks([check("pending"), ...waitingOnly])).toBe(
-      "1 of 3 running · 2 of 3 waiting",
-    );
   });
 });

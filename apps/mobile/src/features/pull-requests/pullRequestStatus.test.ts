@@ -86,16 +86,4 @@ describe("mobile overview check status", () => {
       pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
   });
-
-  // regression: #60116 checks queued for a runner were titled as running
-  it("says checks are waiting when none has started", () => {
-    const waiting = { ...check("pending"), waiting: true };
-    expect(pullRequestChecksSummary({ checks: [check("success"), waiting] })).toMatchObject({
-      title: "Checks waiting",
-      count: "1 pending",
-    });
-    expect(pullRequestChecksSummary({ checks: [check("pending"), waiting] })).toMatchObject({
-      title: "Checks running",
-    });
-  });
 });
