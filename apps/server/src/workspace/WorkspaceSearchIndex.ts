@@ -738,6 +738,8 @@ interface ScannedDirectory {
   readonly ignoreFile: string | undefined;
   /** A failed read is not cached as clean, so the next incremental scan retries it. */
   readonly readFailed: boolean;
+  /** Device and inode, which change when a tree is moved in over the folder's path. */
+  readonly identity: string | undefined;
 }
 
 const joinEntryPath = (directory: string, name: string) =>
@@ -757,6 +759,12 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
 ) {
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
   let readFailed = false;
+  const identity = yield* Effect.promise(() =>
+    NodeFSP.stat(path.join(cwd, directory)).then(
+      (stat) => `${stat.dev}:${stat.ino}`,
+      () => undefined,
+    ),
+  );
   const children = yield* Effect.promise(() =>
     NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => {
       readFailed = true;
@@ -805,6 +813,7 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     isRepository,
     ignoreFile,
     readFailed,
+    identity,
   } satisfies ScannedDirectory;
 });
 
@@ -2144,11 +2153,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           dirsToScan.push(directory);
         }
       }
-      const rescanned = yield* Effect.forEach(
-        dirsToScan,
-        (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
-        { concurrency: SYMLINK_SCAN_CONCURRENCY },
-      );
+      const scanAll = (directories: ReadonlyArray<string>) =>
+        Effect.forEach(
+          directories,
+          (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
+          { concurrency: SYMLINK_SCAN_CONCURRENCY },
+        );
+      const rescanned = yield* scanAll(dirsToScan);
+      // A folder whose identity changed was replaced by another tree, so nothing cached below it holds.
+      const replaced = rescanned.flatMap((entry) => {
+        const cached = scannedByDirectory.get(entry.directory);
+        return cached !== undefined && cached.identity !== entry.identity ? [entry.directory] : [];
+      });
+      if (replaced.length > 0) {
+        const scannedNow = new Set(dirsToScan);
+        rescanned.push(
+          ...(yield* scanAll(
+            [...currentDirectories].filter(
+              (directory) =>
+                !scannedNow.has(directory) &&
+                replaced.some((top) => directory !== top && isWithin(directory, top)),
+            ),
+          )),
+        );
+      }
       nextScannedByDirectory = new Map();
       for (const directory of currentDirectories) {
         const cached = scannedByDirectory.get(directory);

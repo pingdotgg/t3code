@@ -1038,10 +1038,11 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlink-" });
-      const directories = ["dir-0", "dir-1", "dir-2", "dir-3", "dir-4"];
+      const directories = ["dir-0", "dir-1", "dir-2", "dir-3", "dir-4", "tree", "tree/sub"];
       for (const dir of directories) {
         yield* fs.makeDirectory(path.join(cwd, dir));
       }
+      yield* fs.writeFileString(path.join(cwd, "tree/file"), "file\n");
       yield* fs.writeFileString(path.join(cwd, ".ignore"), "!*.txt\n");
       yield* fs.writeFileString(path.join(cwd, "target.txt"), "hello\n");
 
@@ -1131,6 +1132,22 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         afterReplace.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
       ).toEqual([]);
 
+      // A tree moved in over an indexed folder is reported only by its files, so the folder's
+      // cached descendants must not be reused.
+      const staged = path.join(outside, "tree");
+      yield* fs.makeDirectory(path.join(staged, "sub"), { recursive: true });
+      yield* fs.writeFileString(path.join(staged, "file"), "file\n");
+      yield* fs.symlink(path.join(cwd, "other.txt"), path.join(staged, "sub/link"));
+      yield* fs.rename(path.join(cwd, "tree"), path.join(outside, "old-tree"));
+      yield* fs.rename(staged, path.join(cwd, "tree"));
+      onWatchBatch!([{ kind: "created", path: path.join(cwd, "tree/file") }]);
+      const afterTreeReplace = yield* index.list();
+      expect(
+        afterTreeReplace.entries
+          .filter((entry) => entry.kind === "file")
+          .map((entry) => entry.path),
+      ).toEqual(["tree/sub/link"]);
+
       // Renaming an ignore file away is reported by its source path only, and rescans every folder.
       yield* fs.rename(path.join(cwd, ".ignore"), path.join(cwd, "ignore.bak"));
       onWatchBatch!([
@@ -1139,6 +1156,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       const afterRescan = yield* index.list();
       expect(
         afterRescan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
-      ).toEqual(["dir-4/silent.txt"]);
+      ).toEqual(["dir-4/silent.txt", "tree/sub/link"]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
