@@ -2113,7 +2113,8 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
       });
       const environmentHome = effective.CODEX_HOME?.trim();
       const layout = yield* resolveCodexHomeLayout(
-        !config.value.homePath.trim() && environmentHome
+        // Only a shadow needs the shared home; a direct terminal keeps an inherited CODEX_HOME as is.
+        !config.value.homePath.trim() && config.value.shadowHomePath.trim() && environmentHome
           ? { ...config.value, homePath: environmentHome }
           : config.value,
       ).pipe(Effect.provideService(Path.Path, input.path));
