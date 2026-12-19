@@ -22,6 +22,7 @@ it.each([
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
   ["lint:   FAIL\r\u001b[IPASS", "lint:   PASS"],
   ["\u001b[10IX", " ".repeat(80) + "X"],
+  ["FAIL\u001b[10I!\r\u001b[2KOK", "OK"],
   ["task: ready\r\u001b[6C\u001b[2@✓ ", "task: ✓ ready"],
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],

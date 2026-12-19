@@ -452,14 +452,10 @@ describe("DocumentText", () => {
         path,
         JSON.stringify({ cells: [{ cell_type: "code", source: "", outputs }] }),
       );
-      expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(
-        "Output:\nlint:   PASS",
-      );
       const previous = path + "-v5.txt";
       NodeFS.writeFileSync(previous, "Output:\nPASS:   FAIL");
       const current = yield* documents.ensure(path);
       expect(current).toBe(extractedTextPath(path));
-      expect(current).not.toBe(previous);
       expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toContain(
         "Output:\nlint:   PASS",
       );

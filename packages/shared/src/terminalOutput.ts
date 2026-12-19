@@ -1694,14 +1694,14 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
         else if (command === "I") {
-          // Like other saved cursor moves, reach existing cells but bound padding on short lines.
+          // Bound padding on short lines, and let the padding it adds be erased like REP output.
           plainParts = undefined;
-          moveTo(
-            Math.min(
-              nextTabStop(col, distance),
-              Math.max(length, col, columnLimit, expansionLimit),
-            ),
+          const next = Math.min(
+            nextTabStop(col, distance),
+            Math.max(length, col, columnLimit, expansionLimit),
           );
+          eraseBudget += Math.max(0, next - Math.max(length, columnLimit));
+          moveTo(next);
         } else if (command === "Z") {
           // Backtab from an exact stop moves to the preceding stop.
           const next = Math.max(0, (Math.ceil(col / TAB_WIDTH) - distance) * TAB_WIDTH);
