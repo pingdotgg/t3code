@@ -5,11 +5,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  fullAccessOverrideExplanation,
+  PUSH_HOOKS_APPROVAL_QUESTION,
+  type ThreadPendingApproval,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
   AuthOrchestrationOperateScope,
   type CouncilMessage,
+  type CouncilParticipant,
   type CouncilSessionId,
   type CouncilSessionSnapshot,
   type EnvironmentId,
+  type RuntimeMode,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -22,10 +30,17 @@ import {
   councilLoopResolve,
   councilResolveHandoff,
 } from "../../state/council";
+import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
+import { ApprovalText } from "./ApprovalText";
+import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -147,6 +162,8 @@ function SessionApprovalControls(props: {
   const [branch, setBranch] = useState("");
   const [builderModelKey, setBuilderModelKey] = useState("");
   const [inspectorModelKey, setInspectorModelKey] = useState("");
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("approval-required");
+  const [timeoutSeconds, setTimeoutSeconds] = useState("300");
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
 
@@ -166,6 +183,17 @@ function SessionApprovalControls(props: {
   const builderSelection = modelOptions.find((o) => o.key === resolvedBuilderKey)?.selection;
   const inspectorSelection = modelOptions.find((o) => o.key === resolvedInspectorKey)?.selection;
   const modelItems = modelOptions.map((o) => ({ value: o.key, label: o.label }));
+  const runtimeModeItems = runtimeModeOptions.map((option) => ({
+    value: option,
+    label: m(runtimeModeConfig[option].label),
+  }));
+  const trimmedTimeout = timeoutSeconds.trim();
+  const parsedTimeoutSeconds = trimmedTimeout.length === 0 ? null : Number(trimmedTimeout);
+  const timeoutValid =
+    parsedTimeoutSeconds !== null &&
+    Number.isInteger(parsedTimeoutSeconds) &&
+    parsedTimeoutSeconds >= 10 &&
+    parsedTimeoutSeconds <= 3600;
 
   const reportFailure = (error: unknown) => {
     const description = thrownErrorMessage(error, m) ?? String(error);
@@ -216,7 +244,10 @@ function SessionApprovalControls(props: {
     ) {
       return;
     }
-    if (decision === "approve" && (!builderSelection || !inspectorSelection || !baseRef.trim())) {
+    if (
+      decision === "approve" &&
+      (!builderSelection || !inspectorSelection || !baseRef.trim() || !timeoutValid)
+    ) {
       return;
     }
     setDecisionError(null);
@@ -234,6 +265,8 @@ function SessionApprovalControls(props: {
               ...(branch.trim().length > 0 ? { branch: branch.trim() } : {}),
               builderModelSelection: builderSelection!,
               inspectorModelSelection: inspectorSelection!,
+              runtimeMode,
+              timeoutMs: parsedTimeoutSeconds! * 1000,
               expectedRevision: session.revision,
               ...(trimmedNote.length > 0 ? { note: trimmedNote } : {}),
             }
@@ -399,6 +432,49 @@ function SessionApprovalControls(props: {
               </Select>
             </div>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="council-loop-approve-permissions">
+                <T>Permissions</T>
+              </Label>
+              <Select
+                value={runtimeMode}
+                onValueChange={(next) => {
+                  if (next !== null) setRuntimeMode(next);
+                }}
+                items={runtimeModeItems}
+              >
+                <SelectTrigger
+                  id="council-loop-approve-permissions"
+                  size="sm"
+                  aria-label={gt`Permissions`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup>
+                  {runtimeModeItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="council-loop-approve-timeout">
+                <T>Turn timeout (seconds)</T>
+              </Label>
+              <Input
+                id="council-loop-approve-timeout"
+                size="sm"
+                type="number"
+                min={10}
+                max={3600}
+                value={timeoutSeconds}
+                onChange={(event) => setTimeoutSeconds(event.currentTarget.value)}
+              />
+            </div>
+          </div>
         </div>
       ) : loopGate?.kind === "final" ? (
         <div className="break-all font-mono text-2xs text-muted-foreground">
@@ -464,6 +540,7 @@ function SessionApprovalControls(props: {
                 !canApprovePlan ||
                 !builderSelection ||
                 !inspectorSelection ||
+                !timeoutValid ||
                 baseRef.trim().length === 0
               }
               onClick={() => handleLoopPlanDecision("approve")}
@@ -495,6 +572,149 @@ function SessionApprovalControls(props: {
   );
 }
 
+function ParticipantApprovalBadge(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const shell = useThreadShell({ environmentId: props.environmentId, threadId: props.threadId });
+  if (!shell?.hasPendingApprovals) return null;
+  return (
+    <Badge size="sm" variant="warning">
+      <T>Approval needed</T>
+    </Badge>
+  );
+}
+
+function ParticipantApprovalCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly roleLabel: string;
+  readonly approval: ThreadPendingApproval;
+}) {
+  const canRespond = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const gt = useGT();
+  const messages = useMessages();
+  const [responding, setResponding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { approval } = props;
+
+  return (
+    <section
+      aria-label={gt`Approval from ${{ title: props.roleLabel }}`}
+      className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs"
+    >
+      <p className="mb-2 font-medium text-foreground">
+        <T>
+          Approval needed from <Var>{props.roleLabel}</Var>
+        </T>
+      </p>
+      {approval.pushHooks ? (
+        <>
+          <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
+          <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+        </>
+      ) : (
+        <ApprovalText text={approval.detail || approval.requestKind} />
+      )}
+      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
+      {approval.responseCapability !== "live" ? (
+        <p className="mt-2 text-warning">
+          <T>Provider process is gone. Open the participant thread to recover.</T>
+        </p>
+      ) : null}
+      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
+      {approval.fullAccessOverride ? (
+        <p className="mt-2 text-muted-foreground">
+          {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
+        </p>
+      ) : null}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <ComposerPendingApprovalActions
+          environmentId={props.environmentId}
+          requestId={approval.requestId}
+          isResponding={responding}
+          canRespond={approval.responseCapability === "live"}
+          disabled={!canRespond}
+          options={approval.options}
+          onRespondToApproval={async (requestId, decision) => {
+            if (!canRespond || responding) return;
+            setResponding(true);
+            setError(null);
+            const result = await respond({
+              environmentId: props.environmentId,
+              input: { threadId: props.threadId, requestId, decision },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const failure = squashAtomCommandFailure(result);
+              setError(
+                failure instanceof Error
+                  ? failure.message
+                  : gt`Failed to submit approval decision.`,
+              );
+            }
+            setResponding(false);
+            return result;
+          }}
+        />
+      </div>
+      {error !== null ? (
+        <p role="alert" className="mt-2 text-destructive-foreground">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function ParticipantPendingApprovalList(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly roleLabel: string;
+}) {
+  const pending = useAtomValue(
+    environmentThreadDetails.pendingRequestsAtom({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+    }),
+  );
+  const approvals = pending?.approvals ?? [];
+  if (approvals.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {approvals.map((approval) => (
+        <ParticipantApprovalCard
+          key={approval.requestId}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          roleLabel={props.roleLabel}
+          approval={approval}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ParticipantPendingApprovalsSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly participant: CouncilParticipant;
+  readonly roleLabel: string;
+}) {
+  const threadId = props.participant.threadId;
+  const shell = useThreadShell(
+    threadId === null ? null : { environmentId: props.environmentId, threadId },
+  );
+  // Subscribe to the participant thread detail only when its shell reports a pending approval.
+  if (threadId === null || !shell?.hasPendingApprovals) return null;
+  return (
+    <ParticipantPendingApprovalList
+      environmentId={props.environmentId}
+      threadId={threadId}
+      roleLabel={props.roleLabel}
+    />
+  );
+}
+
 export function CouncilSessionBody(props: {
   readonly environmentId: EnvironmentId;
   readonly snapshot: CouncilSessionSnapshot;
@@ -503,8 +723,20 @@ export function CouncilSessionBody(props: {
 }) {
   const m = useMessages();
   const { snapshot } = props;
+  const project = useProject({
+    environmentId: props.environmentId,
+    projectId: snapshot.session.projectId,
+  });
+  const hostThreadRef = {
+    environmentId: props.environmentId,
+    threadId: snapshot.session.hostThreadId,
+  };
   const participantRoleById = new Map(
     snapshot.participants.map((participant) => [participant.participantId, participant.role]),
+  );
+  const externalParticipants = snapshot.participants.filter(
+    (participant) =>
+      participant.threadId !== null && participant.threadId !== snapshot.session.hostThreadId,
   );
 
   return (
@@ -514,6 +746,18 @@ export function CouncilSessionBody(props: {
           {snapshot.session.failureReason}
         </div>
       ) : null}
+
+      {externalParticipants.map((participant) => {
+        const roleLabel = m(COUNCIL_PARTICIPANT_ROLE_LABELS[participant.role]);
+        return (
+          <ParticipantPendingApprovalsSection
+            key={participant.participantId}
+            environmentId={props.environmentId}
+            participant={participant}
+            roleLabel={participant.modelId ? `${roleLabel} (${participant.modelId})` : roleLabel}
+          />
+        );
+      })}
 
       <SessionApprovalControls
         environmentId={props.environmentId}
@@ -544,23 +788,29 @@ export function CouncilSessionBody(props: {
               <div className="flex shrink-0 items-center gap-1.5">
                 {participant.threadId !== null &&
                 participant.threadId !== snapshot.session.hostThreadId ? (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    render={
-                      <Link
-                        to="/$environmentId/$threadId"
-                        params={{
-                          environmentId: props.environmentId,
-                          threadId: participant.threadId,
-                        }}
-                        onClick={() => props.onNavigateThread?.()}
-                      />
-                    }
-                  >
-                    <ExternalLinkIcon aria-hidden />
-                    <T>Open thread</T>
-                  </Button>
+                  <>
+                    <ParticipantApprovalBadge
+                      environmentId={props.environmentId}
+                      threadId={participant.threadId}
+                    />
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      render={
+                        <Link
+                          to="/$environmentId/$threadId"
+                          params={{
+                            environmentId: props.environmentId,
+                            threadId: participant.threadId,
+                          }}
+                          onClick={() => props.onNavigateThread?.()}
+                        />
+                      }
+                    >
+                      <ExternalLinkIcon aria-hidden />
+                      <T>Open thread</T>
+                    </Button>
+                  </>
                 ) : null}
                 <Badge size="sm" variant="outline">
                   {m(COUNCIL_PARTICIPANT_STATUS_LABELS[participant.status])}
@@ -598,9 +848,13 @@ export function CouncilSessionBody(props: {
                       </T>
                     </span>
                   </div>
-                  <div className="whitespace-pre-wrap break-words text-foreground">
-                    {message.content}
-                  </div>
+                  <ChatMarkdown
+                    text={message.content}
+                    cwd={project?.workspaceRoot}
+                    environmentId={props.environmentId}
+                    threadRef={hostThreadRef}
+                    className="text-xs leading-relaxed"
+                  />
                   <MessageMetadataDetails message={message} />
                 </div>
               );

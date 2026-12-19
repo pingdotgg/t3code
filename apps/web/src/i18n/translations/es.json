@@ -12242,6 +12242,9 @@
   "caa6d3333aca5283": "Max rounds (1 to 10)",
   "a6cd4c24e054da4a": "Base ref",
   "5cab12a31fc5ea09": "Branch (optional)",
+  "8632802a82d79a7d": "Turn timeout (seconds)",
+  "c8ca6d8d3654e7de": "Per turn limit (10 to 3600s).",
+  "1c97304d18690d57": "Enter a whole number from 10 to 3600s.",
   "9e727bdd8c1fe911": "Cancel",
   "d767248f5efc3505": "Starting...",
   "d3f6164f8c060c3e": "Start session",
@@ -12331,6 +12334,8 @@
   "6039af975e8536f6": "Approve and build",
   "fb9bfa42025402cc": "Reject",
   "9fc215610b1683d1": "Approve",
+  "3554fbab5a8480ce": "Approval needed",
+  "233a3a7a5d6d9099": "Provider process is gone. Open the participant thread to recover.",
   "1f3ea39543699266": [
     "Revision ",
     {

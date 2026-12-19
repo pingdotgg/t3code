@@ -10,6 +10,7 @@ import {
   type CouncilSessionId,
   type EnvironmentId,
   type ProjectId,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
@@ -45,6 +46,24 @@ import {
   COUNCIL_MODE_OPTIONS,
   type CouncilModelOption,
 } from "./councilPanel.logic";
+import { runtimeModeConfig, runtimeModeOptions } from "./runtimeModeConfig";
+
+const MIN_TIMEOUT_SECONDS = 10;
+const MAX_TIMEOUT_SECONDS = 3600;
+
+function defaultTimeoutSeconds(mode: CouncilMode): string {
+  return mode === "handoff" ? "300" : "120";
+}
+
+function parseTimeoutSeconds(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < MIN_TIMEOUT_SECONDS || parsed > MAX_TIMEOUT_SECONDS) {
+    return null;
+  }
+  return parsed;
+}
 
 function ModelSelectField(props: {
   readonly id: string;
@@ -120,6 +139,8 @@ export function CouncilLaunchDialog(props: {
   const [baseRef, setBaseRef] = useState("main");
   const [branch, setBranch] = useState("");
   const [maxRounds, setMaxRounds] = useState("2");
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>("approval-required");
+  const [timeoutSeconds, setTimeoutSeconds] = useState("120");
   const [primaryModelKey, setPrimaryModelKey] = useState("");
   const [secondaryModelKey, setSecondaryModelKey] = useState("");
   const [tertiaryModelKey, setTertiaryModelKey] = useState("");
@@ -152,6 +173,8 @@ export function CouncilLaunchDialog(props: {
   const trimmedBaseRef = baseRef.trim();
   const parsedRounds = Number.parseInt(maxRounds, 10);
   const roundsValid = Number.isInteger(parsedRounds) && parsedRounds >= 1 && parsedRounds <= 10;
+  const parsedTimeoutSeconds = parseTimeoutSeconds(timeoutSeconds);
+  const timeoutValid = parsedTimeoutSeconds !== null;
 
   const canSubmit =
     !submitting &&
@@ -159,6 +182,7 @@ export function CouncilLaunchDialog(props: {
     modelOptions.length > 0 &&
     trimmedTitle.length > 0 &&
     trimmedPrompt.length > 0 &&
+    timeoutValid &&
     (mode !== "handoff" || trimmedBaseRef.length > 0) &&
     (mode !== "backforth" || roundsValid);
 
@@ -181,7 +205,8 @@ export function CouncilLaunchDialog(props: {
     const primarySelection = findSelection(resolvedPrimaryKey);
     const secondarySelection = findSelection(resolvedSecondaryKey);
     const tertiarySelection = findSelection(resolvedTertiaryKey);
-    if (!primarySelection) return;
+    if (!primarySelection || parsedTimeoutSeconds === null) return;
+    const timeoutMs = parsedTimeoutSeconds * 1000;
 
     setSubmitError(null);
     setSubmitting(true);
@@ -197,6 +222,8 @@ export function CouncilLaunchDialog(props: {
           title: trimmedTitle,
           question: trimmedPrompt,
           reviewerModelSelection: primarySelection,
+          runtimeMode,
+          timeoutMs,
           ...(hostAnswer.trim().length > 0 ? { hostAnswer: hostAnswer.trim() } : {}),
         },
       });
@@ -224,6 +251,8 @@ export function CouncilLaunchDialog(props: {
           question: trimmedPrompt,
           participants,
           maxRounds: parsedRounds,
+          runtimeMode,
+          timeoutMs,
         },
       });
       if (result._tag === "Success") {
@@ -243,6 +272,8 @@ export function CouncilLaunchDialog(props: {
           ...(branch.trim().length > 0 ? { branch: branch.trim() } : {}),
           builderModelSelection: primarySelection,
           ...(tertiarySelection ? { hostModelSelection: tertiarySelection } : {}),
+          runtimeMode,
+          timeoutMs,
         },
       });
       if (result._tag === "Success") {
@@ -264,6 +295,8 @@ export function CouncilLaunchDialog(props: {
           task: trimmedPrompt,
           plannerModelSelection: primarySelection,
           reviewerModelSelection: secondarySelection,
+          runtimeMode,
+          timeoutMs,
         },
       });
       if (result._tag === "Success") {
@@ -292,6 +325,10 @@ export function CouncilLaunchDialog(props: {
   const modeItems = COUNCIL_MODE_OPTIONS.map((option) => ({
     value: option,
     label: m(COUNCIL_MODE_LABELS[option]),
+  }));
+  const runtimeModeItems = runtimeModeOptions.map((option) => ({
+    value: option,
+    label: m(runtimeModeConfig[option].label),
   }));
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -325,6 +362,9 @@ export function CouncilLaunchDialog(props: {
                 onValueChange={(next) => {
                   if (next !== null) {
                     setMode(next);
+                    if (timeoutSeconds === "120" || timeoutSeconds === "300") {
+                      setTimeoutSeconds(defaultTimeoutSeconds(next));
+                    }
                     setSubmitError(null);
                   }
                 }}
@@ -511,6 +551,66 @@ export function CouncilLaunchDialog(props: {
                 />
               </>
             ) : null}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="council-launch-permissions">
+                  <T>Permissions</T>
+                </Label>
+                <Select
+                  value={runtimeMode}
+                  onValueChange={(next) => {
+                    if (next !== null) setRuntimeMode(next);
+                  }}
+                  items={runtimeModeItems}
+                >
+                  <SelectTrigger
+                    id="council-launch-permissions"
+                    size="sm"
+                    aria-label={gt`Permissions`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {runtimeModeItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <p className="text-2xs text-muted-foreground">
+                  {m(runtimeModeConfig[runtimeMode].description)}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="council-launch-timeout">
+                  <T>Turn timeout (seconds)</T>
+                </Label>
+                <Input
+                  id="council-launch-timeout"
+                  size="sm"
+                  type="number"
+                  min={MIN_TIMEOUT_SECONDS}
+                  max={MAX_TIMEOUT_SECONDS}
+                  value={timeoutSeconds}
+                  onChange={(event) => setTimeoutSeconds(event.currentTarget.value)}
+                />
+                <p
+                  className={
+                    timeoutValid
+                      ? "text-2xs text-muted-foreground"
+                      : "text-2xs text-destructive-foreground"
+                  }
+                >
+                  {timeoutValid ? (
+                    <T>Per turn limit (10 to 3600s).</T>
+                  ) : (
+                    <T>Enter a whole number from 10 to 3600s.</T>
+                  )}
+                </p>
+              </div>
+            </div>
 
             {submitError ? (
               <div className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-2 text-xs break-words text-destructive-foreground">
