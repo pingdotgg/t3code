@@ -2268,15 +2268,17 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       invalidateSymlinkScan();
       return;
     }
-    // fff reports a link replaced in place as `modified`, so edits to known links count too.
-    const changes = events.filter((event) => event.kind !== "modified" || isKnownLink(event.path));
-    if (changes.length === 0) return;
-    symlinkScanStale = true;
     // A pending full rescan reads every folder; content-only indexes never scan, so stay here.
-    if (symlinkFullRescanNeeded) return;
-    for (const event of changes) {
-      markDirty(event.path);
-      if (event.from !== undefined) markDirty(event.from);
+    // Plain edits are recorded too: a file replaced by a link also arrives as `modified`.
+    if (!symlinkFullRescanNeeded) {
+      for (const event of events) {
+        markDirty(event.path);
+        if (event.from !== undefined) markDirty(event.from);
+      }
+    }
+    // fff reports a link replaced in place as `modified`, so edits to known links count too.
+    if (events.some((event) => event.kind !== "modified" || isKnownLink(event.path))) {
+      symlinkScanStale = true;
     }
   };
   // fff refuses subscriptions until its watcher is up, which can trail the initial scan, so

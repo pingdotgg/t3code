@@ -1045,6 +1045,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       yield* fs.writeFileString(path.join(cwd, ".ignore"), "!*.txt\n");
       yield* fs.writeFileString(path.join(cwd, "target.txt"), "hello\n");
 
+      let indexedFiles: string[] = [];
       let onWatchBatch: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
       const finder = {
         destroy: () => undefined,
@@ -1069,9 +1070,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         mixedSearchAsync: async () => ({
           ok: true as const,
           value: {
-            items: [],
+            items: indexedFiles.map((relativePath) => ({ type: "file", item: { relativePath } })),
             scores: [],
-            totalMatched: 0,
+            totalMatched: indexedFiles.length,
             totalFiles: 0,
             totalDirs: directories.length,
           },
@@ -1112,6 +1113,22 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         afterTargetDelete.entries
           .filter((entry) => entry.kind === "file")
           .map((entry) => entry.path),
+      ).toEqual([]);
+
+      // A file replaced by a link arrives as `modified`; a create in the same batch must still
+      // reread its folder so the link outside the workspace hides fff's indexed entry.
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-outside-" });
+      yield* fs.writeFileString(path.join(outside, "secret.txt"), "secret\n");
+      indexedFiles = ["dir-1/item"];
+      yield* fs.symlink(path.join(outside, "secret.txt"), path.join(cwd, "dir-1/item"));
+      yield* fs.writeFileString(path.join(cwd, "dir-0/new"), "new\n");
+      onWatchBatch!([
+        { kind: "modified", path: path.join(cwd, "dir-1/item") },
+        { kind: "created", path: path.join(cwd, "dir-0/new") },
+      ]);
+      const afterReplace = yield* index.list();
+      expect(
+        afterReplace.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
       ).toEqual([]);
 
       // Renaming an ignore file away is reported by its source path only, and rescans every folder.
