@@ -11456,6 +11456,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   // turn on a live process leaves it pending. Process exits null the query first.
                   if (input.status !== "failed" || liveQuery === null) {
                     scheduledWakeupsByNativeThread.delete(nativeThreadId);
+                    sessionCronsByNativeThread.delete(nativeThreadId);
                   }
                   yield* clearPendingBackgroundTasksForNativeThread(nativeThreadId);
                   yield* clearNativeThreadTaskIdSet(
