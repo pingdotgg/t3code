@@ -1641,6 +1641,29 @@ describe("CursorAdapter", () => {
     );
   });
 
+  it("gives stdio MCP servers the thread's T3CODE_THREAD_ID", () => {
+    const threadId = ThreadId.make("thread-cursor-stdio");
+    const servers = cursorMcpServers({
+      environmentId: EnvironmentId.make("environment-cursor-mcp"),
+      threadId,
+      providerSessionId: "mcp-session-cursor",
+      providerInstanceId: CURSOR_INSTANCE,
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: "Bearer token",
+      browserToolsAvailable: false,
+      tools: {
+        servers: [
+          { name: "inbox", transport: { type: "stdio", command: "inbox", args: [], env: [] } },
+        ],
+        disabledSkills: [],
+        fingerprint: "",
+      },
+    });
+    const inbox = servers?.["inbox"];
+    assert.equal(inbox?.type, "stdio");
+    assert.equal(inbox?.type === "stdio" ? inbox.env?.["T3CODE_THREAD_ID"] : undefined, threadId);
+  });
+
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
     const input = {
       modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
