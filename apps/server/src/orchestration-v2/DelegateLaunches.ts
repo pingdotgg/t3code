@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ProviderTurn,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunAttemptId,
@@ -163,6 +164,8 @@ interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
+  /** Only a failed turn on this model has shown the limit. A usage report replaces the hold. */
+  readonly failed?: { readonly model: string | undefined };
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -263,6 +266,8 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      // A streamed update can extend the wait without showing the limit itself.
+      ...(!confirmed && next?.failed && { failed: next.failed }),
     };
   }
   return next;
@@ -327,6 +332,16 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
+// A custom endpoint can pool several accounts, and an API key has no allowance to read.
+function usageUnreadable({ auth, usageLimits }: ServerProvider) {
+  return (
+    auth.type === "customEndpoint" ||
+    !!auth.endpoint ||
+    !usageLimits?.windows.length ||
+    usageLimits.unavailable?.reason === "unsupported"
+  );
+}
+
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
@@ -386,7 +401,16 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    /** `served` is the root turn a successful run ended on, for foreground runs too. */
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      served?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly turn: Pick<OrchestrationV2ProviderTurn, "startedAt" | "turnTokenUsage">;
+      },
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -641,6 +665,47 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkScoped,
     );
+
+  // Foreground turns skip admission, so only their result can show that a limit
+  // taken from one failed turn has lifted, or never covered the other models.
+  const revalidate = Effect.fn("DelegateLaunches.revalidate")(function* (
+    { instanceId, model, turn }: NonNullable<Parameters<DelegateLaunches["Service"]["finish"]>[2]>,
+    now: number,
+  ) {
+    const usage = turn.turnTokenUsage;
+    // A local command completes without a request to the model.
+    if (!accounts.size || !turn.startedAt || usage?.localCommand || !usage?.outputTokens)
+      return false;
+    const startedAt = DateTime.toEpochMillis(turn.startedAt);
+    const { key, provider } = yield* accountKey(instanceId);
+    const account = accounts.get(launchKey(key, model));
+    if (!account) return false;
+    const narrowed = account.modelResets.get(model);
+    const reopened = narrowed?.failed !== undefined && startedAt > narrowed.at;
+    if (reopened) {
+      account.modelResets.delete(model);
+      if (account.pending.size) limit(account, now);
+    }
+    const hold = account.quota;
+    if (!hold?.failed || startedAt <= hold.at) return reopened;
+    const failedModel = hold.failed.model;
+    if (failedModel !== model) {
+      const current =
+        (providers && (yield* providers.getProviders).find((p) => p.instanceId === instanceId)) ??
+        provider;
+      // Codex Spark has its own allowance: where usage is readable, another
+      // model's success says nothing about the one that ran out.
+      if (!current || !usageUnreadable(current)) return reopened;
+      if (
+        failedModel &&
+        hold.reset > Math.max(now, account.modelResets.get(failedModel)?.reset ?? 0)
+      )
+        account.modelResets.set(failedModel, { ...hold, model: failedModel });
+    }
+    delete account.quota;
+    account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+    return true;
+  });
 
   let sequence = 0;
   const dispatch = Effect.gen(function* () {
@@ -920,9 +985,12 @@ const make = Effect.gen(function* () {
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
+      // A later failure cannot make a limit that a usage report showed releasable.
+      const reported = account.quota && !account.quota.failed && account.quota.reset > now;
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
+        ...(!restoring && !reported && { failed: { model: context?.model } }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -940,6 +1008,9 @@ const make = Effect.gen(function* () {
       if (quota) {
         const previous = account.quota;
         if (!previous || quota.reset > previous.reset) account.quota = quota;
+        // Turns that started before the latest failure cannot disprove it.
+        else if (previous.failed && previous.reset && quota.at > previous.at)
+          account.quota = { ...previous, at: quota.at };
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
@@ -955,19 +1026,22 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, served) {
+      const now = yield* Clock.currentTimeMillis;
+      let changed = succeeded && served !== undefined && (yield* revalidate(served, now));
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
         if (succeeded && launch.phase !== "stale")
-          account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
+          account.pressure = transition(account.pressure, now, {
             type: "success",
             launchedAt: launch.launchedAt,
           });
-        yield* signal;
-        return;
+        changed = true;
+        break;
       }
+      if (changed) yield* signal;
     }),
   });
 });

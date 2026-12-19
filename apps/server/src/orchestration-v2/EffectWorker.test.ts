@@ -3,15 +3,22 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
   ThreadId,
   TurnItemId,
+  type TurnTokenUsage,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -20,13 +27,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -184,6 +194,183 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+const modelUsage: TurnTokenUsage = {
+  usageStatus: "complete",
+  usageScope: "main_agent",
+  hasSubagents: false,
+  inputTokens: 10,
+  outputTokens: 5,
+};
+
+const usageWindow = (id: "session" | "weekly", usedPercent: number, resetsAt: DateTime.Utc) =>
+  ({ id, kind: id, label: id, usedPercent, resetsAt: DateTime.formatIso(resetsAt) }) as const;
+
+// One Codex instance whose usage snapshots the test publishes.
+const usageLimitHarness = Effect.fn(function* (auth: ServerProvider["auth"]) {
+  const instanceId = ProviderInstanceId.make("codex");
+  const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+  const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+  const settle = TestClock.adjust("5 seconds");
+  const publish = Effect.fn(function* (
+    usageLimits?: (
+      checkedAt: string,
+      previous: ServerProviderUsageLimits | undefined,
+    ) => ServerProviderUsageLimits | undefined,
+  ) {
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const usage = usageLimits?.(checkedAt, (yield* Ref.get(snapshots))[0]?.usageLimits);
+    const snapshot = [
+      {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth,
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        ...(usage && { usageLimits: usage }),
+      },
+    ] satisfies ReadonlyArray<ServerProvider>;
+    yield* Ref.set(snapshots, snapshot);
+    yield* PubSub.publish(changes, snapshot);
+    yield* settle;
+  });
+  const context = yield* Layer.build(
+    DelegateLaunches.layer.pipe(
+      Layer.provide(ProviderInstanceRegistry.layerEmpty),
+      Layer.provide(
+        Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.gen(function* () {
+            return {
+              ...(yield* ProviderRegistry.ProviderRegistry),
+              getProviders: Ref.get(snapshots),
+              streamChanges: Stream.fromPubSub(changes),
+            };
+          }),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+      ),
+    ),
+  );
+  const launches = Context.get(context, DelegateLaunches.DelegateLaunches);
+  yield* publish();
+  return {
+    report: (...windows: ReadonlyArray<ServerProviderUsageWindow>) =>
+      publish((checkedAt) => ({ checkedAt, windows })),
+    // A streamed rate-limit update, which cannot confirm a limit by itself.
+    update: (...windows: ReadonlyArray<ServerProviderUsageWindow>) =>
+      publish((checkedAt, previous) =>
+        applyUsageLimitsUpdate({ previous, update: { windows }, checkedAt }),
+      ),
+    limitHit: Effect.fn(function* (model: string, resetAt: DateTime.Utc) {
+      const failedAt = yield* DateTime.now;
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make(`usage-limit-${DateTime.toEpochMillis(failedAt)}`),
+          providerThreadId,
+          startedAt: failedAt,
+          updatedAt: failedAt,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "You've hit your usage limit.",
+            retryable: false,
+            resetAt: DateTime.formatIso(resetAt),
+          },
+        },
+        { timedRetries: new Map(), model },
+      );
+      yield* settle;
+      return failedAt;
+    }),
+    delegate: (model: string) =>
+      launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make(`delegate-${model}`),
+          { capacity: 1, release: Effect.void },
+          model,
+        )
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        ),
+    foreground: (model: string, startedAt: DateTime.Utc, turnTokenUsage = modelUsage) =>
+      launches
+        .finish(RunAttemptId.make("foreground"), true, {
+          instanceId,
+          model,
+          turn: { startedAt, turnTokenUsage },
+        })
+        .pipe(Effect.andThen(settle)),
+  };
+});
+
+it.effect(
+  "a foreground success on a pooled endpoint narrows a failed turn's quota hold to its model",
+  () =>
+    Effect.gen(function* () {
+      const codex = yield* usageLimitHarness({
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "http://hub.test",
+      });
+      const failedAt = yield* codex.limitHit(
+        "gpt-a",
+        DateTime.add(yield* DateTime.now, { hours: 1 }),
+      );
+      const a = yield* codex.delegate("gpt-a");
+      const b = yield* codex.delegate("gpt-b");
+      yield* codex.foreground("gpt-b", failedAt);
+      yield* codex.foreground("gpt-b", yield* DateTime.now, {
+        ...modelUsage,
+        outputTokens: 0,
+        localCommand: true,
+      });
+      assert.isUndefined(b.pollUnsafe());
+      yield* codex.foreground("gpt-b", yield* DateTime.now);
+      assert.isTrue(yield* Fiber.join(b));
+      assert.isUndefined(a.pollUnsafe());
+      yield* codex.foreground("gpt-a", yield* DateTime.now);
+      assert.isTrue(yield* Fiber.join(a));
+    }),
+);
+
+it.effect(
+  "only the failed model's success releases a quota hold where usage is readable, and never a reported one",
+  () =>
+    Effect.gen(function* () {
+      const codex = yield* usageLimitHarness({ status: "authenticated" });
+      const session = DateTime.add(yield* DateTime.now, { hours: 2 });
+      const weekly = DateTime.add(yield* DateTime.now, { days: 3 });
+      yield* codex.report(usageWindow("session", 20, session), usageWindow("weekly", 80, weekly));
+      yield* codex.limitHit("gpt-main", weekly);
+      yield* codex.update(usageWindow("weekly", 100, weekly));
+      const unreported = yield* codex.delegate("gpt-main");
+      // Spark has its own allowance, so its success says nothing about the main model.
+      yield* codex.foreground("gpt-spark", yield* DateTime.now);
+      assert.isUndefined(unreported.pollUnsafe());
+      yield* codex.foreground("gpt-main", yield* DateTime.now);
+      assert.isTrue(yield* Fiber.join(unreported));
+
+      yield* codex.limitHit("gpt-main", weekly);
+      yield* codex.report(usageWindow("session", 20, session), usageWindow("weekly", 100, weekly));
+      const reported = yield* codex.delegate("gpt-main");
+      yield* codex.foreground("gpt-main", yield* DateTime.now);
+      assert.isUndefined(reported.pollUnsafe());
+      yield* codex.report(usageWindow("session", 20, session), usageWindow("weekly", 0, weekly));
+      assert.isTrue(yield* Fiber.join(reported));
+    }),
 );
 
 const lockedIndexMessage =
