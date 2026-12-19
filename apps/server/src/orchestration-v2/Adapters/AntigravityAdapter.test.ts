@@ -1892,11 +1892,18 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal(terminal.status, "completed");
       assert.isNull(terminal.failure);
       assert.lengthOf(agy.offers, 0);
-      assert.equal(
+      const commandStatus = () =>
         agy.harness
           .turnItems(turn)
-          .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status,
-        "completed",
+          .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status;
+      // The command still runs in agy; its own exit settles the row.
+      assert.equal(commandStatus(), "running");
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+          e.turnItem.status === "completed",
       );
     }).pipe(Effect.provide(layerSession)),
   );
