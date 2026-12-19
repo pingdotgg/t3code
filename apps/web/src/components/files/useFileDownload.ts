@@ -41,7 +41,9 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
       await downloadMedia(url, path.split(/[\\/]/).at(-1) || path);
       toastManager.close(progressToast);
     })().catch((cause: unknown) =>
-      toastManager.update(progressToast, {
+      // Same id: updates the pending toast, or shows the error again if it was dismissed.
+      toastManager.add({
+        id: progressToast,
         type: "error",
         title: gt`Could not download file`,
         description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
