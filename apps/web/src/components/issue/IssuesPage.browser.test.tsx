@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
+  listError: null as string | null,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -67,7 +68,7 @@ vi.mock(import("~/state/issues"), async (original) => ({
     answers: useAtomValue(answers),
     readAnswers: () => state.registry.get(answers),
     isPending: false,
-    error: null,
+    error: state.listError,
     refresh: () => {},
     reload: () => {},
     retry: () => {},
@@ -94,6 +95,7 @@ import { IssuesPage } from "./IssuesPage";
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.listError = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -163,6 +165,18 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     nextCursors: { [cursorKey]: next },
   };
 }
+
+it("names issues, not pull requests, when the issue list cannot load", async () => {
+  using setupState = setup();
+  state.listError = "The server could not be reached.";
+  await using screen = await render(
+    <RegistryContext value={setupState.registry}>
+      <IssuesPage />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("Could not load issues")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("pull requests");
+});
 
 it("ignores a continuation that settles before React renders the published refresh", async () => {
   using setupState = setup();
