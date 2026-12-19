@@ -4499,10 +4499,10 @@ export default function ChatView(props: ChatViewProps) {
                                 composerFooterStats={
                                   <ComposerSessionStats
                                     environmentId={environmentId}
+                                    threadRef={routeThreadDetailRef}
                                     isServerThread={isServerThread}
                                     hasMoreHistory={Boolean(serverThreadHistory.hasMoreHistory)}
                                     runs={serverProjection?.runs ?? EMPTY_RUNS}
-                                    visibleTurnItems={serverVisibleTurnItems}
                                     contextWindow={activeContextWindow}
                                     providerInstanceId={activeProviderInstanceId}
                                     model={activeUsageModel}
