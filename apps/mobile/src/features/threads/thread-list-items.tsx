@@ -893,7 +893,11 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       </Menu>
       <Menu
         accessible
-        accessibilityLabel={gt`Group actions for ${{ name: heading.group.name }}`}
+        accessibilityLabel={
+          heading.section === "working"
+            ? gt`Group actions for ${{ name: heading.group.name }} in Working`
+            : gt`Group actions for ${{ name: heading.group.name }}`
+        }
         accessibilityRole="button"
         actions={menuActions}
         onPressAction={onMenuAction}

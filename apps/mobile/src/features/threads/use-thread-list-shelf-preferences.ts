@@ -83,6 +83,7 @@ export function useThreadListShelfPreferences() {
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
+    moveRunningGroupedThreads: loaded && preferencesResult.value.moveRunningGroupedThreads === true,
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,

@@ -309,8 +309,8 @@ export function WorkingSectionSettings() {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const workingShelfEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const current = AsyncResult.isSuccess(preferences) ? preferences.value : null;
+  const workingShelfEnabled = current !== null && current.workingShelfEnabled !== false;
 
   return (
     <View className="gap-3">
@@ -322,6 +322,16 @@ export function WorkingSectionSettings() {
           onValueChange={(value) => {
             void savePreferences({ workingShelfEnabled: value });
           }}
+        />
+        <SettingsSwitchRow
+          icon="square.grid.2x2"
+          label={gt`Move running grouped threads to Working`}
+          subtitle={gt`Pinned groups stay together in Pinned.`}
+          value={current?.moveRunningGroupedThreads === true}
+          disabled={!workingShelfEnabled || current?.boringSidebarEnabled === true}
+          onValueChange={(moveRunningGroupedThreads) =>
+            void savePreferences({ moveRunningGroupedThreads })
+          }
         />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">

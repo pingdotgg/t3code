@@ -53,17 +53,17 @@ export function adjacentGroupMembers<T extends Grouped>(
   return result;
 }
 
-// A pinned member keeps the whole group in Pinned. Snoozed and settled members are not passed in:
-// those decisions stay per thread.
-export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
+// A pin anchors the group even when running members would otherwise move to Working.
+// Snoozed and settled members stay in their own sections.
+export function placePinnedGroups<T extends Grouped>(pinned: T[], ...sections: T[][]) {
   const pinnedGroups = new Set<string>();
   for (const thread of pinned) if (thread.group) pinnedGroups.add(thread.group.id);
   if (pinnedGroups.size === 0) return;
-  const stay: T[] = [];
-  for (const thread of active.splice(0)) {
-    (thread.group && pinnedGroups.has(thread.group.id) ? pinned : stay).push(thread);
+  for (const section of sections) {
+    for (const thread of section.splice(0)) {
+      (thread.group && pinnedGroups.has(thread.group.id) ? pinned : section).push(thread);
+    }
   }
-  active.push(...stay);
 }
 
 type GroupMember = Pick<
@@ -215,12 +215,9 @@ export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
 const threadGroupStartsCollapsed = (section: ThreadListSection) =>
   section === "snoozed" || section === "settled";
 
-// A saved key is a group toggled away from how its section starts. Pinned and Active cannot
-// list the same group together, so sharing the bare group id preserves the state across
-// pin/unpin. Parked shelves keep section-scoped keys so toggling there never collapses or
-// expands the same group above.
+// Active and Pinned share a key across pin/unpin. The same group can also appear in each shelf.
 function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
-  return threadGroupStartsCollapsed(section) ? `${section}:${groupId}` : groupId;
+  return section === "active" || section === "pinned" ? groupId : `${section}:${groupId}`;
 }
 
 export function threadGroupCollapsed(

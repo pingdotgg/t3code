@@ -269,6 +269,7 @@ const Preferences = Schema.Struct({
   issueSavedViews: Schema.Array(IssueSavedView),
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
+  moveRunningGroupedThreads: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's unstable-features warning is accepted. */
   labsWarningAccepted: Schema.Boolean,
@@ -339,6 +340,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   issueSavedViews: [],
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
+  moveRunningGroupedThreads: false,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
@@ -515,6 +517,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
+    ),
+    moveRunningGroupedThreads: boolOr(
+      record.moveRunningGroupedThreads,
+      DEFAULT_PREFERENCES.moveRunningGroupedThreads,
     ),
     boringSidebarEnabled: boolOr(
       record.boringSidebarEnabled,
