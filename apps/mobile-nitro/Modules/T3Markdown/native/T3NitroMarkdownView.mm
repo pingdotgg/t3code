@@ -1429,7 +1429,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       .copyImageUrlPluralTemplates = nil,
   };
   NSString *markdown = extractMarkdownFromAttributedString(textView.attributedText, range);
-  NSArray<UIAction *> *actions = nil;
+  UIMenu *menu = buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, nil,
+                                            menuConfig, nil);
   if (_onCite && range.length > 0) {
     __weak UITextView *selected = textView;
     __weak T3NitroMarkdownView *weakSelf = self;
@@ -1443,10 +1444,25 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       T3AppendCitationText(owner->_segmentViews, text, leaf, &selection);
       if (selection.length > 0) owner.onCite(text, selection.location, NSMaxRange(selection));
     }];
-    actions = @[ cite ];
+    // Enriched Markdown puts Copy in the standard edit group, or first at the root without that group.
+    NSMutableArray<UIMenuElement *> *items = [menu.children mutableCopy];
+    for (NSUInteger i = 0; i < items.count; i++) {
+      if (![items[i] isKindOfClass:UIMenu.class]) continue;
+      UIMenu *group = (UIMenu *)items[i];
+      if (![group.identifier isEqualToString:UIMenuStandardEdit]) continue;
+      NSMutableArray<UIMenuElement *> *children = [group.children mutableCopy];
+      NSUInteger copyIndex = [children indexOfObjectPassingTest:
+          ^BOOL(UIMenuElement *item, __unused NSUInteger idx, __unused BOOL *stop) {
+            return [item isKindOfClass:UIAction.class] && [item.title isEqualToString:copyLabel];
+          }];
+      [children insertObject:cite atIndex:copyIndex == NSNotFound ? children.count : copyIndex + 1];
+      items[i] = [group menuByReplacingChildren:children];
+      return [menu menuByReplacingChildren:items];
+    }
+    [items insertObject:cite atIndex:1];
+    return [menu menuByReplacingChildren:items];
   }
-  return buildEditMenuForSelection(textView.attributedText, range, markdown, _config, suggestedActions, actions,
-                                   menuConfig, nil);
+  return menu;
 }
 
 #pragma mark - Props

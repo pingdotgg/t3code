@@ -842,7 +842,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
       override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         if (callbacks.onCite != null) {
-          menu.add(callbacks.citeLabel).setOnMenuItemClickListener {
+          val copyOrder = menu.findItem(android.R.id.copy)?.order ?: Menu.NONE
+          menu.add(Menu.NONE, Menu.NONE, copyOrder + 1, callbacks.citeLabel).setOnMenuItemClickListener {
             if (view.hasSelection()) {
               var start = -1
               var end = -1
