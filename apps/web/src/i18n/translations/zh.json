@@ -2302,7 +2302,6 @@
   "5f4b5c713e83e97f": "运行中的终端",
   "cf8ae88059c0f90f": "PR",
   "aa9d6b9fc5e5238a": "已关联的 issue",
-  "d7b3ff765acb3b58": "Delivery status",
   "f6ee86dff72ea9ff": "提供方",
   "bbb06b41a032f146": "运行中的子智能体",
   "62d0b7045746d0a3": "时间和状态",
@@ -2691,6 +2690,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["“", ["name"], "”超出了 ", ["size"], " 的附件大小限制。"],
+  "b4761d662bed1fc9": "无法从最后一条回复分叉。",
   "7a852a806bf97a90": "无法使用此账号通过 T3 Connect 访问该环境。",
   "2cab5cc58b8bf952": "尚未检查设备工具版本。",
   "faf9a54c3da0cfa0": "设备中心",
@@ -7235,107 +7235,6 @@
   "9fc9c45ad6a9bd17": "无法执行会话操作",
   "c09ae2eda0c0bdb5": "此连接无法修改选中的部分会话。",
   "b80b9f86f2172c46": "所有项目",
-  "1d062f0744be08a8": "No project (excluding agent-started)",
-  "94b91221bc8d296a": [["first"], ", ", ["second"]],
-  "0beba6c001b3dbb0": [
-    ["first"],
-    ", ",
-    ["second"],
-    ", and ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more"],
-        "other": [["count"], " more"]
-      }
-    ]
-  ],
-  "081d74a85008c0c3": [
-    ["scope"],
-    " · ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " environment"],
-        "other": [["count"], " environments"]
-      }
-    ]
-  ],
-  "7714a21192051fbd": [["environment"], " (server update required)"],
-  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
-  "b379988bb2cf82b0": [["environment"], " (offline)"],
-  "874b26983fcc0ecf": "Could not count matching threads.",
-  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
-  "6ba95d52f52d7df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " running thread."],
-        "other": ["Skipped ", ["count"], " running threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "0399e04d579bedb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
-        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "bbf1b4893acf5107": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " pinned thread."],
-        "other": ["Skipped ", ["count"], " pinned threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "2a69123d4c0fa36b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
-        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "e25fbeed870d5e19": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
-        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "4b6172890cda1538": [
-    "Archived ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ],
-    ", but another environment failed"
-  ],
-  "f2326310d961b93b": "Failed to archive older threads",
   "7f1ecb85ce32596b": "复制分支名失败",
   "373e4ba119612e4e": "复制会话 ID 失败",
   "98fc8937fe327596": "会话标题不能为空",
@@ -7389,6 +7288,7 @@
   "58be89b53188dea6": "这将永久清除此会话的对话历史。",
   "2713f967f437f01d": "删除会话失败",
   "2a75a0477e58f02c": ["项目：", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "搜索项目",
   "c5411f9b4e5753a8": "搜索项目…",
   "a39800db88f2d5c6": [["project"], " 的项目设置"],
@@ -7447,13 +7347,6 @@
   "4f55be1fe16f685e": "它在另一台机器上，本机的智能体读不到它。请移除它，或切回那台机器再发送。",
   "5bbac0e5afeec779": "当前会话",
   "1f5e04895bb5ed00": ["会话，", ["title"]],
-  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
-  "2cf8c7d6f8692bdb": "Awaiting commit",
-  "da1a0ddf8f0d5cea": "Awaiting push",
-  "6abc1cbbf415daa8": "In review",
-  "568249b1755bec02": "Awaiting merge",
-  "9bdc0dc8141742dd": "Merged",
-  "4a95e7f899920891": "Deployed",
   "109d9b2e249f0b3b": "部分会话未能更新",
   "44ef83b3044fe629": "未能更新会话分组",
   "69b4919df47f81df": "请检查连接并重试。",
@@ -8149,30 +8042,6 @@
       "plural",
       {
         "other": [["count"], " 个会话"]
-      }
-    ]
-  ],
-  "7ff41f0d1e24bc75": "No threads archived",
-  "ea3da7924edacb5a": "View archive",
-  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "4d617cd55c21d4ec": "No eligible threads",
-  "af7c3431b07d5ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread will be skipped:"],
-        "other": [["count"], " threads will be skipped:"]
       }
     ]
   ],
@@ -9425,26 +9294,6 @@
     }
   ],
   "9bbecec926c3b695": "重试",
-  "9d675686afab38bc": "Will archive",
-  "d0ff4099e6940fbe": [
-    "Also archive “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”"
-  ],
-  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
-  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
-  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
-  "fb02c302644542ee": "Skipped because this thread is currently running.",
-  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
-  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
-  "0bd329de7750c1c2": "This thread cannot be archived right now.",
-  "22842290546b5d97": "Not included from this scope:",
-  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
-  "2d7cdf1c5ee9f0aa": "Archiving…",
-  "c6e1d4f94545dc5a": "Archive",
   "de5331276861cb54": "复制消息",
   "4e61e6a74e395adc": [
     [
@@ -9766,8 +9615,6 @@
   "ec4a8e73f4673cde": "关闭分支变更提示",
   "c186a804cc67f057": "打开审批",
   "f7a70ef48552c98f": "打开问题",
-  "cc53b5d390836046": ["机器人消息情绪：", ["emotion"]],
-  "4f5a45f5f3469dc0": "机器人消息详情",
   "9ac6bebc42b426de": "继续",
   "426354e32729bb5a": "清除",
   "0e3886b02fb92ae3": "智能体对“停止”没有响应",
@@ -10073,7 +9920,6 @@
   "de15a761c845d969": "上一个匹配项",
   "0a64b8e3c2f85eed": "下一个匹配项",
   "a5c773ea160bd33a": "关闭查找",
-  "c127faa5c8961600": "悬浮机器人",
   "4a4f474fd09e90fd": ["正在移至 ", ["machine"]],
   "735861fe5a3126ac": ["已在 ", ["machine"], " 上继续"],
   "54636ba8f7b5d514": "此会话是通过受限关联移到这里的",
@@ -10763,6 +10609,7 @@
   "9b9e4718603d7ee4": "切换这个会话使用的回复模型",
   "7622fc5f36567f48": "在新的侧聊中问一个旁支问题",
   "fc03ea4f0b8998b7": "与 /side 相同",
+  "18617c48ad63b6fb": "从最后一条回复分叉",
   "cdba0f49a3696806": "以全新的上下文重新开始，之前的消息仍会显示",
   "5b64e8bec77304dd": "运行提供方命令",
   "e9be2b28ba668425": [["scope"], " 技能"],
@@ -11937,11 +11784,6 @@
   "ba30c99f384b47e2": ["'", ["path"], "' 不存在。"],
   "889dc706634b035f": "无法加载文件夹。",
   "5b1c5de444b1e917": "无法下载文件",
-  "3b04e92a55012223": "此设备不支持文件附件",
-  "60f75a36070891b8": "无法切换模型",
-  "a0279170b5df6d6e": "无法停止回复",
-  "03850edf229c1eec": "无法上传附件",
-  "68e0659cf15860dd": "无法发送消息",
   "d498e8e9a32fe62b": "无法连接到服务器。",
   "0f6d03b1323bca27": "出了点问题。请重试。",
   "7227c80299491e90": "已发送",
@@ -11950,6 +11792,7 @@
   "df5572b5037fcc00": "此链接已结束",
   "b9c414af6d2a3ed0": "所有者已停止共享此会话。",
   "f6edcb17e2af24fe": "你的名字",
+  "04251538afa1eaf4": "所有者",
   "f5506b73a24c8877": "你",
   "9133aab202ae40be": ["模型：", ["model"]],
   "d850daf1b6b2ef12": "已附加的文件",
@@ -12975,7 +12818,6 @@
   "21143872c444ccc5": "无法加载构件",
   "8a1f9bbe21d7c3c8": "上一页",
   "5eb8c8980296dbfb": "下一页",
-  "0402a1eb52686023": "轮次失败",
   "c317fa79a76d4963": "源代码",
   "552a619e54d5a384": "此版本没有构件",
   "92bb23bf0e906311": ["此分支落后于 ", ["baseBranch"], "。"],
@@ -14898,8 +14740,11 @@
   "8945d4f46f6f548f": "重置推理强度显示为默认值",
   "ed11c79aa6b8865d": "推理强度显示",
   "09e3374ce6e149d0": "文字（默认）",
+  "45b09710cf223ed7": "在屏幕上隐藏检测到的电子邮箱、IP 地址和 API 密钥。部分信息可能仍然可见。发送和复制的文本保持不变。",
   "b39959839820cb3f": "在消息和 Markdown 预览中排版 LaTeX 公式，如 $x^2$ 或 \\[x^2\\]。输入框中仍可编辑 TeX 源码。",
   "fbf55f7b88a7ed01": "重置数学公式渲染为默认值",
+  "a81738c75c1f0847": "直播模式",
+  "2b918a120ee107fa": "直播 屏幕共享 隐私 密钥",
   "742e09370bcf1022": "渲染数学公式",
   "d63c0bde4186681f": "设置面板展开与收起的速度。",
   "a7bf434e6b31c8fd": "面板动画时长",
@@ -15287,6 +15132,21 @@
     "在新终端中，位于 ",
     ["path"],
     " 的另一个 t3 会优先运行。请将其移除以使用 T3 Code 的版本。"
+  ],
+  "fa6555b0b7d0ae5c": ["在 WSL (", ["distro"], ") 的任意终端通过 `t3` 运行 T3 Code 的 CLI。"],
+  "985671631c3dd1db": [
+    "已安装在 WSL (",
+    ["distro"],
+    ") 的 ",
+    ["path"],
+    "。打开新的 WSL 终端即可使用。"
+  ],
+  "b5de56eab5cea1d8": [
+    "已安装在 WSL (",
+    ["distro"],
+    ") 的 ",
+    ["path"],
+    "，但它尚未在你的 PATH 中。请将其所在文件夹添加到 PATH 以运行 `t3`。"
   ],
   "003d296d65c98d09": "在任意终端通过 `t3` 运行 T3 Code 的 CLI。",
   "497204e7b2dfae2d": ["已安装在 ", ["path"], "。打开新终端即可使用。"],
@@ -16851,18 +16711,6 @@
   "200ff55eaf23c2f1": [["provider"], " 不可用。"],
   "97c143e17621f8a1": "未保存默认模型",
   "c64ab020a8d1c210": "模型",
-  "57f367d82e573981": "重试上传",
-  "f2c1353fca23ff2e": "移除附件",
-  "931ec49529c848d2": "给 Bot 发消息",
-  "873ab9a5dea12dd2": "引导或继续追问…",
-  "bb12f5a2deb9981b": "向 Bot 提问…",
-  "3c211b4c89b32a75": "停止回复",
-  "fc0196d214156705": "正在加载更早消息…",
-  "47b57c49cb008997": "重试加载",
-  "8dcb6743dc763353": "最新",
-  "c934da5324458f35": "思考中…",
-  "ca65868d3737f6b9": "紧凑高度",
-  "a5c3c7ae846ce34d": "展开高度",
   "3ff3dc70aa94787d": "此项目新会话使用的模型。",
   "d7aedaf2fd73c419": "自动选择的新会话默认模型。项目可以覆盖此设置。",
   "da6b32170d640ab8": "新会话的默认模型。项目可以覆盖此设置。",
@@ -18059,7 +17907,6 @@
   "e339939e626a458a": "删除确认",
   "37332cedde655a07": "退出快捷键",
   "80689a0dc7d82e6c": "会话标题生成说明",
-  "d7e4860fa10d2eb3": "Thread status labels",
   "3536e53c8aeccfaa": "恢复默认设置？",
   "921adb918d97c345": ["将重置：", ["settings"], "。"],
   "ca14743711c0ef6a": "无法恢复主题设置",
@@ -19556,45 +19403,6 @@
   "ca8b75a7d7d7ce7e": "复制主题",
   "f2043e87a10cb831": "编辑主题",
   "595bdeefcdc9bf31": "导出主题文件",
-  "c6dd3be13244f408": "Choose icon and color",
-  "154c01ebbc3e5f31": "Label color",
-  "fd4d9d5362847d57": "Type or paste any emoji",
-  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
-  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
-  "0914a44e2f854d92": "Reset message status rules to default",
-  "a375dcd0b23c850d": "Preview",
-  "ab07905570eee0ad": "Status label",
-  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
-  "5e7f95dab80abe99": "Enable status rule",
-  "d6f95f707211d59f": "Move rule up",
-  "29b31c28342cac34": "Move rule down",
-  "4b1614cd5da17e44": "Delete rule",
-  "6fd1ddc45fd13892": "Classification condition",
-  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
-  "a1e30ff4f3281bf3": "Amber",
-  "d61f4f461829295a": "Blue",
-  "94142df6908eef82": "Purple",
-  "04966f51b4467ebe": "Green",
-  "37f46e293265d0bc": "Red",
-  "172e5ef7ffba9103": "Gray",
-  "c93ad81b5e07e379": "Commit",
-  "84bc86272f3e2c31": "Push",
-  "4ebbe0304e8427d3": "Review",
-  "b19d6077d31940f3": "Merge",
-  "0c63488c3b640c24": "Merged (filled)",
-  "cd5a30958c8bad2a": "Deploy",
-  "7d2292aa4cb457b3": "Deploy (filled)",
-  "65e54a030e1aed6f": "Check",
-  "dbe90db7d959d858": "Clock",
-  "e2596ac777f889ff": "Warning",
-  "6fd99d6187e81ab8": "Test",
-  "ebc8a7f7c73b944c": "Build",
-  "05a669682a0c44b3": "Star",
-  "98f5d9e9e5ef8373": "Tag",
-  "53f9f2f990176848": "Keep across later turns until undone or replaced",
-  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
-  "8a863d592541d488": "Add status rule",
-  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
   "fa7d4ad3c25e571f": "选择线程详情卡片显示的内容。在卡片上右键可打开此列表，拖动某项即可移动它。",
   "924e03e2b25540c1": "重置会话详情为默认值",
   "6376ba05eace0f70": ["会话详情：已启用 ", ["enabled"], "/", ["total"], " 项"],
@@ -20081,7 +19889,6 @@
   "a85e5014889a9732": "宽 全宽 列 布局 消息 输入框 显示器",
   "43641551d79f7e37": "宽 全宽 内嵌 页面 渲染 图表 仪表板 工件 居中",
   "817c75fd131771b6": "自定义 显示 隐藏 面板 卡片 环境 编辑器 脚本 分支 PR git 更改 服务器 自动化 谱系 用量 限制 5 小时 每周 配额 token 上下文窗口",
-  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
   "083607c9731cf2e5": "dev nightly latest 渠道 插图 胶囊 标签 隐藏 无",
@@ -20168,7 +19975,6 @@
   "d5a157cc8a5c372f": "确认 桌面应用 退出 直接 长按 双击 按两次",
   "2446344cc0192553": "生成 会话标题 版本控制 内容 默认 提供方",
   "d503b7b5c884e329": "生成 会话标题 提示词 自定义 风格 命名 重命名 重新生成",
-  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
   "4a586e2689f2d497": "关于 检查更新 下载 安装 升级 发布",
   "44d8a71d6a8af6ff": "发布渠道 稳定版 latest nightly 预发布",
   "57e546f4a6e5972e": "t3 命令",
@@ -21033,6 +20839,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "筛选环境",
   "05df841368f3c7ec": "部分环境无法提供用量数据",
   "d66fb5526257009b": "正在扫描…",
   "9e0cde6ba449c59f": "就绪",
@@ -21399,43 +21206,6 @@
   "7ac83c5d3de4625e": [["names"], " 等另外 ", ["count"], " 个"],
   "2b2b26d531b9208f": [["count"], " 个并行"],
   "fcec2af28d2309e2": [["count"], " 个运行中"],
-  "c05f4c394a075241": [["count"], " with running delegated tasks"],
-  "99e618b6e7f2dc4e": [["count"], " pinned"],
-  "9f1c5b750393ec21": [["count"], " unavailable"],
-  "9dbc798413e2d0e7": [
-    "Archive ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "e3f148e604b53134": "Archive older threads",
-  "2a359fe818884c7d": [
-    "Archive settled threads older than “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "9b3b852c3b96b39d": [
-    "Archive active threads below “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "1748e5dc6599add1": "Section",
-  "946196e49bad6204": "Settled",
-  "2543655df54b5176": "Active",
-  "5932e39f562fbbdf": "Scope",
-  "f2453cd1274b2f1e": "Cutoff",
-  "3c7f549008daad50": "Counting matching threads…",
   "d705a8ecb8581a52": "向你提问",
   "59242bf7656eda70": "已暂停",
   "8abb35a2b7c99f0a": "目前的步骤",
@@ -22204,7 +21974,6 @@
   "afa99739f00a3690": "与访客共享…",
   "7e902de2e09b5afc": "唤醒",
   "232e5d23fb153493": "归档",
-  "a97cdd720e670946": "Archive older than this…",
   "f9849d33b5718e2e": "取消置顶",
   "3929694003d683ca": "删除…",
   "fcdec2506ba52c87": "整理",
@@ -22420,6 +22189,305 @@
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
   "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
   "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
+  "1774ab1bf4f8947d": "共享面板宽度",
+  "0a29678f5952bd2d": "右侧 侧边 面板 差异 更改 浏览器 调整大小 尺寸 每个 所有 会话 panel width",
+  "b782e83d7a9d58a7": "在所有会话中使用统一的右侧面板宽度。关闭后，每个会话会保留各自的宽度。",
+  "73002d07c97d5cdf": "重置共享面板宽度为默认值",
+  "7617d40445b3d64c": "在所有会话中使用相同的右侧面板宽度",
+  "ecc1823f3b7b99dc": [["host"], " 上 ", ["owner"], " 使用的 ", ["label"], " 账户"],
+  "371d90deafc56de4": [["host"], " 上 ", ["repository"], " 使用的 ", ["label"], " 账户"],
+  "54603e12d94d2b7d": [["label"], " 账户 · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], " 账户"],
+  "639231705b9eebf8": "所选登录账户已不再登录，因此使用默认账户。",
+  "cdea84304882e4b6": [
+    "读写 ",
+    ["repository"],
+    " 中拉取请求所用的登录账户。默认值遵循版本控制设置中 ",
+    ["owner"],
+    " 所有者的设置。"
+  ],
+  "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
+  "affaa9baf4210546": "默认",
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
+  "4e1b110c75783939": "清除覆盖",
+  "8c55d525001ecbb6": "仓库所有者",
+  "4e15e440ba9dc3f5": "仓库",
+  "3835b3c7433ed636": ["服务器上设置了 ", ["variable"], "，因此在取消设置前它会覆盖此选择。"],
+  "aaa9c9ba42349d8f": ["移除 ", ["name"], " 的覆盖"],
+  "a53fb5c2c4ea1862": "默认账户",
+  "db7510b9fd01d062": "覆盖",
+  "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
+  "1c62629150f90c20": "此所有者的所有仓库",
+  "d474542c17ada902": "添加覆盖",
+  "d7b3ff765acb3b58": "Delivery status",
+  "1d062f0744be08a8": "No project (excluding agent-started)",
+  "94b91221bc8d296a": [["first"], ", ", ["second"]],
+  "0beba6c001b3dbb0": [
+    ["first"],
+    ", ",
+    ["second"],
+    ", and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "081d74a85008c0c3": [
+    ["scope"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
+  "7714a21192051fbd": [["environment"], " (server update required)"],
+  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
+  "b379988bb2cf82b0": [["environment"], " (offline)"],
+  "874b26983fcc0ecf": "Could not count matching threads.",
+  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
+  "6ba95d52f52d7df4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " running thread."],
+        "other": ["Skipped ", ["count"], " running threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "0399e04d579bedb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
+        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "bbf1b4893acf5107": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " pinned thread."],
+        "other": ["Skipped ", ["count"], " pinned threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "2a69123d4c0fa36b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
+        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "e25fbeed870d5e19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
+        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "4b6172890cda1538": [
+    "Archived ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    ", but another environment failed"
+  ],
+  "f2326310d961b93b": "Failed to archive older threads",
+  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
+  "2cf8c7d6f8692bdb": "Awaiting commit",
+  "da1a0ddf8f0d5cea": "Awaiting push",
+  "6abc1cbbf415daa8": "In review",
+  "568249b1755bec02": "Awaiting merge",
+  "9bdc0dc8141742dd": "Merged",
+  "4a95e7f899920891": "Deployed",
+  "7ff41f0d1e24bc75": "No threads archived",
+  "ea3da7924edacb5a": "View archive",
+  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4d617cd55c21d4ec": "No eligible threads",
+  "af7c3431b07d5ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread will be skipped:"],
+        "other": [["count"], " threads will be skipped:"]
+      }
+    ]
+  ],
+  "9d675686afab38bc": "Will archive",
+  "d0ff4099e6940fbe": [
+    "Also archive “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”"
+  ],
+  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
+  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
+  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
+  "fb02c302644542ee": "Skipped because this thread is currently running.",
+  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
+  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
+  "0bd329de7750c1c2": "This thread cannot be archived right now.",
+  "22842290546b5d97": "Not included from this scope:",
+  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "2d7cdf1c5ee9f0aa": "Archiving…",
+  "c6e1d4f94545dc5a": "Archive",
+  "cc53b5d390836046": ["机器人消息情绪：", ["emotion"]],
+  "4f5a45f5f3469dc0": "机器人消息详情",
+  "c127faa5c8961600": "悬浮机器人",
+  "3b04e92a55012223": "此设备不支持文件附件",
+  "60f75a36070891b8": "无法切换模型",
+  "a0279170b5df6d6e": "无法停止回复",
+  "03850edf229c1eec": "无法上传附件",
+  "68e0659cf15860dd": "无法发送消息",
+  "0402a1eb52686023": "轮次失败",
+  "57f367d82e573981": "重试上传",
+  "f2c1353fca23ff2e": "移除附件",
+  "931ec49529c848d2": "给 Bot 发消息",
+  "873ab9a5dea12dd2": "引导或继续追问…",
+  "bb12f5a2deb9981b": "向 Bot 提问…",
+  "3c211b4c89b32a75": "停止回复",
+  "fc0196d214156705": "正在加载更早消息…",
+  "47b57c49cb008997": "重试加载",
+  "8dcb6743dc763353": "最新",
+  "c934da5324458f35": "思考中…",
+  "ca65868d3737f6b9": "紧凑高度",
+  "a5c3c7ae846ce34d": "展开高度",
+  "d7e4860fa10d2eb3": "Thread status labels",
+  "c6dd3be13244f408": "Choose icon and color",
+  "154c01ebbc3e5f31": "Label color",
+  "fd4d9d5362847d57": "Type or paste any emoji",
+  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
+  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
+  "0914a44e2f854d92": "Reset message status rules to default",
+  "a375dcd0b23c850d": "Preview",
+  "ab07905570eee0ad": "Status label",
+  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
+  "5e7f95dab80abe99": "Enable status rule",
+  "d6f95f707211d59f": "Move rule up",
+  "29b31c28342cac34": "Move rule down",
+  "4b1614cd5da17e44": "Delete rule",
+  "6fd1ddc45fd13892": "Classification condition",
+  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
+  "a1e30ff4f3281bf3": "Amber",
+  "d61f4f461829295a": "Blue",
+  "94142df6908eef82": "Purple",
+  "04966f51b4467ebe": "Green",
+  "37f46e293265d0bc": "Red",
+  "172e5ef7ffba9103": "Gray",
+  "c93ad81b5e07e379": "Commit",
+  "84bc86272f3e2c31": "Push",
+  "4ebbe0304e8427d3": "Review",
+  "b19d6077d31940f3": "Merge",
+  "0c63488c3b640c24": "Merged (filled)",
+  "cd5a30958c8bad2a": "Deploy",
+  "7d2292aa4cb457b3": "Deploy (filled)",
+  "65e54a030e1aed6f": "Check",
+  "dbe90db7d959d858": "Clock",
+  "e2596ac777f889ff": "Warning",
+  "6fd99d6187e81ab8": "Test",
+  "ebc8a7f7c73b944c": "Build",
+  "05a669682a0c44b3": "Star",
+  "98f5d9e9e5ef8373": "Tag",
+  "53f9f2f990176848": "Keep across later turns until undone or replaced",
+  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
+  "8a863d592541d488": "Add status rule",
+  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
+  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
+  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
+  "c05f4c394a075241": [["count"], " with running delegated tasks"],
+  "99e618b6e7f2dc4e": [["count"], " pinned"],
+  "9f1c5b750393ec21": [["count"], " unavailable"],
+  "9dbc798413e2d0e7": [
+    "Archive ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "e3f148e604b53134": "Archive older threads",
+  "2a359fe818884c7d": [
+    "Archive settled threads older than “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "9b3b852c3b96b39d": [
+    "Archive active threads below “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "1748e5dc6599add1": "Section",
+  "946196e49bad6204": "Settled",
+  "2543655df54b5176": "Active",
+  "5932e39f562fbbdf": "Scope",
+  "f2453cd1274b2f1e": "Cutoff",
+  "3c7f549008daad50": "Counting matching threads…",
+  "a97cdd720e670946": "Archive older than this…",
   "74e5c49937a6b79f": "线程列表",
   "08d7f444b0d7c844": "隐藏由智能体启动的线程",
   "91a89d5cd5293d76": "显示由智能体启动的线程",

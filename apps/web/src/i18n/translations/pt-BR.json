@@ -2657,7 +2657,6 @@
   "5f4b5c713e83e97f": "Terminais em execução",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Issues vinculadas",
-  "d7b3ff765acb3b58": "Delivery status",
   "f6ee86dff72ea9ff": "Provedor",
   "bbb06b41a032f146": "Subagentes em execução",
   "62d0b7045746d0a3": "Tempo e status",
@@ -3148,6 +3147,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "b4761d662bed1fc9": "Não é possível criar um fork a partir da última resposta.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
   "faf9a54c3da0cfa0": "Hub de dispositivos",
@@ -7894,107 +7894,6 @@
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
   "b80b9f86f2172c46": "Todos os projetos",
-  "1d062f0744be08a8": "No project (excluding agent-started)",
-  "94b91221bc8d296a": [["first"], ", ", ["second"]],
-  "0beba6c001b3dbb0": [
-    ["first"],
-    ", ",
-    ["second"],
-    ", and ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more"],
-        "other": [["count"], " more"]
-      }
-    ]
-  ],
-  "081d74a85008c0c3": [
-    ["scope"],
-    " · ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " environment"],
-        "other": [["count"], " environments"]
-      }
-    ]
-  ],
-  "7714a21192051fbd": [["environment"], " (server update required)"],
-  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
-  "b379988bb2cf82b0": [["environment"], " (offline)"],
-  "874b26983fcc0ecf": "Could not count matching threads.",
-  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
-  "6ba95d52f52d7df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " running thread."],
-        "other": ["Skipped ", ["count"], " running threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "0399e04d579bedb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
-        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "bbf1b4893acf5107": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " pinned thread."],
-        "other": ["Skipped ", ["count"], " pinned threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "2a69123d4c0fa36b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
-        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "e25fbeed870d5e19": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
-        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "4b6172890cda1538": [
-    "Archived ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ],
-    ", but another environment failed"
-  ],
-  "f2326310d961b93b": "Failed to archive older threads",
   "7f1ecb85ce32596b": "Falha ao copiar o branch",
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
@@ -8050,6 +7949,7 @@
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
   "2713f967f437f01d": "Falha ao excluir a thread",
   "2a75a0477e58f02c": ["Projetos: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
@@ -8109,13 +8009,6 @@
   "4f55be1fe16f685e": "Está em outra máquina, então o agente desta máquina não consegue lê-lo. Remova-o ou volte para enviar.",
   "5bbac0e5afeec779": "Thread atual",
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
-  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
-  "2cf8c7d6f8692bdb": "Awaiting commit",
-  "da1a0ddf8f0d5cea": "Awaiting push",
-  "6abc1cbbf415daa8": "In review",
-  "568249b1755bec02": "Awaiting merge",
-  "9bdc0dc8141742dd": "Merged",
-  "4a95e7f899920891": "Deployed",
   "109d9b2e249f0b3b": "Não foi possível atualizar algumas threads",
   "44ef83b3044fe629": "Não foi possível atualizar o grupo da thread",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
@@ -8947,30 +8840,6 @@
       {
         "one": [["count"], " thread arquivada"],
         "other": [["count"], " threads arquivadas"]
-      }
-    ]
-  ],
-  "7ff41f0d1e24bc75": "No threads archived",
-  "ea3da7924edacb5a": "View archive",
-  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "4d617cd55c21d4ec": "No eligible threads",
-  "af7c3431b07d5ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread will be skipped:"],
-        "other": [["count"], " threads will be skipped:"]
       }
     ]
   ],
@@ -10296,26 +10165,6 @@
     }
   ],
   "9bbecec926c3b695": "Tentar novamente",
-  "9d675686afab38bc": "Will archive",
-  "d0ff4099e6940fbe": [
-    "Also archive “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”"
-  ],
-  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
-  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
-  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
-  "fb02c302644542ee": "Skipped because this thread is currently running.",
-  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
-  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
-  "0bd329de7750c1c2": "This thread cannot be archived right now.",
-  "22842290546b5d97": "Not included from this scope:",
-  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
-  "2d7cdf1c5ee9f0aa": "Archiving…",
-  "c6e1d4f94545dc5a": "Archive",
   "de5331276861cb54": "Copiar mensagem",
   "4e61e6a74e395adc": [
     [
@@ -10652,8 +10501,6 @@
   "ec4a8e73f4673cde": "Dispensar aviso de mudança de branch",
   "c186a804cc67f057": "Abrir aprovação",
   "f7a70ef48552c98f": "Abrir pergunta",
-  "cc53b5d390836046": ["Tom da mensagem do bot: ", ["emotion"]],
-  "4f5a45f5f3469dc0": "Detalhes da mensagem do bot",
   "9ac6bebc42b426de": "Retomar",
   "426354e32729bb5a": "Limpar",
   "0e3886b02fb92ae3": "O agente não está respondendo ao Parar",
@@ -10968,7 +10815,6 @@
   "de15a761c845d969": "Resultado anterior",
   "0a64b8e3c2f85eed": "Próximo resultado",
   "a5c773ea160bd33a": "Fechar a localização",
-  "c127faa5c8961600": "Bot flutuante",
   "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
   "735861fe5a3126ac": ["Continua em ", ["machine"]],
   "54636ba8f7b5d514": "Esta conversa foi movida para cá por um vínculo limitado",
@@ -11699,6 +11545,7 @@
   "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
   "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
   "fc03ea4f0b8998b7": "Igual a /side",
+  "18617c48ad63b6fb": "Criar fork a partir da última resposta",
   "cdba0f49a3696806": "Iniciar uma nova sessão; as mensagens anteriores continuam visíveis",
   "5b64e8bec77304dd": "Executar comando do provedor",
   "e9be2b28ba668425": ["Skill ", ["scope"]],
@@ -12939,11 +12786,6 @@
   "ba30c99f384b47e2": ["'", ["path"], "' não existe."],
   "889dc706634b035f": "Não foi possível carregar a pasta.",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
-  "3b04e92a55012223": "Anexos de arquivos não são compatíveis nesta máquina",
-  "60f75a36070891b8": "Não foi possível trocar o modelo",
-  "a0279170b5df6d6e": "Não foi possível parar a resposta",
-  "03850edf229c1eec": "Não foi possível enviar o anexo",
-  "68e0659cf15860dd": "Não foi possível enviar a mensagem",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "7227c80299491e90": "Enviada",
@@ -12952,6 +12794,7 @@
   "df5572b5037fcc00": "Este link expirou",
   "b9c414af6d2a3ed0": "O proprietário parou de compartilhar esta thread.",
   "f6edcb17e2af24fe": "Seu nome",
+  "04251538afa1eaf4": "Proprietário",
   "f5506b73a24c8877": "Você",
   "9133aab202ae40be": ["Modelo: ", ["model"]],
   "d850daf1b6b2ef12": "Arquivos anexados",
@@ -14018,7 +13861,6 @@
   "21143872c444ccc5": "Não foi possível carregar os artefatos",
   "8a1f9bbe21d7c3c8": "Anterior",
   "5eb8c8980296dbfb": "Próximo",
-  "0402a1eb52686023": "Falha no turno",
   "c317fa79a76d4963": "Código-fonte",
   "552a619e54d5a384": "Nenhum artefato para esta revisão",
   "92bb23bf0e906311": ["Este branch está desatualizado em relação a ", ["baseBranch"], "."],
@@ -16107,8 +15949,11 @@
   "8945d4f46f6f548f": "Redefinir a exibição do esforço para o padrão",
   "ed11c79aa6b8865d": "Exibição do esforço",
   "09e3374ce6e149d0": "Palavra (padrão)",
+  "45b09710cf223ed7": "Oculta na tela os e-mails, endereços IP e chaves de API detectados. Alguns detalhes podem continuar visíveis. O texto enviado e copiado permanece inalterado.",
   "b39959839820cb3f": "Formata matemática em LaTeX, como $x^2$ ou \\[x^2\\], nas mensagens e nas pré-visualizações de Markdown. O editor de mensagens mantém o código TeX editável.",
   "fbf55f7b88a7ed01": "Redefinir a renderização de matemática para o padrão",
+  "a81738c75c1f0847": "Modo de transmissão",
+  "2b918a120ee107fa": "streaming compartilhamento de tela privacidade segredos",
   "742e09370bcf1022": "Renderizar matemática",
   "d63c0bde4186681f": "Define a velocidade de abertura e fechamento dos painéis.",
   "a7bf434e6b31c8fd": "Duração da animação dos painéis",
@@ -16507,6 +16352,25 @@
     "Outro t3 em ",
     ["path"],
     " roda primeiro em um novo terminal. Remova-o para usar o do T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Execute o CLI do T3 Code como `t3` em qualquer terminal no WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Instalado no WSL (",
+    ["distro"],
+    ") em ",
+    ["path"],
+    ". Abra um novo terminal do WSL para usá-lo."
+  ],
+  "b5de56eab5cea1d8": [
+    "Instalado no WSL (",
+    ["distro"],
+    ") em ",
+    ["path"],
+    ", que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `t3`."
   ],
   "003d296d65c98d09": "Execute o CLI do T3 Code como `t3` em qualquer terminal.",
   "497204e7b2dfae2d": ["Instalado em ", ["path"], ". Abra um novo terminal para usá-lo."],
@@ -18151,18 +18015,6 @@
   "200ff55eaf23c2f1": [["provider"], " está indisponível."],
   "97c143e17621f8a1": "Modelo padrão não salvo",
   "c64ab020a8d1c210": "Modelo",
-  "57f367d82e573981": "Tentar enviar novamente",
-  "f2c1353fca23ff2e": "Remover anexo",
-  "931ec49529c848d2": "Mensagem para Bot",
-  "873ab9a5dea12dd2": "Direcionar ou continuar…",
-  "bb12f5a2deb9981b": "Pergunte qualquer coisa ao Bot…",
-  "3c211b4c89b32a75": "Parar resposta",
-  "fc0196d214156705": "Carregando anteriores…",
-  "47b57c49cb008997": "Tentar novamente",
-  "8dcb6743dc763353": "Mais recentes",
-  "c934da5324458f35": "Pensando…",
-  "ca65868d3737f6b9": "Altura compacta",
-  "a5c3c7ae846ce34d": "Expandir altura",
   "3ff3dc70aa94787d": "Modelo para novas threads neste projeto.",
   "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
   "da6b32170d640ab8": "Modelo padrão para novas threads. Os projetos podem substituí-lo.",
@@ -19406,7 +19258,6 @@
   "e339939e626a458a": "Confirmação ao excluir",
   "37332cedde655a07": "Atalho de saída",
   "80689a0dc7d82e6c": "Instruções para o título das threads",
-  "d7e4860fa10d2eb3": "Thread status labels",
   "3536e53c8aeccfaa": "Restaurar as configurações padrão?",
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
   "ca14743711c0ef6a": "Não foi possível restaurar as configurações de tema",
@@ -20949,45 +20800,6 @@
   "ca8b75a7d7d7ce7e": "Duplicar tema",
   "f2043e87a10cb831": "Editar tema",
   "595bdeefcdc9bf31": "Exportar arquivo de tema",
-  "c6dd3be13244f408": "Choose icon and color",
-  "154c01ebbc3e5f31": "Label color",
-  "fd4d9d5362847d57": "Type or paste any emoji",
-  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
-  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
-  "0914a44e2f854d92": "Reset message status rules to default",
-  "a375dcd0b23c850d": "Preview",
-  "ab07905570eee0ad": "Status label",
-  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
-  "5e7f95dab80abe99": "Enable status rule",
-  "d6f95f707211d59f": "Move rule up",
-  "29b31c28342cac34": "Move rule down",
-  "4b1614cd5da17e44": "Delete rule",
-  "6fd1ddc45fd13892": "Classification condition",
-  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
-  "a1e30ff4f3281bf3": "Amber",
-  "d61f4f461829295a": "Blue",
-  "94142df6908eef82": "Purple",
-  "04966f51b4467ebe": "Green",
-  "37f46e293265d0bc": "Red",
-  "172e5ef7ffba9103": "Gray",
-  "c93ad81b5e07e379": "Commit",
-  "84bc86272f3e2c31": "Push",
-  "4ebbe0304e8427d3": "Review",
-  "b19d6077d31940f3": "Merge",
-  "0c63488c3b640c24": "Merged (filled)",
-  "cd5a30958c8bad2a": "Deploy",
-  "7d2292aa4cb457b3": "Deploy (filled)",
-  "65e54a030e1aed6f": "Check",
-  "dbe90db7d959d858": "Clock",
-  "e2596ac777f889ff": "Warning",
-  "6fd99d6187e81ab8": "Test",
-  "ebc8a7f7c73b944c": "Build",
-  "05a669682a0c44b3": "Star",
-  "98f5d9e9e5ef8373": "Tag",
-  "53f9f2f990176848": "Keep across later turns until undone or replaced",
-  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
-  "8a863d592541d488": "Add status rule",
-  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
   "fa7d4ad3c25e571f": "Escolha o que o cartão de detalhes da conversa mostra. No cartão, clique com o botão direito para ver esta lista ou arraste um item para movê-lo.",
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
   "6376ba05eace0f70": ["Detalhes da thread: ", ["enabled"], " de ", ["total"], " ativados"],
@@ -21498,7 +21310,6 @@
   "a85e5014889a9732": "largo largura total coluna layout mensagens editor de mensagens monitor",
   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
   "817c75fd131771b6": "personalizar mostrar ocultar painel cartão ambiente editor scripts branch pull request git alterações servidores automações linhagem uso limites 5 horas semanal cota tokens janela de contexto",
-  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
@@ -21585,7 +21396,6 @@
   "d5a157cc8a5c372f": "confirmação app desktop sair imediato manter pressionado clique duplo pressionar duas vezes",
   "2446344cc0192553": "títulos gerados de threads controle de versão conteúdo provedor padrão",
   "d503b7b5c884e329": "títulos gerados de threads prompt estilo personalizado nomenclatura renomear gerar novamente",
-  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
   "4a586e2689f2d497": "sobre verificar atualizações baixar instalar atualizar versão",
   "44d8a71d6a8af6ff": "canal de versões estável latest nightly pré-lançamento",
   "57e546f4a6e5972e": "Comando t3",
@@ -22563,6 +22373,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtrar ambientes",
   "05df841368f3c7ec": "Alguns ambientes não conseguiram informar o uso",
   "d66fb5526257009b": "Verificando…",
   "9e0cde6ba449c59f": "Pronto",
@@ -22951,43 +22762,6 @@
   "7ac83c5d3de4625e": [["names"], " e mais ", ["count"]],
   "2b2b26d531b9208f": [["count"], " em paralelo"],
   "fcec2af28d2309e2": [["count"], " em execução"],
-  "c05f4c394a075241": [["count"], " with running delegated tasks"],
-  "99e618b6e7f2dc4e": [["count"], " pinned"],
-  "9f1c5b750393ec21": [["count"], " unavailable"],
-  "9dbc798413e2d0e7": [
-    "Archive ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "e3f148e604b53134": "Archive older threads",
-  "2a359fe818884c7d": [
-    "Archive settled threads older than “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "9b3b852c3b96b39d": [
-    "Archive active threads below “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "1748e5dc6599add1": "Section",
-  "946196e49bad6204": "Settled",
-  "2543655df54b5176": "Active",
-  "5932e39f562fbbdf": "Scope",
-  "f2453cd1274b2f1e": "Cutoff",
-  "3c7f549008daad50": "Counting matching threads…",
   "d705a8ecb8581a52": "Pergunta a você",
   "59242bf7656eda70": "Pausada",
   "8abb35a2b7c99f0a": "Etapas até agora",
@@ -23802,7 +23576,6 @@
   "afa99739f00a3690": "Compartilhar com convidado…",
   "7e902de2e09b5afc": "Despertar",
   "232e5d23fb153493": "Arquivar",
-  "a97cdd720e670946": "Archive older than this…",
   "f9849d33b5718e2e": "Desafixar",
   "3929694003d683ca": "Excluir…",
   "fcdec2506ba52c87": "Organizar",
@@ -24031,6 +23804,308 @@
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "1774ab1bf4f8947d": "Largura de painel compartilhada",
+  "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
+  "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",
+  "73002d07c97d5cdf": "Redefinir a largura de painel compartilhada para o padrão",
+  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads",
+  "ecc1823f3b7b99dc": ["Conta do ", ["label"], " para ", ["owner"], " em ", ["host"]],
+  "371d90deafc56de4": ["Conta do ", ["label"], " para ", ["repository"], " em ", ["host"]],
+  "54603e12d94d2b7d": ["Conta do ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Conta do ", ["label"]],
+  "639231705b9eebf8": "O login escolhido não está mais conectado, então a conta padrão é usada.",
+  "cdea84304882e4b6": [
+    "O login usado para ler e escrever pull requests em ",
+    ["repository"],
+    ". Padrão segue o proprietário ",
+    ["owner"],
+    " nas configurações de Controle de versão."
+  ],
+  "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Padrão",
+  "9074ac3bf0bf490a": [
+    "Este login não está mais conectado, então ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usa a conta padrão."
+  ],
+  "4e1b110c75783939": "Remover substituição",
+  "8c55d525001ecbb6": "Proprietários de repositórios",
+  "4e15e440ba9dc3f5": "Repositórios",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " está definido no servidor, então substitui esta escolha até ser removido."
+  ],
+  "aaa9c9ba42349d8f": ["Remover substituição de ", ["name"]],
+  "a53fb5c2c4ea1862": "Conta padrão",
+  "db7510b9fd01d062": "Substituições",
+  "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
+  "1c62629150f90c20": "Todos os repositórios deste proprietário",
+  "d474542c17ada902": "Adicionar substituição",
+  "d7b3ff765acb3b58": "Delivery status",
+  "1d062f0744be08a8": "No project (excluding agent-started)",
+  "94b91221bc8d296a": [["first"], ", ", ["second"]],
+  "0beba6c001b3dbb0": [
+    ["first"],
+    ", ",
+    ["second"],
+    ", and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "081d74a85008c0c3": [
+    ["scope"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
+  "7714a21192051fbd": [["environment"], " (server update required)"],
+  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
+  "b379988bb2cf82b0": [["environment"], " (offline)"],
+  "874b26983fcc0ecf": "Could not count matching threads.",
+  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
+  "6ba95d52f52d7df4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " running thread."],
+        "other": ["Skipped ", ["count"], " running threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "0399e04d579bedb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
+        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "bbf1b4893acf5107": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " pinned thread."],
+        "other": ["Skipped ", ["count"], " pinned threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "2a69123d4c0fa36b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
+        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "e25fbeed870d5e19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
+        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "4b6172890cda1538": [
+    "Archived ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    ", but another environment failed"
+  ],
+  "f2326310d961b93b": "Failed to archive older threads",
+  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
+  "2cf8c7d6f8692bdb": "Awaiting commit",
+  "da1a0ddf8f0d5cea": "Awaiting push",
+  "6abc1cbbf415daa8": "In review",
+  "568249b1755bec02": "Awaiting merge",
+  "9bdc0dc8141742dd": "Merged",
+  "4a95e7f899920891": "Deployed",
+  "7ff41f0d1e24bc75": "No threads archived",
+  "ea3da7924edacb5a": "View archive",
+  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4d617cd55c21d4ec": "No eligible threads",
+  "af7c3431b07d5ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread will be skipped:"],
+        "other": [["count"], " threads will be skipped:"]
+      }
+    ]
+  ],
+  "9d675686afab38bc": "Will archive",
+  "d0ff4099e6940fbe": [
+    "Also archive “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”"
+  ],
+  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
+  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
+  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
+  "fb02c302644542ee": "Skipped because this thread is currently running.",
+  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
+  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
+  "0bd329de7750c1c2": "This thread cannot be archived right now.",
+  "22842290546b5d97": "Not included from this scope:",
+  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "2d7cdf1c5ee9f0aa": "Archiving…",
+  "c6e1d4f94545dc5a": "Archive",
+  "cc53b5d390836046": ["Tom da mensagem do bot: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Detalhes da mensagem do bot",
+  "c127faa5c8961600": "Bot flutuante",
+  "3b04e92a55012223": "Anexos de arquivos não são compatíveis nesta máquina",
+  "60f75a36070891b8": "Não foi possível trocar o modelo",
+  "a0279170b5df6d6e": "Não foi possível parar a resposta",
+  "03850edf229c1eec": "Não foi possível enviar o anexo",
+  "68e0659cf15860dd": "Não foi possível enviar a mensagem",
+  "0402a1eb52686023": "Falha no turno",
+  "57f367d82e573981": "Tentar enviar novamente",
+  "f2c1353fca23ff2e": "Remover anexo",
+  "931ec49529c848d2": "Mensagem para Bot",
+  "873ab9a5dea12dd2": "Direcionar ou continuar…",
+  "bb12f5a2deb9981b": "Pergunte qualquer coisa ao Bot…",
+  "3c211b4c89b32a75": "Parar resposta",
+  "fc0196d214156705": "Carregando anteriores…",
+  "47b57c49cb008997": "Tentar novamente",
+  "8dcb6743dc763353": "Mais recentes",
+  "c934da5324458f35": "Pensando…",
+  "ca65868d3737f6b9": "Altura compacta",
+  "a5c3c7ae846ce34d": "Expandir altura",
+  "d7e4860fa10d2eb3": "Thread status labels",
+  "c6dd3be13244f408": "Choose icon and color",
+  "154c01ebbc3e5f31": "Label color",
+  "fd4d9d5362847d57": "Type or paste any emoji",
+  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
+  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
+  "0914a44e2f854d92": "Reset message status rules to default",
+  "a375dcd0b23c850d": "Preview",
+  "ab07905570eee0ad": "Status label",
+  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
+  "5e7f95dab80abe99": "Enable status rule",
+  "d6f95f707211d59f": "Move rule up",
+  "29b31c28342cac34": "Move rule down",
+  "4b1614cd5da17e44": "Delete rule",
+  "6fd1ddc45fd13892": "Classification condition",
+  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
+  "a1e30ff4f3281bf3": "Amber",
+  "d61f4f461829295a": "Blue",
+  "94142df6908eef82": "Purple",
+  "04966f51b4467ebe": "Green",
+  "37f46e293265d0bc": "Red",
+  "172e5ef7ffba9103": "Gray",
+  "c93ad81b5e07e379": "Commit",
+  "84bc86272f3e2c31": "Push",
+  "4ebbe0304e8427d3": "Review",
+  "b19d6077d31940f3": "Merge",
+  "0c63488c3b640c24": "Merged (filled)",
+  "cd5a30958c8bad2a": "Deploy",
+  "7d2292aa4cb457b3": "Deploy (filled)",
+  "65e54a030e1aed6f": "Check",
+  "dbe90db7d959d858": "Clock",
+  "e2596ac777f889ff": "Warning",
+  "6fd99d6187e81ab8": "Test",
+  "ebc8a7f7c73b944c": "Build",
+  "05a669682a0c44b3": "Star",
+  "98f5d9e9e5ef8373": "Tag",
+  "53f9f2f990176848": "Keep across later turns until undone or replaced",
+  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
+  "8a863d592541d488": "Add status rule",
+  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
+  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
+  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
+  "c05f4c394a075241": [["count"], " with running delegated tasks"],
+  "99e618b6e7f2dc4e": [["count"], " pinned"],
+  "9f1c5b750393ec21": [["count"], " unavailable"],
+  "9dbc798413e2d0e7": [
+    "Archive ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "e3f148e604b53134": "Archive older threads",
+  "2a359fe818884c7d": [
+    "Archive settled threads older than “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "9b3b852c3b96b39d": [
+    "Archive active threads below “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "1748e5dc6599add1": "Section",
+  "946196e49bad6204": "Settled",
+  "2543655df54b5176": "Active",
+  "5932e39f562fbbdf": "Scope",
+  "f2453cd1274b2f1e": "Cutoff",
+  "3c7f549008daad50": "Counting matching threads…",
+  "a97cdd720e670946": "Archive older than this…",
   "74e5c49937a6b79f": "Lista de threads",
   "08d7f444b0d7c844": "Ocultar threads iniciadas por agentes",
   "91a89d5cd5293d76": "Mostrar threads iniciadas por agentes",

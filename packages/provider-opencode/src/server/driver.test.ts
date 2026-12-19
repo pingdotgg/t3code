@@ -89,7 +89,8 @@ const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, 
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
-    environment: [],
+    // OpenCode reads its Go key from the host's data folder; a developer's key would reach noHttp.
+    environment: [{ name: "XDG_DATA_HOME", value: "/work/no-opencode-data", sensitive: false }],
     enabled,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },

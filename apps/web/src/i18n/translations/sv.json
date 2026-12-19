@@ -2664,7 +2664,6 @@
   "5f4b5c713e83e97f": "Terminaler som körs",
   "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Länkade ärenden",
-  "d7b3ff765acb3b58": "Delivery status",
   "f6ee86dff72ea9ff": "Leverantör",
   "bbb06b41a032f146": "Körande subagenter",
   "62d0b7045746d0a3": "Tid och status",
@@ -3137,6 +3136,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "b4761d662bed1fc9": "Det går inte att forka från det senaste svaret.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",
@@ -7832,107 +7832,6 @@
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
   "b80b9f86f2172c46": "Alla projekt",
-  "1d062f0744be08a8": "No project (excluding agent-started)",
-  "94b91221bc8d296a": [["first"], ", ", ["second"]],
-  "0beba6c001b3dbb0": [
-    ["first"],
-    ", ",
-    ["second"],
-    ", and ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " more"],
-        "other": [["count"], " more"]
-      }
-    ]
-  ],
-  "081d74a85008c0c3": [
-    ["scope"],
-    " · ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " environment"],
-        "other": [["count"], " environments"]
-      }
-    ]
-  ],
-  "7714a21192051fbd": [["environment"], " (server update required)"],
-  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
-  "b379988bb2cf82b0": [["environment"], " (offline)"],
-  "874b26983fcc0ecf": "Could not count matching threads.",
-  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
-  "6ba95d52f52d7df4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " running thread."],
-        "other": ["Skipped ", ["count"], " running threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "0399e04d579bedb7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
-        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "bbf1b4893acf5107": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " pinned thread."],
-        "other": ["Skipped ", ["count"], " pinned threads."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "2a69123d4c0fa36b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
-        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "e25fbeed870d5e19": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
-        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
-      }
-    ],
-    " Restore archived threads in Settings → Archive."
-  ],
-  "4b6172890cda1538": [
-    "Archived ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ],
-    ", but another environment failed"
-  ],
-  "f2326310d961b93b": "Failed to archive older threads",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
@@ -7988,6 +7887,7 @@
   "58be89b53188dea6": "Det här rensar konversationshistoriken för den här tråden permanent.",
   "2713f967f437f01d": "Det gick inte att ta bort tråden",
   "2a75a0477e58f02c": ["Projekt: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Sök projekt",
   "c5411f9b4e5753a8": "Sök projekt...",
   "a39800db88f2d5c6": ["Projektinställningar för ", ["project"]],
@@ -8047,13 +7947,6 @@
   "4f55be1fe16f685e": "Finns på en annan dator, så den här datorns agent kan inte läsa den. Ta bort den eller byt tillbaka för att skicka.",
   "5bbac0e5afeec779": "Aktuell tråd",
   "1f5e04895bb5ed00": ["Tråd, ", ["title"]],
-  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
-  "2cf8c7d6f8692bdb": "Awaiting commit",
-  "da1a0ddf8f0d5cea": "Awaiting push",
-  "6abc1cbbf415daa8": "In review",
-  "568249b1755bec02": "Awaiting merge",
-  "9bdc0dc8141742dd": "Merged",
-  "4a95e7f899920891": "Deployed",
   "109d9b2e249f0b3b": "Vissa trådar kunde inte uppdateras",
   "44ef83b3044fe629": "Trådens grupp kunde inte uppdateras",
   "69b4919df47f81df": "Kontrollera anslutningen och försök igen.",
@@ -8872,30 +8765,6 @@
       {
         "one": [["count"], " tråd"],
         "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "7ff41f0d1e24bc75": "No threads archived",
-  "ea3da7924edacb5a": "View archive",
-  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "4d617cd55c21d4ec": "No eligible threads",
-  "af7c3431b07d5ea7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread will be skipped:"],
-        "other": [["count"], " threads will be skipped:"]
       }
     ]
   ],
@@ -10216,26 +10085,6 @@
     }
   ],
   "9bbecec926c3b695": "Försök igen",
-  "9d675686afab38bc": "Will archive",
-  "d0ff4099e6940fbe": [
-    "Also archive “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”"
-  ],
-  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
-  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
-  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
-  "fb02c302644542ee": "Skipped because this thread is currently running.",
-  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
-  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
-  "0bd329de7750c1c2": "This thread cannot be archived right now.",
-  "22842290546b5d97": "Not included from this scope:",
-  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
-  "2d7cdf1c5ee9f0aa": "Archiving…",
-  "c6e1d4f94545dc5a": "Archive",
   "de5331276861cb54": "Kopiera meddelande",
   "4e61e6a74e395adc": [
     [
@@ -10576,8 +10425,6 @@
   "ec4a8e73f4673cde": "Stäng meddelandet om grenbyte",
   "c186a804cc67f057": "Öppna godkännande",
   "f7a70ef48552c98f": "Öppna fråga",
-  "cc53b5d390836046": ["Ton i botmeddelande: ", ["emotion"]],
-  "4f5a45f5f3469dc0": "Detaljer om botmeddelande",
   "9ac6bebc42b426de": "Återuppta",
   "426354e32729bb5a": "Rensa",
   "0e3886b02fb92ae3": "Agenten svarar inte på Stoppa",
@@ -10893,7 +10740,6 @@
   "de15a761c845d969": "Föregående träff",
   "0a64b8e3c2f85eed": "Nästa träff",
   "a5c773ea160bd33a": "Stäng sökningen",
-  "c127faa5c8961600": "Flytande bot",
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
@@ -11623,6 +11469,7 @@
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
+  "18617c48ad63b6fb": "Forka från det senaste svaret",
   "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
   "5b64e8bec77304dd": "Kör leverantörskommando",
   "e9be2b28ba668425": [["scope"], "-färdighet"],
@@ -12851,11 +12698,6 @@
   "ba30c99f384b47e2": ["'", ["path"], "' finns inte."],
   "889dc706634b035f": "Det gick inte att läsa in mappen.",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",
-  "3b04e92a55012223": "Filbilagor stöds inte på den här datorn",
-  "60f75a36070891b8": "Kunde inte byta modell",
-  "a0279170b5df6d6e": "Kunde inte stoppa svaret",
-  "03850edf229c1eec": "Kunde inte ladda upp bilaga",
-  "68e0659cf15860dd": "Kunde inte skicka meddelandet",
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "7227c80299491e90": "Skickat",
@@ -12864,6 +12706,7 @@
   "df5572b5037fcc00": "Den här länken har upphört",
   "b9c414af6d2a3ed0": "Ägaren har slutat dela den här tråden.",
   "f6edcb17e2af24fe": "Ditt namn",
+  "04251538afa1eaf4": "Ägare",
   "f5506b73a24c8877": "Du",
   "9133aab202ae40be": ["Modell: ", ["model"]],
   "d850daf1b6b2ef12": "Bifogade filer",
@@ -13920,7 +13763,6 @@
   "21143872c444ccc5": "Det gick inte att läsa in artefakterna",
   "8a1f9bbe21d7c3c8": "Föregående",
   "5eb8c8980296dbfb": "Nästa",
-  "0402a1eb52686023": "Steget misslyckades",
   "c317fa79a76d4963": "Källkod",
   "552a619e54d5a384": "Inga artefakter för den här versionen",
   "92bb23bf0e906311": ["Den här grenen är inaktuell jämfört med ", ["baseBranch"], "."],
@@ -15992,8 +15834,11 @@
   "8945d4f46f6f548f": "Återställ visning av ansträngning till standard",
   "ed11c79aa6b8865d": "Visning av ansträngning",
   "09e3374ce6e149d0": "Ord (standard)",
+  "45b09710cf223ed7": "Dölj identifierade e-postadresser, IP-adresser och API-nycklar på skärmen. Vissa uppgifter kan fortfarande synas. Text som skickas och kopieras förblir oförändrad.",
   "b39959839820cb3f": "Typsätt LaTeX-matematik, till exempel $x^2$ eller \\[x^2\\], i meddelanden och Markdown-förhandsvisningar. Inmatningsfältet behåller TeX-källan redigerbar.",
   "fbf55f7b88a7ed01": "Återställ matematikrendering till standard",
+  "a81738c75c1f0847": "Sändningsläge",
+  "2b918a120ee107fa": "strömning skärmdelning integritet hemligheter",
   "742e09370bcf1022": "Rendera matematik",
   "d63c0bde4186681f": "Ange hur snabbt paneler öppnas och stängs.",
   "a7bf434e6b31c8fd": "Animationstid för paneler",
@@ -16392,6 +16237,21 @@
     "En annan t3 i ",
     ["path"],
     " körs först i en ny terminal. Ta bort den för att använda T3 Codes."
+  ],
+  "fa6555b0b7d0ae5c": ["Kör T3 Codes CLI som `t3` från valfri terminal i WSL (", ["distro"], ")."],
+  "985671631c3dd1db": [
+    "Installerad i WSL (",
+    ["distro"],
+    ") i ",
+    ["path"],
+    ". Öppna en ny WSL-terminal för att använda den."
+  ],
+  "b5de56eab5cea1d8": [
+    "Installerad i WSL (",
+    ["distro"],
+    ") i ",
+    ["path"],
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
   ],
   "003d296d65c98d09": "Kör T3 Codes CLI som `t3` från valfri terminal.",
   "497204e7b2dfae2d": ["Installerad i ", ["path"], ". Öppna en ny terminal för att använda den."],
@@ -18013,18 +17873,6 @@
   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
   "97c143e17621f8a1": "Standardmodellen sparades inte",
   "c64ab020a8d1c210": "Modell",
-  "57f367d82e573981": "Försök ladda upp igen",
-  "f2c1353fca23ff2e": "Ta bort bilaga",
-  "931ec49529c848d2": "Skriv till Bot",
-  "873ab9a5dea12dd2": "Styr om eller följ upp…",
-  "bb12f5a2deb9981b": "Fråga Bot vad som helst…",
-  "3c211b4c89b32a75": "Stoppa svar",
-  "fc0196d214156705": "Laddar tidigare…",
-  "47b57c49cb008997": "Försök ladda igen",
-  "8dcb6743dc763353": "Senaste",
-  "c934da5324458f35": "Tänker…",
-  "ca65868d3737f6b9": "Kompakt höjd",
-  "a5c3c7ae846ce34d": "Utöka höjd",
   "3ff3dc70aa94787d": "Modell för nya trådar i det här projektet.",
   "d7aedaf2fd73c419": "Standardmodell för nya trådar, vald automatiskt. Projekt kan åsidosätta den.",
   "da6b32170d640ab8": "Standardmodell för nya trådar. Projekt kan åsidosätta den.",
@@ -19270,7 +19118,6 @@
   "e339939e626a458a": "Bekräftelse vid borttagning",
   "37332cedde655a07": "Kortkommando för att avsluta",
   "80689a0dc7d82e6c": "Instruktioner för trådtitlar",
-  "d7e4860fa10d2eb3": "Thread status labels",
   "3536e53c8aeccfaa": "Återställa standardinställningarna?",
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
   "ca14743711c0ef6a": "Kunde inte återställa temainställningarna",
@@ -20824,45 +20671,6 @@
   "ca8b75a7d7d7ce7e": "Duplicera tema",
   "f2043e87a10cb831": "Redigera tema",
   "595bdeefcdc9bf31": "Exportera temafil",
-  "c6dd3be13244f408": "Choose icon and color",
-  "154c01ebbc3e5f31": "Label color",
-  "fd4d9d5362847d57": "Type or paste any emoji",
-  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
-  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
-  "0914a44e2f854d92": "Reset message status rules to default",
-  "a375dcd0b23c850d": "Preview",
-  "ab07905570eee0ad": "Status label",
-  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
-  "5e7f95dab80abe99": "Enable status rule",
-  "d6f95f707211d59f": "Move rule up",
-  "29b31c28342cac34": "Move rule down",
-  "4b1614cd5da17e44": "Delete rule",
-  "6fd1ddc45fd13892": "Classification condition",
-  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
-  "a1e30ff4f3281bf3": "Amber",
-  "d61f4f461829295a": "Blue",
-  "94142df6908eef82": "Purple",
-  "04966f51b4467ebe": "Green",
-  "37f46e293265d0bc": "Red",
-  "172e5ef7ffba9103": "Gray",
-  "c93ad81b5e07e379": "Commit",
-  "84bc86272f3e2c31": "Push",
-  "4ebbe0304e8427d3": "Review",
-  "b19d6077d31940f3": "Merge",
-  "0c63488c3b640c24": "Merged (filled)",
-  "cd5a30958c8bad2a": "Deploy",
-  "7d2292aa4cb457b3": "Deploy (filled)",
-  "65e54a030e1aed6f": "Check",
-  "dbe90db7d959d858": "Clock",
-  "e2596ac777f889ff": "Warning",
-  "6fd99d6187e81ab8": "Test",
-  "ebc8a7f7c73b944c": "Build",
-  "05a669682a0c44b3": "Star",
-  "98f5d9e9e5ef8373": "Tag",
-  "53f9f2f990176848": "Keep across later turns until undone or replaced",
-  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
-  "8a863d592541d488": "Add status rule",
-  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
   "fa7d4ad3c25e571f": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "6376ba05eace0f70": ["Tråddetaljer: ", ["enabled"], " av ", ["total"], " på"],
@@ -21364,7 +21172,6 @@
   "a85e5014889a9732": "bred full bredd kolumn layout meddelanden inmatningsfält skärm",
   "43641551d79f7e37": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
   "817c75fd131771b6": "anpassa visa dölj panel kort miljö redigerare skript gren pull request git ändringar servrar automatiseringar härkomst användning gränser 5 timmar vecka kvot token kontextfönster",
-  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
   "083607c9731cf2e5": "dev nightly latest kanal grafik pill etikett dölj ingen",
@@ -21451,7 +21258,6 @@
   "d5a157cc8a5c372f": "bekräftelse skrivbordsapp avsluta direkt håll dubbelklicka tryck två gånger",
   "2446344cc0192553": "genererade trådtitlar versionshantering innehåll standardleverantör",
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
-  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
   "57e546f4a6e5972e": "Kommandot t3",
@@ -22398,6 +22204,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtrera miljöer",
   "05df841368f3c7ec": "Vissa miljöer kunde inte rapportera användning",
   "d66fb5526257009b": "Genomsöker…",
   "9e0cde6ba449c59f": "Klar",
@@ -22784,43 +22591,6 @@
   "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
   "2b2b26d531b9208f": [["count"], " parallellt"],
   "fcec2af28d2309e2": [["count"], " körs"],
-  "c05f4c394a075241": [["count"], " with running delegated tasks"],
-  "99e618b6e7f2dc4e": [["count"], " pinned"],
-  "9f1c5b750393ec21": [["count"], " unavailable"],
-  "9dbc798413e2d0e7": [
-    "Archive ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "e3f148e604b53134": "Archive older threads",
-  "2a359fe818884c7d": [
-    "Archive settled threads older than “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "9b3b852c3b96b39d": [
-    "Archive active threads below “",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "”."
-  ],
-  "1748e5dc6599add1": "Section",
-  "946196e49bad6204": "Settled",
-  "2543655df54b5176": "Active",
-  "5932e39f562fbbdf": "Scope",
-  "f2453cd1274b2f1e": "Cutoff",
-  "3c7f549008daad50": "Counting matching threads…",
   "d705a8ecb8581a52": "Frågar dig",
   "59242bf7656eda70": "Pausad",
   "8abb35a2b7c99f0a": "Steg hittills",
@@ -23634,7 +23404,6 @@
   "afa99739f00a3690": "Dela med gäst…",
   "7e902de2e09b5afc": "Väck",
   "232e5d23fb153493": "Arkivera",
-  "a97cdd720e670946": "Archive older than this…",
   "f9849d33b5718e2e": "Lossa",
   "3929694003d683ca": "Ta bort…",
   "fcdec2506ba52c87": "Organisera",
@@ -23859,6 +23628,308 @@
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
   "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "1774ab1bf4f8947d": "Delad panelbredd",
+  "0a29678f5952bd2d": "höger sida panel diff ändringar webbläsare ändra storlek storlek varje alla trådar",
+  "b782e83d7a9d58a7": "Använd samma bredd för högerpanelen i varje tråd. När avstängt behåller varje tråd sin egen bredd.",
+  "73002d07c97d5cdf": "Återställ delad panelbredd till standard",
+  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
+  "ecc1823f3b7b99dc": [["label"], "-konto för ", ["owner"], " på ", ["host"]],
+  "371d90deafc56de4": [["label"], "-konto för ", ["repository"], " på ", ["host"]],
+  "54603e12d94d2b7d": [["label"], "-konto · ", ["environment"]],
+  "d9d03bb9f1e156ab": [["label"], "-konto"],
+  "639231705b9eebf8": "Den valda inloggningen är inte längre inloggad, så standardkontot används.",
+  "cdea84304882e4b6": [
+    "Inloggningen som pull requests i ",
+    ["repository"],
+    " läses och skrivs som. Standard följer ägaren ",
+    ["owner"],
+    " i inställningarna för versionshantering."
+  ],
+  "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Standard",
+  "9074ac3bf0bf490a": [
+    "Den här inloggningen är inte längre inloggad, så ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " använder standardkontot."
+  ],
+  "4e1b110c75783939": "Ta bort åsidosättning",
+  "8c55d525001ecbb6": "Ägare av repon",
+  "4e15e440ba9dc3f5": "Repon",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " är satt på servern, så den åsidosätter det här valet tills den tas bort."
+  ],
+  "aaa9c9ba42349d8f": ["Ta bort åsidosättning för ", ["name"]],
+  "a53fb5c2c4ea1862": "Standardkonto",
+  "db7510b9fd01d062": "Åsidosättningar",
+  "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
+  "1c62629150f90c20": "Alla repon som ägaren har",
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "d7b3ff765acb3b58": "Delivery status",
+  "1d062f0744be08a8": "No project (excluding agent-started)",
+  "94b91221bc8d296a": [["first"], ", ", ["second"]],
+  "0beba6c001b3dbb0": [
+    ["first"],
+    ", ",
+    ["second"],
+    ", and ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more"],
+        "other": [["count"], " more"]
+      }
+    ]
+  ],
+  "081d74a85008c0c3": [
+    ["scope"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
+  "7714a21192051fbd": [["environment"], " (server update required)"],
+  "1c7d3474d4e21ab1": [["environment"], " (read-only connection)"],
+  "b379988bb2cf82b0": [["environment"], " (offline)"],
+  "874b26983fcc0ecf": "Could not count matching threads.",
+  "f815b5f8233c53cf": "Restore archived threads anytime in Settings → Archive.",
+  "6ba95d52f52d7df4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " running thread."],
+        "other": ["Skipped ", ["count"], " running threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "0399e04d579bedb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread with running delegated tasks."],
+        "other": ["Skipped ", ["count"], " threads with running delegated tasks."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "bbf1b4893acf5107": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " pinned thread."],
+        "other": ["Skipped ", ["count"], " pinned threads."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "2a69123d4c0fa36b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread that changed or was already archived."],
+        "other": ["Skipped ", ["count"], " threads that changed or were already archived."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "e25fbeed870d5e19": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skipped ", ["count"], " thread (running, pinned, or unavailable)."],
+        "other": ["Skipped ", ["count"], " threads (running, pinned, or unavailable)."]
+      }
+    ],
+    " Restore archived threads in Settings → Archive."
+  ],
+  "4b6172890cda1538": [
+    "Archived ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    ", but another environment failed"
+  ],
+  "f2326310d961b93b": "Failed to archive older threads",
+  "923cf0bc1e4dba95": ["Detected from the latest message: ", ["label"]],
+  "2cf8c7d6f8692bdb": "Awaiting commit",
+  "da1a0ddf8f0d5cea": "Awaiting push",
+  "6abc1cbbf415daa8": "In review",
+  "568249b1755bec02": "Awaiting merge",
+  "9bdc0dc8141742dd": "Merged",
+  "4a95e7f899920891": "Deployed",
+  "7ff41f0d1e24bc75": "No threads archived",
+  "ea3da7924edacb5a": "View archive",
+  "850d4214424e4ddc": ["Settled before ", ["timestamp"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4d617cd55c21d4ec": "No eligible threads",
+  "af7c3431b07d5ea7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread will be skipped:"],
+        "other": [["count"], " threads will be skipped:"]
+      }
+    ]
+  ],
+  "9d675686afab38bc": "Will archive",
+  "d0ff4099e6940fbe": [
+    "Also archive “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”"
+  ],
+  "91c0956a49c0126b": "By default, this thread stays in the sidebar.",
+  "2a46a1afb87f21e8": "This thread will be archived along with the older ones.",
+  "2bb6bd6e211b1c48": "This thread will stay in the sidebar.",
+  "fb02c302644542ee": "Skipped because this thread is currently running.",
+  "61265b2c98fe3dec": "Skipped because this thread has running delegated tasks.",
+  "83b1ef2ee4780912": "Skipped because pinned threads are kept.",
+  "0bd329de7750c1c2": "This thread cannot be archived right now.",
+  "22842290546b5d97": "Not included from this scope:",
+  "f63471cbac6ac302": "Archived threads can be restored anytime in Settings → Archive.",
+  "2d7cdf1c5ee9f0aa": "Archiving…",
+  "c6e1d4f94545dc5a": "Archive",
+  "cc53b5d390836046": ["Ton i botmeddelande: ", ["emotion"]],
+  "4f5a45f5f3469dc0": "Detaljer om botmeddelande",
+  "c127faa5c8961600": "Flytande bot",
+  "3b04e92a55012223": "Filbilagor stöds inte på den här datorn",
+  "60f75a36070891b8": "Kunde inte byta modell",
+  "a0279170b5df6d6e": "Kunde inte stoppa svaret",
+  "03850edf229c1eec": "Kunde inte ladda upp bilaga",
+  "68e0659cf15860dd": "Kunde inte skicka meddelandet",
+  "0402a1eb52686023": "Steget misslyckades",
+  "57f367d82e573981": "Försök ladda upp igen",
+  "f2c1353fca23ff2e": "Ta bort bilaga",
+  "931ec49529c848d2": "Skriv till Bot",
+  "873ab9a5dea12dd2": "Styr om eller följ upp…",
+  "bb12f5a2deb9981b": "Fråga Bot vad som helst…",
+  "3c211b4c89b32a75": "Stoppa svar",
+  "fc0196d214156705": "Laddar tidigare…",
+  "47b57c49cb008997": "Försök ladda igen",
+  "8dcb6743dc763353": "Senaste",
+  "c934da5324458f35": "Tänker…",
+  "ca65868d3737f6b9": "Kompakt höjd",
+  "a5c3c7ae846ce34d": "Utöka höjd",
+  "d7e4860fa10d2eb3": "Thread status labels",
+  "c6dd3be13244f408": "Choose icon and color",
+  "154c01ebbc3e5f31": "Label color",
+  "fd4d9d5362847d57": "Type or paste any emoji",
+  "1df98bfdf5d604a1": "The selected targets use different message status rules.",
+  "81ed269f5772816d": "Classify each thread's latest message with the text generation model to show icons in the sidebar and labels below the chat.",
+  "0914a44e2f854d92": "Reset message status rules to default",
+  "a375dcd0b23c850d": "Preview",
+  "ab07905570eee0ad": "Status label",
+  "7e45ffe1bac44b84": "Label (e.g. QA needed)",
+  "5e7f95dab80abe99": "Enable status rule",
+  "d6f95f707211d59f": "Move rule up",
+  "29b31c28342cac34": "Move rule down",
+  "4b1614cd5da17e44": "Delete rule",
+  "6fd1ddc45fd13892": "Classification condition",
+  "10c498159f43207d": "Describe in plain language when the latest message matches this status...",
+  "a1e30ff4f3281bf3": "Amber",
+  "d61f4f461829295a": "Blue",
+  "94142df6908eef82": "Purple",
+  "04966f51b4467ebe": "Green",
+  "37f46e293265d0bc": "Red",
+  "172e5ef7ffba9103": "Gray",
+  "c93ad81b5e07e379": "Commit",
+  "84bc86272f3e2c31": "Push",
+  "4ebbe0304e8427d3": "Review",
+  "b19d6077d31940f3": "Merge",
+  "0c63488c3b640c24": "Merged (filled)",
+  "cd5a30958c8bad2a": "Deploy",
+  "7d2292aa4cb457b3": "Deploy (filled)",
+  "65e54a030e1aed6f": "Check",
+  "dbe90db7d959d858": "Clock",
+  "e2596ac777f889ff": "Warning",
+  "6fd99d6187e81ab8": "Test",
+  "ebc8a7f7c73b944c": "Build",
+  "05a669682a0c44b3": "Star",
+  "98f5d9e9e5ef8373": "Tag",
+  "53f9f2f990176848": "Keep across later turns until undone or replaced",
+  "7fe91ae1f7938fb8": "Enter both a label and a condition to save.",
+  "8a863d592541d488": "Add status rule",
+  "95c141cca58d52c5": "Fill in incomplete rules to save changes.",
+  "f98785b7eb29909f": "customize layout sidebar thread row card line branch worktree environment machine project pull request issues delivery review merged deployed commit push merge awaiting pending terminals agents hide move",
+  "34cd98ba30fda647": "delivery status merged deployed review commit push merge icon emoji badge label rule classify latest message",
+  "c05f4c394a075241": [["count"], " with running delegated tasks"],
+  "99e618b6e7f2dc4e": [["count"], " pinned"],
+  "9f1c5b750393ec21": [["count"], " unavailable"],
+  "9dbc798413e2d0e7": [
+    "Archive ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "e3f148e604b53134": "Archive older threads",
+  "2a359fe818884c7d": [
+    "Archive settled threads older than “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "9b3b852c3b96b39d": [
+    "Archive active threads below “",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "”."
+  ],
+  "1748e5dc6599add1": "Section",
+  "946196e49bad6204": "Settled",
+  "2543655df54b5176": "Active",
+  "5932e39f562fbbdf": "Scope",
+  "f2453cd1274b2f1e": "Cutoff",
+  "3c7f549008daad50": "Counting matching threads…",
+  "a97cdd720e670946": "Archive older than this…",
   "74e5c49937a6b79f": "Trådlista",
   "08d7f444b0d7c844": "Dölj trådar som agenter startat",
   "91a89d5cd5293d76": "Visa trådar som agenter startat",

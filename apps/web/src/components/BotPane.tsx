@@ -27,6 +27,7 @@ import { openFloatingBot } from "../floatingBotStore";
 import { updateClientSettings } from "../hooks/useSettings";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { shortcutLabelForCommand } from "../keybindings";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus } from "../lib/workspaceFocus";
@@ -293,7 +294,10 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
         {showOpenInPicker ? (
           <OpenInPicker
             environmentId={environmentId}
-            keybindings={keybindings}
+            openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+              keybindings,
+              "editor.openFavorite",
+            )}
             availableEditors={availableEditors}
             openInCwd={workspaceRoot}
             displayMode="header"

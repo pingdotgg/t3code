@@ -939,7 +939,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                 onToggle={() => setBotInspectorOpen((prev) => !prev)}
               />
             ) : null}
-            <CopyButton text={message.text} size={30} />
+            <CopyButton text={text} size={30} />
             {canQuote && hasText ? (
               <Pressable
                 onPress={() =>
@@ -947,7 +947,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                     environmentId: threadRef.environmentId,
                     threadId: threadRef.threadId,
                     messageId: message.id,
-                    markdown: message.text,
+                    markdown: text,
                     onCite: onQuote,
                   })
                 }
@@ -2156,6 +2156,7 @@ function SentMessageEntry(props: {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const { entry } = props;
   const botMessage = entry.botMessage;
+  const hasText = entry.text.trim().length > 0;
 
   if (botMessage && !botMessage.final) {
     return (
@@ -2186,7 +2187,7 @@ function SentMessageEntry(props: {
     <View layout={SENT_MESSAGE_OUTER}>
       {entry.followsBotUpdate ? <BotUpdateDivider color={theme.border} /> : null}
       <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={entry.text} />
-      {botMessage || canQuote ? (
+      {botMessage || hasText ? (
         <View>
           <View layout={ASSISTANT_META_LAYOUT}>
             {botMessage ? (
@@ -2196,7 +2197,8 @@ function SentMessageEntry(props: {
                 onToggle={() => setInspectorOpen((prev) => !prev)}
               />
             ) : null}
-            {canQuote ? (
+            {hasText ? <CopyButton text={entry.text} size={30} /> : null}
+            {canQuote && hasText ? (
               <Pressable
                 onPress={() =>
                   openQuoteAssistantMessageSheet({

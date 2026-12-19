@@ -11,6 +11,7 @@ import { floatingBotTargetContentSize } from "./lib/floatingBotSpring";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { botTargetAtom } from "./state/bot";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { setFocusedFloatingWindow } from "./threadPopoutStore";
 
 export interface FloatingBotSurface {
   readonly name: string;
@@ -72,6 +73,7 @@ export function focusedFloatingBotWindow(): Window | undefined {
   const win = useFloatingBotStore.getState().surface?.window;
   return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
 }
+setFocusedFloatingWindow(focusedFloatingBotWindow);
 
 function mirrorFloatingBotStyles(child: Document): () => void {
   const copies = new Map<Node, Node>();
