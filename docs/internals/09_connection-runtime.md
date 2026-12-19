@@ -86,3 +86,27 @@ active connections stay manageable without extending the credential's lifetime.
   copy, checked at the write, because another tab can save in between.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
+
+## Socket frame codecs
+
+With the Labs "Compact sync" switch on, a client lists the stream codecs it can decode on its
+socket URL and the server may compress every frame it sends with one of them
+([`socketFrameCodec.ts`](../../packages/shared/src/socketFrameCodec.ts)). permessage-deflate
+stays the default because it costs a client nothing; the codecs cover what it cannot.
+
+- **Some paths lose the extension.** The Nitro Android socket is built without zlib, and a
+  cloudflared quick tunnel was measured dropping the extension offer at Cloudflare's edge, so a
+  T3 Connect socket may carry raw JSON. A codec inside binary frames survives both. The server
+  uses its `deflate` codec only on an upgrade that arrived without the offer: where the extension
+  works, every client already inflates it natively.
+- **zstd pays only where it is decoded natively.** One zstd context per socket sends about a fifth
+  fewer bytes than permessage-deflate for less server CPU, at 3 MiB a socket instead of 0.3. A
+  JavaScript decoder on Hermes costs more time than the bytes save, so a client offers `zstd` only
+  when its platform provides a
+  [`SocketZstdDecoder`](../../packages/client-runtime/src/rpc/socketFrameDecoders.ts). Browsers have
+  no zstd in `DecompressionStream`, so web and desktop offer `deflate`.
+- **Parts first, then the codec.** The server splits a frame into parts and compresses each part
+  as its own frame; the client decodes, then joins. One frame therefore still costs a slow link at
+  most a part, and one compression or decode call never handles more than a part.
+- **A stream cannot skip a frame.** A frame that fails to decode ends the socket, and its codec is
+  not offered again until the app restarts, so a broken decoder costs one reconnect.
