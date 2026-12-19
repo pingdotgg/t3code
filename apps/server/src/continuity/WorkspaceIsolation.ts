@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { ContinuityWorkspaceInfo, RunId, ThreadId } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,7 +44,14 @@ function formatStatFallback(info: FileSystem.File.Info): string {
   return `stat:${String(info.size)}:${String(info.mtime)}`;
 }
 
-function runGitReadOnly(cwd: string, args: ReadonlyArray<string>): Effect.Effect<string, Error> {
+class ContinuityGitReadError extends Data.TaggedError("ContinuityGitReadError")<{
+  readonly cause: unknown;
+}> {}
+
+function runGitReadOnly(
+  cwd: string,
+  args: ReadonlyArray<string>,
+): Effect.Effect<string, ContinuityGitReadError> {
   return Effect.tryPromise({
     try: () =>
       new Promise<string>((resolve, reject) => {
@@ -65,7 +73,7 @@ function runGitReadOnly(cwd: string, args: ReadonlyArray<string>): Effect.Effect
           },
         );
       }),
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    catch: (cause) => new ContinuityGitReadError({ cause }),
   });
 }
 

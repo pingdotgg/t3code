@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   type ThreadContinuityConfig,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,6 +42,10 @@ import * as WorkspaceIsolation from "./WorkspaceIsolation.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-12-19T12:00:00.000Z");
 const PROJECT_ID = ProjectId.make("project-continuity-test");
+
+class TestGitStubError extends Data.TaggedError("TestGitStubError")<{
+  readonly message: string;
+}> {}
 
 function makeHarness(options: { readonly name: string; readonly config?: ThreadContinuityConfig }) {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
@@ -113,7 +118,7 @@ function makeHarness(options: { readonly name: string; readonly config?: ThreadC
     invalidateLocalStatus: () => Effect.void,
     localStatus: () =>
       workingTree.unreadable
-        ? Effect.fail(new Error("index.lock"))
+        ? Effect.fail(new TestGitStubError({ message: "index.lock" }))
         : Effect.succeed({
             isRepo: true,
             hasPrimaryRemote: false,
@@ -1382,7 +1387,8 @@ describe("ThreadContinuityService", () => {
                 repositoryRoot: (cwd: string) => Effect.succeed(cwd),
                 headPath: (cwd: string) => Effect.succeed(`${cwd}/.git/worktrees/wt/HEAD`),
                 invalidateLocalStatus: () => Effect.void,
-                localStatus: () => Effect.fail(new Error("should use real git")),
+                localStatus: () =>
+                  Effect.fail(new TestGitStubError({ message: "should use real git" })),
               } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
             ),
           ),

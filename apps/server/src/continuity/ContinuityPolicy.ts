@@ -51,22 +51,6 @@ export function normalizeScopePath(raw: string): string | null {
   return normalized;
 }
 
-export function isPathWithinAllowedPaths(
-  filePath: string,
-  allowedPaths: ReadonlyArray<string>,
-): boolean {
-  const normFile = normalizeScopePath(filePath);
-  if (normFile === null) return false;
-  for (const rawAllowed of allowedPaths) {
-    const normAllowed = normalizeScopePath(rawAllowed);
-    if (normAllowed === null) continue;
-    if (normFile === normAllowed || normFile.startsWith(`${normAllowed}/`)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Matches verbatim paths emitted by Git without trimming or rewriting backslashes. */
 export function isGitPathWithinAllowedPaths(
   gitPath: string,
