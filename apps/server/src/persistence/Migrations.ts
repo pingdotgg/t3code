@@ -487,7 +487,8 @@ const migrationEntries = [
     "PendingMergeBackTransferIndex",
     () => import("./Migrations/166_PendingMergeBackTransferIndex.ts"),
   ],
-  [167, "SearchPinnedDelegates", () => import("./Migrations/167_SearchPinnedDelegates.ts")],
+  [167, "RemoteDelegatedTaskIndex", () => import("./Migrations/167_RemoteDelegatedTaskIndex.ts")],
+  [168, "SearchPinnedDelegates", () => import("./Migrations/168_SearchPinnedDelegates.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
