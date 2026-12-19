@@ -16,7 +16,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as UserMessage from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShellSelector } from "../../state/entities";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironmentLabel } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -639,10 +639,10 @@ function UserTimelineRow({
   const senderLabel =
     senderTitle || gt("Agent", { $context: "sender of a message from another agent" });
   // Only an environment this client is connected to can open the sender's thread there.
-  const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
+  const linkedSenderEnvironmentId = row.message.linkedSender?.environmentId ?? null;
+  const hasLinkedSenderEnvironment = useEnvironmentLabel(linkedSenderEnvironmentId) !== null;
   const canOpenSender =
-    senderRef !== null &&
-    (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+    senderRef !== null && (linkedSenderEnvironmentId === null || hasLinkedSenderEnvironment);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const revertTurnCount = row.revertTurnCount;
