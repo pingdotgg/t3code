@@ -17598,3 +17598,220 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+const addSettledTurns = Effect.fn("addSettledTurns")(function* (
+  name: string,
+  threadId: ThreadId,
+  ordinals: ReadonlyArray<number>,
+) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const created = yield* DateTime.now;
+  const providerThreadId = ProviderThreadId.make(`provider-thread:${name}`);
+  for (const ordinal of ordinals) {
+    const at = DateTime.add(created, { seconds: ordinal });
+    const runId = RunId.make(`run:${name}:${ordinal}`);
+    const nodeId = NodeId.make(`node:${name}:${ordinal}`);
+    const attemptId = RunAttemptId.make(`attempt:${name}:${ordinal}`);
+    const messageId = MessageId.make(`message:${name}:${ordinal}`);
+    const authored = { createdBy: "user", creationSource: "web" } as const;
+    const base = { threadId, runId, nodeId, driver, occurredAt: at } as const;
+    yield* store.apply({
+      ...base,
+      id: EventId.make(`event:${name}:run-${ordinal}`),
+      type: "run.created",
+      providerInstanceId,
+      payload: {
+        id: runId,
+        threadId,
+        ordinal,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: messageId,
+        rootNodeId: nodeId,
+        activeAttemptId: attemptId,
+        status: "completed",
+        requestedAt: at,
+        startedAt: at,
+        completedAt: at,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    yield* store.apply({
+      ...base,
+      id: EventId.make(`event:${name}:attempt-${ordinal}`),
+      type: "run-attempt.created",
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId: null,
+        reason: "initial",
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+      },
+    });
+    yield* store.apply({
+      ...base,
+      id: EventId.make(`event:${name}:node-${ordinal}`),
+      type: "node.updated",
+      payload: {
+        id: nodeId,
+        threadId,
+        runId,
+        rootNodeId: nodeId,
+        parentNodeId: null,
+        kind: "root_turn",
+        status: "completed",
+        countsForRun: true,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: at,
+        completedAt: at,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make(`event:${name}:turn-${ordinal}`),
+      type: "provider-turn.updated",
+      threadId,
+      nodeId,
+      driver,
+      occurredAt: at,
+      payload: {
+        id: ProviderTurnId.make(`turn:${name}:${ordinal}`),
+        providerThreadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal,
+        status: "completed",
+        startedAt: at,
+        completedAt: at,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make(`event:${name}:message-${ordinal}`),
+      type: "message.updated",
+      threadId,
+      runId,
+      occurredAt: at,
+      payload: {
+        ...authored,
+        id: messageId,
+        threadId,
+        runId,
+        nodeId,
+        role: "user",
+        text: `Prompt ${ordinal}`,
+        attachments: [],
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+    });
+    yield* store.apply({
+      ...base,
+      id: EventId.make(`event:${name}:prompt-${ordinal}`),
+      type: "turn-item.updated",
+      payload: {
+        ...authored,
+        id: TurnItemId.make(`item:${name}:prompt-${ordinal}`),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: ordinal * 10,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "user_message",
+        messageId,
+        inputIntent: "turn_start",
+        text: `Prompt ${ordinal}`,
+        attachments: [],
+      },
+    });
+    yield* store.apply({
+      id: EventId.make(`event:${name}:checkpoint-${ordinal}`),
+      type: "checkpoint.captured",
+      threadId,
+      occurredAt: at,
+      payload: {
+        id: CheckpointId.make(`checkpoint:${name}:${ordinal}`),
+        threadId,
+        scopeId: CheckpointScopeId.make(`scope:${name}:root`),
+        runId,
+        nodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope: ordinal,
+        appRunOrdinal: ordinal,
+        ref: CheckpointRef.make(`refs/t3/${name}/${ordinal}`),
+        status: "ready",
+        files: [],
+        capturedAt: at,
+      },
+    });
+  }
+});
+
+// The window keeps a handful of attempts, provider turns and checkpoints, so
+// settled ones far below it must not be read to find them.
+it.effect("opening a long thread costs the same however many settled turns lie below it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const name = "long-open";
+    const threadId = yield* addRolledBackRecoveryCandidate(name);
+    yield* addSettledTurns(
+      name,
+      threadId,
+      Array.from({ length: 600 }, (_, i) => i + 2),
+    );
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const snapshot = yield* store
+      .getThreadSnapshotWindow(threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        deferWork: "turn",
+        detachPrompt: true,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+      })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+    assert.isAtMost(snapshot.projection.checkpoints.length, 20);
+    const path = "file:/long-open-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const steps = () =>
+      statements.reduce((total, [query, params]) => {
+        const statement = copy.prepare(query);
+        statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return total + statement.stat("vmStep");
+      }, 0);
+    const withHistory = steps();
+    const oldRuns = `SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE thread_id = '${threadId}' AND ordinal BETWEEN 2 AND 500`;
+    copy.exec(`
+      DELETE FROM orchestration_v2_projection_provider_turns WHERE node_id IN (
+        SELECT node_id FROM orchestration_v2_projection_nodes WHERE run_id IN (${oldRuns}));
+      DELETE FROM orchestration_v2_projection_run_attempts WHERE run_id IN (${oldRuns});
+      DELETE FROM orchestration_v2_projection_checkpoints WHERE run_id IN (${oldRuns});`);
+    assert.isAtMost(withHistory, steps() * 1.1);
+  }).pipe(Effect.provide(layerTest)),
+);
