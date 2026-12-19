@@ -1,6 +1,9 @@
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
+  AUTO_SETTLE_DAYS_RANGE,
+  AUTO_SETTLE_DEFAULT_DAYS,
+  parseAutoSettleDays,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -10,7 +13,6 @@ import {
   AuthSettingsWriteScope,
   codexMcpToolApprovalKey,
   BranchNamingMode,
-  DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -39,7 +41,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -184,8 +186,6 @@ const BRANCH_NAMING_MODES: Readonly<
     description: msg("Generate the complete name with no added prefix or suffix."),
   },
 };
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -758,9 +758,26 @@ export function ServerSettingsScreen() {
                   title={m(msg("Auto-settle inactive threads"))}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
-                  onChange={(value) =>
-                    write({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-                  }
+                  onChange={async (value) => {
+                    if (!value) {
+                      write({ sidebarAutoSettleAfterDays: null });
+                      return;
+                    }
+                    const title = m(msg("Days before auto-settle"));
+                    const draft = await prompt({
+                      title,
+                      message: AUTO_SETTLE_DAYS_RANGE,
+                      initialValue: String(AUTO_SETTLE_DEFAULT_DAYS),
+                      confirmText: m(msg("Save")),
+                    });
+                    if (draft === undefined) return;
+                    const days = parseAutoSettleDays(draft);
+                    if (days === null) {
+                      alert(title, AUTO_SETTLE_DAYS_RANGE);
+                      return;
+                    }
+                    write({ sidebarAutoSettleAfterDays: days });
+                  }}
                 />
                 {afterDays !== null ? (
                   <View
