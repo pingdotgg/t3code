@@ -979,11 +979,13 @@ describe("the rotation choice is stable for any small pool", () => {
         for (const pool of [[a, b], ...thirdSpecs.map((c) => [a, b, c])]) {
           for (let selectedIndex = 0; selectedIndex < pool.length; selectedIndex++) {
             const { first, pick } = run(pool, selectedIndex);
-            const context = JSON.stringify({ pool, selectedIndex, first });
-            expect(expected(selectedIndex, pool).has(first), `not a best account ${context}`).toBe(
-              true,
-            );
-            expect(pick(first), `unstable ${context}`).toBe(first);
+            if (!expected(selectedIndex, pool).has(first)) {
+              expect.fail(`not a best account ${JSON.stringify({ pool, selectedIndex, first })}`);
+            }
+            const second = pick(first);
+            if (second !== first) {
+              expect.fail(`unstable ${JSON.stringify({ pool, selectedIndex, first, second })}`);
+            }
             cases++;
           }
         }
