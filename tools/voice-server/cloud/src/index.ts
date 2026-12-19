@@ -30,7 +30,17 @@ import {
 } from "./domain/jobs.ts";
 import { finishTranscript } from "./domain/transcript.ts";
 import type { AnalyticsBinding } from "@gils/analytics/worker";
-import { ANALYTICS_BASE, forwardAnalytics } from "./analytics.ts";
+import { forwardAnalytics } from "./analytics.ts";
+import {
+  accessLine,
+  decide,
+  errorLine,
+  DEVICE_ROUTES,
+  matchRoute,
+  ROUTES,
+  type Actor,
+  type Match,
+} from "./access.ts";
 
 interface Env {
   AI?: Ai;
@@ -52,7 +62,11 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const bad = (error: string, status = 400) => json({ error }, status);
 
-type Budget = { readonly day: string; readonly usedSeconds: number; readonly capSeconds: number };
+type Budget = {
+  readonly day: string;
+  readonly usedSeconds: number;
+  readonly capSeconds: number;
+};
 
 /**
  * One instance holds the day's booked seconds and the vocabulary. A Durable Object runs one
@@ -351,7 +365,11 @@ export class Ledger extends DurableObject<Env> {
         `SELECT revision, author, saved_at FROM vocabulary ORDER BY revision DESC`,
       )
       .toArray()
-      .map((row) => ({ revision: row.revision, author: row.author, savedAt: row.saved_at }));
+      .map((row) => ({
+        revision: row.revision,
+        author: row.author,
+        savedAt: row.saved_at,
+      }));
   }
 }
 
@@ -361,7 +379,10 @@ async function sha256(text: string): Promise<string> {
 }
 
 let parsedTokens:
-  | { readonly raw: string | undefined; readonly tokens: ReadonlyMap<string, HostToken> }
+  | {
+      readonly raw: string | undefined;
+      readonly tokens: ReadonlyMap<string, HostToken>;
+    }
   | undefined;
 
 /**
@@ -374,7 +395,10 @@ async function findHost(header: string | null, env: Env): Promise<HostToken | un
   if (!token) return undefined;
   let parsed = parsedTokens;
   if (!parsed || parsed.raw !== env.HOST_TOKEN_HASHES) {
-    parsed = { raw: env.HOST_TOKEN_HASHES, tokens: parseHostTokens(env.HOST_TOKEN_HASHES) };
+    parsed = {
+      raw: env.HOST_TOKEN_HASHES,
+      tokens: parseHostTokens(env.HOST_TOKEN_HASHES),
+    };
     parsedTokens = parsed;
   }
   return parsed.tokens.get(await sha256(token));
@@ -388,7 +412,11 @@ type WhisperInput = {
 };
 
 type WhisperResult =
-  | { readonly ok: true; readonly recognition: Recognition; readonly budget: Budget }
+  | {
+      readonly ok: true;
+      readonly recognition: Recognition;
+      readonly budget: Budget;
+    }
   | {
       readonly ok: false;
       readonly error: Refusal;
@@ -422,7 +450,12 @@ async function runWhisper(
       ...(input.prompt ? { initial_prompt: input.prompt } : {}),
     });
   } catch (error) {
-    return { ok: false, error: "ai-failed", status: 502, detail: String(error).slice(0, 300) };
+    return {
+      ok: false,
+      error: "ai-failed",
+      status: 502,
+      detail: String(error).slice(0, 300),
+    };
   }
   const recognition = toRecognition(output);
   const extra = shortfall(input.seconds, recognition.duration);
@@ -430,7 +463,12 @@ async function runWhisper(
   return { ok: true, recognition, budget: await ledger.budget(day, cap) };
 }
 
-type TranscribeBody = { audio?: unknown; seconds?: unknown; language?: unknown; prompt?: unknown };
+type TranscribeBody = {
+  audio?: unknown;
+  seconds?: unknown;
+  language?: unknown;
+  prompt?: unknown;
+};
 
 async function transcribe(
   request: Request,
@@ -544,9 +582,6 @@ async function transcribeUpload(
   );
 }
 
-const JOB_PATH = /^\/v1\/jobs\/([^/]+)(\/ack|\/retry|\/claim|\/send)?$/;
-const LIVE_PATH = /^\/v1\/live\/[^/]+$/;
-
 /** A phone with its device token, speaking the job calls of a host's voice service. */
 async function deviceRoute(
   request: Request,
@@ -554,136 +589,193 @@ async function deviceRoute(
   ctx: ExecutionContext,
   ledger: DurableObjectStub<Ledger>,
   deviceId: string,
-  path: string,
+  match: Match,
 ): Promise<Response> {
-  const method = request.method;
-  if (method === "GET" && path === "/v1/info") return json({ environmentId: "cloud" });
-  // No live preview here: the upload then always starts at the first byte.
-  if (LIVE_PATH.test(path)) return bad("not-found", 404);
-  const match = JOB_PATH.exec(path);
-  const id = match?.[1];
-  if (!id || !isValidJobId(id)) return bad("not-found", 404);
-  const action = match?.[2];
+  const action = match.route.action;
+  const id = match.param ?? "";
   const now = Date.now();
-  if (method === "PUT" && !action) {
-    const length = Number(request.headers.get("content-length") ?? 0);
-    if (length > MAX_DIRECT_AUDIO_BYTES + 300 * 1024) {
-      // Read as accepted, so the phone's upload stops retrying; the job sends it to a host.
-      const begun = await ledger.beginJob(deviceId, id, null, estimatedSeconds(length), now);
-      const job = begun.started
-        ? await ledger.finishJob(
-            deviceId,
-            id,
-            {
-              status: "failed",
-              transcript: null,
-              heldTranscript: null,
-              lastError: REFUSAL_MESSAGES["too-large"],
-              elsewhere: true,
-            },
-            now,
-          )
-        : begun.job;
-      return json(publicJob(job ?? begun.job, now), 201);
+  if (action !== "job.info" && !isValidJobId(id)) return bad("not-found", 404);
+  switch (action) {
+    case "job.info":
+      return json({ environmentId: "cloud" });
+    case "job.upload":
+      return uploadJob(request, env, ctx, ledger, deviceId, id, now);
+    case "job.read":
+    // Nothing here sends a message, so there is nothing to keep from sending.
+    case "job.claim": {
+      const job = await ledger.job(deviceId, id);
+      return job ? json(publicJob(job, now)) : bad("not-found", 404);
     }
-    const upload = splitUpload(new Uint8Array(await request.arrayBuffer()));
-    if (!upload) return bad("invalid-upload");
-    const begun = await ledger.beginJob(
-      deviceId,
-      id,
-      upload.meta.speaker,
-      estimatedSeconds(upload.audio.length),
-      now,
-    );
-    if (!begun.started) return json(publicJob(begun.job, now), 200);
-    const running = transcribeUpload(env, ledger, deviceId, id, upload.audio, upload.meta.language);
-    // A phone that drops the connection still finds the words when it asks again.
-    ctx.waitUntil(running.catch(() => {}));
-    const job = await running;
-    return json(publicJob(job ?? begun.job, Date.now()), 201);
+    case "job.ack":
+      await ledger.forgetJob(deviceId, id);
+      return json({ ok: true });
+    case "job.retry": {
+      const job = await ledger.retryJob(deviceId, id, now);
+      return job ? json(publicJob(job, now)) : bad("not-found", 404);
+    }
+    default:
+      return bad("not-found", 404);
   }
-  if (method === "GET" && !action) {
-    const job = await ledger.job(deviceId, id);
-    return job ? json(publicJob(job, now)) : bad("not-found", 404);
-  }
-  if (method === "POST" && action === "/ack") {
-    await ledger.forgetJob(deviceId, id);
-    return json({ ok: true });
-  }
-  if (method === "POST" && action === "/retry") {
-    const job = await ledger.retryJob(deviceId, id, now);
-    return job ? json(publicJob(job, now)) : bad("not-found", 404);
-  }
-  // Nothing here sends a message, so there is nothing to keep from sending.
-  if (method === "POST" && action === "/claim") {
-    const job = await ledger.job(deviceId, id);
-    return job ? json(publicJob(job, now)) : bad("not-found", 404);
-  }
-  if (method === "POST" && action === "/send") return bad("not-found", 404);
-  return bad("method-not-allowed", 405);
 }
 
-async function route(request: Request, env: Env, host: HostToken, path: string): Promise<Response> {
-  const ledger = env.LEDGER.get(env.LEDGER.idFromName("ledger"));
-  const method = request.method;
-  if (method === "POST" && path === "/v1/devices") {
-    const token = newDeviceToken();
-    const label = parseDeviceLabel(await request.json().catch(() => null));
-    const device = await ledger.createDevice(await sha256(token), label, host.host, Date.now());
-    return json({ ...device, token }, 201);
+async function uploadJob(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  ledger: DurableObjectStub<Ledger>,
+  deviceId: string,
+  id: string,
+  now: number,
+): Promise<Response> {
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > MAX_DIRECT_AUDIO_BYTES + 300 * 1024) {
+    // Read as accepted, so the phone's upload stops retrying; the job sends it to a host.
+    const begun = await ledger.beginJob(deviceId, id, null, estimatedSeconds(length), now);
+    const job = begun.started
+      ? await ledger.finishJob(
+          deviceId,
+          id,
+          {
+            status: "failed",
+            transcript: null,
+            heldTranscript: null,
+            lastError: REFUSAL_MESSAGES["too-large"],
+            elsewhere: true,
+          },
+          now,
+        )
+      : begun.job;
+    return json(publicJob(job ?? begun.job, now), 201);
   }
-  if (method === "GET" && path === "/v1/devices") return json({ devices: await ledger.devices() });
-  const deviceId = /^\/v1\/devices\/([0-9a-f-]{36})$/.exec(path)?.[1];
-  if (method === "DELETE" && deviceId) {
-    return (await ledger.revokeDevice(deviceId, Date.now()))
-      ? json({ ok: true })
-      : bad("not-found", 404);
+  const upload = splitUpload(new Uint8Array(await request.arrayBuffer()));
+  if (!upload) return bad("invalid-upload");
+  const begun = await ledger.beginJob(
+    deviceId,
+    id,
+    upload.meta.speaker,
+    estimatedSeconds(upload.audio.length),
+    now,
+  );
+  if (!begun.started) return json(publicJob(begun.job, now), 200);
+  const running = transcribeUpload(env, ledger, deviceId, id, upload.audio, upload.meta.language);
+  // A phone that drops the connection still finds the words when it asks again.
+  ctx.waitUntil(running.catch(() => {}));
+  const job = await running;
+  return json(publicJob(job ?? begun.job, Date.now()), 201);
+}
+
+async function hostRoute(
+  request: Request,
+  env: Env,
+  ledger: DurableObjectStub<Ledger>,
+  host: Extract<Actor, { kind: "host" }>,
+  match: Match,
+): Promise<Response> {
+  switch (match.route.action) {
+    case "device.issue": {
+      const token = newDeviceToken();
+      const label = parseDeviceLabel(await request.json().catch(() => null));
+      const device = await ledger.createDevice(await sha256(token), label, host.host, Date.now());
+      return json({ ...device, token }, 201);
+    }
+    case "device.list":
+      return json({ devices: await ledger.devices() });
+    case "device.revoke":
+      return match.param && (await ledger.revokeDevice(match.param, Date.now()))
+        ? json({ ok: true })
+        : bad("not-found", 404);
+    case "transcribe":
+      return transcribe(request, env, ledger);
+    case "analytics.forward":
+      return (await forwardAnalytics(request, env.ANALYTICS)) ?? bad("not-found", 404);
+    case "budget.read": {
+      const day = utcDay(Date.now());
+      // `days` came later (claude-watchdog#75, the Zentrale charts them); older readers ignore it.
+      const [budget, days] = await Promise.all([
+        ledger.budget(day, parseCap(env.DAILY_CAP_SECONDS)),
+        ledger.earlierDays(day),
+      ]);
+      return json({ ...budget, days });
+    }
+    case "vocabulary.read":
+      return json(await ledger.vocabulary());
+    case "vocabulary.history": {
+      if (match.param === "history") return json({ revisions: await ledger.history() });
+      const stored = await ledger.vocabulary(Number(match.param));
+      return stored ? json(stored) : bad("not-found", 404);
+    }
+    case "vocabulary.write": {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!body || typeof body.baseRevision !== "number") return bad("baseRevision");
+      const next = parseVocabulary(body);
+      if (typeof next === "string") return bad(next);
+      const saved = await ledger.saveVocabulary(body.baseRevision, next, parseAuthor(body.author));
+      return json(saved.current, saved.ok ? 200 : 409);
+    }
+    default:
+      return bad("not-found", 404);
   }
-  if (method === "POST" && path === "/v1/transcribe") return transcribe(request, env, ledger);
-  if (path.startsWith(`${ANALYTICS_BASE}/`))
-    return (await forwardAnalytics(request, env.ANALYTICS)) ?? bad("not-found", 404);
-  if (method === "GET" && path === "/v1/budget") {
-    const day = utcDay(Date.now());
-    // `days` came later (claude-watchdog#75, the Zentrale charts them); older readers ignore it.
-    const [budget, days] = await Promise.all([
-      ledger.budget(day, parseCap(env.DAILY_CAP_SECONDS)),
-      ledger.earlierDays(day),
-    ]);
-    return json({ ...budget, days });
+}
+
+/** Builds the actor from the request's credentials; nothing else in the request names one. */
+async function resolveActor(
+  path: string,
+  request: Request,
+  env: Env,
+  ledger: DurableObjectStub<Ledger>,
+): Promise<{
+  readonly actor: Actor;
+  readonly routes: typeof ROUTES;
+  readonly rest: string;
+}> {
+  const device = splitDevicePath(path);
+  if (device) {
+    const deviceId = await ledger.deviceFor(await sha256(device.token), Date.now());
+    return {
+      actor: deviceId ? { kind: "device", deviceId } : { kind: "anon" },
+      routes: DEVICE_ROUTES,
+      rest: device.rest,
+    };
   }
-  if (method === "GET" && path === "/v1/vocabulary") return json(await ledger.vocabulary());
-  if (method === "GET" && path === "/v1/vocabulary/history")
-    return json({ revisions: await ledger.history() });
-  const revision = /^\/v1\/vocabulary\/([0-9]+)$/.exec(path)?.[1];
-  if (method === "GET" && revision) {
-    const stored = await ledger.vocabulary(Number(revision));
-    return stored ? json(stored) : bad("not-found", 404);
-  }
-  if (method === "PUT" && path === "/v1/vocabulary") {
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body || typeof body.baseRevision !== "number") return bad("baseRevision");
-    const next = parseVocabulary(body);
-    if (typeof next === "string") return bad(next);
-    const saved = await ledger.saveVocabulary(body.baseRevision, next, parseAuthor(body.author));
-    return json(saved.current, saved.ok ? 200 : 409);
-  }
-  return bad("not-found", 404);
+  const host = await findHost(request.headers.get("authorization"), env);
+  return {
+    actor: host ? { kind: "host", host: host.host, role: host.role } : { kind: "anon" },
+    routes: ROUTES,
+    rest: path,
+  };
 }
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if (path === "/health") return json({ ok: true });
-    const device = splitDevicePath(path);
-    if (device) {
-      const ledger = env.LEDGER.get(env.LEDGER.idFromName("ledger"));
-      const deviceId = await ledger.deviceFor(await sha256(device.token), Date.now());
-      // 401 makes the phone ask a host for a new token.
-      if (!deviceId) return bad("unauthorized", 401);
-      return deviceRoute(request, env, ctx, ledger, deviceId, device.rest);
+    const ledger = env.LEDGER.get(env.LEDGER.idFromName("ledger"));
+    let actor: Actor = { kind: "anon" };
+    let match: Match | null = null;
+    try {
+      const resolved =
+        path === "/health"
+          ? { actor, routes: ROUTES, rest: path }
+          : await resolveActor(path, request, env, ledger);
+      actor = resolved.actor;
+      match = matchRoute(resolved.routes, request.method, resolved.rest);
+      const decision = decide(actor, match);
+      const line = accessLine(actor, match, decision, request.method);
+      if (line) console.log(JSON.stringify(line));
+      if (!decision.allow || !match) {
+        return decision.allow
+          ? bad("not-found", 404)
+          : bad(decision.status === 401 ? "unauthorized" : "not-found", decision.status);
+      }
+      if (match.route.action === "health.read") return json({ ok: true });
+      if (actor.kind === "device") {
+        return await deviceRoute(request, env, ctx, ledger, actor.deviceId, match);
+      }
+      if (actor.kind === "host") return await hostRoute(request, env, ledger, actor, match);
+      return bad("not-found", 404);
+    } catch (error) {
+      // Invocation logs are off (wrangler.jsonc), so a failure is logged here, without its URL.
+      console.log(JSON.stringify(errorLine(actor, match, request.method, error)));
+      return bad("internal", 500);
     }
-    const host = await findHost(request.headers.get("authorization"), env);
-    if (!host) return bad("unauthorized", 401);
-    return route(request, env, host, path);
   },
 } satisfies ExportedHandler<Env>;
