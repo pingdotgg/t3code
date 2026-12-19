@@ -664,6 +664,19 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["    t.exs:4: (file)", "t.exs:4"],
+    ["    foo.ex:3: Foo.run/1", "foo.ex:3"],
+  ])("opens the Elixir script in the stack frame %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toContainEqual({
+      kind: "path",
+      text,
+      start,
+      end: start + text.length,
+    });
+  });
+
+  it.each([
     ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
     ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
     ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
