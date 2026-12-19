@@ -95,6 +95,19 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
+diff --git a/dist/NodeFileSystem.js b/dist/NodeFileSystem.js
+--- a/dist/NodeFileSystem.js
++++ b/dist/NodeFileSystem.js
+@@ -42,7 +42,8 @@
+ const bigintToNumberOption = value => Option.flatMap(Option.fromNullishOr(value), BI.toNumber);
+ // Node fills bigint stats from a BigInt64Array, so unsigned 64-bit values such
+ // as dev_t and ino_t at or above 2^63 are reported as negative.
+-const toUint64 = value => BigInt.asUintN(64, value);
++// Electron 43 returns numbers for ASAR entries even with bigint: true.
++const toUint64 = value => BigInt.asUintN(64, BigInt(value));
+ const toUint64Option = value => Option.map(Option.fromNullishOr(value), toUint64);
+ // fs.write ignores bigint positions.
+ const positionToNumber = (position, method) => Effect.try({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
 index aa481514522573c3d707c362e8bce49ac43af1fa..e20e49e4cdd26feefe52a28bc5e293a5bb259ebb 100644
 --- a/dist/internal/proxyProcess.js
