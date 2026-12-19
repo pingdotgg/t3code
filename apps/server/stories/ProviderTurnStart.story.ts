@@ -250,7 +250,7 @@ const scripted = Story.make({
   name: "provider-turn-start-errors",
   providers: { codex: { scriptOpenSession: true, scriptResumeThread: true } },
 });
-const retryDelays = [100, 200, 400, 800].map(Duration.millis);
+const writerRetryDelays = [5, 10, 20, 30].map(Duration.seconds);
 
 const openError = (requiresSignIn = false) =>
   Story.fail(
@@ -334,7 +334,7 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
-  it.effect("[PR #21045] does not replace a native conversation held by another client", () => {
+  it.effect("[#37166, PR #21045] retries a blocked send once on the original thread", () => {
     const thread = Thread.ref("native-in-use");
     const detail = "This conversation is open in another Codex client.";
     const held = [
@@ -366,7 +366,7 @@ describe("Regressions: Provider turn startup", () => {
       Story.call(Provider.openSession, { threadId: thread }),
       Story.succeed(Provider.openSession),
       held,
-      ...retryDelays.map((delay) => [Story.advance(delay), ...held]),
+      ...writerRetryDelays.map((delay) => [Story.advance(delay), ...held]),
       Story.runs(thread, ["completed", "failed"]),
       Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
         assert.deepEqual(
@@ -374,8 +374,21 @@ describe("Regressions: Provider turn startup", () => {
           [`native:codex:${thread}`],
         );
         assert.isEmpty(contextHandoffs);
-        assert.equal(turnItems.findLast((item) => item.type === "error")?.failure?.message, detail);
+        const failure = turnItems.findLast((item) => item.type === "error")?.failure;
+        assert.equal(failure?.message, detail);
+        assert.equal(failure?.code, "provider_thread_in_use");
       }),
+
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.resumeThread, {
+        threadId: thread,
+        nativeThreadId: `native:codex:${thread}`,
+      }),
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, "Continue here"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Next message")),
+      Story.turnStarts(thread, "Next message"),
     );
   });
 
