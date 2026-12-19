@@ -4623,9 +4623,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
-  if (openAnchorMessageId === undefined && props.feed.length > 0) {
+  if (openAnchorMessageId === undefined && props.feed.length > 0 && !positionMemory.restoring) {
     const lastUserMessage =
-      props.openAtLastUserMessage && !props.jumpToMessageId && !positionMemory.restoring
+      props.openAtLastUserMessage && !props.jumpToMessageId && !positionMemory.restored
         ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);

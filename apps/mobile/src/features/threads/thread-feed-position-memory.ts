@@ -70,10 +70,11 @@ export function useThreadFeedPositionMemory(input: {
   const [opening, setOpening] = useState(() => ({
     threadKey,
     position: enabled ? leftPosition(threadKey) : null,
+    restored: false,
   }));
   const target = opening.threadKey === threadKey ? opening.position : null;
   // What overrode the opening owns it for good; the feed must not return here after it.
-  if (target !== null && overridden) setOpening({ threadKey, position: null });
+  if (target !== null && overridden) setOpening({ threadKey, position: null, restored: false });
   const left = useRef<{
     readonly threadKey: string;
     readonly position: ThreadFeedPosition | null;
@@ -88,7 +89,7 @@ export function useThreadFeedPositionMemory(input: {
       if (finished) return;
       finished = true;
       clearTimeout(giveUp);
-      setOpening({ threadKey, position: null });
+      setOpening({ threadKey, position: null, restored });
       onSettled(restored);
     };
     // A scroll that never settles must not leave the feed hidden.
@@ -127,6 +128,8 @@ export function useThreadFeedPositionMemory(input: {
   return {
     /** The feed still has to scroll to the remembered row. */
     restoring: target !== null && !overridden,
+    /** The feed opened at the remembered row, so no other opening applies. */
+    restored: opening.threadKey === threadKey && opening.restored,
     /** Call on scroll once the feed is shown. */
     remember: () => {
       if (!enabled) return;
