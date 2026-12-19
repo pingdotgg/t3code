@@ -3973,3 +3973,62 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter quota cooldown", () => {
+  it.effect(
+    "emits a pool-scoped modelCooldown when an Antigravity turn hits quota with a reset time",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-quota-pool-");
+        const instanceId = ProviderInstanceId.make("antigravity-test");
+        const quotaError =
+          'RESOURCE_EXHAUSTED (code 429): {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetTimeStamp":"2026-12-20T13:49:56Z"}}]}}';
+        const agy = yield* openAgyHarness({
+          instanceId,
+          profileDirectory: profile.dir,
+          modelSelection: { instanceId, model: "claude-opus-5-5" },
+          runtime: {
+            configOptions: [
+              {
+                id: "model",
+                name: "Model",
+                category: "model",
+                type: "select",
+                currentValue: "claude-opus-5-5",
+                options: [
+                  { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+                  { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+                ],
+              },
+            ],
+            models: {
+              currentModelId: "claude-opus-5-5",
+              availableModels: [
+                { modelId: "gemini-4-neon", name: "Gemini 4 Neon" },
+                { modelId: "claude-opus-5-5", name: "Claude Opus 5.5" },
+              ],
+            },
+            onPrompt: () =>
+              profile
+                .appendStep(17, 1, quotaError)
+                .pipe(Effect.as({ stopReason: "refusal" as const })),
+          },
+        });
+
+        yield* agy.thread.turn("build ui kit", {
+          modelSelection: { instanceId, model: "claude-opus-5-5" },
+        });
+        const terminal = agy.harness.eventsOf("turn.terminal")[0];
+        assert.isDefined(terminal);
+        if (terminal.status !== "failed") {
+          assert.fail(`Expected failed turn.terminal, got ${terminal.status}`);
+        }
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.resetAt, "2026-12-20T13:49:56.000Z");
+        assert.deepEqual(terminal.modelCooldown, {
+          resetAt: "2026-12-20T13:49:56.000Z",
+          windowId: "3p-",
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+});

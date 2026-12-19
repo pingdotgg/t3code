@@ -487,6 +487,17 @@ export interface AcpAdapterFlavor {
     readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
   }) => Effect.Effect<ReadonlyArray<EffectAcpSchema.ContentBlock>, EffectAcpErrors.AcpError>;
   readonly promptFailure?: (cause: unknown) => OrchestrationV2ProviderFailure | undefined;
+  readonly modelCooldownForFailure?: (input: {
+    readonly failure: OrchestrationV2ProviderFailure;
+    readonly model: string;
+    readonly appliedModel: string | undefined;
+  }) =>
+    | {
+        readonly resetAt: string | null;
+        readonly windowId?: string | undefined;
+        readonly accountResetAt?: string | null | undefined;
+      }
+    | undefined;
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
@@ -11710,6 +11721,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (followsAgentWorkState &&
                 rootSessionId !== null &&
                 hasWorkingDescendant(rootSessionId)));
+          const terminalFailure = failure ?? makeProviderFailure({ class: "provider_error" });
+          const modelCooldown =
+            settledStatus === "failed" && flavor.modelCooldownForFailure
+              ? flavor.modelCooldownForFailure({
+                  failure: terminalFailure,
+                  model: executedModel ?? context.input.modelSelection.model,
+                  appliedModel: (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models
+                    ?.currentModelId,
+                })
+              : undefined;
           yield* emitProviderEvent(
             settledStatus === "failed"
               ? {
@@ -11724,7 +11745,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ),
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
-                  failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  failure: terminalFailure,
+                  ...(modelCooldown === undefined ? {} : { modelCooldown }),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {

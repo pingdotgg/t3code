@@ -3,10 +3,12 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
@@ -21,12 +23,15 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -184,6 +189,292 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "an Antigravity third-party quota cooldown blocks 3p subagents without stalling Gemini subagents",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const nowMs = Date.parse("2026-12-18T00:20:17.000Z");
+      const resetAt = "2026-12-20T13:49:56.000Z";
+      yield* TestClock.setTime(nowMs);
+
+      const makeProvider = (
+        checkedAt: string,
+        threePWeeklyPercent: number | null,
+        options?: {
+          readonly defaultSlug?: "gemini-4-neon" | "claude-sonnet-5-5";
+          readonly geminiWeeklyPercent?: number;
+        },
+      ): ServerProvider => {
+        const defaultSlug = options?.defaultSlug ?? "gemini-4-neon";
+        const geminiWeeklyPercent = options?.geminiWeeklyPercent ?? 24;
+        return {
+          instanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          installed: true,
+          version: "1.5.25",
+          status: "ready",
+          auth: { status: "authenticated", email: "user@example.com" },
+          checkedAt,
+          models: [
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              ...(defaultSlug === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
+              capabilities: null,
+            },
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              isCustom: false,
+              capabilities: null,
+            },
+            {
+              slug: "claude-sonnet-5-5",
+              name: "Claude Sonnet 5.5",
+              isCustom: false,
+              ...(defaultSlug === "claude-sonnet-5-5" ? { aliases: ["antigravity-default"] } : {}),
+              capabilities: null,
+            },
+            {
+              slug: "gpt-5.4",
+              name: "GPT-5.4",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+          ...(threePWeeklyPercent === null
+            ? {}
+            : {
+                usageLimits: {
+                  checkedAt,
+                  windows: [
+                    {
+                      id: "gemini-weekly",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: geminiWeeklyPercent,
+                      ...(geminiWeeklyPercent >= 100 ? { resetsAt: resetAt } : {}),
+                    },
+                    { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 6 },
+                    // 3p-5h sits before 3p-weekly at 0% (disabled) while 3p-weekly is at 100%.
+                    {
+                      id: "3p-5h",
+                      kind: "session",
+                      label: "Claude and GPT session",
+                      usedPercent: 0,
+                    },
+                    {
+                      id: "3p-weekly",
+                      kind: "weekly",
+                      label: "Claude and GPT weekly",
+                      usedPercent: threePWeeklyPercent,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                },
+              }),
+        };
+      };
+
+      // Start with no usageLimits probe (reproduces unavailable/denied usage probes).
+      const snapshotRef = yield* SubscriptionRef.make<ServerProvider>(
+        makeProvider("2026-12-18T00:00:00.000Z", null),
+      );
+      const instanceRegistry = ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        listInstances: Effect.succeed([
+          {
+            instanceId,
+            driverKind: ProviderDriverKind.make("antigravity"),
+            snapshot: {
+              getSnapshot: SubscriptionRef.get(snapshotRef),
+              isAwaitingFirstCheck: Effect.succeed(false),
+            },
+          } as never,
+        ]),
+        getInstance: (id: ProviderInstanceId) =>
+          Effect.succeed(
+            id === instanceId
+              ? ({
+                  instanceId,
+                  driverKind: ProviderDriverKind.make("antigravity"),
+                  snapshot: {
+                    getSnapshot: SubscriptionRef.get(snapshotRef),
+                    isAwaitingFirstCheck: Effect.succeed(false),
+                  },
+                } as never)
+              : undefined,
+          ),
+      } as never);
+      const providerRegistry = ProviderRegistry.ProviderRegistry.of({
+        getProviders: SubscriptionRef.get(snapshotRef).pipe(Effect.map((p) => [p])),
+        streamChanges: SubscriptionRef.changes(snapshotRef).pipe(Stream.map((p) => [p])),
+      } as never);
+
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const slot = { capacity: 4, release: Effect.void };
+
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("agy-3p-limit"),
+            providerThreadId,
+            startedAt: DateTime.makeUnsafe(nowMs),
+            updatedAt: DateTime.makeUnsafe(nowMs),
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "You have reached your Antigravity quota for this period.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model: "claude-opus-5-5",
+            modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p-" },
+          },
+        );
+
+        // Gemini subagents (and the default Gemini alias) launch immediately.
+        const geminiStarted = yield* launches
+          .acquire(instanceId, threadId, RunAttemptId.make("gemini-1"), slot, "gemini-4-neon")
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+          );
+        assert.isTrue(geminiStarted);
+        const defaultStarted = yield* launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make("default-1"),
+            slot,
+            "antigravity-default",
+          )
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+          );
+        assert.isTrue(defaultStarted);
+
+        // Other 3p models (Sonnet, GPT) are blocked immediately even before any usage probe arrives.
+        const sonnetFiber = yield* launches
+          .acquire(instanceId, threadId, RunAttemptId.make("sonnet-1"), slot, "claude-sonnet-5-5")
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        const gptFiber = yield* launches
+          .acquire(instanceId, threadId, RunAttemptId.make("gpt-1"), slot, "gpt-5.4")
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(sonnetFiber.pollUnsafe());
+        assert.isUndefined(gptFiber.pollUnsafe());
+
+        // A fresh usage probe where 3p-5h (0%) precedes 3p-weekly (100%) keeps 3p held.
+        yield* SubscriptionRef.set(snapshotRef, makeProvider("2026-12-18T00:25:00.000Z", 100));
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(sonnetFiber.pollUnsafe());
+        assert.isUndefined(gptFiber.pollUnsafe());
+
+        const blocks = yield* launches.quotaBlocks;
+        assert.deepEqual(blocks.map(([, model]) => model).toSorted(), [
+          "claude-opus-5-5",
+          "claude-sonnet-5-5",
+          "gpt-5.4",
+        ]);
+
+        // Once 3p-weekly refills below 100%, the 3p hold clears and waiting 3p subagents proceed.
+        yield* SubscriptionRef.set(snapshotRef, makeProvider("2026-12-18T00:30:00.000Z", 40));
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* Fiber.join(sonnetFiber));
+        assert.isTrue(yield* Fiber.join(gptFiber));
+
+        // On an unbound Antigravity instance, a Gemini pool cooldown also blocks antigravity-default.
+        const geminiLimitAt = Date.parse("2026-12-18T00:31:00.000Z");
+        yield* TestClock.setTime(geminiLimitAt);
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("agy-gemini-limit"),
+            providerThreadId,
+            startedAt: DateTime.makeUnsafe(geminiLimitAt),
+            updatedAt: DateTime.makeUnsafe(geminiLimitAt),
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "You have reached your Antigravity quota for this period.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model: "gemini-4-neon",
+            modelCooldown: { model: "gemini-4-neon", resetAt, windowId: "gemini-" },
+          },
+        );
+        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
+          "antigravity-default",
+          "gemini-4-neon",
+        ]);
+        const blockedDefault = yield* launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make("default-2"),
+            slot,
+            "antigravity-default",
+          )
+          .pipe(
+            Effect.flatMap((a) => a.valid),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(blockedDefault.pollUnsafe());
+
+        // While Gemini remains at 100%, repointing antigravity-default to a healthy pool unblocks the waiter.
+        yield* SubscriptionRef.set(
+          snapshotRef,
+          makeProvider("2026-12-18T00:35:00.000Z", 40, {
+            defaultSlug: "claude-sonnet-5-5",
+            geminiWeeklyPercent: 100,
+          }),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* Fiber.join(blockedDefault));
+        assert.deepEqual((yield* launches.quotaBlocks).map(([, model]) => model).toSorted(), [
+          "gemini-4-neon",
+        ]);
+      }).pipe(
+        Effect.provide(
+          DelegateLaunches.layer.pipe(
+            Layer.provide(
+              Layer.merge(
+                Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, instanceRegistry),
+                Layer.succeed(ProviderRegistry.ProviderRegistry, providerRegistry),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
 );
 
 const lockedIndexMessage =
