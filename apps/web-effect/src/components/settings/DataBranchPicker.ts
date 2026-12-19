@@ -10,7 +10,7 @@ import { ChevronDown, GitBranch, RefreshCw } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { Button, LucideIcon, Menu, Switch } from "../../ui/index.ts";
+import { Button, LucideIcon, Menu, Spinner, Switch } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 
 // apps/web's WorktreeBaseBranchPicker: a searchable list of the checkout's branches, with the
@@ -107,13 +107,12 @@ export const DataBranchPicker = Html.component({
             : m(msg`From ${{ branch: value }}`);
       const status = AsyncResult.isFailure(result)
         ? m(msg("Could not load refs."))
-        : page === null
-          ? m(msg("Loading refs..."))
-          : page.totalCount > branches.length
-            ? m(
-                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
-              )
-            : null;
+        : page !== null && page.totalCount > branches.length
+          ? m(
+              msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
+            )
+          : null;
+      const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web's BranchPickerRefItem badge.
       const badge = (branch: (typeof branches)[number]) =>
         branch.current
@@ -188,12 +187,13 @@ export const DataBranchPicker = Html.component({
                           .onMount(Menu.KeepEscapeInMenu({})),
                       )
                       .value(model.query),
+                    loadingRefs ? Spinner(h, { size: 14, tone: "muted", resolve: m }) : null,
                   ),
                 ),
-                page !== null && branches.length === 0
+                (page !== null || loadingRefs) && branches.length === 0
                   ? h.div
                       .class("px-3 py-2 text-sm text-muted-foreground")
-                      .children(m(msg("No refs found.")))
+                      .children(loadingRefs ? m(msg("Loading refs...")) : m(msg("No refs found.")))
                   : null,
                 menu
                   .list(

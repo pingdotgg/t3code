@@ -10,6 +10,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { View } from "effect/ui";
+import { Locator } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -137,6 +138,9 @@ it.effect("a pull request typed into the branch search offers to check it out, a
       .keepPending("status")
       .loaded("sourceControlWrite", [memoryEnvironmentId]);
     acknowledgeMounts();
+    // Refs still loading are not reported as missing.
+    s.expect(Locator.text("Loading refs...")).toExist();
+    s.expect(Locator.text("No refs found.")).toBeAbsent();
     s.type(HtmlLocator.label("Search refs..."), "#42")
       .expect(HtmlLocator.role("button", { name: /Checkout pull request/ }))
       .toHaveText("Checkout pull request42");

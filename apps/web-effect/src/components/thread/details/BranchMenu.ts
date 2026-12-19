@@ -11,7 +11,7 @@ import { ChevronDown, GitBranch, Plus } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
-import { LucideIcon, Menu, Skeleton } from "../../../ui/index.ts";
+import { LucideIcon, Menu, Skeleton, Spinner } from "../../../ui/index.ts";
 import { STRIP_CONTROL } from "../../newThread/contextStripLabels.ts";
 import { Icons } from "../../Icons.ts";
 import { icon, LABEL, ROW } from "../detailsStyles.ts";
@@ -129,13 +129,12 @@ export const BranchMenu = Html.component({
           : `${CREATE_PREFIX}${newRefName}`;
       const status = AsyncResult.isFailure(result)
         ? m(msg("Could not load refs."))
-        : page === null
-          ? m(msg("Loading refs..."))
-          : page.totalCount > refs.length
-            ? m(
-                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
-              )
-            : null;
+        : page !== null && page.totalCount > refs.length
+          ? m(
+              msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
+            )
+          : null;
+      const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web BranchPickerRefItem's badge.
       const badge = (ref: VcsRef) =>
         ref.current
@@ -224,14 +223,15 @@ export const BranchMenu = Html.component({
                           ),
                       )
                       .value(model.query),
+                    loadingRefs && Spinner(h, { size: 14, tone: "muted", resolve: m }),
                   ),
                 ),
-                page !== null &&
+                (page !== null || loadingRefs) &&
                   refs.length === 0 &&
                   createValue === null &&
                   h.div
                     .class("px-3 py-2 text-sm text-muted-foreground")
-                    .children(m(msg("No refs found."))),
+                    .children(loadingRefs ? m(msg("Loading refs...")) : m(msg("No refs found."))),
                 menu
                   .list(
                     h.div.class("scrollbar-gutter-stable max-h-64 overflow-y-auto py-2 ps-1 pe-0"),

@@ -3976,9 +3976,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         "flex flex-1 items-center justify-center px-6 text-center text-sm text-muted-foreground",
                       )
                       .children(
-                        contentTyped && !model.searching && model.error === null
-                          ? m(msg("No results found."))
-                          : m(msg("Type to search across your project.")),
+                        !contentTyped
+                          ? m(msg("Type to search across your project."))
+                          : !model.searching &&
+                              model.error === null &&
+                              !model.searchInvalidRegex &&
+                              m(msg("No results found.")),
                       )
                   : ContentSearchResults(h, {
                       matches: contentMatches,

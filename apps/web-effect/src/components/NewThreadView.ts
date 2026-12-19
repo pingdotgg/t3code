@@ -146,6 +146,7 @@ import {
   Menu,
   Popover,
   Separator,
+  Spinner,
   Switch,
   Toast,
   Toggle,
@@ -3393,6 +3394,7 @@ export const NewThreadViewNoDeps = Html.component({
           currentRef(h.queries));
     const branchQuery = model.branchQuery.trim();
     const sanitizedBranchQuery = sanitizeNewRefName(branchQuery);
+    const refsLoading = project !== undefined && listedRefsOf(model, project) === null;
     const branchMatches =
       branchQuery.length === 0
         ? model.refs
@@ -4307,7 +4309,7 @@ export const NewThreadViewNoDeps = Html.component({
             padding: "none",
             popupClass: "flex w-80 flex-col",
             children: [
-              h.div.class("border-b border-border p-1.5").children(
+              h.div.class("flex items-center gap-2 border-b border-border p-1.5").children(
                 Input(h, {
                   value: model.branchQuery,
                   size: "sm",
@@ -4317,6 +4319,7 @@ export const NewThreadViewNoDeps = Html.component({
                   .attr("aria-label", m(msg("Search refs...")))
                   .attr("placeholder", m(msg("Search refs...")))
                   .attr("autofocus", ""),
+                refsLoading && Spinner(h, { size: 14, tone: "muted", resolve: m }),
               ),
               h.div
                 .class("scrollbar-gutter-stable flex max-h-56 flex-col overflow-y-auto p-1")
@@ -4363,7 +4366,9 @@ export const NewThreadViewNoDeps = Html.component({
                   branchMatches.length === 0 && !offersNewRef && pullRequestReference === null
                     ? h.div
                         .class("px-2 py-1.5 text-xs text-muted-foreground")
-                        .children(m(msg("No refs found.")))
+                        .children(
+                          refsLoading ? m(msg("Loading refs...")) : m(msg("No refs found.")),
+                        )
                     : branchMatches.map((ref) =>
                         Button(h, {
                           variant: "ghost",
