@@ -1,8 +1,13 @@
-import { type PullRequestReaction, type PullRequestReactionContent } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  type PullRequestReaction,
+  type PullRequestReactionContent,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyPendingPullRequestReactions,
+  canReactPullRequestComment,
   retainPendingPullRequestReactions,
 } from "./pullRequestReactions.ts";
 
@@ -63,5 +68,16 @@ describe("pending reactions", () => {
       ]),
     );
     expect([...retained]).toEqual([["rocket", { reacted: true }]]);
+  });
+});
+
+describe("canReactPullRequestComment", () => {
+  it("offers no reactions on a GitLab review verdict, which is not a note", () => {
+    const gitlab = {
+      provider: SourceControlProviderKind.make("gitlab"),
+      capabilities: { reactions: true },
+    };
+    expect(canReactPullRequestComment(gitlab, { kind: "review" })).toBe(false);
+    expect(canReactPullRequestComment(gitlab, { kind: "issue-comment" })).toBe(true);
   });
 });

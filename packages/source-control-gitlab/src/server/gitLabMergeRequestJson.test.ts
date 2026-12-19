@@ -11,6 +11,8 @@ import {
   decodeMergeRequestWatchFingerprintJson,
   decodeReferenceCandidatesJson,
   decodeNotesJson,
+  decodeApprovalVerdictsJson,
+  decodeChangesRequestedVerdictsJson,
   decodeListStatesJson,
   decodePipelineStageChecksJson,
 } from "./gitLabMergeRequestJson.ts";
@@ -314,6 +316,82 @@ describe("decodeNotesJson", () => {
     );
 
     expect(notes.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
+  });
+});
+
+describe("review verdicts", () => {
+  it("reads each standing approval as an approving review at the time it was given", () => {
+    const verdicts = expectSuccess(
+      decodeApprovalVerdictsJson(
+        JSON.stringify({
+          approved: true,
+          approved_by: [
+            {
+              user: { username: "julius", name: "Julius", avatar_url: "https://a.test/j.png" },
+              approved_at: "2026-07-03T00:00:00.000Z",
+            },
+            // GitLab before 18.4 says who approved but not when.
+            { user: { username: "theo" } },
+          ],
+        }),
+      ),
+    );
+
+    expect(verdicts).toEqual([
+      {
+        id: "approved:julius:2026-07-03T00:00:00.000Z",
+        kind: "review",
+        author: { login: "julius", name: "Julius", avatarUrl: "https://a.test/j.png" },
+        body: "",
+        createdAt: "2026-07-03T00:00:00.000Z",
+        url: null,
+        path: null,
+        reviewState: "APPROVED",
+      },
+    ]);
+  });
+
+  it("reads only reviewers who ask for changes now, from when they did", () => {
+    const reviewer = (username: string, reviewState: string, updatedAt: string | null) => ({
+      username,
+      name: null,
+      avatarUrl: `/uploads/${username}.png`,
+      mergeRequestInteraction: { reviewState, updatedAt },
+    });
+    const verdicts = expectSuccess(
+      decodeChangesRequestedVerdictsJson(
+        JSON.stringify({
+          data: {
+            project: {
+              mergeRequest: {
+                webUrl: "https://git.acme.dev/acme/web/-/merge_requests/7",
+                reviewers: {
+                  nodes: [
+                    reviewer("bilal", "REQUESTED_CHANGES", "2026-07-04T00:00:00Z"),
+                    // Set before GitLab 19.2, so GitLab can't say when.
+                    reviewer("maya", "REQUESTED_CHANGES", null),
+                    reviewer("julius", "APPROVED", "2026-07-03T00:00:00Z"),
+                    reviewer("theo", "UNAPPROVED", "2026-07-05T00:00:00Z"),
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(verdicts).toEqual([
+      expect.objectContaining({
+        author: {
+          login: "bilal",
+          name: null,
+          avatarUrl: "https://git.acme.dev/uploads/bilal.png",
+        },
+        createdAt: "2026-07-04T00:00:00Z",
+        reviewState: "CHANGES_REQUESTED",
+      }),
+    ]);
   });
 });
 

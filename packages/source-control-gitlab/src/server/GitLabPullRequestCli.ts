@@ -65,6 +65,8 @@ import {
   decodeMergeRequestStatsJson,
   decodeMutationErrorsJson,
   decodeNotesJson,
+  decodeApprovalVerdictsJson,
+  decodeChangesRequestedVerdictsJson,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
   decodeProjectMergeCapabilitiesJson,
@@ -84,6 +86,7 @@ import {
   MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY,
   MERGE_REQUEST_STATS_GRAPHQL_QUERY,
   REPOSITORY_BLOBS_GRAPHQL_QUERY,
+  REVIEWER_STATES_GRAPHQL_QUERY,
   LIST_ITEM_GRAPHQL_FIELDS,
   LIST_STATES_GRAPHQL_QUERY,
   SERVER_VERSION_GRAPHQL_QUERY,
@@ -496,6 +499,14 @@ export class GitLabPullRequestCli extends Context.Service<
       { readonly comments: ReadonlyArray<PullRequestComment>; readonly truncated: boolean },
       GitLabPullRequestCliError
     >;
+
+    /** Each standing approval and request for changes, as a review at the time it was given. */
+    readonly listReviewVerdicts: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<ReadonlyArray<PullRequestComment>, GitLabPullRequestCliError>;
 
     readonly listCommits: (input: {
       readonly cwd: string;
@@ -2536,6 +2547,47 @@ export const make = Effect.gen(function* () {
 
     listNotes: Effect.fn("GitLabPullRequestCli.listNotes")(function (input) {
       return notesPage({ ...input, page: 1, collected: [] });
+    }),
+
+    listReviewVerdicts: Effect.fn("GitLabPullRequestCli.listReviewVerdicts")(function (input) {
+      return Effect.all(
+        [
+          orWhenUnanswered(
+            api({
+              cwd: input.cwd,
+              host: input.host,
+              path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}/approvals`,
+            }).pipe(
+              Effect.flatMap((result) => {
+                const decoded = decodeApprovalVerdictsJson(result.stdout.trim());
+                return Result.isSuccess(decoded)
+                  ? Effect.succeed(decoded.success)
+                  : Effect.fail(
+                      new GitLabMergeRequestReadError({
+                        command: "glab",
+                        cwd: input.cwd,
+                        operation: "listApprovals",
+                        cause: decoded.failure,
+                      }),
+                    );
+              }),
+            ),
+            [],
+          ),
+          orWhenUnanswered(
+            graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "listReviewerStates",
+              query: REVIEWER_STATES_GRAPHQL_QUERY,
+              variables: { fullPath: input.repository, iid: String(input.number) },
+              decode: decodeChangesRequestedVerdictsJson,
+            }),
+            [],
+          ),
+        ],
+        { concurrency: 2 },
+      ).pipe(Effect.map(([approvals, changesRequested]) => [...approvals, ...changesRequested]));
     }),
 
     listReactions: Effect.fn("GitLabPullRequestCli.listReactions")(function (input) {

@@ -9,12 +9,16 @@ import type {
 } from "@t3tools/contracts";
 
 export function canReactPullRequestComment(
-  detail: Pick<PullRequestDetail, "provider" | "capabilities">,
+  detail: {
+    readonly provider: PullRequestDetail["provider"];
+    readonly capabilities: Pick<PullRequestDetail["capabilities"], "reactions">;
+  },
   comment: Pick<PullRequestComment, "kind">,
 ): boolean {
+  // GitLab reviews are approvals and reviewer states, not notes, so there is nothing to react to.
   return (
     detail.capabilities.reactions === true &&
-    !(detail.provider === "gitcafe" && comment.kind === "review")
+    !((detail.provider === "gitcafe" || detail.provider === "gitlab") && comment.kind === "review")
   );
 }
 

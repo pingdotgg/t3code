@@ -1002,6 +1002,138 @@ export function decodeNotesJson(
   return Result.succeed({ comments, rawCount: decoded.success.length });
 }
 
+function toVerdict(
+  author: PullRequestActor,
+  reviewState: "APPROVED" | "CHANGES_REQUESTED",
+  at: string,
+): PullRequestComment {
+  return {
+    id: `${reviewState.toLowerCase()}:${author.login}:${at}`,
+    kind: "review",
+    author,
+    body: "",
+    createdAt: at,
+    url: null,
+    path: null,
+    reviewState,
+  };
+}
+
+const decodeApprovals = decodeJsonResult(
+  Schema.Struct({ approved_by: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))) }),
+);
+const decodeApproval = Schema.decodeUnknownExit(
+  Schema.Struct({
+    user: Schema.optional(Schema.NullOr(RawUserSchema)),
+    approved_at: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
+
+/**
+ * The approvals standing now: GitLab drops one its approver revokes or a push resets. Before
+ * GitLab 18.4 no approval says when it was given, and a verdict without a time can't be judged
+ * out of date, so those hosts report none.
+ */
+export function decodeApprovalVerdictsJson(
+  raw: string,
+): Result.Result<ReadonlyArray<PullRequestComment>, DecodeFailure> {
+  return Result.map(decodeApprovals(raw), (decoded) =>
+    (decoded.approved_by ?? []).flatMap((entry) => {
+      const approval = decodeApproval(entry);
+      if (Exit.isFailure(approval)) return [];
+      const author = toActor(approval.value.user);
+      const at = trimmed(approval.value.approved_at);
+      return author === null || at === null ? [] : [toVerdict(author, "APPROVED", at)];
+    }),
+  );
+}
+
+// `updatedAt` came in GitLab 19.2; an older host rejects the query and reports no such verdicts.
+export const REVIEWER_STATES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+  project(fullPath: $fullPath) {
+    mergeRequest(iid: $iid) {
+      webUrl
+      reviewers(first: 100) {
+        nodes { username name avatarUrl mergeRequestInteraction { reviewState updatedAt } }
+      }
+    }
+  }
+}`;
+
+const decodeReviewerStates = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      project: Schema.NullOr(
+        Schema.Struct({
+          mergeRequest: Schema.NullOr(
+            Schema.Struct({
+              webUrl: Schema.String,
+              reviewers: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    nodes: Schema.optional(
+                      Schema.NullOr(
+                        Schema.Array(
+                          Schema.NullOr(
+                            Schema.Struct({
+                              username: Schema.optional(Schema.NullOr(Schema.String)),
+                              name: Schema.optional(Schema.NullOr(Schema.String)),
+                              avatarUrl: Schema.optional(Schema.NullOr(Schema.String)),
+                              mergeRequestInteraction: Schema.optional(
+                                Schema.NullOr(
+                                  Schema.Struct({
+                                    reviewState: Schema.optional(Schema.NullOr(Schema.String)),
+                                    updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+                                  }),
+                                ),
+                              ),
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  }),
+);
+
+/**
+ * Reviewers who ask for changes now. Approvals come from the approvals read, which also counts
+ * approvers who were never asked to review. `updatedAt` is null for a state last set before
+ * GitLab 19.2, which then has no time and reports no verdict.
+ */
+export function decodeChangesRequestedVerdictsJson(
+  raw: string,
+): Result.Result<ReadonlyArray<PullRequestComment>, DecodeFailure> {
+  return Result.map(decodeReviewerStates(raw), (decoded) => {
+    const mergeRequest = decoded.data.project?.mergeRequest;
+    if (mergeRequest == null) return [];
+    return (mergeRequest.reviewers?.nodes ?? []).flatMap((reviewer) => {
+      const at = trimmed(reviewer?.mergeRequestInteraction?.updatedAt);
+      if (reviewer?.mergeRequestInteraction?.reviewState !== "REQUESTED_CHANGES" || at === null) {
+        return [];
+      }
+      const avatarUrl = trimmed(reviewer.avatarUrl);
+      const author = toActor({
+        username: reviewer.username ?? "",
+        name: reviewer.name,
+        // GraphQL gives an uploaded avatar as a path on the instance; REST gives a full URL.
+        avatar_url:
+          avatarUrl === null
+            ? null
+            : (URL.parse(avatarUrl, mergeRequest.webUrl)?.toString() ?? null),
+      });
+      return author === null ? [] : [toVerdict(author, "CHANGES_REQUESTED", at)];
+    });
+  });
+}
+
 export function decodeCommitsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<PullRequestCommit>, DecodeFailure> {
