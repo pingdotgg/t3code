@@ -459,7 +459,7 @@ const makeLayerConfigSources = () => {
       UsageLimitSources.UsageLimitSources.of({
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
-        refresh: Effect.void,
+        refresh: Effect.undefined,
         consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
       }),
     ),
@@ -2304,7 +2304,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         UsageLimitSources.UsageLimitSources.of({
           current: Effect.succeed([]),
           streamChanges: Stream.make([]),
-          refresh: Effect.void,
+          refresh: Effect.undefined,
           consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
         }),
       ),
@@ -2721,7 +2721,7 @@ it.effect(
                 Stream.concat(Stream.make([initialSource]), Stream.fromSubscription(subscription)),
               ),
             ),
-            refresh: Effect.void,
+            refresh: Effect.undefined,
             consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
           }),
         ),
