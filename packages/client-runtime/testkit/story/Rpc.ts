@@ -951,6 +951,7 @@ export const Rpc = {
                 ? Effect.sync(() => `mobile-device-${(actCtx.clientIdCalls += 1)}`)
                 : Effect.succeed(options.clientId),
             appState: state.platform.appState,
+            lowPowerMode: state.platform.lowPowerMode,
           });
           const reporterScope = yield* Scope.make();
           actCtx.activity = activity;
@@ -1040,6 +1041,14 @@ export const Rpc = {
     setAppState(appState: "active" | "inactive" | "background" | "unknown"): StoryStep {
       return doStep(`appState -> ${appState}`, (state) =>
         Effect.sync(() => state.platform.appState.set(appState)).pipe(
+          Effect.andThen(Effect.yieldNow),
+        ),
+      );
+    },
+
+    setLowPowerMode(enabled: boolean): StoryStep {
+      return doStep(`lowPowerMode -> ${enabled}`, (state) =>
+        Effect.sync(() => state.platform.lowPowerMode.set(enabled)).pipe(
           Effect.andThen(Effect.yieldNow),
         ),
       );

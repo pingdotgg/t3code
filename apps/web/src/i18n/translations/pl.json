@@ -17355,7 +17355,7 @@
   "a41860df090da07d": "Zaawansowane",
   "f5d56981bcdd4e88": "Wstrzymuje sondowanie dla bezczynnych klientów, zablokowanych hostów albo trybu niskiego zużycia energii.",
   "e87047c865c6386e": "Zezwala na zakresowe sondowania w tle, dopóki dowolny subskrybowany klient pozostaje połączony.",
-  "b0806dcbc511232c": "Wstrzymuje też sondowania w tle, gdy host lub klient działa na baterii.",
+  "d274b8c09d35dd2d": "Wstrzymuje też sondowania w tle, gdy host działa na baterii.",
   "bd5b049b93e60696": "Wstrzymaj, gdy host jest zablokowany",
   "51c0d509f6ccc110": "Wstrzymaj przy niskim zużyciu energii hosta",
   "e67ee465aa5f4640": "Wstrzymaj przy niskim zużyciu energii klienta",

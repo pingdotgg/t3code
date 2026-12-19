@@ -74,6 +74,7 @@ function reportFingerprint(report: ClientActivityReportInput): string {
     report.focused,
     report.recentlyInteracted,
     report.appState,
+    report.lowPowerMode,
     report.scopes,
   ]);
 }
@@ -82,6 +83,13 @@ function reportFingerprint(report: ClientActivityReportInput): string {
 export interface AppStateSource {
   readonly current: () => string | null | undefined;
   readonly onChange: (listener: (state: string) => void) => () => void;
+}
+
+/** Whether the OS power-saving mode is on (iOS Low Power Mode, Android Battery Saver). */
+export interface LowPowerModeSource {
+  /** `undefined` until the platform has answered. */
+  readonly current: () => boolean | undefined;
+  readonly onChange: (listener: (enabled: boolean) => void) => () => void;
 }
 
 function normalizeAppState(
@@ -132,6 +140,7 @@ export function makeBackgroundActivity<R>(options: {
   readonly clientKind: ClientActivityReportInput["clientKind"];
   readonly clientId: Effect.Effect<string, never, R>;
   readonly appState: AppStateSource;
+  readonly lowPowerMode?: LowPowerModeSource;
 }) {
   interface RetainedScope {
     readonly environmentId: EnvironmentId;
@@ -224,6 +233,7 @@ export function makeBackgroundActivity<R>(options: {
       const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       let appState = options.appState.current();
+      let lowPowerMode = options.lowPowerMode?.current();
       let lifecycleVersion = 0;
       let nextAttemptSeq = 0;
       let disposed = false;
@@ -464,6 +474,9 @@ export function makeBackgroundActivity<R>(options: {
               focused: foreground,
               recentlyInteracted: foreground,
               appState: normalizeAppState(currentAppState),
+              ...(lowPowerMode !== undefined
+                ? { lowPowerMode: lowPowerMode ? ("true" as const) : ("false" as const) }
+                : {}),
               scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
               ttlMs: LEASE_TTL_MS,
               observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -609,6 +622,11 @@ export function makeBackgroundActivity<R>(options: {
             }
             scheduleCurrentStateReport();
           });
+          const removeLowPowerModeListener = options.lowPowerMode?.onChange((enabled) => {
+            if (enabled === lowPowerMode) return;
+            lowPowerMode = enabled;
+            scheduleCurrentStateReport();
+          });
           return () => {
             disposed = true;
             cancelAllPendingRetries();
@@ -617,6 +635,7 @@ export function makeBackgroundActivity<R>(options: {
             }
             removeScopeListener();
             removeAppStateListener();
+            removeLowPowerModeListener?.();
           };
         }),
         (remove) => Effect.sync(remove),

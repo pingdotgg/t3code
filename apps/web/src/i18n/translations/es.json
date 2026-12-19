@@ -15969,7 +15969,7 @@
   "a41860df090da07d": "Avanzado",
   "f5d56981bcdd4e88": "Pausa las comprobaciones de clientes inactivos, hosts bloqueados o en modo de bajo consumo.",
   "e87047c865c6386e": "Permite comprobaciones en segundo plano acotadas mientras haya algún cliente suscrito conectado.",
-  "b0806dcbc511232c": "También pausa las comprobaciones en segundo plano cuando el host o el cliente funcionan con batería.",
+  "d274b8c09d35dd2d": "También pausa las comprobaciones en segundo plano cuando el host funciona con batería.",
   "bd5b049b93e60696": "Pausar cuando el host esté bloqueado",
   "51c0d509f6ccc110": "Pausar con el host en bajo consumo",
   "e67ee465aa5f4640": "Pausar con el cliente en bajo consumo",

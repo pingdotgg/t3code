@@ -5,11 +5,13 @@ import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -23,6 +25,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.Trace
 import android.provider.Settings
@@ -280,6 +283,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {
     AndroidDeviceSignals.networkPathListener = listener
+  }
+
+  override fun getLowPowerMode(): Boolean = AndroidDeviceSignals.lowPowerMode
+
+  override fun setLowPowerModeListener(listener: Callback<(enabled: Boolean) -> Unit>?) {
+    AndroidDeviceSignals.lowPowerModeListener = listener
   }
 
   override fun openURL(url: String): Promise<Boolean> =
@@ -1000,6 +1009,8 @@ private object AndroidDeviceSignals {
   private var path = NetworkPath("unknown", "none")
   private var onAppState: Callback<(state: String) -> Unit>? = null
   private var onNetworkPath: Callback<(path: NetworkPath) -> Unit>? = null
+  private var lowPower = false
+  private var onLowPowerMode: Callback<(enabled: Boolean) -> Unit>? = null
 
   val appState: String
     get() = synchronized(lock) { state }
@@ -1017,6 +1028,13 @@ private object AndroidDeviceSignals {
   var networkPathListener: Callback<(path: NetworkPath) -> Unit>?
     get() = synchronized(lock) { onNetworkPath }
     set(value) = synchronized(lock) { onNetworkPath = value }
+
+  val lowPowerMode: Boolean
+    get() = synchronized(lock) { lowPower }
+
+  var lowPowerModeListener: Callback<(enabled: Boolean) -> Unit>?
+    get() = synchronized(lock) { onLowPowerMode }
+    set(value) = synchronized(lock) { onLowPowerMode = value }
 
   fun ensureInitialized() {
     synchronized(lock) {
@@ -1052,6 +1070,23 @@ private object AndroidDeviceSignals {
     )
 
     try {
+      val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      if (power != null) {
+        updateLowPowerMode(power.isPowerSaveMode)
+        ContextCompat.registerReceiver(
+          app,
+          object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+              updateLowPowerMode(power.isPowerSaveMode)
+            }
+          },
+          IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+          ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+      }
+    } catch (_: Throwable) {}
+
+    try {
       val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
       updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
       cm.registerDefaultNetworkCallback(
@@ -1084,6 +1119,15 @@ private object AndroidDeviceSignals {
         backgroundedAtMs = null
       }
       onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private fun updateLowPowerMode(next: Boolean) {
+    val listener = synchronized(lock) {
+      if (lowPower == next) return
+      lowPower = next
+      onLowPowerMode
     }
     listener?.callAndForget(next)
   }

@@ -9,6 +9,7 @@ type Listener<A> = (value: A) => void;
 
 const appStateListeners = new Set<Listener<string>>();
 const networkPathListeners = new Set<Listener<NetworkPath>>();
+const lowPowerModeListeners = new Set<Listener<boolean>>();
 
 export function currentAppState(): string {
   return t3Platform().getAppState();
@@ -39,6 +40,25 @@ export function onAppStateChange(listener: Listener<string>): () => void {
   return () => {
     appStateListeners.delete(listener);
     if (appStateListeners.size === 0) t3Platform().setAppStateListener(undefined);
+  };
+}
+
+/** Whether iOS Low Power Mode or Android Battery Saver is on. */
+export function currentLowPowerMode(): boolean {
+  return t3Platform().getLowPowerMode();
+}
+
+/** Calls `listener` each time Low Power Mode or Battery Saver turns on or off. */
+export function onLowPowerModeChange(listener: Listener<boolean>): () => void {
+  if (lowPowerModeListeners.size === 0) {
+    t3Platform().setLowPowerModeListener((enabled) => {
+      for (const each of lowPowerModeListeners) each(enabled);
+    });
+  }
+  lowPowerModeListeners.add(listener);
+  return () => {
+    lowPowerModeListeners.delete(listener);
+    if (lowPowerModeListeners.size === 0) t3Platform().setLowPowerModeListener(undefined);
   };
 }
 

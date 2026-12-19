@@ -16039,7 +16039,7 @@
   "a41860df090da07d": "Erweitert",
   "f5d56981bcdd4e88": "Pausiert Prüfungen bei inaktiven Clients, gesperrten Hosts oder im Stromsparmodus.",
   "e87047c865c6386e": "Erlaubt begrenzte Hintergrundprüfungen, solange ein abonnierter Client verbunden ist.",
-  "b0806dcbc511232c": "Pausiert Hintergrundprüfungen auch, wenn Host oder Client im Akkubetrieb sind.",
+  "d274b8c09d35dd2d": "Pausiert Hintergrundprüfungen auch, wenn der Host im Akkubetrieb ist.",
   "bd5b049b93e60696": "Pausieren, wenn der Host gesperrt ist",
   "51c0d509f6ccc110": "Bei Stromsparmodus des Hosts pausieren",
   "e67ee465aa5f4640": "Bei Stromsparmodus des Clients pausieren",

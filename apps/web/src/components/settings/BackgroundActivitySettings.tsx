@@ -58,7 +58,7 @@ const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile
   performance: msg(
     "Allows scoped background probes while any subscribed client remains connected.",
   ),
-  "battery-saver": msg("Also pauses background probes when the host or client is on battery."),
+  "battery-saver": msg("Also pauses background probes when the host is on battery."),
 };
 
 const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{

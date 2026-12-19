@@ -392,4 +392,35 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
       );
     },
   );
+
+  it.effect("reports the device's low power mode and re-reports when it changes", () => {
+    const hostA = Rpc.box("activity-low-power-a");
+
+    return Story.make({ name: "background-activity-low-power", hosts: [hostA] })(
+      Activity.mount({ clientKind: "mobile", clientId: "mobile-power" }),
+      Story.Client.registerBearer(hostA, { bearerToken: "tok-power" }),
+      Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+      Story.advance("1 second"),
+      Activity.expectReports(hostA, "unknown power mode is left out", (reports) => {
+        expect(reports).toHaveLength(1);
+        expect(reports[0]).not.toHaveProperty("lowPowerMode");
+      }),
+
+      Activity.markReports(hostA),
+      Activity.setLowPowerMode(true),
+      Story.advance("1 second"),
+      Activity.expectReports(hostA, "low power mode on is reported", (reports, { mark }) => {
+        expect(reports).toHaveLength(mark + 1);
+        expect(reports.at(-1)).toMatchObject({ lowPowerMode: "true" });
+      }),
+
+      Activity.markReports(hostA),
+      Activity.setLowPowerMode(false),
+      Story.advance("1 second"),
+      Activity.expectReports(hostA, "low power mode off is reported", (reports, { mark }) => {
+        expect(reports).toHaveLength(mark + 1);
+        expect(reports.at(-1)).toMatchObject({ lowPowerMode: "false" });
+      }),
+    );
+  });
 });

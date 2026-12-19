@@ -41,7 +41,7 @@ import * as ConnectionWakeups from "../src/connection/wakeups.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Persistence from "../src/platform/persistence.ts";
 import * as PlatformConnectionSource from "../src/platform/source.ts";
-import type { AppStateSource } from "../src/rpc/backgroundActivity.ts";
+import type { AppStateSource, LowPowerModeSource } from "../src/rpc/backgroundActivity.ts";
 import { EnvironmentQueryStore } from "../src/state/queryPersistence.ts";
 
 export type InMemoryStorageLayer = Layer.Layer<
@@ -547,6 +547,7 @@ export interface FakePlatform {
   readonly setDeviceId: (deviceId: string | null) => void;
   readonly setPrimaryBearerToken: (token: string | null) => void;
   readonly appState: AppStateSource & { readonly set: (state: string) => void };
+  readonly lowPowerMode: LowPowerModeSource & { readonly set: (enabled: boolean) => void };
   readonly ssh: {
     readonly disconnectCalls: Array<DesktopSshEnvironmentTarget>;
     readonly tunnelClaims: Array<boolean>;
@@ -640,6 +641,24 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     set: (next) => {
       currentAppState = next;
       for (const listener of Array.from(appStateListeners)) {
+        listener(next);
+      }
+    },
+  };
+
+  let currentLowPowerMode: boolean | undefined;
+  const lowPowerModeListeners = new Set<(enabled: boolean) => void>();
+  const lowPowerMode: FakePlatform["lowPowerMode"] = {
+    current: () => currentLowPowerMode,
+    onChange: (listener) => {
+      lowPowerModeListeners.add(listener);
+      return () => {
+        lowPowerModeListeners.delete(listener);
+      };
+    },
+    set: (next) => {
+      currentLowPowerMode = next;
+      for (const listener of Array.from(lowPowerModeListeners)) {
         listener(next);
       }
     },
@@ -759,6 +778,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       primaryBearerToken = token;
     },
     appState,
+    lowPowerMode,
     ssh: {
       disconnectCalls,
       tunnelClaims,

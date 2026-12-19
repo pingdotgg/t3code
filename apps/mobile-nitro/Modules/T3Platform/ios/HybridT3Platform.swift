@@ -46,6 +46,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DeviceSignals.shared.networkPathListener = listener
   }
 
+  func getLowPowerMode() throws -> Bool { DeviceSignals.shared.lowPowerMode }
+
+  func setLowPowerModeListener(listener: (any Callback<(Bool), Void>)?) throws {
+    DeviceSignals.shared.lowPowerModeListener = listener
+  }
+
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
 
   func randomBytes(length: Double) throws -> ArrayBuffer {
@@ -526,6 +532,8 @@ private final class DeviceSignals: @unchecked Sendable {
   private var path = NetworkPath(status: "unknown", kind: "none")
   private var onAppState: (any Callback<(String), Void>)?
   private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
+  private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+  private var onLowPowerMode: (any Callback<(Bool), Void>)?
   private let monitor = NWPathMonitor()
 
   private init() {
@@ -556,6 +564,10 @@ private final class DeviceSignals: @unchecked Sendable {
         self?.update(state: value)
       }
     }
+    center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil) {
+      [weak self] _ in
+      self?.update(lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
     monitor.pathUpdateHandler = { [weak self] update in
       self?.update(path: Self.describe(update))
     }
@@ -576,6 +588,13 @@ private final class DeviceSignals: @unchecked Sendable {
     set { lock.withLock { onNetworkPath = newValue } }
   }
 
+  var lowPowerMode: Bool { lock.withLock { lowPower } }
+
+  var lowPowerModeListener: (any Callback<(Bool), Void>)? {
+    get { lock.withLock { onLowPowerMode } }
+    set { lock.withLock { onLowPowerMode = newValue } }
+  }
+
   private func update(state next: String) {
     let nowMs = Date().timeIntervalSince1970 * 1_000
     let listener: (any Callback<(String), Void>)? = lock.withLock {
@@ -593,6 +612,15 @@ private final class DeviceSignals: @unchecked Sendable {
         }
       }
       return onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private func update(lowPowerMode next: Bool) {
+    let listener: (any Callback<(Bool), Void>)? = lock.withLock {
+      guard lowPower != next else { return nil }
+      lowPower = next
+      return onLowPowerMode
     }
     listener?.callAndForget(next)
   }

@@ -746,6 +746,9 @@ importers:
       expo-auth-session:
         specifier: ~58.0.19
         version: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
+      expo-battery:
+        specifier: ~58.0.4
+        version: 58.0.4(12503aa6a87574a36af5c410483c6fdb)
       expo-blur:
         specifier: 58.0.6
         version: 58.0.6(12503aa6a87574a36af5c410483c6fdb)
@@ -10854,6 +10857,12 @@ packages:
     peerDependencies:
       react: '*'
       react-native: '*'
+
+  expo-battery@58.0.4:
+    resolution: {integrity: sha512-yX5n2pAUxY95wfL1CU20E5ZDoIA8P8qV1vMf6yZ6e31gMAUEBSpSbnjKJiA5hflIhWg2V3NsnrDSQGXXXJS43Q==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
 
   expo-blur@58.0.6:
     resolution: {integrity: sha512-gjcw+pBi/15Qy9L0vD6n+KbEbutz6owvrjbYr+74kSaNgj0DEf2qJ7cEU3EJ8/f8KcZss0/7sUWWO9FtBEg+Wg==}
@@ -22835,6 +22844,20 @@ snapshots:
       - react-native-worklets
       - supports-color
       - typescript
+
+  expo-battery@58.0.4(12503aa6a87574a36af5c410483c6fdb):
+    dependencies:
+      expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
+      react: 19.3.0
+    transitivePeerDependencies:
+      - '@babel/core'
+      - '@expo/dom-webview'
+      - '@expo/log-box'
+      - '@expo/metro-runtime'
+      - expo-widgets
+      - react-native
+      - react-native-webview
+      - react-native-worklets
 
   expo-blur@58.0.6(12503aa6a87574a36af5c410483c6fdb):
     dependencies:
