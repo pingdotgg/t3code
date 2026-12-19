@@ -574,9 +574,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           search = makeSearchController()
           search.searchBar.text = text
           item.searchController = nil
-          if !usesBottomSearchToolbar {
-            // Clear the bottom toolbar slot before rebinding to the top bar, and attach on the next
-            // run-loop turn so UIKit commits the nil removal before laying out the top search button.
+          if prevPlacement == .integrated && !usesBottomSearchToolbar {
+            // Leaving the bottom toolbar: clear its search slot and attach on the next run-loop turn
+            // so UIKit commits the nil removal before laying out the top search button.
             clearBottomSearchToolbar(for: controller)
             deferSearchAttach = true
           }
@@ -597,7 +597,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           }
         }
       } else if pendingDeferredSearch === search && !usesBottomSearchToolbar {
-        // Wait for the deferred attach scheduled above so UIKit commits the nil removal first.
+        // A deferred attach from an earlier pass is still pending; let it run after the nil removal.
       } else {
         pendingDeferredSearch = nil
         if item.searchController !== search { item.searchController = search }
