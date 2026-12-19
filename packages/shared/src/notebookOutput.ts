@@ -1,15 +1,28 @@
 import {
+  stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-const LINE_EDIT = /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|\0*[su])|\u001b\0*[78]|\u0008/u;
+export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
+
+const LINE_EDIT =
+  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
+
+const CONTROL_STRING = /\u001b\0*[PX^_]|[\u0090\u0098\u009e\u009f]/u;
+// NEL and ESC E start a new line, as in live command output. A NEL inside a DCS, SOS, PM
+// or APC payload stays hidden there, while any ESC ends the payload.
+const NEXT_LINE = new RegExp(
+  `((?:${CONTROL_STRING.source})[^\\u001b\\u009c\\u0018\\u001a\\n]*)|\\u001b\\0*E|\\u0085`,
+  "gu",
+);
 
 export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
+  text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
   if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
@@ -17,9 +30,11 @@ export function notebookStreamText(
   const lines = text.split(/(\r?\n)/u);
   for (let index = 0; index < lines.length; index += 2) {
     const line = lines[index]!;
-    lines[index] = LINE_EDIT.test(line)
-      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-      : stripControls(line);
+    // Replay also hides control strings that a new line split from the row's edits.
+    lines[index] =
+      LINE_EDIT.test(line) || CONTROL_STRING.test(line)
+        ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
+        : stripControls(line);
   }
   return terminalOutputCollapseRedraws(lines.join(""));
 }

@@ -156,7 +156,10 @@ export interface AcpSessionRuntimeOptions {
     readonly title?: string;
     readonly version: string;
   };
-  readonly authMethodId?: string;
+  /** A function picks the method from the negotiated agent's advertised `authMethods`. */
+  readonly authMethodId?:
+    | string
+    | ((initializeResult: EffectAcpSchema.InitializeResponse) => string | undefined);
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -831,11 +834,23 @@ export function terminatePosixOwnedProcessTree(input: {
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
+    // Keyed by object: a queued candidate can predate a reparent recorded for its pid.
+    const depths = new Map<AcpPosixProcessIdentity, number>();
+    const depthOf = (candidate: AcpPosixProcessIdentity) => {
+      let depth = depths.get(candidate);
+      if (depth === undefined) {
+        depth = processDepth(candidate, ledgerByPid);
+        depths.set(candidate, depth);
+      }
+      return depth;
+    };
+    const sortPending = () => pending.sort((left, right) => depthOf(right) - depthOf(left));
     const pending = [...ledger.values()].filter(
       (candidate) =>
         (includeRoot || candidate.pid !== input.rootPid) &&
         samePosixProcessIdentity(candidate, byPid.get(candidate.pid)),
     );
+    sortPending();
     const retainedByPid = new Map(
       [...ledger.values()]
         .filter((owned) => samePosixProcessIdentity(owned, byPid.get(owned.pid)))
@@ -843,9 +858,6 @@ export function terminatePosixOwnedProcessTree(input: {
     );
     const signalled = new Set<number>();
     while (pending.length > 0) {
-      pending.sort(
-        (left, right) => processDepth(right, ledgerByPid) - processDepth(left, ledgerByPid),
-      );
       const candidate = pending.shift();
       if (candidate === undefined || signalled.has(candidate.pid)) continue;
       const observed = input.controller.identity(candidate.pid);
@@ -859,6 +871,7 @@ export function terminatePosixOwnedProcessTree(input: {
       ) {
         continue;
       }
+      let resort = false;
       for (const child of input.controller.childrenOf(candidate.pid)) {
         if (child.ppid !== candidate.pid) continue;
         const reservedPid = retainedByPid.get(child.pid);
@@ -871,6 +884,10 @@ export function terminatePosixOwnedProcessTree(input: {
                 parentStartTime: observed.startTime,
               }
             : { ...reservedPid, ...child };
+        if (ledgerByPid.get(child.pid)?.ppid !== owned.ppid) {
+          depths.clear();
+          resort = true;
+        }
         ledger.set(processIdentityKey(child), owned);
         ledgerByPid.set(child.pid, owned);
         retainedByPid.set(child.pid, owned);
@@ -881,8 +898,10 @@ export function terminatePosixOwnedProcessTree(input: {
           samePosixProcessIdentity(owned, input.controller.identity(child.pid))
         ) {
           pending.push(owned);
+          resort = true;
         }
       }
+      if (resort) sortPending();
       try {
         // Node lacks pidfd_send_signal, so starttime checks still leave a read-to-kill race.
         input.controller.signalProcess(candidate.pid, signal);
@@ -2339,12 +2358,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    const configuredAuthMethodId = (
+      typeof options.authMethodId === "function"
+        ? options.authMethodId(initializeResult)
+        : options.authMethodId
+    )?.trim();
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
         authRequiredError: EffectAcpErrors.AcpError,
       ): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-        const configuredAuthMethodId = options.authMethodId?.trim();
         const authMethod = selectAcpAgentAuthMethod(
           initializeResult.authMethods,
           configuredAuthMethodId,
@@ -2447,7 +2470,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
       const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
+        methodId: configuredAuthMethodId ?? "",
       } satisfies EffectAcpSchema.AuthenticateRequest;
       yield* runLoggedRequest(
         "authenticate",

@@ -194,7 +194,7 @@ function AudioChip(props: AudioPreviewProps) {
             ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
             : remove
               ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
-              : "w-full min-w-48 max-w-72 text-info-foreground",
+              : "w-full min-w-48 max-w-72",
         )}
       >
         {player}
@@ -245,6 +245,17 @@ function AudioChip(props: AudioPreviewProps) {
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
+            onKeyDown={(event) => {
+              const player = audio.current;
+              if (!player || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                return;
+              const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              // Step from the shown position: a finished recording shows its start.
+              player.currentTime = Math.max(0, Math.min(total, position + delta));
+              setElapsed(player.currentTime);
+            }}
             onChange={(event) => {
               if (!audio.current) return;
               audio.current.currentTime = event.target.valueAsNumber;

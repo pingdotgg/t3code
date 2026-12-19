@@ -1028,6 +1028,38 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
   return tmpRoot;
 });
 
+/** A Claude home holding a saved conversation for each session the replay resumes, as the CLI leaves it. */
+const writeReplayResumedSessions = Effect.fn("ClaudeReplay.writeResumedSessions")(function* (
+  transcript: ClaudeAgentSdkReplayTranscript,
+) {
+  const resumedIds = new Set<string>();
+  for (const entry of transcript.entries) {
+    if (
+      entry.type !== "expect_outbound" ||
+      typeof entry.frame !== "object" ||
+      entry.frame === null
+    ) {
+      continue;
+    }
+    if (Reflect.get(entry.frame, "type") !== "query.open") continue;
+    const resume = (entry.frame as ClaudeQueryOpenFrame).options.resume;
+    if (typeof resume === "string") resumedIds.add(resume);
+  }
+  if (resumedIds.size === 0) return undefined;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-replay-home-" });
+  const projectDir = path.join(configDir, "projects", "replay-project");
+  yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+  for (const sessionId of resumedIds) {
+    yield* fileSystem.writeFileString(
+      path.join(projectDir, `${sessionId}.jsonl`),
+      `{"type":"user","message":{"role":"user","content":"replay"},"sessionId":"${sessionId}"}\n`,
+    );
+  }
+  return configDir;
+});
+
 function layerClaudeProviderAdapterRegistryReplay(
   transcript: ClaudeAgentSdkReplayTranscript,
   options: {
@@ -1040,15 +1072,23 @@ function layerClaudeProviderAdapterRegistryReplay(
     makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
   return Layer.unwrap(
-    writeReplayTaskOutputFiles(transcript).pipe(
+    Effect.all([
+      writeReplayTaskOutputFiles(transcript),
+      writeReplayResumedSessions(transcript),
+    ]).pipe(
       Effect.orDie,
-      Effect.map((tmpRoot) =>
+      Effect.map(([tmpRoot, configDir]) =>
         ProviderAdapterRegistry.layerFromAdaptersEffect(
           ClaudeAdapter.createClaudeAdapter(
             {
               instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
               displayName: undefined,
-              environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              environment: [
+                { name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false },
+                ...(configDir === undefined
+                  ? []
+                  : [{ name: "CLAUDE_CONFIG_DIR", value: configDir, sensitive: false }]),
+              ],
               enabled: true,
               config: DEFAULT_CLAUDE_SETTINGS,
             },
