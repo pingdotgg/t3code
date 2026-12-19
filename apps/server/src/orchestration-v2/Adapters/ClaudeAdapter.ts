@@ -8661,6 +8661,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : input.classification.normalizedName === "webfetch"
                   ? claudeWebFetchOutputText(input.output)
                   : claudeNativeToolOutputText(input.output);
+          // Claude reports a failed command's exit code only in the first line of its error text.
+          // Only a whole first line counts, so output that merely begins with those words does not.
+          const parsedExitCode =
+            itemType === "command_execution" && input.status === "failed"
+              ? Number(/^(?:Error: )?Exit code (\d+)[ \t]*(?:\r?\n|$)/.exec(outputText)?.[1])
+              : Number.NaN;
+          const exitCode =
+            Number.isSafeInteger(parsedExitCode) && parsedExitCode > 0 ? parsedExitCode : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -8669,6 +8677,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput),
                   ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
+                  ...(exitCode === undefined ? {} : { exitCode }),
                 }
               : itemType === "file_change"
                 ? {
