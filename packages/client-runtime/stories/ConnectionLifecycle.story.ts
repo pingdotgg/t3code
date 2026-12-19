@@ -217,7 +217,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("300 millis"),
       Story.do("send the first frame", () => Deferred.succeed(firstFrame, undefined)),
       Story.Client.awaitConnected(box, { minGeneration: 1 }),
-      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "300 millis" }),
+      // A probe sent as the app wakes queues behind other frames, so it takes two round trips.
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "600 millis" }),
 
       // Mobile sends no other wakeup first, so this is the first probe of the session.
       Auth.rememberCounts(box),

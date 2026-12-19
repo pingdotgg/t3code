@@ -70,26 +70,23 @@ const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
 // the host answers while the socket stays silent, the socket is dead.
-const SILENT_SOCKET_CHECK_AFTER = "500 millis";
+const SILENT_SOCKET_CHECK_AFTER_MS = 500;
 // A socket that died while the app was suspended gives no close event, and
 // waiting for its probe to time out costs seconds. A resume whose probe
 // is still unanswered this long connects a replacement beside the socket, and
 // whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
 const RESUME_REPLACEMENT_AFTER_MS = 150;
-// A healthy socket on a slow link answers later than that, and a replacement
-// on every resume costs it a second connection. Once a probe has measured the
-// link, the wait is twice that round trip, within these bounds.
-const RESUME_REPLACEMENT_AFTER_MAX_MS = 1_000;
+// A healthy socket on a slow link answers later than either wait, so both
+// grow to three measured round trips, up to this bound. Three, because a
+// probe sent as the app wakes queues behind other frames and a busy thread.
+const SLOW_LINK_WAIT_MAX_MS = 1_000;
 
-const resumeReplacementAfter = (probeRoundTripMs: Option.Option<number>) =>
+const slowLinkWait = (minimumMs: number, probeRoundTripMs: Option.Option<number>) =>
   Duration.millis(
     Option.match(probeRoundTripMs, {
-      onNone: () => RESUME_REPLACEMENT_AFTER_MS,
+      onNone: () => minimumMs,
       onSome: (roundTripMs) =>
-        Math.min(
-          RESUME_REPLACEMENT_AFTER_MAX_MS,
-          Math.max(RESUME_REPLACEMENT_AFTER_MS, roundTripMs * 2),
-        ),
+        Math.max(minimumMs, Math.min(SLOW_LINK_WAIT_MAX_MS, roundTripMs * 3)),
     }),
   );
 // Pooled HTTP connections usually died with the socket, and a request on one
@@ -1257,7 +1254,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     longResume: boolean,
   ) {
     const startedAt = yield* Clock.monotonicTimeNanos;
-    yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
+    yield* Effect.sleep(
+      slowLinkWait(
+        SILENT_SOCKET_CHECK_AFTER_MS,
+        yield* lease.session.probeRoundTripMs ?? Effect.succeedNone,
+      ),
+    );
     const configLoaded = yield* lease.session.initialConfig.pipe(
       Effect.as(true),
       Effect.catchCause(() => Effect.succeed(false)),
@@ -1381,7 +1383,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (!isResume(signal)) return;
         const probeRoundTripMs = yield* lease.session.probeRoundTripMs ?? Effect.succeedNone;
         replacementDue = yield* Effect.forkChild(
-          Effect.sleep(resumeReplacementAfter(probeRoundTripMs)),
+          Effect.sleep(slowLinkWait(RESUME_REPLACEMENT_AFTER_MS, probeRoundTripMs)),
         );
       });
       yield* armReplacement(next);
