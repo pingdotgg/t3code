@@ -33,6 +33,7 @@ import {
   userInputDrafts,
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -238,6 +239,13 @@ export function PendingApprovalCard(props: {
         <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
           {approval.reason}
         </Text>
+      ) : approval.reasonGenerating ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <ActivityIndicator layout={{ width: 14, height: 14 }} />
+          <Text fontSize={12} lineHeight={18} color={theme.muted}>
+            {m(msg("Generating reason…"))}
+          </Text>
+        </View>
       ) : null}
       {approval.fullAccessOverride ? (
         <Pressable onPress={() => setExplanationOpen((open) => !open)} layout={{ gap: 4 }}>

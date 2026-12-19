@@ -8,6 +8,9 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const decodeJsonThreadTitle = Schema.decodeOption(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String })),
 );
+const decodeJsonApprovalReason = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
+);
 
 export function toJsonSchemaObject(schema: Schema.Top): unknown {
   const document = Schema.toJsonSchemaDocument(Schema.toType(schema), {
@@ -80,6 +83,34 @@ export function sanitizeThreadTitle(raw: string): string {
   }
 
   return `${sliceWholeGraphemes(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
+}
+
+const MAX_APPROVAL_REASON_CHARS = 280;
+
+export function sanitizeApprovalReason(raw: string): string {
+  const decoded = decodeJsonApprovalReason(raw);
+  const reason = Option.isSome(decoded) ? decoded.value.reason : raw;
+  const normalized = reason
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/^(['"`])((?:(?!\1).)*)\1$/, "$2")
+    .trim();
+
+  if (normalized.length === 0) {
+    return "";
+  }
+
+  if (normalized.length <= MAX_APPROVAL_REASON_CHARS) {
+    return normalized;
+  }
+
+  let end = MAX_APPROVAL_REASON_CHARS - 1;
+  const previous = normalized.charCodeAt(end - 1);
+  const next = normalized.charCodeAt(end);
+  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return `${normalized.slice(0, end).trimEnd()}…`;
 }
 
 function cliLabel(cliName: string): string {

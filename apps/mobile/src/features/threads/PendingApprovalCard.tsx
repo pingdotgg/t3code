@@ -19,6 +19,7 @@ import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -102,6 +103,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-warning-foreground">
           {props.approval.reason}
         </Text>
+      ) : props.approval.reasonGenerating ? (
+        <View className="flex-row items-center gap-1.5">
+          <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+          <Text className="font-sans text-xs leading-normal text-foreground-muted">
+            <T>Generating reason…</T>
+          </Text>
+        </View>
       ) : null}
       {props.approval.fullAccessOverride ? (
         <Pressable
