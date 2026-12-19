@@ -7,6 +7,8 @@ import {
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/capabilities";
 
 export const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
+export const FX_GATEWAY_BACKEND_ID = "gateway";
+export const FX_GATEWAY_BACKEND_NAME = "Vercel AI Gateway";
 /** T3's slug for "Default": the model `fx status` reports, never an fx model id. */
 export const FX_DEFAULT_MODEL_SLUG = "default";
 export const FX_MODE_CONFIG_ID = "mode";

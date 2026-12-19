@@ -41,8 +41,10 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
+import { FX_DRIVER_KIND, FX_GATEWAY_BACKEND_NAME, FxProviderCapabilities } from "./constants.ts";
+import { readFxUsageLimits } from "./usageLimits.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -133,6 +135,9 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         Effect.provideService(Path.Path, path),
       ),
     );
+    const checkUsageLimits = readFxUsageLimits(effectiveConfig, processEnv).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
@@ -142,11 +147,38 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       initialSnapshot: (settings) =>
         buildInitialFxProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkFxProviderStatus(effectiveConfig, processEnv).pipe(
+        Effect.flatMap((draft) => {
+          if (
+            !effectiveConfig.enabled ||
+            !draft.installed ||
+            draft.auth.status !== "authenticated"
+          ) {
+            return Effect.succeed(draft);
+          }
+          const gateway = draft.subProviders?.find(
+            (subProvider) => subProvider.name === FX_GATEWAY_BACKEND_NAME,
+          );
+          if (gateway?.unavailableReason !== undefined) {
+            return Effect.succeed({
+              ...draft,
+              usageLimits: makeUnavailableUsageLimits({
+                checkedAt: draft.checkedAt,
+                reason: "unsupported",
+              }),
+            });
+          }
+          return readFxUsageLimits(effectiveConfig, processEnv, {
+            signedIn: undefined,
+            team: draft.auth.workspaceId,
+          }).pipe(Effect.map(({ usageLimits }) => ({ ...draft, usageLimits })));
+        }),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
+      checkUsageLimits,
+      recoverUsageOnInterval: true,
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(

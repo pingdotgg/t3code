@@ -134,6 +134,13 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "fx":
+      return exhausted.find(
+        (window) =>
+          !window.id.startsWith("token_pass_") ||
+          model === "default" ||
+          model.startsWith("gateway:"),
+      );
     default:
       return exhausted[0];
   }
