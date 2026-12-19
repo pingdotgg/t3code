@@ -730,6 +730,19 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {!projectSelected ? (
+              <GroupedSection title={m(msg("Composer"))}>
+                {toggle(
+                  "promptSuggestionsEnabled",
+                  m(msg("Suggest next prompt")),
+                  m(
+                    msg(
+                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            ) : null}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
