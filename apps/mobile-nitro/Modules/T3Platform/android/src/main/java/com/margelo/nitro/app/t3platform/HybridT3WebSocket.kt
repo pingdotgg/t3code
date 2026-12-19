@@ -234,41 +234,71 @@ class HybridT3WebSocket private constructor(
 }
 
 internal object T3AndroidNetwork {
-  private val connectionPool = ConnectionPool(8, 10, TimeUnit.SECONDS)
-  private val activePrefetchCalls = ConcurrentHashMap.newKeySet<Call>()
+  class NetworkClients(
+    val generation: Long,
+    val connectionPool: ConnectionPool,
+    val webSocketClient: OkHttpClient,
+    val prefetchClient: OkHttpClient,
+  )
 
-  // RealWebSocket forces HTTP/1.1 and the pool only reuses connections whose protocols match,
-  // so prefetch must also pin HTTP/1.1 to hand its warm socket to the WebSocket.
-  val webSocketClient: OkHttpClient = OkHttpClient.Builder()
-    .connectionPool(connectionPool)
+  // Shared base client owns one Dispatcher so rotating pools on network change never leaks threads.
+  private val baseClient: OkHttpClient = OkHttpClient.Builder()
     .protocols(listOf(Protocol.HTTP_1_1))
-    .pingInterval(25, TimeUnit.SECONDS)
-    .readTimeout(0, TimeUnit.MILLISECONDS)
     .build()
 
-  val prefetchClient: OkHttpClient = webSocketClient.newBuilder()
-    .pingInterval(0, TimeUnit.MILLISECONDS)
-    .connectTimeout(3, TimeUnit.SECONDS)
-    .readTimeout(3, TimeUnit.SECONDS)
-    .build()
+  private val activePrefetchCalls = ConcurrentHashMap<Call, Long>()
+  private val poolLock = Any()
 
-  fun trackPrefetchCall(call: Call) {
-    activePrefetchCalls.add(call)
+  @Volatile
+  private var currentClients: NetworkClients = createClients(0L)
+
+  private fun createClients(generation: Long): NetworkClients {
+    val pool = ConnectionPool(8, 10, TimeUnit.SECONDS)
+    // RealWebSocket forces HTTP/1.1 and the pool only reuses connections whose protocols match,
+    // so prefetch must also pin HTTP/1.1 to hand its warm socket to the WebSocket.
+    val wsClient = baseClient.newBuilder()
+      .connectionPool(pool)
+      .pingInterval(25, TimeUnit.SECONDS)
+      .readTimeout(0, TimeUnit.MILLISECONDS)
+      .build()
+    val prefetchClient = wsClient.newBuilder()
+      .pingInterval(0, TimeUnit.MILLISECONDS)
+      .connectTimeout(3, TimeUnit.SECONDS)
+      .readTimeout(3, TimeUnit.SECONDS)
+      .build()
+    return NetworkClients(generation, pool, wsClient, prefetchClient)
+  }
+
+  val webSocketClient: OkHttpClient
+    get() = currentClients.webSocketClient
+
+  val currentGeneration: Long
+    get() = currentClients.generation
+
+  fun currentClients(): NetworkClients = currentClients
+
+  fun trackPrefetchCall(call: Call, generation: Long) {
+    activePrefetchCalls[call] = generation
   }
 
   fun untrackPrefetchCall(call: Call) {
     activePrefetchCalls.remove(call)
   }
 
-  // Cancels tracked prefetches (including body reads) and evicts idle sockets; live WebSockets stay open.
-  fun resetPrefetchNetwork() {
-    for (call in activePrefetchCalls) {
-      call.cancel()
+  // Rotates to a fresh pool so stale sockets cannot enter the active pool, cancels superseded
+  // prefetches, and evicts idle sockets on the old pool; live WebSockets stay open.
+  fun resetPrefetchNetwork(): Long {
+    val previous = synchronized(poolLock) {
+      val old = currentClients
+      currentClients = createClients(old.generation + 1L)
+      old
     }
-    connectionPool.evictAll()
-  }
-
-  fun evictIdleConnections() {
-    connectionPool.evictAll()
+    for ((call, gen) in activePrefetchCalls) {
+      if (gen <= previous.generation) {
+        call.cancel()
+      }
+    }
+    previous.connectionPool.evictAll()
+    return previous.generation
   }
 }

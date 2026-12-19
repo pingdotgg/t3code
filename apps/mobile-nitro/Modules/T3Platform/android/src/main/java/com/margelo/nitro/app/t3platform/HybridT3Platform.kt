@@ -66,7 +66,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -741,7 +740,7 @@ private object AndroidStartupPrefetch {
   private val networkLock = Any()
   private var networkCallbackRegistered = false
   private var activeNetwork: Network? = null
-  private val networkGeneration = AtomicLong(0L)
+  private var activeTransportMask: Int? = null
 
   private val executor = Executors.newCachedThreadPool { r ->
     Thread(r, "t3-startup-prefetch").apply { isDaemon = true }
@@ -764,7 +763,7 @@ private object AndroidStartupPrefetch {
     val key = normalizeUrl(rawUrl)
     val entry = entries[key] ?: return null
     if (
-      entry.generation != networkGeneration.get() ||
+      entry.generation != T3AndroidNetwork.currentGeneration ||
       SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
     ) {
       entries.remove(key, entry)
@@ -774,7 +773,7 @@ private object AndroidStartupPrefetch {
     if (!entry.claimed.compareAndSet(false, true)) return null
     entries.remove(key, entry)
     val response = runCatching { entry.future.getNow(null) }.getOrNull()
-    if (entry.generation != networkGeneration.get()) return null
+    if (entry.generation != T3AndroidNetwork.currentGeneration) return null
     return response
   }
 
@@ -783,7 +782,7 @@ private object AndroidStartupPrefetch {
     val entry = entries[key] ?: return null
     val elapsed = SystemClock.elapsedRealtime() - entry.startedAtMs
     val remaining = PREFETCH_TTL_MS - elapsed
-    if (entry.generation != networkGeneration.get() || remaining <= 0L) {
+    if (entry.generation != T3AndroidNetwork.currentGeneration || remaining <= 0L) {
       entries.remove(key, entry)
       return null
     }
@@ -793,7 +792,7 @@ private object AndroidStartupPrefetch {
     }.getOrNull()
     entries.remove(key, entry)
     if (
-      entry.generation != networkGeneration.get() ||
+      entry.generation != T3AndroidNetwork.currentGeneration ||
       SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
     ) {
       return null
@@ -809,6 +808,15 @@ private object AndroidStartupPrefetch {
     }
   }
 
+  private fun transportMask(capabilities: NetworkCapabilities): Int {
+    var mask = 0
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask = mask or 1
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask = mask or 2
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask = mask or 4
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask = mask or 8
+    return mask
+  }
+
   private fun registerNetworkCallback(appContext: Context) {
     synchronized(networkLock) {
       if (networkCallbackRegistered) return
@@ -816,6 +824,7 @@ private object AndroidStartupPrefetch {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
           ?: return@runCatching false
         activeNetwork = cm.activeNetwork
+        activeTransportMask = activeNetwork?.let { cm.getNetworkCapabilities(it)?.let(::transportMask) }
         cm.registerDefaultNetworkCallback(
           object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
@@ -823,7 +832,23 @@ private object AndroidStartupPrefetch {
               val changed = synchronized(networkLock) {
                 val previous = activeNetwork
                 activeNetwork = network
+                if (previous != network) activeTransportMask = null
                 previous != null && previous != network
+              }
+              if (changed) resetNetworkState()
+            }
+
+            override fun onCapabilitiesChanged(
+              network: Network,
+              networkCapabilities: NetworkCapabilities,
+            ) {
+              // VPN underlay switches (e.g. Wi-Fi <-> Cellular) keep the same Network handle.
+              val mask = transportMask(networkCapabilities)
+              val changed = synchronized(networkLock) {
+                if (activeNetwork != network) return@synchronized false
+                val previous = activeTransportMask
+                activeTransportMask = mask
+                previous != null && previous != mask
               }
               if (changed) resetNetworkState()
             }
@@ -831,7 +856,10 @@ private object AndroidStartupPrefetch {
             override fun onLost(network: Network) {
               val lost = synchronized(networkLock) {
                 val isActive = activeNetwork == network
-                if (isActive) activeNetwork = null
+                if (isActive) {
+                  activeNetwork = null
+                  activeTransportMask = null
+                }
                 isActive
               }
               if (lost) resetNetworkState()
@@ -845,14 +873,14 @@ private object AndroidStartupPrefetch {
   }
 
   private fun resetNetworkState() {
-    val prevGeneration = networkGeneration.getAndIncrement()
-    T3AndroidNetwork.resetPrefetchNetwork()
+    val prevGeneration = T3AndroidNetwork.resetPrefetchNetwork()
     clearEntries(prevGeneration)
   }
 
   private fun beginPrefetch(url: String) {
     val key = normalizeUrl(url)
-    val generation = networkGeneration.get()
+    val clients = T3AndroidNetwork.currentClients()
+    val generation = clients.generation
     val future = CompletableFuture<PrefetchedHttpResponse?>()
     val entry = Entry(SystemClock.elapsedRealtime(), generation, future)
     entries[key] = entry
@@ -863,15 +891,15 @@ private object AndroidStartupPrefetch {
           .get()
           .header("Cache-Control", "no-cache")
           .build()
-        T3AndroidNetwork.prefetchClient.newCall(req)
+        clients.prefetchClient.newCall(req)
       }.getOrNull()
       if (call == null) {
         future.complete(null)
         return@execute
       }
       try {
-        T3AndroidNetwork.trackPrefetchCall(call)
-        if (networkGeneration.get() != generation) {
+        T3AndroidNetwork.trackPrefetchCall(call, generation)
+        if (T3AndroidNetwork.currentGeneration != generation) {
           call.cancel()
           future.complete(null)
           return@execute
@@ -887,13 +915,13 @@ private object AndroidStartupPrefetch {
             )
           }
         }.getOrNull()
-        future.complete(if (networkGeneration.get() == generation) result else null)
+        future.complete(if (T3AndroidNetwork.currentGeneration == generation) result else null)
       } finally {
         T3AndroidNetwork.untrackPrefetchCall(call)
-        if (networkGeneration.get() != generation) {
+        if (T3AndroidNetwork.currentGeneration != generation) {
           entries.remove(key, entry)
           future.complete(null)
-          T3AndroidNetwork.evictIdleConnections()
+          clients.connectionPool.evictAll()
         }
       }
     }
