@@ -129,6 +129,7 @@ function odfStyleMarks(
       "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
+    found.font ??= (properties["style:font-name"] ?? properties["fo:font-family"])?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
   // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
@@ -152,6 +153,8 @@ function odfStyleMarks(
     script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
+    // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
+    symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -184,6 +187,7 @@ async function odfHtml(
   script: "sup" | "sub" | null = null,
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
+  symbol = false,
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
@@ -208,7 +212,7 @@ async function odfHtml(
     return "";
   if (node.name === "#text" || slideField !== undefined)
     return pipe(
-      slideField ?? text(node),
+      slideField ?? (symbol ? symbolText(text(node)) : text(node)),
       escape,
       (value) => (value ? decorate(value) : value),
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
@@ -338,6 +342,7 @@ async function odfHtml(
   const drawing = node.name.startsWith("draw:") && node.name !== "draw:text-box";
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
+  const childSymbol = style?.symbol ?? (!drawing && symbol);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -367,6 +372,7 @@ async function odfHtml(
       childHidden,
       childScript,
       childDecorations,
+      childSymbol,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -892,6 +898,15 @@ const RTF_SYMBOL_ROWS = [
   " 〉∫⌠ ⌡",
 ];
 
+// The Symbol font's symbol for U+F020 to U+F0FF, or undefined for glyph pieces and other characters.
+function symbolGlyph(code: number) {
+  if (code < 0xf020 || code > 0xf0ff) return;
+  const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
+  return glyph === " " && code !== 0xf020 ? undefined : glyph;
+}
+const symbolText = (value: string) =>
+  value.replace(/[\uf020-\uf0ff]/g, (char) => symbolGlyph(char.charCodeAt(0)) ?? char);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -992,11 +1007,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const symbolNamedFonts = new Set<number>();
   // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
   let fontName: { depth: number; text: string } | undefined;
-  const symbolCharacter = (code: number) => {
-    if (code < 0xf020 || code > 0xf0ff || !symbolNamedFonts.has(state.font)) return;
-    const glyph = RTF_SYMBOL_ROWS[(code >> 4) - 0xf02]?.[code & 15];
-    return glyph === " " && code !== 0xf020 ? undefined : glyph;
-  };
+  const symbolCharacter = (code: number) =>
+    symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
