@@ -55,7 +55,7 @@ const Row = Schema.Struct({
 
 const ListRow = Schema.Struct({
   ...Row.fields,
-  // Match the wire contract so list/stream skip unknown element types while writes stay strict.
+  // Reads skip element types a newer server wrote; writes and phone edits keep `Row`.
   elements: Schema.fromJsonString(HomeWidget.fields.elements),
 });
 
