@@ -26,6 +26,9 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 // The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
 // covers the splash with an identical first frame, so the fade is invisible there.
 if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
+// Home holds the splash until its rows are laid out, so Android removes it at once. Android's
+// splash ignores `fade` and always fades over `duration`, 400 ms by default.
+else SplashScreen.setOptions({ fade: false, duration: 0 });
 prewarmDpopProofKeyPair();
 
 /**
