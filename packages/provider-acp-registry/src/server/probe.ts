@@ -62,7 +62,10 @@ const MODEL_DISCOVERY_BATCH_SIZE = 24;
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const boundedText = (value: string, maximumLength: number): string =>
-  value.trim().slice(0, maximumLength);
+  value
+    .trim()
+    .slice(0, maximumLength)
+    .replace(/[\uD800-\uDBFF]$/u, "");
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
