@@ -3195,6 +3195,29 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
+interface RtfCharacterStyle {
+  basedOn?: number;
+  hiddenText?: boolean;
+  deleted?: boolean;
+}
+
+function rtfStyleFlag(
+  styles: Map<number, RtfCharacterStyle>,
+  id: number,
+  flag: "hiddenText" | "deleted",
+): boolean {
+  let style = styles.get(id);
+  if (!style || style[flag] !== undefined) return style?.[flag] ?? false;
+  const visited = new Set<RtfCharacterStyle>();
+  while (style && style[flag] === undefined && !visited.has(style)) {
+    visited.add(style);
+    style = style.basedOn === undefined ? undefined : styles.get(style.basedOn);
+  }
+  const value = style?.[flag] ?? false;
+  for (const entry of visited) entry[flag] = value;
+  return value;
+}
+
 function* rtfParts(
   source: string,
 ): Generator<
@@ -3213,7 +3236,7 @@ function* rtfParts(
     fontTable: false,
     fontFile: false,
     stylesheet: false,
-    definedStyle: undefined as number | undefined,
+    definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
     script: false as OdfScript,
   };
@@ -3261,7 +3284,7 @@ function* rtfParts(
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
   const characterStyle = /\*[\r\n]*\\cs(-?\d+)/y;
-  const hiddenStyles = new Map<number, { hiddenText: boolean; deleted: boolean }>();
+  const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
@@ -3284,12 +3307,6 @@ function* rtfParts(
         }
       }
     } else if (char === "}") {
-      if (state.definedStyle !== undefined && (state.hiddenText || state.deleted)) {
-        hiddenStyles.set(state.definedStyle, {
-          hiddenText: state.hiddenText,
-          deleted: state.deleted,
-        });
-      }
       if (footnoteDepth === stack.length) {
         footnoteDepth = undefined;
         yield RTF_NOTE_END;
@@ -3363,8 +3380,11 @@ function* rtfParts(
           }
         }
         if (control === "stylesheet") state.stylesheet = true;
-        else if (state.stylesheet && control === "cs" && Number.isSafeInteger(value))
-          state.definedStyle = value;
+        else if (state.stylesheet && control === "cs" && Number.isSafeInteger(value)) {
+          state.definedStyle = {};
+          characterStyles.set(value, state.definedStyle);
+        } else if (state.definedStyle && control === "sbasedon" && Number.isSafeInteger(value))
+          state.definedStyle.basedOn = value;
         if (control === "fonttbl") state.fontTable = true;
         else if (control === "fontfile") state.fontFile = true;
         else if (control === "deff") state.font = defaultFont = value;
@@ -3394,11 +3414,12 @@ function* rtfParts(
                 : "superscript"
               : false;
         else if (control === "nosupersub") state.script = false;
-        if (control === "deleted") state.deleted = value !== 0;
-        else if (control === "v") state.hiddenText = value !== 0;
+        const visibility = state.definedStyle ?? state;
+        if (control === "deleted") visibility.deleted = value !== 0;
+        else if (control === "v") visibility.hiddenText = value !== 0;
         else if (control === "plain") {
-          state.deleted = false;
-          state.hiddenText = false;
+          visibility.deleted = false;
+          visibility.hiddenText = false;
           state.font = defaultFont;
           state.script = false;
         }
@@ -3439,11 +3460,9 @@ function* rtfParts(
             const style = characterStyle.exec(source);
             if (!style) state.skip = true;
             else if (!state.stylesheet) {
-              const flags = hiddenStyles.get(Number(style[1]));
-              if (flags) {
-                state.hiddenText ||= flags.hiddenText;
-                state.deleted ||= flags.deleted;
-              }
+              const id = Number(style[1]);
+              state.hiddenText ||= rtfStyleFlag(characterStyles, id, "hiddenText");
+              state.deleted ||= rtfStyleFlag(characterStyles, id, "deleted");
             }
           }
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
