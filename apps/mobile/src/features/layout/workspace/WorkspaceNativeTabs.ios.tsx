@@ -246,7 +246,7 @@ export function WorkspaceNativeTabs(props: {
                 screenKey={slot}
                 title=""
                 tabBarItemAccessibilityLabel={
-                  settings ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])
+                  settings ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])
                 }
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,

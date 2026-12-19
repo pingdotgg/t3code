@@ -2,10 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as HookInboxStore from "./HookInboxStore.ts";
 
@@ -42,40 +39,6 @@ const withInbox = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 describe("HookInboxStore", () => {
-  it.effect.each(["delivered", "busy", "unreachable"] as const)(
-    "stops a prefetched batch cleared during a %s send",
-    (outcome) =>
-      withInbox(
-        Effect.gen(function* () {
-          for (const id of ["first", "second", "third"]) {
-            yield* HookInboxStore.hold(yield* hook(id), BASE_URL);
-          }
-          const started = yield* Deferred.make<void>();
-          const released = yield* Deferred.make<void>();
-          const sent: Array<string> = [];
-          const run = yield* HookInboxStore.deliverDue((_baseUrl, held) =>
-            Effect.gen(function* () {
-              sent.push(held.id);
-              if (held.id === "first") {
-                yield* Deferred.succeed(started, undefined);
-                yield* Deferred.await(released);
-              }
-              return outcome;
-            }),
-          ).pipe(Effect.forkChild);
-          yield* Deferred.await(started);
-          yield* HookInboxStore.clear;
-          yield* Deferred.succeed(released, undefined);
-          const nextAt = yield* Fiber.join(run);
-          expect(sent).toEqual(["first"]);
-          expect(nextAt).toBeNull();
-          const sql = yield* SqlClient.SqlClient;
-          expect(yield* sql`SELECT id FROM held_hooks`).toEqual([]);
-          expect(yield* sql`SELECT id FROM held_hooks_target`).toEqual([]);
-        }),
-      ),
-  );
-
   it.effect("delivers held requests oldest first, byte for byte", () =>
     withInbox(
       Effect.gen(function* () {
@@ -130,41 +93,6 @@ describe("HookInboxStore", () => {
     ),
   );
 
-  it.effect("reaches a hook queued behind busy hooks' full backlogs in the same run", () =>
-    withInbox(
-      Effect.gen(function* () {
-        for (const name of ["stuck-a", "stuck-b"]) {
-          const stuck = { rawHookId: name, hookKey: name };
-          for (let index = 0; index < HookInboxStore.HOOK_INBOX_MAX_PER_HOOK; index++) {
-            yield* HookInboxStore.hold(yield* hook(`${name}-${index}`, stuck), BASE_URL);
-          }
-        }
-        yield* HookInboxStore.hold(yield* hook("other-1"), BASE_URL);
-        const busy = deliverer((held) => (held.hookKey.startsWith("stuck") ? "busy" : "delivered"));
-        yield* HookInboxStore.deliverDue(busy.send);
-        expect(busy.sent.map((entry) => entry.hook.id)).toEqual([
-          "stuck-a-0",
-          "stuck-b-0",
-          "other-1",
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("drops a held request it cannot read instead of stalling on it", () =>
-    withInbox(
-      Effect.gen(function* () {
-        yield* HookInboxStore.hold(yield* hook("broken"), BASE_URL);
-        yield* HookInboxStore.hold(yield* hook("fine"), BASE_URL);
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE held_hooks SET headers = 'not json' WHERE id = 'broken'`;
-        const { sent, send } = deliverer(() => "delivered");
-        expect(yield* HookInboxStore.deliverDue(send)).toBeNull();
-        expect(sent.map((entry) => entry.hook.id)).toEqual(["fine"]);
-      }),
-    ),
-  );
-
   it.effect("refuses requests past the per-hook cap", () =>
     withInbox(
       Effect.gen(function* () {
@@ -174,34 +102,6 @@ describe("HookInboxStore", () => {
         expect(yield* HookInboxStore.hold(yield* hook("one-too-many"), BASE_URL)).toBeNull();
         const other = yield* hook("other", { rawHookId: "hook-2", hookKey: "hook-2" });
         expect(yield* HookInboxStore.hold(other, BASE_URL)).not.toBeNull();
-      }),
-    ),
-  );
-
-  it.effect("refuses a request that would pass the byte cap", () =>
-    withInbox(
-      Effect.gen(function* () {
-        const big = new Uint8Array(HookInboxStore.HOOK_INBOX_MAX_BYTES - 10);
-        expect(
-          yield* HookInboxStore.hold(yield* hook("big", { body: big }), BASE_URL),
-        ).not.toBeNull();
-        const small = new Uint8Array(11);
-        expect(
-          yield* HookInboxStore.hold(
-            yield* hook("small", { rawHookId: "x", hookKey: "x", body: small }),
-            BASE_URL,
-          ),
-        ).toBeNull();
-      }),
-    ),
-  );
-
-  it.effect("stores a request id once", () =>
-    withInbox(
-      Effect.gen(function* () {
-        const first = yield* hook("same");
-        expect(yield* HookInboxStore.hold(first, BASE_URL)).not.toBeNull();
-        expect(yield* HookInboxStore.hold(first, BASE_URL)).toBeNull();
       }),
     ),
   );

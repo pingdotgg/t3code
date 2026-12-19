@@ -38,13 +38,17 @@ export function headerPath(line: string, prefix: string): string | null {
   return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
+const HEADER_CANDIDATE = /(?:^|\n)((?:diff --git |--- |\+\+\+ |@@)[^\n]*?)(?=\r?\n|$)/g;
+
 export function parseReviewGuideChange(nameOnly: string, patch: string): ReviewGuideChange {
   const hunks = new Map<string, FileHunks>();
   let oldPath: string | null = null;
   let current: FileHunks | null = null;
   // Inside a file's hunks a `--- ` or `+++ ` line is a removed or added source line, not a header.
   let inHunks = false;
-  for (const line of patch.split("\n")) {
+  // Only header candidates matter, so skip splitting (and allocating) every other patch line.
+  for (const match of patch.matchAll(HEADER_CANDIDATE)) {
+    const line = match[1]!;
     if (line.startsWith("diff --git ")) {
       oldPath = null;
       current = null;
@@ -72,16 +76,17 @@ export function parseReviewGuideChange(nameOnly: string, patch: string): ReviewG
 function clampExcerpt(
   excerpt: PullRequestReviewGuideExcerpt,
   change: ReviewGuideChange,
-): PullRequestReviewGuideExcerpt | null {
+): ReadonlyArray<PullRequestReviewGuideExcerpt> {
   const start = Math.min(excerpt.start, excerpt.end);
   const end = Math.max(excerpt.start, excerpt.end);
-  const overlapping = (change.hunks.get(excerpt.path)?.[excerpt.side] ?? []).filter(
-    (hunk) => hunk.start <= end && start <= hunk.end,
-  );
-  const first = overlapping[0];
-  const last = overlapping.at(-1);
-  if (first === undefined || last === undefined) return null;
-  return { ...excerpt, start: Math.max(start, first.start), end: Math.min(end, last.end) };
+  return (change.hunks.get(excerpt.path)?.[excerpt.side] ?? [])
+    .filter((hunk) => hunk.start <= end && start <= hunk.end)
+    .map((hunk, index) => ({
+      ...excerpt,
+      caption: index === 0 ? excerpt.caption : "",
+      start: Math.max(start, hunk.start),
+      end: Math.min(end, hunk.end),
+    }));
 }
 
 function mergeExcerpts(
@@ -130,10 +135,9 @@ export function normalizeReviewGuide(
     .filter((stop) => nonEmpty(stop.title))
     .map((stop) => {
       const excerpts = mergeExcerpts(
-        stop.excerpts.flatMap((excerpt) => {
-          const clamped = inChange(excerpt.path) ? clampExcerpt(excerpt, change) : null;
-          return clamped === null ? [] : [clamped];
-        }),
+        stop.excerpts.flatMap((excerpt) =>
+          inChange(excerpt.path) ? clampExcerpt(excerpt, change) : [],
+        ),
       );
       return {
         ...stop,

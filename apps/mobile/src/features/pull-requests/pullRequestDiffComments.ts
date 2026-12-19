@@ -1,10 +1,10 @@
 import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg, plural, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
-import type { PendingReviewComment } from "./pullRequestReviewDrafts";
+import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 
 export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosition | null {
   if (row.kind !== "line") return null;
@@ -21,19 +21,25 @@ export function reviewPosition(row: NativeReviewDiffRow): PullRequestReviewPosit
     };
   return null;
 }
-export function discussionCommentCountLabel(count: number, resolve: MessageResolver = m) {
-  return resolve(msg("{count, plural, one {{count} comment} other {{count} comments}}", { count }));
+export function discussionCommentCountLabel(count: number, resolve: MessageResolver = mSource) {
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} comment`,
+        other: part`${{ count }} comments`,
+      },
+    )}`,
+  );
 }
 export function reviewPositionLabel(
   position: PullRequestReviewPosition,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const oldSide =
     position.kind === "deleted" || (position.kind === "context" && position.side === "left");
   const line = reviewLine(position);
-  return oldSide
-    ? resolve(msg("Old line {line}", { line }))
-    : resolve(msg("Line {line}", { line }));
+  return oldSide ? resolve(msg`Old line ${{ line }}`) : resolve(msg`Line ${{ line }}`);
 }
 function reviewLine(position: PullRequestReviewPosition) {
   if (position.kind === "deleted" || (position.kind === "context" && position.side === "left"))
@@ -45,27 +51,25 @@ export function annotatePullRequestDiff(
   threads: readonly PullRequestReviewThread[],
   drafts: readonly PendingReviewComment[],
   headSha: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): NativeReviewDiffData {
   if (threads.length === 0 && drafts.length === 0) return data;
   const anchors = new Map<string, NativeReviewDiffRow[]>();
   const firstByPath = new Map<string, NativeReviewDiffRow>();
   const lines = new Map<string, NativeReviewDiffRow>();
+  const commentedPaths = new Set([...threads, ...drafts].map((comment) => comment.path));
   const paths = new Map(data.files.map((file) => [file.id, file.path]));
-  for (const original of data.rows) {
-    const row = {
-      ...original,
-      filePath: original.filePath ?? (original.fileId ? paths.get(original.fileId) : undefined),
-    };
-    if (row.kind === "file" && row.filePath) firstByPath.set(row.filePath, row);
-    if (row.kind !== "line" || !row.filePath) continue;
-    if (row.oldLineNumber)
-      lines.set(JSON.stringify([row.filePath, "left", row.oldLineNumber]), row);
-    if (row.newLineNumber)
-      lines.set(JSON.stringify([row.filePath, "right", row.newLineNumber]), row);
+  for (const row of data.rows) {
+    const filePath = row.filePath ?? (row.fileId ? paths.get(row.fileId) : undefined);
+    if (!filePath || !commentedPaths.has(filePath)) continue;
+    if (row.kind === "file") firstByPath.set(filePath, row);
+    if (row.kind !== "line") continue;
+    if (row.oldLineNumber) lines.set(JSON.stringify([filePath, "left", row.oldLineNumber]), row);
+    if (row.newLineNumber) lines.set(JSON.stringify([filePath, "right", row.newLineNumber]), row);
   }
   const attach = (
     anchor: NativeReviewDiffRow | undefined,
+    filePath: string,
     id: string,
     body: string,
     label: string,
@@ -76,7 +80,7 @@ export function annotatePullRequestDiff(
       kind: "comment",
       id,
       fileId: anchor.fileId,
-      filePath: anchor.filePath,
+      filePath,
       commentText: body,
       commentRangeLabel: label,
     });
@@ -91,16 +95,18 @@ export function annotatePullRequestDiff(
     const first = thread.comments[0];
     attach(
       anchor,
+      thread.path,
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
-        thread.isResolved
-          ? ` · ${resolve(msg("Resolved", { $context: "review thread state" }))}`
-          : ""
+        thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
       }\n${first?.body ?? ""}\n${resolve(
-        msg(
-          "{count, plural, one {{count} comment · Tap to open} other {{count} comments · Tap to open}}",
+        msg`${plural(
           { count: thread.commentCount ?? thread.comments.length },
-        ),
+          {
+            one: part`${{ count: thread.commentCount ?? thread.comments.length }} comment · Tap to open`,
+            other: part`${{ count: thread.commentCount ?? thread.comments.length }} comments · Tap to open`,
+          },
+        )}`,
       )}`,
       thread.line === null ? "file" : String(thread.line),
     );
@@ -116,6 +122,7 @@ export function annotatePullRequestDiff(
     const line = reviewLine(draft.position);
     attach(
       lines.get(JSON.stringify([draft.path, side, line])),
+      draft.path,
       `draft:${draft.id}`,
       `${resolve(msg("Pending review · Tap to edit"))}\n${draft.body}`,
       String(line),

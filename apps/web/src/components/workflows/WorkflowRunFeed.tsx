@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -14,7 +15,17 @@ import {
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import {
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  ordinal,
+  part as gtPart,
+  plural,
+} from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
@@ -40,13 +51,14 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useQuietThreadShellSelector } from "../../state/entities";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentSessionId } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -56,6 +68,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   readWorkflowQuestion,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -98,13 +111,15 @@ const revealOnMount = (element: HTMLElement | null) => {
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: String(squashAtomCommandFailure(result)),
-    }),
-  );
+  void getMessages().then((resolveMessage) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title,
+        description: atomCommandFailureMessage(result, resolveMessage),
+      }),
+    );
+  });
 }
 
 // Reads the minute tick because the compiler caches a render-time Date.now() on the timestamp.
@@ -132,7 +147,8 @@ function useRunNowMs(live: boolean): number {
 }
 
 export function RelativeLabel({ value }: { readonly value: string }) {
-  return formatRelativeTimeLabel(value, useNowMs());
+  const m = useMessages();
+  return formatRelativeTimeLabel(value, useNowMs(), m);
 }
 
 const CHIP_TONES = [
@@ -190,19 +206,28 @@ export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) 
 
 const nthTry = (count: number, resolve: MessageResolver) =>
   resolve(
-    msg(
-      "{count, selectordinal, one {{count}st try} two {{count}nd try} few {{count}rd try} other {{count}th try}}",
+    msg`${ordinal(
       { count },
-    ),
+      {
+        one: gtPart`${{ count }}st try`,
+        two: gtPart`${{ count }}nd try`,
+        few: gtPart`${{ count }}rd try`,
+        other: gtPart`${{ count }}th try`,
+      },
+    )}`,
   );
 
 const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
   beat.ahead === undefined || beat.ahead === 0
-    ? resolve(msg("queued, next in line", { $context: "a workflow step waits for a free place" }))
+    ? resolve(msg({ context: "a workflow step waits for a free place" })`queued, next in line`)
     : resolve(
-        msg("{count, plural, one {queued, {count} ahead} other {queued, {count} ahead}}", {
-          count: beat.ahead,
-        }),
+        msg`${plural(
+          { count: beat.ahead },
+          {
+            one: gtPart`queued, ${{ count: beat.ahead }} ahead`,
+            other: gtPart`queued, ${{ count: beat.ahead }} ahead`,
+          },
+        )}`,
       );
 
 // The loading view and the timeline each draw a question's card, so a reason typed while the
@@ -215,11 +240,15 @@ const AnswerDrafts = createContext<{
 export function WorkflowRunFeed({
   environmentId,
   node,
-  parent,
+  parent: listedParent,
   shownTab,
   onSelect,
   onOpenThread,
   onOpenReference,
+  onDecide,
+  embedded = false,
+  context,
+  referencesAfter,
 }: {
   readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode;
@@ -229,6 +258,17 @@ export function WorkflowRunFeed({
   readonly onSelect: (runId: string | null) => void;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
   readonly onOpenReference: (reference: WorkflowRunReference, opener: HTMLButtonElement) => void;
+  /** Where its questions are decided instead of here: each shows as a way there. */
+  readonly onDecide?: (question: WorkflowQuestion) => void;
+  /**
+   * Shown inside a view that has its own way back, so the feed shows none; with `onDecide`, that
+   * view also holds the decision, so the feed leaves its questions out.
+   */
+  readonly embedded?: boolean;
+  /** The host's own line above the title: its way back and actions, and what it adds. */
+  readonly context?: ReactNode;
+  /** Beside the run's linked items, the host's actions for them. */
+  readonly referencesAfter?: ReactNode;
 }) {
   const { run } = node;
   const gt = useGT();
@@ -243,6 +283,13 @@ export function WorkflowRunFeed({
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+  const parentId = listedParent === null ? run.parentRunId : null;
+  const parentDetail = useEnvironmentQuery(
+    parentId === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
+  );
+  const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
@@ -265,20 +312,20 @@ export function WorkflowRunFeed({
     setBusy(true);
     const result = await resume(target);
     setBusy(false);
-    reportFailure(gt("Could not resume the run"), result);
+    reportFailure(gt`Could not resume the run`, result);
   };
   const cancelRun = async () => {
     if (busy) return;
     // Busy while the dialog is up, so a second click does not open a second one.
     setBusy(true);
     const confirmed = await (requestConfirmDialog(
-      gt("Cancel {title}? Its agents stop and the run cannot be resumed.", { title: run.title }),
+      gt`Cancel ${{ title: run.title }}? Its agents stop and the run cannot be resumed.`,
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return setBusy(false);
     const result = await cancel(target);
     setBusy(false);
-    reportFailure(gt("Could not cancel the run"), result);
+    reportFailure(gt`Could not cancel the run`, result);
   };
   const ended = run.endedAt !== null;
   const ranMs = ended
@@ -309,7 +356,7 @@ export function WorkflowRunFeed({
           buildWorkflowTimeline({
             run,
             steps,
-            children: node.children.map((child) => child.run),
+            children: workflowRunChildren(node, detail.data),
             nowMs,
           }),
         );
@@ -365,7 +412,8 @@ export function WorkflowRunFeed({
       onOpenThread={onOpenThread}
     />
   );
-  const resultLines = workflowResultLines(run.result);
+  // A list sends a large result cut short; the run itself has all of it.
+  const resultLines = workflowResultLines(detail.data?.run.result ?? run.result);
   const pausedApart = run.status === "paused" && pausedAt === null;
   const keys = new Set([
     ...(feed ?? []).flatMap((row) => (row.kind === "quick" ? [`quick:${row.steps[0]?.name}`] : [])),
@@ -417,12 +465,12 @@ export function WorkflowRunFeed({
   };
   const endWord =
     run.status === "completed"
-      ? gt("Finished", { $context: "how a workflow run ended" })
+      ? gt({ context: "how a workflow run ended" })`Finished`
       : run.status === "stopped"
-        ? gt("Stopped", { $context: "how a workflow run ended" })
+        ? gt({ context: "how a workflow run ended" })`Stopped`
         : run.status === "skipped"
-          ? gt("Skipped", { $context: "how a workflow run ended" })
-          : gt("Cancelled", { $context: "how a workflow run ended" });
+          ? gt({ context: "how a workflow run ended" })`Skipped`
+          : gt({ context: "how a workflow run ended" })`Cancelled`;
   // While a question waits, the panel shows what led up to it.
   const asking =
     focus !== null &&
@@ -462,16 +510,22 @@ export function WorkflowRunFeed({
     (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
   );
 
+  const withoutSteps =
+    Boolean(detail.error) ||
+    feed === null ||
+    (feed.length === 0 && run.status === "paused" && loose.length === 0);
+
   return (
     <AnswerDrafts.Provider value={answerDrafts}>
       <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
         <header className="space-y-1">
+          {context}
           <Button
             size="sm"
             variant="ghost"
-            className="-ms-2.5 md:hidden"
+            className={cn("-ms-2.5 md:hidden", embedded && "hidden")}
             onClick={() => onSelect(null)}
-            aria-label={gt("Back to the list of runs")}
+            aria-label={gt`Back to the list of runs`}
           >
             <ArrowLeftIcon />
             <T context="noun, the list of workflow runs">Runs</T>
@@ -488,18 +542,20 @@ export function WorkflowRunFeed({
             </button>
           )}
           <div className="flex items-center gap-2">
-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
+            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
+              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
+            </h2>
             <WorkflowStateWord node={node} />
             {ended ? null : (
               <Button
                 size="xs"
                 variant="ghost-destructive"
                 disabled={busy || !canCancel}
-                title={gt("Cancel run")}
+                title={gt`Cancel run`}
                 onClick={() => void cancelRun()}
               >
                 <SquareIcon className="size-2.5 fill-current" />
-                {gt("Stop")}
+                {gt`Stop`}
               </Button>
             )}
           </div>
@@ -520,8 +576,8 @@ export function WorkflowRunFeed({
                 <span aria-hidden>·</span>
                 <span>
                   {ended
-                    ? gt("took {duration}", { duration: formatDuration(ranMs, m) })
-                    : gt("{duration} so far", { duration: formatDuration(ranMs, m) })}
+                    ? gt`took ${{ duration: formatDuration(ranMs, m) }}`
+                    : gt`${{ duration: formatDuration(ranMs, m) }} so far`}
                 </span>
               </>
             )}
@@ -534,20 +590,26 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
-          {references.length === 0 ? null : (
-            <ul aria-label={gt("What the run touched")} className="flex flex-wrap gap-1.5 pt-1.5">
-              {references.map((reference) => (
-                <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
-                  {chip(reference, reference.title !== "" && run.title.includes(reference.title))}
-                </li>
-              ))}
-            </ul>
+          {references.length === 0 && referencesAfter === undefined ? null : (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+              {references.length === 0 ? null : (
+                <ul aria-label={gt`What the run touched`} className="flex flex-wrap gap-1.5">
+                  {references.map((reference) => (
+                    <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
+                      {chip(
+                        reference,
+                        reference.title !== "" && run.title.includes(reference.title),
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {referencesAfter}
+            </div>
           )}
         </header>
 
-        {detail.error ||
-        feed === null ||
-        (feed.length === 0 && run.status === "paused" && loose.length === 0) ? (
+        {withoutSteps ? (
           <>
             {detail.error ? (
               <p className="mt-4 text-xs text-destructive">{detail.error}</p>
@@ -562,93 +624,89 @@ export function WorkflowRunFeed({
                 <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
               </div>
             ) : null}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
           </>
-        ) : (
-          <>
-            {/* Above the steps, so a waiting question is read at full width without scrolling to it. */}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
-            <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
-              <WorkflowTimeline
+        ) : null}
+        {/* Above the steps, so a waiting question is read at full width without scrolling to it.
+            One element whether or not the steps are there: a card made again when they arrive
+            loses focus and forgets an answer it is still sending. */}
+        {(embedded && onDecide !== undefined ? [] : node.questions).map((question) => (
+          <div key={question.name} className="mt-4 max-w-3xl">
+            {onDecide === undefined ? (
+              <WorkflowQuestionCard
                 environmentId={environmentId}
-                rows={feed}
-                node={node}
-                nowMs={nowMs}
-                // Only a step someone picked is marked; what the panel follows on its own is not.
-                focus={picked !== null && keys.has(picked) ? picked : null}
-                current={shown}
-                onPick={pick}
-                loose={loose}
-                paused={pausedApart}
-                end={ended ? endWord : null}
-                openedAtMs={openedAtMs}
+                question={question}
+                onOpenThread={onOpenThread}
               />
-              <section
-                ref={panel}
-                aria-label={gt("What happened")}
-                className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
-              >
-                {shownBeat !== undefined ? (
-                  // Keyed by the step: a reason typed for one question must not follow to the next.
-                  <div key={shownBeat.name} data-step={shownBeat.name}>
-                    {beatCard(shownBeat)}
-                    {(() => {
-                      // With one reference, the header already says it.
-                      const touched =
-                        references.length > 1
-                          ? workflowStepReferences(references, shownBeat.name)
-                          : [];
-                      return touched.length === 0 ? null : (
-                        <div className="mt-4 flex flex-wrap gap-1.5">
-                          {touched.map((reference) => chip(reference, true))}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
-                  <WorkflowQuickStepsCard row={shownQuick} />
-                ) : asking ? null : focus === "pause" ? (
-                  pause(null, run.pauses, run.detail)
-                ) : focus === "end" ? (
-                  <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
-                    <CardHead
-                      mark={
-                        run.status === "completed" ? (
-                          <CheckIcon className="size-3.5 text-success-foreground" />
-                        ) : null
-                      }
-                      name={endWord}
-                      sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
-                    />
-                    {run.status !== "completed" && run.detail ? (
-                      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
-                    ) : null}
-                    <ResultLines lines={resultLines} />
-                  </FeedCard>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    <T>Nothing yet.</T>
-                  </p>
-                )}
-              </section>
-            </div>
-          </>
+            ) : (
+              <DecisionLink question={question} onDecide={onDecide} />
+            )}
+          </div>
+        ))}
+        {withoutSteps ? null : (
+          <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
+            <WorkflowTimeline
+              environmentId={environmentId}
+              rows={feed}
+              node={node}
+              nowMs={nowMs}
+              // Only a step someone picked is marked; what the panel follows on its own is not.
+              focus={picked !== null && keys.has(picked) ? picked : null}
+              current={shown}
+              onPick={pick}
+              loose={loose}
+              paused={pausedApart}
+              end={ended ? endWord : null}
+              openedAtMs={openedAtMs}
+            />
+            <section
+              ref={panel}
+              aria-label={gt`What happened`}
+              className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
+            >
+              {shownBeat !== undefined ? (
+                // Keyed by the step: a reason typed for one question must not follow to the next.
+                <div key={shownBeat.name} data-step={shownBeat.name}>
+                  {beatCard(shownBeat)}
+                  {(() => {
+                    // With one reference, the header already says it.
+                    const touched =
+                      references.length > 1
+                        ? workflowStepReferences(references, shownBeat.name)
+                        : [];
+                    return touched.length === 0 ? null : (
+                      <div className="mt-4 flex flex-wrap gap-1.5">
+                        {touched.map((reference) => chip(reference, true))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
+                <WorkflowQuickStepsCard row={shownQuick} />
+              ) : asking ? null : focus === "pause" ? (
+                pause(null, run.pauses, run.detail)
+              ) : focus === "end" ? (
+                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
+                  <CardHead
+                    mark={
+                      run.status === "completed" ? (
+                        <CheckIcon className="size-3.5 text-success-foreground" />
+                      ) : null
+                    }
+                    name={endWord}
+                    sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
+                  />
+                  {run.status !== "completed" && run.detail ? (
+                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
+                  ) : null}
+                  <ResultLines lines={resultLines} />
+                </FeedCard>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  <T>Nothing yet.</T>
+                </p>
+              )}
+            </section>
+          </div>
         )}
       </article>
     </AnswerDrafts.Provider>
@@ -977,6 +1035,7 @@ function WorkflowTimeline({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const completed = node.run.status === "completed";
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <WorkflowBeatRow
@@ -1015,12 +1074,9 @@ function WorkflowTimeline({
             name={
               names.length <= 2
                 ? names.join(" · ")
-                : gt("{names} and {count} more", {
-                    names: names.slice(0, 2).join(" · "),
-                    count: names.length - 2,
-                  })
+                : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
             }
-            duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m)}
+            duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
             selected={focus === key}
             current={current === key}
             onPick={() => onPick(key)}
@@ -1073,15 +1129,19 @@ function WorkflowTimeline({
                   running > 0 ? "font-medium" : "text-muted-foreground",
                 )}
               >
-                {gt("{count} in parallel", { count: row.beats.length })}
+                {gt`${{ count: row.beats.length }} in parallel`}
               </span>
               {working ? (
                 <span className="text-xs text-info-foreground">
-                  {gt("{count} running", { count: running })}
+                  {gt`${{ count: running }} running`}
                 </span>
               ) : null}
               <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                {workflowStepTime(running > 0 ? wholeSeconds(endMs - startMs) : endMs - startMs, m)}
+                {workflowStepTime(
+                  running > 0 ? wholeSeconds(endMs - startMs) : endMs - startMs,
+                  m,
+                  locale,
+                )}
               </span>
               <span aria-hidden className="hidden w-3 shrink-0 @2xl/feed:block" />
             </div>
@@ -1124,7 +1184,7 @@ function WorkflowTimeline({
           enters={Date.parse(asked.askedAt) > openedAtMs}
           draw={false}
           name={asked.name}
-          verb={gt("Asks you", { $context: "a workflow step waits on a person's answer" })}
+          verb={gt({ context: "a workflow step waits on a person's answer" })`Asks you`}
           verbTone="input"
           selected={focus === `question:${asked.name}`}
           current={current === `question:${asked.name}`}
@@ -1141,7 +1201,7 @@ function WorkflowTimeline({
           tone="failed"
           enters={false}
           draw={false}
-          name={gt("Paused", { $context: "a workflow run is paused" })}
+          name={gt({ context: "a workflow run is paused" })`Paused`}
           aside={null}
           selected={focus === "pause"}
           current={current === "pause"}
@@ -1171,7 +1231,7 @@ function WorkflowTimeline({
   }
   const live = end === null;
   return (
-    <nav aria-label={gt("Steps so far")} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
+    <nav aria-label={gt`Steps so far`} className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
       <ol>
         {items.map((item, index) => (
           <li key={item.key} className="relative">
@@ -1194,6 +1254,19 @@ function WorkflowTimeline({
     </nav>
   );
 }
+
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
+const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
+  if (shell?.hasPendingUserInput === true) return "input";
+  if (shell?.hasPendingApprovals === true) return "approval";
+  if (shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting") {
+    return "starting";
+  }
+  return "working";
+};
 
 function WorkflowBeatRow({
   environmentId,
@@ -1221,66 +1294,75 @@ function WorkflowBeatRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const threadEnvironmentId =
     beat.thread?.environmentId == null
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
-  const shell = useQuietThreadShell(
-    beat.thread === null
-      ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-  );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
   const under = beat.status === "running";
   const failed = beat.status === "failed";
   const said = workflowAgentSummary(beat).said;
+  const threadRef =
+    beat.kind === "agent" && beat.thread !== null
+      ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
+      : null;
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(
+    under || said === null ? threadRef : null,
+    selectShellModel,
+  );
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
+  );
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
   // An agent's own approval or question needs a person as much as the workflow's does.
   const agentAsks =
-    beat.kind === "agent" && under && shell !== null
-      ? shell.hasPendingUserInput
-        ? gt("Asks you", { $context: "a workflow step waits on a person's answer" })
-        : shell.hasPendingApprovals
-          ? gt("waits for your approval")
+    beat.kind === "agent" && under
+      ? liveStatus === "input"
+        ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
+        : liveStatus === "approval"
+          ? gt`waits for your approval`
           : null
       : null;
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
-  const model = shell === null ? null : formatModelSlugName(shell.modelSelection.model);
+  const model = modelSlug === null ? null : formatModelSlugName(modelSlug);
   const verb = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
     switch (beat.kind) {
       case "agent":
-        return shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
-          ? gt("starting")
-          : gt("working");
+        return liveStatus === "starting" ? gt`starting` : gt`working`;
       case "ask":
         // Without its question it was just answered, and the step is about to say so.
         return asks
-          ? gt("Asks you", { $context: "a workflow step waits on a person's answer" })
+          ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
           : null;
       case "sleep":
         return Number.isFinite(wakes) && wakes > nowMs
-          ? gt("wakes in {duration}", { duration: formatDuration(wholeSeconds(wakes - nowMs), m) })
-          : gt("about to wake");
+          ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
+          : gt`about to wake`;
       case "wait":
-        return gt("waiting");
+        return gt`waiting`;
       case "queue":
         return queuedText(beat, m);
       case "run":
-        return child === null ? gt("running") : workflowRunNow(child, m);
+        return child === null ? gt`running` : workflowRunNow(child, m);
       case "step":
-        return gt("running");
+        return gt`running`;
     }
   })();
   const aside = (() => {
-    if (failed) return workflowOneLine(beat.detail ?? gt("failed"));
+    if (failed) return workflowOneLine(beat.detail ?? gt`failed`);
     if (under) return null;
     switch (beat.kind) {
       case "agent":
@@ -1288,12 +1370,12 @@ function WorkflowBeatRow({
       case "ask":
         if (answer !== null)
           return answer.answeredBy === null || isOwnWorkflowAnswer(answer, sessionId)
-            ? gt("You said {choice}", { choice: answer.choice })
-            : gt("{who} said {choice}", { who: answer.answeredBy, choice: answer.choice });
+            ? gt`You said ${{ choice: answer.choice }}`
+            : gt`${{ who: answer.answeredBy }} said ${{ choice: answer.choice }}`;
         const withdrawal = workflowWithdrawal(beat.result);
         return withdrawal === null
-          ? gt("nobody answered")
-          : gt("withdrawn by {by}", { by: withdrawal.by });
+          ? gt`nobody answered`
+          : gt`withdrawn by ${{ by: withdrawal.by }}`;
       case "sleep":
       case "wait":
       case "queue":
@@ -1350,7 +1432,7 @@ function WorkflowBeatRow({
       }
       aside={aside}
       {...(failed ? { asideTone: "failed" as const } : {})}
-      duration={workflowStepTime(elapsedOf(beat), m)}
+      duration={workflowStepTime(elapsedOf(beat), m, locale)}
       selected={selected}
       current={current}
       onPick={onPick}
@@ -1478,7 +1560,7 @@ function Note({
 function WorkflowQuickStepsCard({ row }: { readonly row: WorkflowQuickSteps }) {
   const gt = useGT();
   return (
-    <FeedCard label={gt("Quick steps")}>
+    <FeedCard label={gt`Quick steps`}>
       <ul className="space-y-1.5 text-sm">
         {row.steps.map((step) => (
           <li key={step.name} className="break-words">
@@ -1534,17 +1616,14 @@ function WorkflowBeatCard({
             detail={
               <p className="mt-3 text-sm">
                 {withdrawal.reason === null
-                  ? gt("Withdrawn by {by}.", { by: withdrawal.by })
-                  : gt("Withdrawn by {by}: {reason}", {
-                      by: withdrawal.by,
-                      reason: withdrawal.reason,
-                    })}
+                  ? gt`Withdrawn by ${{ by: withdrawal.by }}.`
+                  : gt`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`}
               </p>
             }
-          >{`${gt("withdrawn")} · ${length}`}</Note>
+          >{`${gt`withdrawn`} · ${length}`}</Note>
         );
       if (answer === null)
-        return <Note label={beat.name}>{`${gt("nobody answered")} · ${length}`}</Note>;
+        return <Note label={beat.name}>{`${gt`nobody answered`} · ${length}`}</Note>;
       // This client's own answer reads "You"; anyone else's, another device of yours too, its name.
       const who = isOwnWorkflowAnswer(answer, sessionId) ? null : answer.answeredBy;
       return (
@@ -1599,7 +1678,7 @@ function WorkflowBeatCard({
       );
     }
     case "sleep": {
-      if (!under) return <Note label={beat.name}>{`${gt("slept")} · ${length}`}</Note>;
+      if (!under) return <Note label={beat.name}>{`${gt`slept`} · ${length}`}</Note>;
       const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
       return (
         <FeedCard tone="quiet" label={beat.name}>
@@ -1608,28 +1687,26 @@ function WorkflowBeatCard({
             name={beat.name}
             sub={
               Number.isFinite(wakes) && wakes > nowMs
-                ? gt("wakes in {duration}", {
-                    duration: formatDuration(wholeSeconds(wakes - nowMs), m),
-                  })
-                : gt("about to wake")
+                ? gt`wakes in ${{ duration: formatDuration(wholeSeconds(wakes - nowMs), m) }}`
+                : gt`about to wake`
             }
           />
         </FeedCard>
       );
     }
     case "wait":
-      if (!under) return <Note label={beat.name}>{`${gt("waited")} · ${length}`}</Note>;
+      if (!under) return <Note label={beat.name}>{`${gt`waited`} · ${length}`}</Note>;
       return (
         <FeedCard tone="quiet" label={beat.name}>
           <CardHead
             mark={<HourglassIcon className="size-3.5 text-muted-foreground" />}
             name={beat.name}
-            sub={gt("{duration} so far", { duration: length })}
+            sub={gt`${{ duration: length }} so far`}
           />
         </FeedCard>
       );
     case "queue":
-      if (!under) return <Note label={beat.name}>{`${gt("queued")} · ${length}`}</Note>;
+      if (!under) return <Note label={beat.name}>{`${gt`queued`} · ${length}`}</Note>;
       return (
         <FeedCard tone="quiet" label={beat.name}>
           <CardHead
@@ -1674,7 +1751,7 @@ function WorkflowBeatCard({
             <CardHead
               mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
               name={beat.name}
-              sub={`${gt("running for {duration}", { duration: length })}${tries}`}
+              sub={`${gt`running for ${{ duration: length }}`}${tries}`}
             />
           </FeedCard>
         );
@@ -1682,7 +1759,7 @@ function WorkflowBeatCard({
       const lines = workflowResultLines(beat.result);
       return (
         <Note label={beat.name} detail={<ResultLines lines={lines} />}>
-          {beat.status === "failed" ? `${gt("failed")} · ${length}` : length}
+          {beat.status === "failed" ? `${gt`failed`} · ${length}` : length}
           {tries}
         </Note>
       );
@@ -1710,35 +1787,40 @@ function WorkflowAgentCard({
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
   const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
-  const shell = useQuietThreadShell(
+  const under = beat.status === "running";
+  const threadRef =
     beat.thread === null
       ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
+      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
+  const modelInstanceId = useQuietThreadShellSelector(threadRef, selectShellModelInstanceId);
+  const modelSlug = useQuietThreadShellSelector(threadRef, selectShellModel);
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
   );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === shell?.modelSelection.instanceId);
-  const under = beat.status === "running";
+  const provider = useAtomValue(providersIgnoringCheckedAtAtom(threadEnvironmentId), (providers) =>
+    modelInstanceId === null
+      ? undefined
+      : providers.find((candidate) => candidate.instanceId === modelInstanceId),
+  );
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
   const liveWord = !under
     ? null
-    : shell?.hasPendingUserInput === true
-      ? gt("Asks you", { $context: "a workflow step waits on a person's answer" })
-      : shell?.hasPendingApprovals === true
-        ? gt("waits for your approval")
-        : shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
-          ? gt("starting")
-          : gt("working");
+    : liveStatus === "input"
+      ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
+      : liveStatus === "approval"
+        ? gt`waits for your approval`
+        : liveStatus === "starting"
+          ? gt`starting`
+          : gt`working`;
   const sub = [
-    shell === null ? null : formatModelSlugName(shell.modelSelection.model),
+    modelSlug === null ? null : formatModelSlugName(modelSlug),
     liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
-    elsewhere
-      ? gt("on {environment}", { environment: threadOpen.label ?? threadEnvironmentId })
-      : null,
+    elsewhere ? gt`on ${{ environment: threadOpen.label ?? threadEnvironmentId }}` : null,
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -1777,8 +1859,8 @@ function WorkflowAgentCard({
               onClick={() => beat.thread !== null && onOpenThread(beat.thread)}
             >
               {under
-                ? gt("Watch live")
-                : gt("Transcript", { $context: "button that opens an agent's thread" })}
+                ? gt`Watch live`
+                : gt({ context: "button that opens an agent's thread" })`Transcript`}
               <ArrowUpRightIcon />
             </Button>
           )
@@ -1805,7 +1887,7 @@ function WorkflowAgentCard({
               className="mt-1 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
               onClick={() => setAll(!all)}
             >
-              {all ? gt("Show less") : gt("Show more")}
+              {all ? gt`Show less` : gt`Show more`}
             </button>
           ) : null}
         </div>
@@ -1840,22 +1922,20 @@ function WorkflowPauseCard({
   const m = useMessages();
   const resumes = run.resumesAt === null ? Number.NaN : Date.parse(run.resumesAt);
   const next = run.retired
-    ? gt("cannot go on until its workflow version is registered again")
+    ? gt`cannot go on until its workflow version is registered again`
     : !Number.isFinite(resumes)
-      ? gt("waits for you to resume it")
+      ? gt`waits for you to resume it`
       : resumes > nowMs
-        ? gt("tries again by itself in {duration}", {
-            duration: formatDuration(resumes - nowMs, m),
-          })
-        : gt("about to try again by itself");
+        ? gt`tries again by itself in ${{ duration: formatDuration(wholeSeconds(resumes - nowMs), m) }}`
+        : gt`about to try again by itself`;
   return (
-    <FeedCard tone="failed" label={gt("Why it paused")} reveal>
+    <FeedCard tone="failed" label={gt`Why it paused`} reveal>
       <CardHead
         mark={<CircleAlertIcon className="size-3.5 text-destructive" />}
         name={
           name === null
-            ? gt("Paused", { $context: "a workflow run is paused" })
-            : gt("Paused at {step}", { step: name })
+            ? gt({ context: "a workflow run is paused" })`Paused`
+            : gt`Paused at ${{ step: name }}`
         }
         sub={
           <>
@@ -1876,6 +1956,31 @@ function WorkflowPauseCard({
         </p>
       ) : null}
     </FeedCard>
+  );
+}
+
+/** A question decided elsewhere: what it asks, and the way to where it is answered. */
+function DecisionLink({
+  question,
+  onDecide,
+}: {
+  readonly question: WorkflowQuestion;
+  readonly onDecide: (question: WorkflowQuestion) => void;
+}) {
+  const view = readWorkflowQuestion(question);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2">
+      <span className={cn("text-xs font-medium", WORKFLOW_TONE_CLASS.input)}>
+        <T context="the workflow run waits on a person">Needs you</T>
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm">{view.title}</span>
+      <span className="text-xs text-muted-foreground">
+        <RelativeLabel value={question.askedAt} />
+      </span>
+      <Button size="xs" onClick={() => onDecide(question)}>
+        <T>Go to decision</T>
+      </Button>
+    </div>
   );
 }
 
@@ -1930,7 +2035,7 @@ function WorkflowQuestionCard({
       },
     });
     setBusy(false);
-    reportFailure(gt("Could not answer the question"), result);
+    reportFailure(gt`Could not answer the question`, result);
   };
   return (
     <FeedCard tone="ask" label={view.title} reveal>
@@ -2013,9 +2118,10 @@ function WorkflowQuestionCard({
             size="sm"
             autoFocus
             value={reason}
+            dir={textDirection(reason) ?? "auto"}
             disabled={busy || !canAnswer}
-            aria-label={gt("Reason for {title}", { title: view.title })}
-            placeholder={gt("Why, in a sentence. It goes with whichever answer you pick.")}
+            aria-label={gt`Reason for ${{ title: view.title }}`}
+            placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
             onChange={(event) => setReason(event.currentTarget.value)}
           />
           {reasonFor === null || (reason?.trim() ?? "") !== "" ? null : (

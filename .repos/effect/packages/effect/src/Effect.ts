@@ -65,6 +65,7 @@ import type * as Result from "./Result.ts"
 import type { Metadata as ScheduleMetadata, Schedule } from "./Schedule.ts"
 import type { Scheduler } from "./Scheduler.ts"
 import type { Scope } from "./Scope.ts"
+import * as Supervisor from "./Supervisor.ts"
 import type {
   AnySpan,
   ParentSpan,
@@ -1304,6 +1305,11 @@ export {
  * the fiber; later calls are ignored. Return an optional cleanup effect from
  * the registration function to run if the fiber is interrupted.
  *
+ * Pass `blockedOn` when only the program itself can complete the wait, as in
+ * a custom synchronization primitive. A `Supervisor` receives it in
+ * `onBlock` while the fiber waits; without it, `onBlock` receives
+ * `undefined`.
+ *
  * **Gotchas**
  *
  * The parameter check reads the registration function's `length` property,
@@ -1340,7 +1346,10 @@ export const callback: <A, E = never, R = never>(
     this: Scheduler,
     resume: (effect: Effect<A, E, R>) => void,
     signal: AbortSignal
-  ) => void | Effect<void, never, R>
+  ) => void | Effect<void, never, R>,
+  options?: {
+    readonly blockedOn?: object | undefined
+  } | undefined
 ) => Effect<A, E, R> = internal.callback
 
 /**
@@ -15198,8 +15207,12 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * have a readable operation name and the returned `Effect` should create a
  * tracing span when run. {@link SpanOptionsNoTrace} configures span metadata
  * such as attributes, links, parent or root selection, kind, sampling, and log
- * level. Additional arguments after the generator body act like `pipe`
- * transforms: each transform receives the previous result and the original
+ * level. Each call captures its call-site stack, which is costly on hot paths.
+ * Pass `captureStackTrace: false` in the named form's options, or call
+ * `Effect.fn({ captureStackTrace: false })(body, ...)`, to skip it while
+ * keeping the definition location and, for the named form, the tracing span.
+ * Additional arguments after the generator body act like `pipe` transforms:
+ * each transform receives the previous result and the original
  * function arguments. When those transforms return an `Effect`, the returned
  * effect includes stack-frame metadata and, for the named form, a tracing span.
  * Generator bodies may declare a `this` parameter; pass `{ self }` before the
@@ -15303,6 +15316,8 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * @since 3.11.0
  */
 export const fn: fn.Traced & {
+  (name: string, options?: SpanOptionsNoTrace & { readonly captureStackTrace?: boolean | undefined }): fn.Traced
+  (options: { readonly captureStackTrace?: boolean | undefined }): fn.Traced
   (name: string, options?: SpanOptionsNoTrace): fn.Traced
 } = internal.fn
 
@@ -15618,6 +15633,39 @@ export const withLogger: {
     internal.CurrentLoggers,
     (loggers) => new Set([...loggers, logger])
   ))
+
+/**
+ * Runs an effect in a new child fiber whose context adds `supervisor` to the
+ * Supervisor in place, and joins it.
+ *
+ * **Details**
+ *
+ * It forks so that the region's own fiber is observed, as well as everything
+ * it forks: inside, `Fiber.getCurrent()` is the child, and a Supervisor
+ * already in place sees the caller block on that child.
+ *
+ * @stability experimental
+ * @category forking
+ * @since 4.1.2
+ */
+export const withSupervisor: {
+  (supervisor: Supervisor.Supervisor): <A, E, R>(self: Effect<A, E, R>) => Effect<A, E, R>
+  <A, E, R>(self: Effect<A, E, R>, supervisor: Supervisor.Supervisor): Effect<A, E, R>
+} = dual(
+  2,
+  <A, E, R>(self: Effect<A, E, R>, supervisor: Supervisor.Supervisor): Effect<A, E, R> =>
+    core.withFiber((fiber) => {
+      const current = fiber.getRef(Supervisor.Supervisor)
+      return internal.flatMap(
+        internal.provideService(
+          internal.forkChild(self, { startImmediately: true, uninterruptible: "inherit" }),
+          Supervisor.Supervisor,
+          current === undefined ? supervisor : Supervisor.combine(current, supervisor)
+        ),
+        (child) => internal.onInterrupt(internal.fiberJoin(child), () => internal.fiberInterrupt(child))
+      )
+    })
+)
 
 /**
  * Adds an annotation to each log line in this effect.
@@ -16419,8 +16467,9 @@ const isTransactionConsistent = (state: TransactionMeta) => {
   return true
 }
 
-const awaitPendingTransaction = (state: TransactionMeta) =>
-  callback<void>((resume) => {
+const awaitPendingTransaction = (state: TransactionMeta) => {
+  const refs = Array.from(state.journal.keys())
+  return internal.callbackNoSignal<void>((resume) => {
     // Validate the read set and register the waiter in one synchronous step.
     // A commit that landed after the reads has already signalled its waiters
     // and will not signal this one, so a stale read set reruns immediately.
@@ -16428,7 +16477,6 @@ const awaitPendingTransaction = (state: TransactionMeta) =>
       return resume(void_)
     }
     const key = {}
-    const refs = Array.from(state.journal.keys())
     const clearPending = () => {
       for (const clear of refs) {
         clear.pending.delete(key)
@@ -16442,7 +16490,8 @@ const awaitPendingTransaction = (state: TransactionMeta) =>
       ref.pending.set(key, onCall)
     }
     return sync(clearPending)
-  })
+  }, refs)
+}
 
 function commitTransaction(fiber: Fiber<unknown, unknown>, state: TransactionMeta) {
   for (const [ref, { value, written }] of state.journal) {

@@ -135,7 +135,7 @@ function PendingFeedbackRequest(props: {
             </Text>
           </View>
           <ThemedSwitch
-            accessibilityLabel={gt("Include the conversation")}
+            accessibilityLabel={gt`Include the conversation`}
             disabled={submitting || !canAnswer}
             onValueChange={setIncludeConversation}
             value={includeConversation}
@@ -153,14 +153,14 @@ function PendingFeedbackRequest(props: {
         </Text>
       ) : null}
       <Button
-        label={gt("Send")}
+        label={gt`Send`}
         tone="primary"
         fullWidth
         disabled={submitting || !canAnswer}
         onPress={() => void send("send")}
       />
       <Button
-        label={gt("Don't send")}
+        label={gt`Don't send`}
         tone="text"
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}
@@ -192,7 +192,7 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
             onPress={() => setOutlineOpen((value) => !value)}
           >
             <Text className="font-sans text-xs text-foreground-muted">
-              {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt("Hide") : gt("Show")}
+              {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt`Hide` : gt`Show`}
             </Text>
           </Pressable>
           {outlineOpen
