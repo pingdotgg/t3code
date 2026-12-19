@@ -1,5 +1,9 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { SOURCE_CONTROL_MEDIA_ASSET, type EnvironmentId } from "@t3tools/contracts";
+import {
+  SOURCE_CONTROL_MEDIA_ASSET,
+  type AssetResource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import type { AssetUrlState } from "../../state/asset-url-state";
 
@@ -23,6 +27,24 @@ export function pullRequestMediaSource(url: string, location: PullRequestMediaLo
         },
       }
     : { uri: url };
+}
+
+/**
+ * The request for an image the markdown renderer loads itself, matching `PullRequestMedia`: host
+ * media goes through the environment's credentials, and null loads the image as written.
+ */
+export async function pullRequestImageRequest(
+  url: string,
+  location: PullRequestMediaLocation | null,
+  authorize: (environmentId: EnvironmentId, resource: AssetResource) => Promise<AssetUrlState>,
+): Promise<{ readonly uri: string } | null> {
+  const source = pullRequestMediaSource(url, location);
+  const resource = "resource" in source ? source.resource : undefined;
+  if (location === null || resource === undefined) return null;
+  const media = pullRequestMediaUri(url, true, await authorize(location.environmentId, resource));
+  if (!media.proxied) return null;
+  if (media.uri === null) throw new Error("Could not authorize pull request image");
+  return { uri: media.uri };
 }
 
 export function pullRequestImageSource(
