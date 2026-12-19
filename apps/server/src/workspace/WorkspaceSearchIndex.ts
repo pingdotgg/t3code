@@ -736,6 +736,8 @@ interface ScannedDirectory {
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
+  /** A failed read is not cached as clean, so the next incremental scan retries it. */
+  readonly readFailed: boolean;
 }
 
 const joinEntryPath = (directory: string, name: string) =>
@@ -754,8 +756,12 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
   directory: string,
 ) {
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
+  let readFailed = false;
   const children = yield* Effect.promise(() =>
-    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
+    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => {
+      readFailed = true;
+      return [];
+    }),
   );
   const links: ProjectEntry[] = [];
   const linkPaths: string[] = [];
@@ -764,9 +770,12 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
   for (const child of children) {
     if (child.name === ".git") isRepository = true;
     if (child.name === ".ignore" && child.isFile()) {
-      ignoreFile = yield* fileSystem
-        .readFileString(path.join(cwd, directory, child.name))
-        .pipe(Effect.orElseSucceed(() => undefined));
+      ignoreFile = yield* fileSystem.readFileString(path.join(cwd, directory, child.name)).pipe(
+        Effect.orElseSucceed(() => {
+          readFailed = true;
+          return undefined;
+        }),
+      );
     }
     if (!child.isSymbolicLink()) continue;
     const entryPath = joinEntryPath(directory, child.name);
@@ -789,7 +798,14 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     }
     links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
   }
-  return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
+  return {
+    directory,
+    links,
+    linkPaths,
+    isRepository,
+    ignoreFile,
+    readFailed,
+  } satisfies ScannedDirectory;
 });
 
 /** Whether `entryPath` is `directory` itself or below it. */
@@ -2121,6 +2137,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         const cached = scannedByDirectory.get(directory);
         if (
           cached === undefined ||
+          cached.readFailed ||
           dirtyDirectories.has(directory) ||
           cached.linkPaths.length > 0
         ) {

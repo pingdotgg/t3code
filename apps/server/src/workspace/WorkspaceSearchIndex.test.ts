@@ -1029,86 +1029,96 @@ it.live("releases a watcher subscription that arrives after the index closes", (
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.live("rescans only dirty and symlink-bearing directories on targeted watch events", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlink-" });
-    const directories = ["dir-0", "dir-1", "dir-2", "dir-3", "dir-4"];
-    for (const dir of directories) {
-      yield* fs.makeDirectory(path.join(cwd, dir));
-    }
-    yield* fs.writeFileString(path.join(cwd, ".ignore"), "!*.txt\n");
-    yield* fs.writeFileString(path.join(cwd, "target.txt"), "hello\n");
+// The test clock keeps reads waiting for each rescan instead of answering from the previous one.
+// An unreadable folder needs POSIX permissions that root ignores.
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+  "rescans only dirty, unreadable and symlink-bearing directories on targeted watch events",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlink-" });
+      const directories = ["dir-0", "dir-1", "dir-2", "dir-3", "dir-4"];
+      for (const dir of directories) {
+        yield* fs.makeDirectory(path.join(cwd, dir));
+      }
+      yield* fs.writeFileString(path.join(cwd, ".ignore"), "!*.txt\n");
+      yield* fs.writeFileString(path.join(cwd, "target.txt"), "hello\n");
 
-    let onWatchBatch: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
-    const finder = {
-      destroy: () => undefined,
-      waitForIndexReady: async () => ({ ok: true, value: true }),
-      getScanProgressAsync: async () => ({
-        ok: true,
-        value: { isScanning: false, isWarmupComplete: true },
-      }),
-      watchAsync: async (cb: (events: ReadonlyArray<WatchEvent>) => void) => {
-        onWatchBatch = cb;
-        return { ok: true as const, value: () => undefined };
-      },
-      directorySearchAsync: async () => ({
-        ok: true as const,
-        value: {
-          items: directories.map((relativePath) => ({ relativePath })),
-          scores: [],
-          totalMatched: directories.length,
-          totalDirs: directories.length,
+      let onWatchBatch: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
+      const finder = {
+        destroy: () => undefined,
+        waitForIndexReady: async () => ({ ok: true, value: true }),
+        getScanProgressAsync: async () => ({
+          ok: true,
+          value: { isScanning: false, isWarmupComplete: true },
+        }),
+        watchAsync: async (cb: (events: ReadonlyArray<WatchEvent>) => void) => {
+          onWatchBatch = cb;
+          return { ok: true as const, value: () => undefined };
         },
-      }),
-      mixedSearchAsync: async () => ({
-        ok: true as const,
-        value: {
-          items: [],
-          scores: [],
-          totalMatched: 0,
-          totalFiles: 0,
-          totalDirs: directories.length,
-        },
-      }),
-    } as unknown as FileFinder;
+        directorySearchAsync: async () => ({
+          ok: true as const,
+          value: {
+            items: directories.map((relativePath) => ({ relativePath })),
+            scores: [],
+            totalMatched: directories.length,
+            totalDirs: directories.length,
+          },
+        }),
+        mixedSearchAsync: async () => ({
+          ok: true as const,
+          value: {
+            items: [],
+            scores: [],
+            totalMatched: 0,
+            totalFiles: 0,
+            totalDirs: directories.length,
+          },
+        }),
+      } as unknown as FileFinder;
 
-    const index = yield* WorkspaceSearchIndex.make(cwd, "paths").pipe(
-      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
-        ok: true,
-        value: finder,
-      })),
-    );
+      const index = yield* WorkspaceSearchIndex.make(cwd, "paths").pipe(
+        Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+          ok: true,
+          value: finder,
+        })),
+      );
 
-    const initial = yield* index.list();
-    expect(initial.entries).toEqual([]);
-    expect(onWatchBatch).toBeDefined();
+      // dir-3 is unreadable for the first scan, which must not be cached as an empty folder.
+      yield* fs.chmod(path.join(cwd, "dir-3"), 0o000);
+      const initial = yield* index.list();
+      yield* fs.chmod(path.join(cwd, "dir-3"), 0o755);
+      expect(initial.entries).toEqual([]);
+      expect(onWatchBatch).toBeDefined();
+      yield* fs.symlink(path.join(cwd, "target.txt"), path.join(cwd, "dir-3/retried.txt"));
 
-    // Create a symlink in dir-2 (notified) and an unnotified symlink in dir-4 to prove dir-4 is skipped.
-    yield* fs.symlink(path.join(cwd, "target.txt"), path.join(cwd, "dir-2/link.txt"));
-    yield* fs.writeFileString(path.join(cwd, "other.txt"), "other\n");
-    yield* fs.symlink(path.join(cwd, "other.txt"), path.join(cwd, "dir-4/silent.txt"));
-    onWatchBatch!([{ kind: "created", path: path.join(cwd, "dir-2/link.txt") }]);
-    const afterCreate = yield* index.list();
-    expect(
-      afterCreate.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
-    ).toEqual(["dir-2/link.txt"]);
+      // Create a symlink in dir-2 (notified) and an unnotified symlink in dir-4 to prove dir-4 is skipped.
+      yield* fs.symlink(path.join(cwd, "target.txt"), path.join(cwd, "dir-2/link.txt"));
+      yield* fs.writeFileString(path.join(cwd, "other.txt"), "other\n");
+      yield* fs.symlink(path.join(cwd, "other.txt"), path.join(cwd, "dir-4/silent.txt"));
+      onWatchBatch!([{ kind: "created", path: path.join(cwd, "dir-2/link.txt") }]);
+      const afterCreate = yield* index.list();
+      expect(
+        afterCreate.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+      ).toEqual(["dir-2/link.txt", "dir-3/retried.txt"]);
 
-    // Deleting target.txt in root rescans root (dirty) and dir-2 (symlink-bearing), dropping the broken link,
-    // while still skipping clean dir-4.
-    yield* fs.remove(path.join(cwd, "target.txt"));
-    onWatchBatch!([{ kind: "removed", path: path.join(cwd, "target.txt") }]);
-    const afterTargetDelete = yield* index.list();
-    expect(
-      afterTargetDelete.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
-    ).toEqual([]);
+      // Deleting target.txt in root rescans root (dirty) and dir-2 (symlink-bearing), dropping the broken link,
+      // while still skipping clean dir-4.
+      yield* fs.remove(path.join(cwd, "target.txt"));
+      onWatchBatch!([{ kind: "removed", path: path.join(cwd, "target.txt") }]);
+      const afterTargetDelete = yield* index.list();
+      expect(
+        afterTargetDelete.entries
+          .filter((entry) => entry.kind === "file")
+          .map((entry) => entry.path),
+      ).toEqual([]);
 
-    // A rescan event falls back to a full scan of every indexed directory, discovering dir-4/silent.txt.
-    onWatchBatch!([{ kind: "rescan", path: cwd }]);
-    const afterRescan = yield* index.list();
-    expect(
-      afterRescan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
-    ).toEqual(["dir-4/silent.txt"]);
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+      // A rescan event falls back to a full scan of every indexed directory, discovering dir-4/silent.txt.
+      onWatchBatch!([{ kind: "rescan", path: cwd }]);
+      const afterRescan = yield* index.list();
+      expect(
+        afterRescan.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+      ).toEqual(["dir-4/silent.txt"]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
