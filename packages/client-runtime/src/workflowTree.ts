@@ -1,4 +1,4 @@
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { WorkflowStep } from "@t3tools/contracts";
 
@@ -1394,7 +1394,7 @@ export function workflowTreeLivePath(tree: WorkflowRunTree): WorkflowTreeLivePat
 /** Concise folded summary line for a section, loop, or parallel fork. */
 export function workflowTreeSummaryLine(
   summary: WorkflowTreeSummary,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): string {
   const pieces: Array<string> = [];

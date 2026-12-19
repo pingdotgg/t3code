@@ -2530,7 +2530,8 @@ function InboxRowItem({
 }
 
 function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
-  const age = value === null ? null : formatRelativeTime(value, nowMs);
+  const m = useMessages();
+  const age = value === null ? null : formatRelativeTime(value, nowMs, m);
   return (
     <span
       data-row-age

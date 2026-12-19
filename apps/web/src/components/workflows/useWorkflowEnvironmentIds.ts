@@ -4,6 +4,7 @@ import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -56,11 +57,12 @@ export interface WorkflowSnapshotSource {
 export function useWorkflowSnapshots(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): ReadonlyArray<WorkflowSnapshotSource> {
+  const resolve = useMessages();
   const live = useAtomValue(serverEnvironment.workflowsLiveAcross(JSON.stringify(environmentIds)));
   return live.map(({ environmentId, result }) => ({
     environmentId,
     snapshot: Option.getOrNull(AsyncResult.value(result)),
-    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null,
   }));
 }
 

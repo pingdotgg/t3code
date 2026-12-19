@@ -67,6 +67,11 @@ describe("parseReviewGuideChange", () => {
     expect(change.hunks.get("src/gone.ts")).toEqual({ new: [], old: [{ start: 1, end: 20 }] });
     expect(change.hunks.get("docs/readme.md")).toEqual({ new: [{ start: 3, end: 3 }], old: [] });
   });
+
+  it("reads a CRLF patch the same as an LF one", () => {
+    const crlf = parseReviewGuideChange("", patch.replaceAll("\n", "\r\n"));
+    expect(crlf.hunks).toEqual(change.hunks);
+  });
 });
 
 describe("normalizeReviewGuide", () => {
