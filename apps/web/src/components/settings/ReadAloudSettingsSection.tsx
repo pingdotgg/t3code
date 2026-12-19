@@ -60,7 +60,13 @@ import {
   SelectGroup,
   SelectGroupLabel,
 } from "../ui/select";
-import { SettingsRow, SettingsSearchTarget, SettingsSection } from "./settingsLayout";
+import {
+  SettingsInertControl,
+  SettingsRow,
+  SettingsSearchTarget,
+  SettingsSection,
+  useSettingsControlLock,
+} from "./settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";
@@ -81,6 +87,7 @@ function LocalSpeechModel({
   recommended,
   refreshing,
   onSelect,
+  selectLock,
   onDownloaded,
   onChanged,
 }: {
@@ -91,6 +98,8 @@ function LocalSpeechModel({
   /** A catalog request is in flight; polling waits for it rather than aborting it. */
   refreshing: boolean;
   onSelect: () => void;
+  /** Why this device's model choice can't change in the current settings scope. */
+  selectLock: string | undefined;
   onDownloaded: () => void;
   onChanged: () => void;
 }) {
@@ -231,10 +240,16 @@ function LocalSpeechModel({
               <CheckIcon />
               <T>Selected</T>
             </Button>
-          ) : (
+          ) : selectLock === undefined ? (
             <Button size="sm" variant="outline" onClick={onSelect}>
               <T>Use model</T>
             </Button>
+          ) : (
+            <SettingsInertControl reason={selectLock}>
+              <Button size="sm" variant="outline">
+                <T>Use model</T>
+              </Button>
+            </SettingsInertControl>
           )}
           {install.state === "installed" && (
             <SharedTooltipTrigger
@@ -449,6 +464,7 @@ function LocalSpeechModelBrowser({
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const { reason: selectLock } = useSettingsControlLock({ devicePreference: true });
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<LocalModelSort>("recommended");
   const [downloadedOnly, setDownloadedOnly] = useState(false);
@@ -524,10 +540,15 @@ function LocalSpeechModelBrowser({
             recommended={entry.recommended === true}
             refreshing={refreshing}
             onSelect={() => onSelect(entry.id)}
+            selectLock={selectLock}
             onDownloaded={() => {
               // Settings may have moved on while the model downloaded.
               const current = getClientSettings().readAloud;
-              if (current.provider === "local" && current.environmentId === prepared.environmentId)
+              if (
+                selectLock === undefined &&
+                current.provider === "local" &&
+                current.environmentId === prepared.environmentId
+              )
                 void updateClientSettings({
                   readAloud: { ...current, model: entry.id, voice: "" },
                 });

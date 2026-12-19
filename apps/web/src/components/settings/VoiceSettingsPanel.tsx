@@ -132,10 +132,12 @@ import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingsInertControl,
   SettingsPageContainer,
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  useSettingsControlLock,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
@@ -516,6 +518,17 @@ function DictionaryEditor(props: {
         </ul>
       ) : null}
     </>
+  );
+}
+
+/** Device-saved editor content, locked with the reason its row shows while a project is selected. */
+function DeviceEditorLock({ children }: { children: ReactNode }) {
+  const { reason } = useSettingsControlLock({ devicePreference: true });
+  if (reason === undefined) return children;
+  return (
+    <SettingsInertControl reason={reason} className="block w-full">
+      {children}
+    </SettingsInertControl>
   );
 }
 
@@ -1801,11 +1814,13 @@ export function VoiceSettingsPanel() {
           description={gt`Names and terms to spell your way, saved on this device.`}
         >
           <div className="mt-3 pb-2">
-            <DictionaryEditor
-              label={gt`dictionary`}
-              words={settings.speechCustomWords}
-              onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
-            />
+            <DeviceEditorLock>
+              <DictionaryEditor
+                label={gt`dictionary`}
+                words={settings.speechCustomWords}
+                onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
+              />
+            </DeviceEditorLock>
           </div>
         </SettingsRow>
         <SettingsRow
@@ -1862,7 +1877,9 @@ export function VoiceSettingsPanel() {
               }
             >
               <div className="mt-3 pb-2">
-                <MicrophoneOrderList order={order} devices={microphones} />
+                <DeviceEditorLock>
+                  <MicrophoneOrderList order={order} devices={microphones} />
+                </DeviceEditorLock>
               </div>
             </SettingsRow>
             <MicrophoneTest
@@ -2031,20 +2048,22 @@ export function VoiceSettingsPanel() {
               >
                 {settings.speechPostProcessingPrompt.mode === "custom" ? (
                   <div className="mt-3 pb-2">
-                    <Textarea
-                      aria-label={gt`Custom cleanup instructions`}
-                      dir="auto"
-                      maxLength={10_000}
-                      value={settings.speechPostProcessingPrompt.customInstructions}
-                      onChange={(event) =>
-                        void updateClientSettings({
-                          speechPostProcessingPrompt: {
-                            mode: "custom",
-                            customInstructions: event.target.value,
-                          },
-                        })
-                      }
-                    />
+                    <DeviceEditorLock>
+                      <Textarea
+                        aria-label={gt`Custom cleanup instructions`}
+                        dir="auto"
+                        maxLength={10_000}
+                        value={settings.speechPostProcessingPrompt.customInstructions}
+                        onChange={(event) =>
+                          void updateClientSettings({
+                            speechPostProcessingPrompt: {
+                              mode: "custom",
+                              customInstructions: event.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </DeviceEditorLock>
                   </div>
                 ) : null}
               </SettingsRow>
