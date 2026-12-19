@@ -9539,6 +9539,33 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows the SubagentHandback report instead of Claude's delivery notice", () =>
+    Effect.gen(function* () {
+      const taskId = "task-handback";
+      const toolUseId = "toolu-audit";
+      const report = "Audit complete.\n\n- Two items remain.";
+      const notice = `This agent's report was delivered to you as a message from "${taskId}" (its SubagentHandback call). Read it there; it is not repeated here.`;
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run an auditor.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId, toolUseId, isBackgrounded: false }),
+        F.assistantToolUse(
+          { id: "handback", name: "SubagentHandback", input: { message: report } },
+          { parentToolUseId: toolUseId },
+        ),
+        subagentToolResult(toolUseId, "handback"),
+        F.toolResult({ toolUseId, content: notice }),
+        F.taskNotification({ taskId, toolUseId, summary: notice }),
+        F.result({ result: "Done." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const routing = subagentRouting(h.harness.events(), ["handback"]);
+      assert.deepEqual(routing.assistantTexts(routing.childThreadId), [report]);
+      assert.deepEqual(routing.assistantTexts(h.threadId), ["Done."]);
+      assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.result, report);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("holds subagent frames that precede task_started and shows its result once", () =>
     Effect.gen(function* () {
       const TASK_ID = "task-early-subagent";

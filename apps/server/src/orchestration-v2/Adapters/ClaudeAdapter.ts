@@ -5958,6 +5958,7 @@ interface ActiveClaudeSubagent {
   // Keyed on Claude's per-run id so a resumed run's result never replaces an earlier one.
   resultNativeItemId: string;
   resultItemOrdinal: number | null;
+  handbackMessage: string | undefined;
   lastAssistantText: string | null;
   lastAssistantMessageId: string | null;
 }
@@ -8835,6 +8836,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nextChildItemOrdinal: 100,
             resultNativeItemId: `task:${resume.taskId}:result`,
             resultItemOrdinal: null,
+            handbackMessage: undefined,
             lastAssistantText: null,
             lastAssistantMessageId: null,
           };
@@ -9563,6 +9565,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     )
                   : undefined));
           const model = input.model ?? priorTask?.model ?? null;
+          // Claude may return only a delivery notice after sending the report via SubagentHandback.
+          const result =
+            input.status === "completed" &&
+            input.result?.startsWith(
+              "This agent's report was delivered to you as a message from ",
+            ) &&
+            input.result.includes("(its SubagentHandback call)")
+              ? (existingSubagent?.handbackMessage ?? input.result)
+              : input.result;
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
           const task = {
@@ -9605,7 +9616,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : {}),
             ...(input.progress === undefined ? {} : { progress: input.progress }),
             ...(workflowWithThreads === undefined ? {} : { workflow: workflowWithThreads }),
-            ...(input.result === undefined ? {} : { result: input.result }),
+            ...(result === undefined ? {} : { result }),
             ...(isReopen ? { startedAt: now } : {}),
             completedAt: input.status === "running" ? null : (priorTask?.completedAt ?? now),
             updatedAt: now,
@@ -9642,6 +9653,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? `${nativeItemId}:result:${input.nativeRunId}`
                   : existingSubagent.resultNativeItemId,
             resultItemOrdinal: isReopen ? null : (existingSubagent?.resultItemOrdinal ?? null),
+            handbackMessage: isReopen ? undefined : existingSubagent?.handbackMessage,
             lastAssistantText:
               input.reopen === true ? null : (existingSubagent?.lastAssistantText ?? null),
             lastAssistantMessageId:
@@ -9845,12 +9857,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           const resultAlreadyShown =
             input.status === "completed" &&
-            input.result !== undefined &&
+            result !== undefined &&
             normalizeClaudeResultText(subagent.lastAssistantText ?? "") ===
-              normalizeClaudeResultText(input.result);
+              normalizeClaudeResultText(result);
           if (
-            input.result !== undefined &&
-            input.result.trim().length > 0 &&
+            result !== undefined &&
+            result.trim().length > 0 &&
             input.status !== "running" &&
             !resultAlreadyShown
           ) {
@@ -9861,7 +9873,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               threadId: childThreadId,
               rootNodeId: childRootNodeId,
               role: "assistant",
-              text: input.result,
+              text: result,
               ordinal: resultItemOrdinal,
               now,
             });
@@ -13710,6 +13722,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const toolUses = claudeToolUseBlocksFromAssistantMessage(message);
           for (const toolUse of toolUses) {
             const nativeToolInput = claudeNativeToolInputFromUnknown(toolUse.input);
+            if (toolUse.name === "SubagentHandback") {
+              const parent = parentToolUseIdFromSdkMessage(message);
+              const report = field(toolUse.input, "message");
+              if (parent !== null && typeof report === "string" && report.trim().length > 0) {
+                const child = yield* resolveSubagentByToolUseId(context, parent);
+                if (child !== undefined) child.handbackMessage = report;
+              }
+            }
             if (toolUse.name === "Agent") {
               rememberClaudeSubagentLaunch(
                 modelCatalog,
