@@ -462,12 +462,13 @@ export interface AcpPromptBackgroundActivity {
   readonly progressTokens: ReadonlyArray<string>;
 }
 
-interface AcpPromptOutcomeFailure {
-  readonly failure: OrchestrationV2ProviderFailure;
-  readonly threadDisposition: "reusable" | "broken";
+export type AcpPromptOutcomeFailure = Pick<
+  Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal"; status: "failed" }>,
+  "failure" | "threadDisposition" | "modelCooldown"
+> & {
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
-}
+};
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
@@ -11519,6 +11520,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
+            readonly modelCooldown?: AcpPromptOutcomeFailure["modelCooldown"];
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11711,6 +11713,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ),
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
+                  ...(options?.modelCooldown && { modelCooldown: options.modelCooldown }),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(context.providerRetry === undefined
                     ? {}
@@ -12222,7 +12225,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed,
               );
               return "retired" as const;
             }),
@@ -12695,8 +12698,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* requireRuntimeRestart;
                             yield* terminalizeOpenForegroundTools(context, "failed");
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
+                              ...hiddenFailure,
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
-                              threadDisposition: hiddenFailure.threadDisposition,
                             });
                           }),
                         ),
@@ -12734,10 +12737,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     // Unlike an RPC failure, the agent survives an idle error, so its
                     // background tools and subagents keep reporting to this run.
                     yield* finalizeTurn(context, "failed", failure, {
+                      ...hiddenFailure,
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
-                      ...(hiddenFailure === undefined
-                        ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
                     });
                     return;
                   }
