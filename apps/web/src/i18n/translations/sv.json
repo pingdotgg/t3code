@@ -19460,6 +19460,10 @@
   "d2bbafbd1f0b3c3f": "Anpassa",
   "d09966287c279086": "Sidofältets trådrader",
   "7d30d1a52baa9b9e": "Välj vad varje trådrad visar, och var.",
+  "86dc39cfca5ed391": "Typ av trådrad",
+  "41754936eef427d6": "Vanliga trådar",
+  "564059b4ec46d1d9": "Grupperade trådar",
+  "6eb24a40c935115a": "Visa endast skillnader",
   "6d49999f19231b80": "Återställ",
   "5a0b65cefe9ba43f": "Layout · dra objekt för att flytta dem",
   "7a867ef413c4517b": "Mellanrum",
@@ -21524,7 +21528,6 @@
   "b0b811c800c8af57": "Lossa tråd",
   "4851fe12e61ec84b": "Stäng aviseringen Väckt",
   "4fca00950ff1db87": "Genererar om titeln",
-  "467c8192b9726ba6": "Markera tråden som ej klar",
   "9e8470dfcf1004d6": "Markera tråden som klar",
   "a50ebf873ed7e8af": [
     [

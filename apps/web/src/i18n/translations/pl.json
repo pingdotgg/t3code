@@ -21060,6 +21060,10 @@
   "d2bbafbd1f0b3c3f": "Dostosuj",
   "d09966287c279086": "Wiersze wątków na pasku bocznym",
   "7d30d1a52baa9b9e": "Wybierz, co i gdzie pokazuje każdy wiersz wątku.",
+  "86dc39cfca5ed391": "Typ wiersza wątku",
+  "41754936eef427d6": "Zwykłe wątki",
+  "564059b4ec46d1d9": "Pogrupowane wątki",
+  "6eb24a40c935115a": "Pokaż tylko różnice",
   "6d49999f19231b80": "Resetuj",
   "5a0b65cefe9ba43f": "Układ · przeciągnij elementy, aby je przenieść",
   "7a867ef413c4517b": "Odstęp",
@@ -23257,7 +23261,6 @@
   "b0b811c800c8af57": "Odepnij wątek",
   "4851fe12e61ec84b": "Ukryj powiadomienie o obudzeniu",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
-  "467c8192b9726ba6": "Cofnij dokończenie wątku",
   "9e8470dfcf1004d6": "Dokończ wątek",
   "a50ebf873ed7e8af": [
     [

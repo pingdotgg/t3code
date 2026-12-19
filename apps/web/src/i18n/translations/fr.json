@@ -19670,6 +19670,10 @@
   "d2bbafbd1f0b3c3f": "Personnaliser",
   "d09966287c279086": "Lignes de fil de la barre latérale",
   "7d30d1a52baa9b9e": "Choisissez ce qu’affiche chaque ligne de fil, et où.",
+  "86dc39cfca5ed391": "Type de ligne du fil",
+  "41754936eef427d6": "Fils ordinaires",
+  "564059b4ec46d1d9": "Fils groupés",
+  "6eb24a40c935115a": "Afficher uniquement les différences",
   "6d49999f19231b80": "Réinitialiser",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
@@ -21753,7 +21757,6 @@
   "b0b811c800c8af57": "Désépingler le fil",
   "4851fe12e61ec84b": "Ignorer la notification Réveillé",
   "4fca00950ff1db87": "Régénération du titre",
-  "467c8192b9726ba6": "Rouvrir le fil",
   "9e8470dfcf1004d6": "Clore le fil",
   "a50ebf873ed7e8af": [
     [

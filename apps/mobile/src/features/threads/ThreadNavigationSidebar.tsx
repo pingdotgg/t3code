@@ -82,7 +82,7 @@ import { useThreadListActions } from "../home/useThreadListActions";
 import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
-import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
+import { useThreadRowLayouts, useThreadSwipes } from "./thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
   ThreadListGroupHeader,
@@ -163,7 +163,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
   const rememberSearch = useRememberThreadSearch();
   const [searchActive, setSearchActive] = useState(false);
-  const rowLayout = useThreadRowLayout();
+  const { rowLayout, layoutFor } = useThreadRowLayouts();
   const threadSwipes = useThreadSwipes();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -533,6 +533,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     rowPermissionsByEnvironmentId,
     threadSearchMatchByKey,
     rowLayout,
+    layoutFor,
     threadSwipes,
     listedThreadGroups,
   };
@@ -598,7 +599,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListRow
             threadSwipes={threadSwipes}
-            rowLayout={rowLayout}
+            rowLayout={layoutFor(item.item.outline)}
             selectionMode={selectionMode}
             multiSelected={selectedThreadKeys.has(threadKey)}
             onStartMultiSelect={startSelection}

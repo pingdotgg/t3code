@@ -602,6 +602,11 @@ export const ClientSettingsSchema = Schema.Struct({
   sidebarRowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  // Null follows this device's regular layout. An explicit {} is the platform default.
+  groupedThreadRowLayout: Schema.NullOr(
+    Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  groupedThreadRowsUseLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // When `sidebarRowLayout` last changed here or by an agent; only newer agent sets apply.
   sidebarRowLayoutSetAt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

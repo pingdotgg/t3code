@@ -19600,6 +19600,10 @@
   "d2bbafbd1f0b3c3f": "Personalizar",
   "d09966287c279086": "Linhas de thread da barra lateral",
   "7d30d1a52baa9b9e": "Escolha o que cada linha de conversa mostra e onde.",
+  "86dc39cfca5ed391": "Tipo de linha da conversa",
+  "41754936eef427d6": "Conversas comuns",
+  "564059b4ec46d1d9": "Conversas agrupadas",
+  "6eb24a40c935115a": "Mostrar apenas as diferenças",
   "6d49999f19231b80": "Redefinir",
   "5a0b65cefe9ba43f": "Disposição · arraste os itens para movê-los",
   "7a867ef413c4517b": "Espaçador",
@@ -21661,7 +21665,6 @@
   "b0b811c800c8af57": "Desafixar thread",
   "4851fe12e61ec84b": "Dispensar notificação de despertar",
   "4fca00950ff1db87": "Regenerando título",
-  "467c8192b9726ba6": "Reabrir thread",
   "9e8470dfcf1004d6": "Concluir thread",
   "a50ebf873ed7e8af": [
     [

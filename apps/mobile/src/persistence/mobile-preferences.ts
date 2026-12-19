@@ -191,6 +191,8 @@ export interface Preferences {
   readonly threadSwipes?: ThreadSwipePreferences;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly groupedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>> | null;
+  readonly groupedThreadRowsUseLayout?: boolean;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
   readonly sidebarThreadGroupTint?: boolean;
@@ -311,6 +313,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    groupedThreadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>> | null;
+    groupedThreadRowsUseLayout?: boolean;
     threadRowLayoutSetAt?: string;
     sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
@@ -509,9 +513,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isThreadSwipePreferences(parsed.threadSwipes)) {
     preferences.threadSwipes = parsed.threadSwipes;
   }
-  if (typeof parsed.threadRowLayout === "object" && parsed.threadRowLayout !== null) {
-    preferences.threadRowLayout = Object.fromEntries(
-      Object.entries(parsed.threadRowLayout).flatMap(([line, ids]) =>
+  if (typeof parsed.groupedThreadRowsUseLayout === "boolean") {
+    preferences.groupedThreadRowsUseLayout = parsed.groupedThreadRowsUseLayout;
+  }
+  for (const layoutKey of ["threadRowLayout", "groupedThreadRowLayout"] as const) {
+    const layout = parsed[layoutKey];
+    if (typeof layout !== "object" || layout === null || Array.isArray(layout)) continue;
+    preferences[layoutKey] = Object.fromEntries(
+      Object.entries(layout).flatMap(([line, ids]) =>
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );

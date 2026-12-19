@@ -434,6 +434,8 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
     searchTerms: [
+      msg("Grouped threads"),
+      msg("Show only differences"),
       msg(
         "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),

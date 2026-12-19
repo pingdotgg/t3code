@@ -1,8 +1,13 @@
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { previewThreadGroupDifferences, previewThreads } from "./threadRowPreviewThreads.ts";
 import {
+  editMobileRowLayout,
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
+  mobileRowEditorLayout,
+  mobileThreadRowLayouts,
   moveSidebarRowToken,
   newestAgentSidebarRowLayout,
   resolveSidebarRowLayout,
@@ -36,6 +41,57 @@ describe("stored thread row layouts", () => {
     expect(layout.keepLines).toEqual([]);
     expect(resolveSidebarRowLayout(storedSidebarRowLayout(layout))).toEqual(layout);
   });
+});
+
+it("inherits mobile rows, keeps an override through compact mode and resets only the chosen layout", () => {
+  const samples = previewThreads({
+    environmentId: EnvironmentId.make("local"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    now: 0,
+    random: null,
+  });
+  const outline = {
+    heading: null,
+    color: undefined,
+    differences: previewThreadGroupDifferences(samples, false)!,
+  };
+  const now = "2026-12-01T00:00:00Z";
+  const preferences = {
+    threadRowLayout: {
+      top: ["title:wrap"],
+      bottom: ["spacer", "time"],
+      hidden: ["projectIcon", "environment", "agents", "pullRequest"],
+    },
+    threadRowLayoutSetAt: now,
+  };
+  const regular = mobileThreadRowLayouts(preferences.threadRowLayout, null, true);
+  expect(regular.layoutFor(outline)).toBe(regular.rowLayout);
+  expect(ids(regular.rowLayout.bottom)).toEqual(["spacer", "time"]);
+  const patch = editMobileRowLayout(
+    preferences,
+    true,
+    (layout) => moveSidebarRowToken(layout, "time", "top", 1),
+    now,
+  );
+  expect(patch).not.toHaveProperty("threadRowLayoutSetAt");
+  const saved = { ...preferences, ...patch };
+  const rows = mobileThreadRowLayouts(saved.threadRowLayout, saved.groupedThreadRowLayout, true);
+  expect(ids(rows.layoutFor(outline).top)).toEqual(["title", "time"]);
+  expect(rows.layoutFor(undefined)).toEqual(regular.rowLayout);
+  const compact = mobileThreadRowLayouts(
+    saved.threadRowLayout,
+    saved.groupedThreadRowLayout,
+    false,
+  );
+  expect(compact.layoutFor(outline)).toBe(outline.differences.layout);
+  const reset = editMobileRowLayout(saved, true, null, now);
+  expect(mobileRowEditorLayout({ ...saved, ...reset }, true)).toEqual(
+    mobileRowEditorLayout(preferences, false),
+  );
+  const clearRegular = editMobileRowLayout(saved, false, null, now);
+  expect(mobileRowEditorLayout({ ...saved, ...clearRegular }, true)).toEqual(
+    mobileRowEditorLayout(saved, true),
+  );
 });
 
 // Mulberry32: seeded, so a failure reproduces from its iteration.

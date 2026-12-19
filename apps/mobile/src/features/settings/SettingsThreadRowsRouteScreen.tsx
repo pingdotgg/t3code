@@ -14,19 +14,19 @@ import {
   findSidebarRowToken,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
+  mobileRowEditorLayout,
+  editMobileRowLayout,
   moveSidebarRowToken,
-  resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
-  sidebarRowLayoutEditedAt,
-  storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowItemForm,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  previewThreadGroupDifferences,
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
@@ -41,6 +41,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
@@ -59,6 +60,7 @@ import {
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -211,9 +213,6 @@ function HeightSketch(props: { readonly sameHeight: boolean }) {
   );
 }
 
-const editedAt = (current: { readonly threadRowLayoutSetAt?: string }) =>
-  sidebarRowLayoutEditedAt(current.threadRowLayoutSetAt ?? "", new Date().toISOString());
-
 export function SettingsThreadRowsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -270,26 +269,25 @@ export function SettingsThreadRowsRouteScreen() {
       choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
     },
   ] as const;
-  const layout = resolveSidebarRowLayout(
-    AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
-    MOBILE_DEFAULT_STORED_LAYOUT,
-  );
-  // The thread list does not track terminals, so the preview leaves them out as the list does.
+  const [rowType, setRowType] = useState<"regular" | "grouped">("regular");
+  const grouped = rowType === "grouped";
+  const current = AsyncResult.isSuccess(preferences) ? preferences.value : {};
+  const layout = mobileRowEditorLayout(current, grouped);
   const rowLayout = withoutSidebarRowItem(layout, "terminals");
-  // Each edit reads the newest saved layout, so quick changes never undo one another.
-  const edit = (change: (current: SidebarRowLayout) => SidebarRowLayout) => {
+  const groupedThreadRowsUseLayout = current.groupedThreadRowsUseLayout !== false;
+  const isDefault = grouped
+    ? current.groupedThreadRowLayout == null && groupedThreadRowsUseLayout
+    : isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const edit = (change: ((layout: SidebarRowLayout) => SidebarRowLayout) | null) => {
     void save({
-      transform: (current) => ({
-        threadRowLayout: storedSidebarRowLayout(
-          change(
-            resolveSidebarRowLayout(current.threadRowLayout ?? {}, MOBILE_DEFAULT_STORED_LAYOUT),
-          ),
-          MOBILE_DEFAULT_STORED_LAYOUT,
-        ),
-        threadRowLayoutSetAt: editedAt(current),
-      }),
+      transform: (saved) => editMobileRowLayout(saved, grouped, change, new Date().toISOString()),
     });
   };
+  const differences = grouped
+    ? previewThreadGroupDifferences(samples, showsEnvironments)
+    : undefined;
+  const outline = differences ? { heading: null, differences, color: undefined } : undefined;
+  const previewLayout = differences && !groupedThreadRowsUseLayout ? differences.layout : rowLayout;
   const sameHeight = layout.keepLines.length > 0;
   const formItem = formKey ? findSidebarRowToken(layout, formKey) : null;
   const formToken = formItem?.token;
@@ -306,6 +304,30 @@ export function SettingsThreadRowsRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
+        <SegmentedControl
+          options={[
+            { value: "regular", label: gt`Regular threads` },
+            { value: "grouped", label: gt`Grouped threads` },
+          ]}
+          selected={rowType}
+          onSelect={(value) => {
+            if (value === rowType) return;
+            setFormKey(null);
+            setDragging(false);
+            setRowType(value);
+          }}
+        />
+        {grouped ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              icon="square.grid.2x2"
+              label={gt`Show only differences`}
+              value={!groupedThreadRowsUseLayout}
+              disabled={!ready}
+              onValueChange={(value) => void save({ groupedThreadRowsUseLayout: !value })}
+            />
+          </SettingsSection>
+        ) : null}
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-2 px-2">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
@@ -393,7 +415,9 @@ export function SettingsThreadRowsRouteScreen() {
                     showsEnvironments ? (sample.remote ? remoteLabel : localLabel) : null
                   }
                   environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
-                  rowLayout={rowLayout}
+                  rowLayout={previewLayout}
+                  outline={outline}
+                  groupEnd={grouped && index === samples.length - 1}
                   selected={sample.thread.id === selectedId}
                   showTrailingDivider={index < samples.length - 1}
                   onSelectThread={(selectedThread) =>
@@ -456,6 +480,7 @@ export function SettingsThreadRowsRouteScreen() {
           footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows. A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.`}
         >
           <ThreadRowLayoutLanes
+            key={rowType}
             layout={layout}
             disabled={!ready}
             edit={edit}
@@ -490,15 +515,8 @@ export function SettingsThreadRowsRouteScreen() {
             label={gt`Reset to default`}
             tone="text"
             fullWidth
-            disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
-            onPress={() => {
-              void save({
-                transform: (current) => ({
-                  threadRowLayout: {},
-                  threadRowLayoutSetAt: editedAt(current),
-                }),
-              });
-            }}
+            disabled={!ready || isDefault}
+            onPress={() => edit(null)}
           />
         </View>
         <SettingsSection

@@ -1,4 +1,4 @@
-import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
+import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
 
 export * from "@t3tools/client-runtime/thread-row-layout";
 
@@ -25,4 +25,21 @@ export function sidebarRowItemFlexClassName(token: SidebarRowToken, titleStretch
     default:
       return "shrink-0";
   }
+}
+
+/** A spacer-only bottom line in a grouped row holds the trailing icons below the title. */
+export function groupedSidebarRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  if (layout.bottom.length === 0 || layout.bottom.some((token) => token.id !== "spacer"))
+    return layout;
+  const line = layout.middle.some((token) => token.id === "title") ? "middle" : "top";
+  const title = layout[line].findIndex((token) => token.id === "title");
+  const end = layout[line].filter(
+    (token, index) => index > title && (token.id === "agents" || token.id === "pullRequest"),
+  );
+  if (end.length === 0) return layout;
+  return {
+    ...layout,
+    [line]: layout[line].filter((token) => !end.includes(token)),
+    bottom: [...layout.bottom, ...end],
+  };
 }

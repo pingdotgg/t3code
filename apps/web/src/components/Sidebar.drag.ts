@@ -239,7 +239,7 @@ export function createSidebarSortingStrategy(input: {
         active.kind === "thread" &&
         active.group === item.group &&
         active.section === item.section &&
-        target.group !== item.group &&
+        (target.group !== item.group || target.section !== item.section) &&
         !items.some(
           (other) =>
             other.kind === "thread" &&
@@ -319,8 +319,13 @@ export function createSidebarSortingStrategy(input: {
         (item.section === "pinned" || item.section === "active" || item.section === "working")
           ? cardHeight
           : slimHeight;
-      const moved =
-        item.kind === "thread" && item.key === active.key && active.section !== item.section;
+      // A grouped row keeps its measured layout across shelves. Only loose rows
+      // switch between a slim row and a card when crossing the boundary.
+      const changesHeight =
+        item.kind === "thread" &&
+        item.key === active.key &&
+        active.section !== item.section &&
+        active.group === undefined;
       if (
         item.kind === "marker" &&
         (item.marker === "pinned-header" || item.marker === "pinned-divider")
@@ -333,7 +338,7 @@ export function createSidebarSortingStrategy(input: {
         ? active.kind === "group"
           ? (rect?.height ?? 0)
           : slimHeight
-        : moved
+        : changesHeight
           ? fallback
           : (rect?.height ?? fallback);
     });
