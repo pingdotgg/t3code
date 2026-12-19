@@ -457,6 +457,12 @@ describe("ProjectCloneTracker", () => {
             }),
           ).toContain("not empty");
           expect(yield* refused({ destinationPath: `${root}/elsewhere` })).toContain("not empty");
+          expect(
+            yield* refused({
+              projectId: ProjectId.make("project-3"),
+              destinationPath: `${root}/work/repo/inner`,
+            }),
+          ).toContain("not empty");
           expect(harness.created).toEqual([{ projectId, workspaceRoot: `${root}/work/repo` }]);
           expect((yield* tracker.get(projectId))?.phase).toBe("failed");
         }).pipe(Effect.provide(harness.layer));

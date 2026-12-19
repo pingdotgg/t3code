@@ -324,13 +324,15 @@ export const make = Effect.gen(function* () {
         ? alreadyInProgress(input)
         : SourceControlRepositoryService.destinationNotEmpty();
     });
-    // Two spellings of one folder, such as a symlinked parent, are the same destination.
+    // Paths are compared resolved: a symlinked parent spells the same folder another way. A
+    // clone's cleanup removes its whole destination, so a checkout below one is refused too.
     const realPath = (folder: string) =>
       fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
     const destination = yield* realPath(prepared.destinationPath);
     const sameFolder = new Set<ProjectId>();
     for (const tracked of (yield* Ref.get(clones)).values()) {
-      if ((yield* realPath(tracked.input.destinationPath)) === destination) {
+      const owned = yield* realPath(tracked.input.destinationPath);
+      if (destination === owned || destination.startsWith(owned + path.sep)) {
         sameFolder.add(tracked.snapshot.projectId);
       }
     }
@@ -363,6 +365,8 @@ export const make = Effect.gen(function* () {
             ).pipe(Effect.as(conflict.conflictingProjectId)),
         }),
       );
+    // An earlier done entry's pending removal would otherwise delete this one.
+    yield* clearRetention(projectId);
     const now = yield* nowIso;
     yield* Ref.update(clones, (current) => {
       const next = new Map(current);
