@@ -258,6 +258,7 @@ interface XmlNode {
   pptxScript?: "superscript" | "subscript" | undefined;
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
+  hasHiddenWordRun?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
   spaceCount?: number;
@@ -715,7 +716,8 @@ function formatOfficeMathScript(node: XmlNode) {
   // Pandoc puts left scripts on a zero-width space before the symbol, e.g. {}_6^14 C.
   const emptyBase = !hasVisibleText(base);
   if (emptyBase) {
-    if (!["sSub", "sSup", "sSubSup"].includes(node.name) || base.officeHiddenContent) return;
+    if (!["sSub", "sSup", "sSubSup"].includes(node.name)) return;
+    if (base.officeHiddenContent || base.hasHiddenWordRun) return;
     if (!text(base).every((part) => typeof part === "string" && /^[\s\u200b]*$/u.test(part)))
       return;
   }
@@ -1685,8 +1687,8 @@ function xml(
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
-    // Hidden content must not reappear via a fallback or count as an empty script base.
-    if (node.docxHidden || (wordRunHidden && node.hasText)) parent.officeHiddenContent = true;
+    // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
+    if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
@@ -1741,8 +1743,10 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
-      if (wordRunHidden)
+      if (wordRunHidden) {
+        if (node.hasText) parent.hasHiddenWordRun = true;
         parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
+      }
       return;
     }
     if (
@@ -1948,8 +1952,11 @@ function xml(
         node.hasText = true;
       }
     }
+    if (HIDDEN.has(node.name)) return;
+    // A hidden run rules out an empty script base but cannot select an mc:Choice.
+    if (node.hasHiddenWordRun) parent.hasHiddenWordRun = true;
     const hasContent = node.hasText || node.name === "noBreakHyphen";
-    if (HIDDEN.has(node.name) || (!hasContent && !node.officeHiddenContent)) return;
+    if (!hasContent && !node.officeHiddenContent) return;
     if (hasContent) parent.hasText = true;
     if (node.officeHiddenContent) parent.officeHiddenContent = true;
     if (node.name === "Choice") parent.hasTextChoice = true;
