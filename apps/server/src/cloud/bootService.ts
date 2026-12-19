@@ -52,6 +52,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitLogPathOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -71,6 +72,31 @@ export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;
 export const BOOT_SERVICE_LAUNCHD_LABEL = "com.t3tools.t3code.service";
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
+
+const launchdHomeDir = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return "";
+  return (
+    (yield* Config.String("HOME").pipe(Config.withDefault(""))) ||
+    (yield* HostProcess.HomeDirectory)
+  );
+});
+
+const resolveBootServiceLogPath = Effect.fn("cloud.boot_service.resolve_log_path")(function* (
+  logsDir: string,
+) {
+  const path = yield* Path.Path;
+  const homeDir = yield* launchdHomeDir;
+  if (homeDir === "") return path.join(logsDir, BOOT_SERVICE_LOG_FILE);
+  // launchd opens these before t3 runs and may lack access to an external T3 home.
+  return path.join(homeDir, "Library", "Logs", "T3Code", BOOT_SERVICE_LOG_FILE);
+});
+
+// Callers read the result, so only this known path is taken from the unit, never another it names.
+const legacyBootServiceLogPathOf = (path: Path.Path, logsDir: string, unit: string) => {
+  const legacyPath = path.join(logsDir, BOOT_SERVICE_LOG_FILE);
+  return serviceUnitLogPathOf(unit) === legacyPath ? legacyPath : undefined;
+};
+
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
 const WINDOWS_TASK_NOT_FOUND = 0x80070002;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
@@ -323,6 +349,21 @@ const scheduledTaskPath = (path: Path.Path, localAppData: string) =>
 
 const launchdPlistPath = (path: Path.Path, homeDir: string) =>
   path.join(homeDir, "Library", "LaunchAgents", BOOT_SERVICE_PLIST_FILE);
+
+/** A launch agent installed before logs moved to Library appends to the T3 home until repaired. */
+export const installedBootServiceLogPath = Effect.fn("cloud.boot_service.installed_log_path")(
+  function* (logsDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logPath = yield* resolveBootServiceLogPath(logsDir);
+    const homeDir = yield* launchdHomeDir;
+    if (homeDir === "") return logPath;
+    const unit = yield* fs.readFileString(launchdPlistPath(path, homeDir)).pipe(Effect.option);
+    return Option.isSome(unit)
+      ? (legacyBootServiceLogPathOf(path, logsDir, unit.value) ?? logPath)
+      : logPath;
+  },
+);
 
 function systemdManager(input: {
   readonly path: Path.Path;
@@ -1112,7 +1153,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         new BootServiceCommandError({ step: "stopping the installed service", cause }),
     });
   });
-  const logPath = path.join(input.logsDir, BOOT_SERVICE_LOG_FILE);
+  const logPath = yield* resolveBootServiceLogPath(input.logsDir);
   const resolveTarget = (systemdUnitDir: string | undefined) => {
     const manager = selectBootServiceManager({
       platform,
@@ -1437,7 +1478,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     yield* refuseOtherBaseDir;
     yield* fs
-      .makeDirectory(input.logsDir, { recursive: true })
+      .makeDirectory(path.dirname(logPath), { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
 
     if (manager.kind === "systemd") {
@@ -1810,7 +1851,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         state?.activeVersion === input.cliVersion &&
         state?.update?.status !== "pending",
       unitPath,
-      logPath,
+      logPath: legacyBootServiceLogPathOf(path, input.logsDir, thisHomeUnit) ?? logPath,
     };
   }).pipe(
     Effect.mapError((cause) => new BootServiceInstallError({ cause })),
