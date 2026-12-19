@@ -16,6 +16,42 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it("links Bash script errors from script names with spaces", () => {
+    expect(
+      extractTerminalLinks("deploy job.sh: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["deploy job.sh:3"]);
+    expect(
+      extractTerminalLinks(
+        "/tmp/release tools/build.sh: line 9: repo/bin: No such file or directory",
+      ).map((link) => link.text),
+    ).toEqual(["/tmp/release tools/build.sh:9", "repo/bin"]);
+  });
+
+  it.each([
+    ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
+    ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
+    ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
+    ["", "C:\\Users\\Jane\\file.ts:12:3", "C:\\Users\\Jane\\file.ts:12:3"],
+  ])("links %s%s across its full terminal range", (prefix, raw, text) => {
+    expect(extractTerminalLinks(prefix + raw)).toEqual([
+      { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it("decodes escaped spaces in the fallback and keeps its printed range", () => {
+    expect(extractTerminalLinks("/tmp/hello\\ world.ts:2:function f() {")).toEqual([
+      {
+        kind: "path",
+        text: "/tmp/hello world.ts:2:function",
+        start: 0,
+        end: 31,
+        fallback: { text: "/tmp/hello world.ts:2", end: 22 },
+      },
+    ]);
+  });
+
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
     "finds Windows path %s",
     (text) => {
@@ -97,6 +133,15 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: path, start: 1, end: 1 + path.length },
       { kind: "url", text: url, start: path.length + 3, end: path.length + 3 + url.length },
       { kind: "path", text: "src/index.ts", start: line.length - 12, end: line.length },
+    ]);
+  });
+
+  // The gdb frame is offered before the bare paths found earlier on the row, so an overlap check
+  // against only the last accepted link would also keep `/tmp/https://h/p` over the URL.
+  it("drops a path that overlaps a stack frame offered before it", () => {
+    expect(extractTerminalLinks("/tmp/https://h/p #0  main (argc=1) at src/main.c:3")).toEqual([
+      { kind: "url", text: "https://h/p", start: 5, end: 16 },
+      { kind: "path", text: "src/main.c:3", start: 38, end: 50 },
     ]);
   });
 
@@ -262,6 +307,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["app: main.c:12: main: Assertion `x > 0' failed.", "main.c:12"],
     ["app: vec.cpp:40: int Vec::at(int): Assertion `i < size' failed.", "vec.cpp:40"],
+    ["app: my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "my app/main.c:3"],
+    ["app: /tmp/my app/main.c:3: main: Assertion `1 + 1 == 3' failed.", "/tmp/my app/main.c:3"],
   ])("opens the source file of the failed assert %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
@@ -276,6 +323,8 @@ describe("extractTerminalLinks", () => {
     ["In file included from main.c:1:", "main.c:1", 22],
     ["In file included from b.h:1,", "b.h:1", 22],
     ["                 from main.c:1:", "main.c:1", 22],
+    ["In file included from release src/main.c:1:", "release src/main.c:1", 22],
+    ["                 from ./first dir/path.h:17,", "./first dir/path.h:17", 22],
   ])("opens the including file of the gcc or clang line %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
@@ -344,6 +393,18 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
       [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
     );
+  });
+
+  it.each([
+    ['psql:my app/setup.sql:2: ERROR:  syntax error at or near "selec"', "my app/setup.sql:2"],
+    [
+      'psql:/tmp/my app/setup.sql:2: ERROR:  syntax error at or near "selec"',
+      "/tmp/my app/setup.sql:2",
+    ],
+  ])("opens the spaced script path of the psql error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
   });
 
   it("leaves a psql location unlinked on a row the viewport cuts off", () => {
@@ -820,6 +881,47 @@ describe("extractTerminalLinks", () => {
     ]);
     expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
   });
+
+  it.each([
+    [
+      "    at load (/tmp/queue:old/source dir/index.js:14:6)",
+      [
+        [
+          "/tmp/queue:old/source dir/index.js:14:6",
+          13,
+          52,
+          "/tmp/queue:old/source",
+          "dir/index.js:14:6",
+        ],
+      ],
+    ],
+    [
+      "    at /tmp/a.js: see /tmp/b.js:3:4",
+      [
+        ["/tmp/a.js", 7, 16],
+        ["/tmp/b.js:3:4", 22, 35],
+      ],
+    ],
+    [
+      "    at file:///tmp/a.mjs:1:2 /tmp/b.js:3:4",
+      [
+        ["file:///tmp/a.mjs#L1C2", 7, 28],
+        ["/tmp/b.js:3:4", 29, 42],
+      ],
+    ],
+  ])(
+    "reads a colon in the Node stack frame %j as part of its path unless it ends one",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          link.end,
+          ...(link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
 
   it.each([
     ["\t", "/tmp/my app/internal/store.go:7", " +0x1d"],

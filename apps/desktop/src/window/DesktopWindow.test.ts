@@ -1104,4 +1104,63 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
     }),
   );
+
+  it.effect("handles the quit shortcut only from a focused Browser page", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didAttachWebview = fakeWindow.webContentsListeners.get("did-attach-webview");
+        if (!didAttachWebview) {
+          return yield* Effect.die("did-attach-webview listener was not registered");
+        }
+        const guestListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        let focused = false;
+        const guest = {
+          focusedFrame: {},
+          isFocused: () => focused,
+          on: (eventName: string, listener: (...args: readonly unknown[]) => void) => {
+            guestListeners.set(eventName, listener);
+          },
+        };
+        didAttachWebview({}, guest);
+        const guestBeforeInput = guestListeners.get("before-input-event");
+        if (!guestBeforeInput) {
+          return yield* Effect.die("guest before-input-event listener was not registered");
+        }
+
+        const keyDown = {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        };
+        const unfocusedEvent = { preventDefault: vi.fn() };
+        guestBeforeInput(unfocusedEvent, keyDown);
+        assert.equal(unfocusedEvent.preventDefault.mock.calls.length, 0);
+
+        focused = true;
+        const focusedEvent = { preventDefault: vi.fn() };
+        guestBeforeInput(focusedEvent, keyDown);
+        assert.equal(focusedEvent.preventDefault.mock.calls.length, 1);
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(fakeWindow.send.mock.calls, [
+          [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });
