@@ -92,6 +92,24 @@ describe("GitHub inbox", () => {
     ).toEqual(["82"]);
   });
 
+  it("matches type conditions on notification subjects and the legacy notification value", () => {
+    const release = { ...entry, type: "notification" as const, number: 0, subjectType: "Release" };
+    const pages = [page([release, { ...release, threadId: "82", subjectType: "Discussion" }])];
+    const items = inboxItems(pages, {});
+    const count = (values: string[]) =>
+      groupInboxItems(
+        {
+          ...settings,
+          rules: [{ id: "t", groupId: "reviews", conditions: [{ kind: "type", values }] }],
+        },
+        items,
+      ).groups.find(({ group }) => group.id === "reviews")?.items.length;
+    expect(count(["Release"])).toBe(1);
+    expect(count(["release", "Discussion"])).toBe(2);
+    expect(count(["notification"])).toBe(2);
+    expect(count(["pullRequest"])).toBe(0);
+  });
+
   it("restores the last handled revision on discard without turning old mentions into new pings", () => {
     const pages = [
       page([
