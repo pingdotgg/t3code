@@ -10,9 +10,59 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  canInstallRecommendedVersion,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
+
+describe("canInstallRecommendedVersion", () => {
+  const provider = {
+    enabled: true,
+    auth: { status: "authenticated" },
+    compatibilityAdvisory: { message: "Use the recommended version." },
+    versionAdvisory: { canInstallVersion: true },
+  };
+  const eligible = {
+    readOnly: false,
+    instanceConfigured: true,
+    provider,
+    recommendedVersion: "1.0.5",
+  };
+
+  it("offers the install only for a configured, authenticated, enabled provider", () => {
+    expect(canInstallRecommendedVersion(eligible)).toBe(true);
+    expect(canInstallRecommendedVersion({ ...eligible, readOnly: true })).toBe(false);
+    expect(canInstallRecommendedVersion({ ...eligible, instanceConfigured: false })).toBe(false);
+    expect(
+      canInstallRecommendedVersion({ ...eligible, provider: { ...provider, enabled: false } }),
+    ).toBe(false);
+    expect(
+      canInstallRecommendedVersion({
+        ...eligible,
+        provider: { ...provider, auth: { status: "unauthenticated" } },
+      }),
+    ).toBe(false);
+  });
+
+  it("needs an advisory, a recommended version, and an installable version", () => {
+    expect(canInstallRecommendedVersion({ ...eligible, recommendedVersion: undefined })).toBe(
+      false,
+    );
+    expect(canInstallRecommendedVersion({ ...eligible, provider: undefined })).toBe(false);
+    expect(
+      canInstallRecommendedVersion({
+        ...eligible,
+        provider: { ...provider, compatibilityAdvisory: { message: null } },
+      }),
+    ).toBe(false);
+    expect(
+      canInstallRecommendedVersion({
+        ...eligible,
+        provider: { ...provider, versionAdvisory: { canInstallVersion: false } },
+      }),
+    ).toBe(false);
+  });
+});
 
 describe("buildProviderInstanceOverridePatch", () => {
   const projectId = ProjectId.make("project-a");

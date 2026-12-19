@@ -163,3 +163,30 @@ export function classifyProviderEnvironmentAccess(input: {
   }
   return { kind: "editable" };
 }
+
+/** Whether the recommended-version install action is both offered and safe to run. */
+export function canInstallRecommendedVersion(input: {
+  readonly readOnly: boolean;
+  readonly instanceConfigured: boolean;
+  readonly provider:
+    | {
+        readonly enabled: boolean;
+        readonly auth: { readonly status: string };
+        readonly compatibilityAdvisory?: { readonly message?: string | null } | null;
+        readonly versionAdvisory?: { readonly canInstallVersion?: boolean } | null;
+      }
+    | undefined;
+  readonly recommendedVersion: string | null | undefined;
+}): boolean {
+  const { provider } = input;
+  return (
+    !input.readOnly &&
+    input.instanceConfigured &&
+    provider !== undefined &&
+    provider.enabled &&
+    provider.auth.status === "authenticated" &&
+    Boolean(provider.compatibilityAdvisory?.message) &&
+    Boolean(input.recommendedVersion) &&
+    provider.versionAdvisory?.canInstallVersion === true
+  );
+}
