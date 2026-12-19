@@ -3,6 +3,7 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
+import { isPressMove } from "../../lib/pressPointer.ts";
 
 /**
  * One surface's host: its accessible names follow the locale it was last given.
@@ -21,6 +22,7 @@ export const makeTerminalHost = (initialLocale: string | undefined) => {
       return () => listeners.delete(listener);
     },
     primaryPasteEnabled: () => desktopBridge?.getPrimaryPasteEnabled?.() !== false,
+    isPressMove,
   };
   const setLocale = (next: string) => {
     if (next === locale) return;
