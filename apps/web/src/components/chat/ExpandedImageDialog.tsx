@@ -139,7 +139,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
   // Drawing happens in place over the current image, so the preview around it never moves.
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(
+    () => preview.editOnOpen === true && preview.images[preview.index]?.edit !== undefined,
+  );
   const [editStatus, setEditStatus] = useState<ImageAnnotationStatus>({
     dirty: false,
     saving: false,

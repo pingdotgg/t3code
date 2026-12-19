@@ -3491,9 +3491,12 @@ export default function ChatView(props: ChatViewProps) {
   );
   // A quoted image joins the composer draft, where the same edit tools as a pasted image apply.
   const quoteImageStable = useStableCallback(
-    (image: { readonly name: string; readonly url: string }) =>
+    (
+      image: { readonly name: string; readonly url: string },
+      options?: { readonly edit?: boolean },
+    ) =>
       fetchQuotedImage(image)
-        .then((file) => composerRef.current?.addDroppedFiles([file]))
+        .then((file) => composerRef.current?.addDroppedFiles([file], options))
         .catch(() => {}),
   );
   const sendInSideChatStable = useStableCallback((citation: AssistantCitation) => {

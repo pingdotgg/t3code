@@ -379,7 +379,8 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
-  addDroppedFiles: (files: File[]) => void;
+  /** `edit` opens the first added image with its draw tools showing. */
+  addDroppedFiles: (files: File[], options?: { readonly edit?: boolean }) => void;
   readonly acceptsNewAttachments: boolean;
   /**
    * Stages files only when this composer belongs to `threadRef`: null for another thread, else
@@ -4112,7 +4113,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);
       },
-      addDroppedFiles: addComposerAttachmentsAndFocus,
+      addDroppedFiles: (files, options) => {
+        if (!options?.edit) {
+          addComposerAttachmentsAndFocus(files);
+          return;
+        }
+        const target = attachmentDraftTarget;
+        const before = new Set(getComposerDraft(target)?.images.map((image) => image.id) ?? []);
+        void addComposerAttachments(files).then(() => {
+          // Read the store, not this render's images: the new image is not rendered yet.
+          const images = getComposerDraft(target)?.images ?? [];
+          const added = images.find((image) => !before.has(image.id));
+          if (!added) return;
+          const preview = buildExpandedImagePreview(
+            images,
+            added.id,
+            copyComposerSnapshotStable,
+            saveComposerImageEditStable,
+          );
+          if (preview) onExpandImage({ ...preview, editOnOpen: true });
+        });
+      },
       acceptsNewAttachments: !speechInput.freezesEditor,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;

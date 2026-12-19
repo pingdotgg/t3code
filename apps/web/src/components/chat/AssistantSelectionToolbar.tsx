@@ -94,7 +94,10 @@ export function AssistantSelectionToolbar({
   /** Sends the citation in a side chat right away (Alt+Shift). */
   onSendSideChatCitation?: (citation: AssistantCitation) => boolean;
   /** Puts a quoted image into the composer as a draft attachment, so its edit tools apply. */
-  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => Promise<void>;
+  onQuoteImage?: (
+    image: { readonly name: string; readonly url: string },
+    options?: { readonly edit?: boolean },
+  ) => Promise<void>;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -483,7 +486,7 @@ export function AssistantSelectionToolbar({
       done = onSideChatCitation?.(citation, image) ?? false;
     } else if (image && onQuoteImage) {
       // The image joins the composer draft, where its edit tools apply; Alt sends once it is in.
-      const added = onQuoteImage(image);
+      const added = onQuoteImage(image, { edit: !alt });
       done = alt ? true : (onCite?.(citation, anchor) ?? false);
       if (alt) void added.then(() => onSendCitation?.(citation, anchor));
     } else {
@@ -668,13 +671,13 @@ export function AssistantSelectionToolbar({
           })}
         </ul>
       ) : null}
-      <div className="flex flex-wrap items-center gap-0.5 border-t border-border pt-1">
+      <div className="flex flex-wrap items-center gap-1 border-t border-border pt-1">
         <TextFieldSpeechControls speech={speech} />
         <Button
           ref={citeButtonRef}
           type="button"
           size="xs-pill"
-          variant="secondary"
+          variant="glass"
           disabled={citeDisabled}
           data-assistant-cite-action={
             hiddenThread ? undefined : citeDisabled ? "disabled" : "enabled"
@@ -699,7 +702,7 @@ export function AssistantSelectionToolbar({
         <Button
           type="button"
           size="xs-pill"
-          variant="ghost"
+          variant="glass"
           disabled={!activeMatch && !changeTarget}
           aria-pressed={changeTarget !== null}
           aria-label={gt`Edit the highlighted saved text`}
@@ -712,7 +715,7 @@ export function AssistantSelectionToolbar({
         <Button
           type="button"
           size="xs-pill"
-          variant="ghost"
+          variant="glass"
           aria-pressed={targetEntry?.favorite ?? false}
           aria-label={gt`Favorite this quote to keep it at the top`}
           title={gt`Favorite: keep this quote at the top of the list`}
@@ -727,7 +730,7 @@ export function AssistantSelectionToolbar({
         <Button
           type="button"
           size="xs-pill"
-          variant="ghost"
+          variant="glass"
           aria-pressed={targetEntry?.bookmark !== undefined}
           aria-label={gt`Bookmark this quote with a symbol`}
           title={gt`Bookmark: mark this quote with a symbol shown in the bar`}
@@ -739,7 +742,7 @@ export function AssistantSelectionToolbar({
           />
           {gt`Bookmark`}
         </Button>
-        <Button type="button" size="xs-pill" variant="ghost" onClick={dismiss}>
+        <Button type="button" size="xs-pill" variant="glass" onClick={dismiss}>
           <XIcon aria-hidden="true" />
           {gt`Cancel`}
         </Button>

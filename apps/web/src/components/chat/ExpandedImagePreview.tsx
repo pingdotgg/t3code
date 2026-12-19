@@ -44,6 +44,8 @@ export interface ExpandedImageItem {
 export interface ExpandedImagePreview {
   images: ExpandedImageItem[];
   index: number;
+  /** Open with the draw tools showing, as for an image just quoted into the draft. */
+  editOnOpen?: boolean;
 }
 
 export async function resolveMarkdownMediaPreview(input: {

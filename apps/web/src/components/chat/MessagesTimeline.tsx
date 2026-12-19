@@ -281,7 +281,10 @@ interface MessagesTimelineProps {
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
-  onQuoteImage?: (image: { readonly name: string; readonly url: string }) => Promise<void>;
+  onQuoteImage?: (
+    image: { readonly name: string; readonly url: string },
+    options?: { readonly edit?: boolean },
+  ) => Promise<void>;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
