@@ -158,6 +158,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -179,6 +180,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
+      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
@@ -1177,6 +1179,26 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
       const auth = (yield* Ref.get(published)).map((snapshot) => snapshot.auth.status);
       expect(auth.slice(auth.indexOf("unauthenticated"))).not.toContain("authenticated");
       expect(auth.at(-1)).toBe("unauthenticated");
+    }),
+  );
+
+  it.effect("restores cached models from rememberedMetadata on startup", () =>
+    Effect.gen(function* () {
+      const cachedModels: ServerProvider["models"] = [
+        {
+          slug: "gemini-4-neon-high",
+          name: "Gemini 4 Neon (High)",
+          isCustom: false,
+          capabilities: null,
+        },
+      ];
+      const harness = yield* makeHarness({
+        rememberedMetadata: { version: "1.5.25", slashCommands: [], models: cachedModels },
+      });
+      yield* harness.initialize;
+
+      const snapshot = yield* harness.provider.snapshot.getSnapshot;
+      expect(snapshot.models).toEqual(cachedModels);
     }),
   );
 });
