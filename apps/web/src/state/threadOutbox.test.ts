@@ -13,15 +13,12 @@ import {
   createMemoryWebOutboxStorage,
   enqueueWebOutboxMessage,
   hasWebOutboxBacklog,
-  holdWebOutboxMessage,
   loadWebThreadOutbox,
   readWebOutboxBlob,
   removeWebOutboxMessage,
   resetWebThreadOutboxForTest,
-  retryWebOutboxMessage,
   updateWebOutboxMessage,
   webOutboxForThreadAtom,
-  webOutboxHeldIdsAtom,
   type WebQueuedThreadMessageDraftInput,
 } from "./threadOutbox";
 
@@ -103,25 +100,6 @@ describe("web threadOutbox", () => {
     await removeWebOutboxMessage(MessageId.make("msg-1"));
     expect(await readWebOutboxBlob(blobKey!)).toBeNull();
     expect(hasWebOutboxBacklog(ENV_A, THREAD_1)).toBe(false);
-  });
-
-  it("rotates commandId on retry and supports hold/release during edit", async () => {
-    await enqueueWebOutboxMessage(makeDraft());
-    await updateWebOutboxMessage(MessageId.make("msg-1"), (current) => ({
-      ...current,
-      status: "failed",
-      failureReason: "Rejected",
-    }));
-
-    const release = holdWebOutboxMessage(MessageId.make("msg-1"));
-    expect(appAtomRegistry.get(webOutboxHeldIdsAtom)[MessageId.make("msg-1")]).toBe(true);
-    release();
-    expect(appAtomRegistry.get(webOutboxHeldIdsAtom)[MessageId.make("msg-1")]).toBeUndefined();
-
-    const retried = await retryWebOutboxMessage(MessageId.make("msg-1"));
-    expect(retried?.status).toBe("queued");
-    expect(retried?.failureReason).toBeUndefined();
-    expect(retried?.commandId).not.toBe("cmd-1");
   });
 
   it("resets stale sending entries to queued on load and clears only target environment", async () => {

@@ -147,7 +147,7 @@ class OutboxAttachmentTransferError extends Schema.TaggedError<OutboxAttachmentT
   },
 ) {
   override get message(): string {
-    return this.cause instanceof Error ? this.cause.message : "Attachment upload failed.";
+    return "Attachment upload failed.";
   }
 }
 

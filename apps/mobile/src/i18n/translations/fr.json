@@ -13142,9 +13142,6 @@
   "f7f2709e6c390635": "Impossible de changer de machine",
   "432b9348e3be0d06": "Le serveur n’a pas pu préparer le tri.",
   "d709f5b9ca38b7d9": "Envoi…",
-  "2d48900a2050b90d": "Queued offline",
-  "77fd7332b7d0eb6b": "Could not retry queued message.",
-  "a5cde191ff7bac16": "Could not remove queued message.",
   "55122b5dbc32e6d1": "La découverte des fournisseurs a échoué.",
   "346e42415ac6d374": "Sortie antérieure non affichée",
   "fcbb0fb807f28ffe": "Afficher le compte du fournisseur",
@@ -13483,7 +13480,6 @@
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
-  "304be0c08cbc799f": "Could not queue message.",
   "6cd19936ba9f9f89": "Relancer la dictée",
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
@@ -14595,5 +14591,9 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "2d48900a2050b90d": "En file hors ligne",
+  "77fd7332b7d0eb6b": "Impossible de réessayer l’envoi du message en file d’attente.",
+  "a5cde191ff7bac16": "Impossible de supprimer le message en file d’attente.",
+  "304be0c08cbc799f": "Impossible de mettre le message en file d’attente."
 }

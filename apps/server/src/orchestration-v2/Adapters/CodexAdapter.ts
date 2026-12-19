@@ -147,7 +147,12 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
+import {
+  codexAudioExtensions,
+  codexDecodedAudioBudget,
+  codexDecodedAudioBytes,
+  isCodexAudio,
+} from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -158,6 +163,7 @@ import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
   boundProviderEventForLogging,
@@ -2321,7 +2327,10 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
-  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const mergedEnvironment = withCodexSqliteHome(
+    homeLayout,
+    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+  );
   return yield* makeCodexAdapter({
     instanceId,
     settings,
@@ -4635,10 +4644,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           function* (path: string, extension: string) {
             const file = yield* fileSystem.open(path);
             const size = Number((yield* file.stat).size);
-            return (yield* isCodexAudio(file, extension, size)) ? size : 0;
+            if (!(yield* isCodexAudio(file, extension, size))) return undefined;
+            return { size, decoded: yield* codexDecodedAudioBytes(file, extension, size) };
           },
           Effect.scoped,
-          Effect.orElseSucceed(() => 0),
+          Effect.orElseSucceed(() => undefined),
         );
 
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
@@ -4664,6 +4674,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
+          let decodedAudioBytes = 0;
           for (const attachment of message.attachments) {
             if (isProviderNativeImageAttachment(attachment)) {
               inputItems.push(yield* resolveCodexAttachment(attachment));
@@ -4684,13 +4695,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               attachment,
             });
             if (path === null) continue;
-            const size = yield* nativeAudioBytes(path, extension);
-            if (size === 0) continue;
-            audioBytes += size;
+            const audio = yield* nativeAudioBytes(path, extension);
+            if (audio === undefined) continue;
+            audioBytes += audio.size;
+            decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
           // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
-          if (audioBytes > 50 * 1024 * 1024) {
+          if (audioBytes > 50 * 1024 * 1024 || decodedAudioBytes > codexDecodedAudioBudget) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
           if (inputItems.length === 0) {

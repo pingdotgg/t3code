@@ -1354,7 +1354,17 @@ export function useComposerSend(input: ComposerSendInput) {
         if (hydrationDraftChanged) return;
       }
       if (activeEnvironmentUnavailable || hasWebOutboxBacklog(environmentId, threadIdForSend)) {
-        if (enqueueInFlightRef.current) return;
+        if (enqueueInFlightRef.current) {
+          deferredSendAfterInFlightRef.current = {
+            threadKey: routeThreadKey,
+            rawPrompt: promptAtSend,
+            replyToId: replyTo?.contextId ?? null,
+            attachmentIds: composerAttachmentsSnapshot.map((item) => item.id),
+            dispatchMode,
+            submissionIntent,
+          };
+          return;
+        }
         enqueueInFlightRef.current = true;
         try {
           const outboxAttachments = composerAttachmentsSnapshot.map((attachment) => {
@@ -1450,6 +1460,38 @@ export function useComposerSend(input: ComposerSendInput) {
             void advance();
           }
           enqueueInFlightRef.current = false;
+          const deferredAfterEnqueue =
+            deferredSendAfterInFlightRef.current?.threadKey === routeThreadKey
+              ? deferredSendAfterInFlightRef.current
+              : null;
+          if (deferredAfterEnqueue !== null) {
+            deferredSendAfterInFlightRef.current = null;
+            if (
+              currentRouteThreadKeyRef.current === routeThreadKey &&
+              promptRef.current === deferredAfterEnqueue.rawPrompt
+            ) {
+              const nextLiveDraft = useComposerDraftStore
+                .getState()
+                .getComposerDraft(composerDraftTarget);
+              const nextLiveAttachmentIds = [
+                ...(nextLiveDraft?.images ?? []),
+                ...(nextLiveDraft?.files ?? []),
+              ].map((item) => item.id);
+              const nextLiveReplyToId = nextLiveDraft?.replyTo?.contextId ?? null;
+              if (
+                nextLiveReplyToId === deferredAfterEnqueue.replyToId &&
+                nextLiveAttachmentIds.length === deferredAfterEnqueue.attachmentIds.length &&
+                nextLiveAttachmentIds.every(
+                  (id, idx) => id === deferredAfterEnqueue.attachmentIds[idx],
+                )
+              ) {
+                triggerDeferredSendRef.current?.(
+                  deferredAfterEnqueue.dispatchMode,
+                  deferredAfterEnqueue.submissionIntent,
+                );
+              }
+            }
+          }
           if (!activeEnvironmentUnavailable && !sendInFlightRef.current) {
             triggerWebThreadOutboxDrain(routeThreadKey);
           }
@@ -2319,10 +2361,12 @@ export function useComposerSend(input: ComposerSendInput) {
     const refresh =
       args[3] || sendInFlightRef.current || readPendingEnvironmentChange() !== null
         ? null
-        : refreshBeforeSend();
+        : refreshBeforeSend(isGitRepo);
     if (refresh === null) return onSend(...args);
-    const { result: ready, draftReady } = await waitBeforeSend(refresh);
-    if (ready && draftReady) return onSendLatest(...args);
+    const { result, draftReady } = await waitBeforeSend(refresh);
+    if (!draftReady) return;
+    if (result === "changed") return reportDraftChangedBeforeSend();
+    if (result) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {

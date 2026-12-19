@@ -12876,9 +12876,6 @@
   "f7f2709e6c390635": "Could not switch machine",
   "432b9348e3be0d06": "The server could not prepare triage.",
   "d709f5b9ca38b7d9": "Sending…",
-  "2d48900a2050b90d": "Queued offline",
-  "77fd7332b7d0eb6b": "Could not retry queued message.",
-  "a5cde191ff7bac16": "Could not remove queued message.",
   "55122b5dbc32e6d1": "Provider discovery failed.",
   "346e42415ac6d374": "Earlier output not shown",
   "fcbb0fb807f28ffe": "Show provider account",
@@ -13217,7 +13214,6 @@
   "af3f008d527296eb": "Stop voice input",
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
-  "304be0c08cbc799f": "Could not queue message.",
   "6cd19936ba9f9f89": "Retry dictation",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
@@ -14313,5 +14309,9 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "2d48900a2050b90d": "Queued offline",
+  "77fd7332b7d0eb6b": "Could not retry queued message.",
+  "a5cde191ff7bac16": "Could not remove queued message.",
+  "304be0c08cbc799f": "Could not queue message."
 }

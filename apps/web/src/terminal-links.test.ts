@@ -16,6 +16,42 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it("links Bash script errors from script names with spaces", () => {
+    expect(
+      extractTerminalLinks("deploy job.sh: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["deploy job.sh:3"]);
+    expect(
+      extractTerminalLinks(
+        "/tmp/release tools/build.sh: line 9: repo/bin: No such file or directory",
+      ).map((link) => link.text),
+    ).toEqual(["/tmp/release tools/build.sh:9", "repo/bin"]);
+  });
+
+  it.each([
+    ["cat ", "/tmp/hello\\ world.ts", "/tmp/hello world.ts"],
+    ["", "/tmp/hello\\ world.ts:2:3", "/tmp/hello world.ts:2:3"],
+    ["", "src/one\\ two\\ three.ts", "src/one two three.ts"],
+    ["", "C:\\Users\\Jane\\file.ts:12:3", "C:\\Users\\Jane\\file.ts:12:3"],
+  ])("links %s%s across its full terminal range", (prefix, raw, text) => {
+    expect(extractTerminalLinks(prefix + raw)).toEqual([
+      { kind: "path", text, start: prefix.length, end: prefix.length + raw.length },
+    ]);
+  });
+
+  it("decodes escaped spaces in the fallback and keeps its printed range", () => {
+    expect(extractTerminalLinks("/tmp/hello\\ world.ts:2:function f() {")).toEqual([
+      {
+        kind: "path",
+        text: "/tmp/hello world.ts:2:function",
+        start: 0,
+        end: 31,
+        fallback: { text: "/tmp/hello world.ts:2", end: 22 },
+      },
+    ]);
+  });
+
   it.each([String.raw`src\index.ts:12`, String.raw`C:\Users\Jane\project\index.ts:12`])(
     "finds Windows path %s",
     (text) => {
@@ -97,6 +133,15 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: path, start: 1, end: 1 + path.length },
       { kind: "url", text: url, start: path.length + 3, end: path.length + 3 + url.length },
       { kind: "path", text: "src/index.ts", start: line.length - 12, end: line.length },
+    ]);
+  });
+
+  // The gdb frame is offered before the bare paths found earlier on the row, so an overlap check
+  // against only the last accepted link would also keep `/tmp/https://h/p` over the URL.
+  it("drops a path that overlaps a stack frame offered before it", () => {
+    expect(extractTerminalLinks("/tmp/https://h/p #0  main (argc=1) at src/main.c:3")).toEqual([
+      { kind: "url", text: "https://h/p", start: 5, end: 16 },
+      { kind: "path", text: "src/main.c:3", start: 38, end: 50 },
     ]);
   });
 
@@ -348,6 +393,18 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks('psql:bad.sql:2: ERROR:  syntax error at or near "selec"')).toEqual(
       [{ kind: "path", text: "bad.sql:2", start: 5, end: 14 }],
     );
+  });
+
+  it.each([
+    ['psql:my app/setup.sql:2: ERROR:  syntax error at or near "selec"', "my app/setup.sql:2"],
+    [
+      'psql:/tmp/my app/setup.sql:2: ERROR:  syntax error at or near "selec"',
+      "/tmp/my app/setup.sql:2",
+    ],
+  ])("opens the spaced script path of the psql error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text, start: 5, end: 5 + text.length },
+    ]);
   });
 
   it("leaves a psql location unlinked on a row the viewport cuts off", () => {
@@ -1223,6 +1280,35 @@ describe("extractTerminalLinks", () => {
   ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["Breakpoint 1 at 0x112d: file my app/main.c, line 2.", "my app/main.c"],
+    ["Temporary breakpoint 2 at 0x112d: file /work/my app/main.c, line 2.", "/work/my app/main.c"],
+  ])("opens the spaced source path of the gdb breakpoint %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line, "/work")).toEqual([
+      { kind: "path", text: `${path}:2`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    [
+      "Fatal error: Could not open: file foo.txt not found: file App.swift, line 42",
+      "App.swift",
+      "42",
+    ],
+    ["Assertion failed: (x), function f, file a.c not found, file b.c, line 3.", "b.c", "3"],
+    [
+      "Fatal error: Unexpectedly found nil: file App/My Views/ContentView.swift, line 42",
+      "App/My Views/ContentView.swift",
+      "42",
+    ],
+  ])("links only the source path of the runtime error %j", (line, path, row) => {
+    const start = line.lastIndexOf(path);
+    expect(extractTerminalLinks(line, "/work")).toEqual([
       { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
     ]);
   });

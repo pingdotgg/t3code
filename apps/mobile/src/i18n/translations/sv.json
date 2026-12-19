@@ -12974,9 +12974,6 @@
   "f7f2709e6c390635": "Kunde inte byta dator",
   "432b9348e3be0d06": "Servern kunde inte förbereda triage.",
   "d709f5b9ca38b7d9": "Skickar…",
-  "2d48900a2050b90d": "Queued offline",
-  "77fd7332b7d0eb6b": "Could not retry queued message.",
-  "a5cde191ff7bac16": "Could not remove queued message.",
   "55122b5dbc32e6d1": "Identifieringen av leverantörer misslyckades.",
   "346e42415ac6d374": "Tidigare utdata visas inte",
   "fcbb0fb807f28ffe": "Visa leverantörskonto",
@@ -13315,7 +13312,6 @@
   "af3f008d527296eb": "Stoppa röstinmatning",
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
-  "304be0c08cbc799f": "Could not queue message.",
   "6cd19936ba9f9f89": "Försök diktera igen",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
@@ -14399,5 +14395,9 @@
   "1200e62a6d540c14": [["hop"], " · Inte kontrollerad"],
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
-  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
+  "2d48900a2050b90d": "Köad offline",
+  "77fd7332b7d0eb6b": "Kunde inte försöka igen med köat meddelande.",
+  "a5cde191ff7bac16": "Kunde inte ta bort köat meddelande.",
+  "304be0c08cbc799f": "Kunde inte köa meddelandet."
 }

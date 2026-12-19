@@ -407,12 +407,9 @@ export const webOutboxForThreadAtom = Atom.family((threadKey: string) =>
 
 export const webOutboxPendingCountForEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
-    const byThread = get(webOutboxByThreadKeyAtom);
     let count = 0;
-    for (const list of Object.values(byThread)) {
-      if (list[0]?.environmentId !== environmentId) continue;
-      if (list[0].status === "failed") continue;
-      count += list.length;
+    for (const message of get(webOutboxMessagesAtom)) {
+      if (message.environmentId === environmentId && message.status !== "failed") count += 1;
     }
     return count;
   }).pipe(Atom.withLabel(`web:thread-outbox:env-pending-count:${environmentId}`)),
@@ -533,6 +530,7 @@ export function loadWebThreadOutbox(): Promise<void> {
     }
   }
   loadPromise = serialize(async () => {
+    const version = readStorageVersion();
     const loaded = await activeStorage.loadMessages();
     const hasWebLocks = typeof navigator !== "undefined" && Boolean(navigator.locks?.request);
     // Reset stale "sending" status left behind by a previous tab crash/reload. When Web Locks are
@@ -551,7 +549,7 @@ export function loadWebThreadOutbox(): Promise<void> {
         return { ...message, status: "queued" as const };
       }),
     );
-    syncedStorageVersion = readStorageVersion();
+    syncedStorageVersion = version;
     setMessages(normalized);
   }).catch((error: unknown) => {
     loadPromise = null;

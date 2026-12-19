@@ -6723,6 +6723,7 @@
   "f1f3d81d2a97f0ed": "正在初始化…",
   "463a465f7da99e88": "初始化 Git",
   "f138b297bd462725": "Git 操作选项",
+  "2f138fe15b316411": "正在加载总计",
   "52a49c91029053f0": "文件夹",
   "49ab62abc64e7594": "默认分支",
   "105f99a4e5b6c362": "文件",
@@ -9208,7 +9209,6 @@
   "1b701d046029f013": "无法在浏览器中打开文件",
   "e302f2ff8b95e12b": "复制相对路径失败",
   "62464c2e857ca14f": "复制完整路径失败",
-  "b0f0eb1ac68d5dc8": "剪贴板 API 不可用。",
   "c0da2587fc795ced": "预览媒体",
   "ca22903258f8a238": "在内置浏览器中打开",
   "46377bad527326ed": "下载",
@@ -11779,6 +11779,7 @@
   "6040bfe66c32b5d2": "工作区查询失败。",
   "ba30c99f384b47e2": ["'", ["path"], "' 不存在。"],
   "889dc706634b035f": "无法加载文件夹。",
+  "fd0322cdd77dacec": "正在准备文件下载…",
   "5b1c5de444b1e917": "无法下载文件",
   "d498e8e9a32fe62b": "无法连接到服务器。",
   "0f6d03b1323bca27": "出了点问题。请重试。",
@@ -16304,6 +16305,7 @@
   "7654e172ff3b2511": "无法移除快捷键",
   "f8c163a469780599": "未能移除快捷键。",
   "0d1271defa812dae": "打开 keybindings.json",
+  "7baeba88b961ec4c": "这是环境级设置，请选择“所有项目”后修改。",
   "ba861fd9cbf4595e": "请连接一个环境以修改快捷键。",
   "d2579ef5c9a5da83": "此连接可查看快捷键，但无权修改。",
   "64b7e0256ef5677d": "T3 Code 尚不识别此条件。仍可保存，但只有运行时提供该条件时才可能匹配。",
@@ -17675,7 +17677,7 @@
     " 上的 T3 Code 以管理其凭据提供方。"
   ],
   "13d4f258e93f1dc1": "连接一个环境，即可管理其提供方变量使用的凭据提供方。",
-  "88466f5a03be2419": "这是环境级设置，请先选择一个环境再修改。",
+  "613ad09677b05c45": "这是环境级设置，请选择“所有项目”后修改。",
   "086f5a6d6476d383": [
     "移除 ",
     {
@@ -19785,7 +19787,6 @@
   "e84e6c201ab89df1": "恢复为继承的值",
   "ee3a7b625ec7399d": "此连接无权更改主环境上的设置。",
   "68449937bfdab97c": "请重新连接所选环境以修改此设置。",
-  "2e31de228d8d4aa6": "这是环境级设置，请先选择一个环境再修改。",
   "ef28651b439c7ef2": "保存在此设备上，请选择“所有项目”后更改。",
   "4bec371d2bc40155": "所选环境之间各不相同",
   "3e5dfaef8d5cc08a": "已为此项目覆盖",
@@ -22130,33 +22131,31 @@
   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
-  "b1d8ff924ddaaab5": "Could not save queued message",
-  "0294011f719614c2": "Queued message was removed",
-  "3fbab892c32d79b8": "Your edited text was kept in the composer.",
-  "fcd2d9165abbfb78": "Queued message is already sending",
-  "7add5408f30060a7": "Failed to send queued message.",
-  "7a148df3fc54e2a6": "Queue message offline",
-  "fd725c56eb6b7c4f": "Could not retry queued message",
-  "237495fbfce302df": "Could not remove queued message",
-  "4f5dc9c8610b6401": "Failed to send",
-  "d3633b6afb287d83": "Queued offline",
-  "90ce1a7909cf7c63": "Offline message edits support text only. Remove added attachments or context to save.",
-  "aae3d1668d3a0534": "Could not open offline message queue.",
-  "0fb46edb6857b148": "Could not save message to offline queue.",
+  "8077d6efcae6cf94": "正在加载 issues",
+  "b1d8ff924ddaaab5": "无法保存队列中的消息",
+  "0294011f719614c2": "队列中的消息已被移除",
+  "3fbab892c32d79b8": "您编辑的文本已保留在输入框中。",
+  "fcd2d9165abbfb78": "队列中的消息已在发送中",
+  "7add5408f30060a7": "发送队列中的消息失败。",
+  "7a148df3fc54e2a6": "离线加入队列",
+  "fd725c56eb6b7c4f": "无法重试队列中的消息",
+  "237495fbfce302df": "无法移除队列中的消息",
+  "4f5dc9c8610b6401": "发送失败",
+  "d3633b6afb287d83": "离线排队中",
+  "90ce1a7909cf7c63": "离线编辑仅支持纯文本。请先移除添加的附件或上下文再保存。",
+  "aae3d1668d3a0534": "无法打开离线消息队列。",
+  "0fb46edb6857b148": "无法将消息保存到离线队列。",
   "9694ae3866909042": [
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " message queued until reconnected"],
-        "other": [["count"], " messages queued until reconnected"]
-      }
+      { "one": [["count"], " 条消息已排队等待重连"], "other": [["count"], " 条消息已排队等待重连"] }
     ],
-    "; ",
+    "；",
     [
       "count",
       "plural",
-      { "one": [["count"], " needs retry."], "other": [["count"], " need retry."] }
+      { "one": [["count"], " 条需要重试。"], "other": [["count"], " 条需要重试。"] }
     ]
   ],
   "14fc401c8d5c5fe3": [
@@ -22164,8 +22163,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " message queued until reconnected."],
-        "other": [["count"], " messages queued until reconnected."]
+        "one": [["count"], " 条消息已排队，将在重连后发送。"],
+        "other": [["count"], " 条消息已排队，将在重连后发送。"]
       }
     ]
   ],
@@ -22174,10 +22173,10 @@
       "count",
       "plural",
       {
-        "one": [["count"], " queued message needs retry."],
-        "other": [["count"], " queued messages need retry."]
+        "one": [["count"], " 条队列中的消息需要重试。"],
+        "other": [["count"], " 条队列中的消息需要重试。"]
       }
     ]
   ],
-  "52de3409dd2c55b8": "Messages you send will queue until reconnected."
+  "52de3409dd2c55b8": "您发送的消息将进入队列，并在重新连接后发送。"
 }
