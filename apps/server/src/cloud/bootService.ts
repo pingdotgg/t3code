@@ -75,6 +75,7 @@ export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
 const WINDOWS_TASK_NOT_FOUND = 0x80070002;
 /** E_ACCESSDENIED, as `schtasks /HRESULT` reports it. */
 const WINDOWS_ACCESS_DENIED = 0x80070005;
+const windowsAccessDenied = (code: number) => code >>> 0 === WINDOWS_ACCESS_DENIED;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
 const BOOT_SERVICE_TASK_FILE = `${BOOT_SERVICE_NAME}-task.xml`;
 
@@ -519,7 +520,7 @@ function schtasksManager(input: {
   const register = {
     step: "registering the scheduled task",
     command: schtasks,
-    args: ["/Create", "/XML", unitPath, ...task, "/F"],
+    args: ["/Create", "/XML", unitPath, ...task, "/F", "/HRESULT"],
   };
   const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
   const stop: ReadonlyArray<BootServiceStep> = [
@@ -1012,7 +1013,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .run({ command: schtasks, args: [verb, ...windowsTask, flag, "/HRESULT"] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return;
-    if (Number(changed.code) >>> 0 === WINDOWS_ACCESS_DENIED) {
+    if (windowsAccessDenied(Number(changed.code))) {
       return yield* new BootServiceCommandError({ step, accessDenied: true });
     }
     const queried = yield* runner
@@ -1058,6 +1059,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         xmlPath,
         ...windowsTask,
         "/F",
+        "/HRESULT",
       ]);
     const registered = yield* probe(schtasks, ["/Query", ...windowsTask, "/XML"]);
     if (
@@ -1201,12 +1203,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       Effect.filterOrFail(
         (result) => result.code === 0,
         (result) =>
-          new BootServiceCommandError({
-            step,
-            exitCode: Number(result.code),
-            stdoutLength: result.stdout.length,
-            stderrLength: result.stderr.length,
-          }),
+          command === schtasks && windowsAccessDenied(Number(result.code))
+            ? new BootServiceCommandError({ step, accessDenied: true })
+            : new BootServiceCommandError({
+                step,
+                exitCode: Number(result.code),
+                stdoutLength: result.stdout.length,
+                stderrLength: result.stderr.length,
+              }),
       ),
       Effect.tapError(logFailure),
     );

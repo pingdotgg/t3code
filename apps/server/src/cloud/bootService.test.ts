@@ -1108,7 +1108,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         activeVersion: "1.2.3",
       });
       expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F /HRESULT`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
       // No launcher holds the lock here.
@@ -1201,7 +1201,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const inside = yield* makeService(undefined, "1.2.4", undefined, true);
       const relayMarker = `${plan.baseDir}/runtime/${DESKTOP_UPDATE_RESTART_MARKER_FILE}`;
       const handoff = [
-        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`,
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F /HRESULT`,
         `${SCHTASKS} /End /TN t3code-PC-theo`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ];
@@ -1231,6 +1231,15 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       expect(markersAtPreparation.at(-1)).toBe(false);
       expect(markersAtStop).toEqual([true, true]);
+      control.failCommand = undefined;
+
+      // An update from inside a task registered from an elevated shell cannot replace it.
+      control.taskReadOnly = true;
+      const newer = yield* makeService(undefined, "1.2.5", undefined, true);
+      const denied = yield* newer.install().pipe(Effect.flip);
+      expect(denied).toMatchObject({ _tag: "BootServiceCommandError", accessDenied: true });
+      expect(denied.message).toContain("registered from an elevated");
+      expect(control.task?.xml).not.toContain("1.2.5");
     }),
   );
 
