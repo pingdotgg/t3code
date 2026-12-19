@@ -3,6 +3,8 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
+  ScheduledTaskId,
+  ScheduledTaskSchedule,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -68,6 +70,11 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
+  | {
+      readonly _tag: "ScheduledTask";
+      readonly taskId: ScheduledTaskId;
+      readonly schedule: ScheduledTaskSchedule;
+    }
   | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
@@ -164,6 +171,13 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
+
+/** Saves a scheduled task, for queued deliveries that read their task's schedule. */
+export const scheduledTask = (taskId: ScheduledTaskId, schedule: ScheduledTaskSchedule): Step => ({
+  _tag: "ScheduledTask",
+  taskId,
+  schedule,
+});
 
 /** `abortInFlightCalls` models a process death: in-flight provider calls never return. */
 export const reconcile = (
