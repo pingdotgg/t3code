@@ -16,7 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import { DeviceRow } from "./DataProjectScope.ts";
 import { Html } from "effect/ui/html";
 import { msg, part, plural, type M } from "gt-i18n";
 import { ArrowDownUp, Check, Download, KeyRound, Languages, Star, Trash2, Unplug, X } from "lucide";
@@ -381,6 +382,8 @@ const ReadAloudLocalModels = Html.component({
     environmentId: EnvironmentId,
     models: SpeechSynthesisCatalog.fields.models,
     selectedModel: Schema.String,
+    /** Why this device's model choice is read-only in the page's scope, if it is. */
+    lock: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     search: Schema.String,
@@ -803,11 +806,18 @@ const ReadAloudLocalModels = Html.component({
                             LucideIcon(h, Check, { size: 16 }),
                             m(msg("Selected")),
                           )
-                        : Button(h, {
-                            size: "sm",
-                            variant: "outline",
-                            onPress: LocalModelsMessage.PressedUseModel({ modelId: entry.id }),
-                          }).children(m(msg("Use model"))),
+                        : h.props.lock !== null
+                          ? Settings.InertControl(h, {
+                              control: Button(h, { size: "sm", variant: "outline" }).children(
+                                m(msg("Use model")),
+                              ),
+                              reason: h.props.lock,
+                            })
+                          : Button(h, {
+                              size: "sm",
+                              variant: "outline",
+                              onPress: LocalModelsMessage.PressedUseModel({ modelId: entry.id }),
+                            }).children(m(msg("Use model"))),
                   install.state === "installed" &&
                     Tooltip.Trigger(h, {
                       key: `remove-${entry.id}`,
@@ -1028,7 +1038,8 @@ const sourceOf = (settings: ReadAloudSettings) =>
 
 export const ReadAloudSettingsSection = Html.component({
   name: "ReadAloudSettingsSection",
-  props: Schema.Struct({}),
+  /** `lock`: why this device's read-aloud choices are read-only in the page's scope, if they are. */
+  props: Schema.Struct({ lock: Schema.optional(Schema.NullOr(Schema.String)) }),
   model: Schema.Struct({
     /** A hosted provider is confirmed in its key dialog before read aloud switches to it. */
     pendingCloud: Schema.NullOr(PendingCloud),
@@ -1195,7 +1206,7 @@ export const ReadAloudSettingsSection = Html.component({
       DownloadedLocalModel: ($, { modelId }) => {
         // Settings may have moved on while the model downloaded.
         const settings = settingsOf($.queries.settings);
-        return settings === null || settings.provider !== "local"
+        return settings === null || settings.provider !== "local" || ($.props.lock ?? null) !== null
           ? $
           : $.run(ChangeReadAloud.make({ settings: { ...settings, model: modelId, voice: "" } }));
       },
@@ -1293,6 +1304,10 @@ export const ReadAloudSettingsSection = Html.component({
       const previewing = state?.id === PREVIEW_ID && state.status !== "error";
       const speedFormat = new Intl.NumberFormat(h.reads.i18n.locale);
       const manageLabel = m(msg("Manage read-aloud key"));
+      const lock = h.props.lock ?? null;
+      const deviceLocked = <C extends View.Input<typeof ReadAloudSettingsMessage.Type>>(
+        control: C,
+      ) => (lock === null ? control : Settings.InertControl(h, { control, reason: lock }));
       return Settings.Section(h, {
         id: "read-aloud-section",
         title: m(msg("Read aloud")),
@@ -1322,19 +1337,21 @@ export const ReadAloudSettingsSection = Html.component({
                       ),
                     ),
             control: h.div.class("flex min-w-0 items-center gap-1.5").children(
-              DataSelectComponent(h, {
-                key: "read-aloud-provider",
-                props: {
-                  label: m(msg("Read-aloud provider")),
-                  value: source,
-                  choices,
-                  iconSet: "read-aloud",
-                  width: "w-auto min-w-0 max-w-72",
-                },
-                onEmit: {
-                  Picked: ({ value }) => ReadAloudSettingsMessage.PickedSource({ value }),
-                },
-              }),
+              deviceLocked(
+                DataSelectComponent(h, {
+                  key: "read-aloud-provider",
+                  props: {
+                    label: m(msg("Read-aloud provider")),
+                    value: source,
+                    choices,
+                    iconSet: "read-aloud",
+                    width: "w-auto min-w-0 max-w-72",
+                  },
+                  onEmit: {
+                    Picked: ({ value }) => ReadAloudSettingsMessage.PickedSource({ value }),
+                  },
+                }),
+              ),
               cloudProvider !== null &&
                 selectedEnvironment !== undefined &&
                 Tooltip.Trigger(h, {
@@ -1385,6 +1402,7 @@ export const ReadAloudSettingsSection = Html.component({
                         environmentId: settings.environmentId,
                         models: localModels,
                         selectedModel: modelId,
+                        lock,
                       },
                       onEmit: {
                         SelectedModel: ({ modelId: picked }) =>
@@ -1398,7 +1416,7 @@ export const ReadAloudSettingsSection = Html.component({
                 catalog !== null &&
                 catalog.supportsModelSelection &&
                 catalog.models.length > 0
-                  ? Settings.Row(h, {
+                  ? DeviceRow(h, lock, {
                       title: m(msg({ context: "text-to-speech model setting" })`Model`),
                       description: m(msg`The ${{ company }} model that reads replies aloud.`),
                       control: h.div.class("w-64 max-w-full").children(
@@ -1423,7 +1441,7 @@ export const ReadAloudSettingsSection = Html.component({
                   : null,
                 settings.provider === "system" ||
                 (catalog !== null && catalog.supportsVoiceSelection && catalog.models.length > 0)
-                  ? Settings.Row(h, {
+                  ? DeviceRow(h, lock, {
                       title: m(
                         msg({ context: "the speaker voice used to read text aloud" })`Voice`,
                       ),
@@ -1461,7 +1479,7 @@ export const ReadAloudSettingsSection = Html.component({
                       ),
                     })
                   : null,
-                Settings.Row(h, {
+                DeviceRow(h, lock, {
                   title: m(msg("Speed")),
                   description: m(msg("Playback speed.")),
                   control: SettingsSelect(h, {
@@ -1488,7 +1506,7 @@ export const ReadAloudSettingsSection = Html.component({
                       },
                     })
                   : null,
-                Settings.Row(h, {
+                DeviceRow(h, lock, {
                   title: m(msg("Skip code blocks")),
                   description: m(
                     msg(

@@ -9,6 +9,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+
+import { DeviceRow } from "./DataProjectScope.ts";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M, Msg as GtMsg } from "gt-i18n";
@@ -229,6 +231,7 @@ function engineRows(
   client: { readonly speechStreaming: boolean } | null,
   loadState: Option.Option<CoreSpeechModelLoadState | null>,
   controlsDisabled: boolean,
+  lock: string | null,
 ) {
   const unloadTimeout = isUnloadTimeout(status.modelUnloadTimeout)
     ? status.modelUnloadTimeout
@@ -243,7 +246,7 @@ function engineRows(
       : []),
   ];
   return [
-    Settings.Row(h, {
+    DeviceRow(h, lock, {
       id: "speech-streaming",
       title: m(msg("Streaming transcription")),
       description: status.supportsStreaming
@@ -422,6 +425,8 @@ export const VoiceModelBrowser = Html.component({
     language: Schema.String,
     /** Whether Advanced shows the engine rows; their memory read pauses while it is closed. */
     active: Schema.Boolean,
+    /** Why this device's streaming choice is read-only in the page's scope, if it is. */
+    lock: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   model: Schema.Struct({
     search: Schema.String,
@@ -624,6 +629,7 @@ export const VoiceModelBrowser = Html.component({
               Option.getOrNull(AsyncResult.value(h.queries.client)),
               AsyncResult.value(h.queries.loadState),
               controlsDisabled,
+              h.props.lock ?? null,
             ),
           );
       }

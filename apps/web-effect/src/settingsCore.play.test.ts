@@ -463,6 +463,32 @@ it.effect("a new theme named like an installed one adds its other palette, as ap
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "voice keeps this device's preferences read-only while a project is selected, as apps/web (#59872)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("voice"),
+        projectScope: "github.com/acme/app",
+      });
+      const locked = (locator: Locator.Locator) =>
+        Locator.inside(Locator.attr("inert", ""), locator);
+      yield* play.expect(locked(Locator.attr("aria-label", "Clean up transcripts"))).toExist();
+      yield* play
+        .expect(locked(Locator.attr("aria-label", "Add a word or phrase to the Dictionary")))
+        .toExist();
+      yield* play.expect(locked(Locator.attr("aria-label", "Read-aloud provider"))).toExist();
+      yield* play
+        .expect(
+          Locator.attr(
+            "aria-description",
+            "Saved on this device. Select All projects to change it.",
+          ),
+        )
+        .toExist();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice tells an unchosen destination apart from a saved Off", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));

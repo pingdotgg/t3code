@@ -53,7 +53,12 @@ import { DataModelPicker, DataModelOptionValue } from "./DataModelPicker.ts";
 import { DataSelectComponent, SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { scopeProjectLabel } from "./CoreScopeSentence.ts";
-import { projectScopeMembers } from "./DataProjectScope.ts";
+import {
+  DeviceRow,
+  devicePreferenceLock,
+  lockedBlock,
+  projectScopeMembers,
+} from "./DataProjectScope.ts";
 import {
   CoreFormMessage,
   DraftField,
@@ -1529,6 +1534,8 @@ function LanguageRow<Msg>(
     /** What "automatic" reads as in the trigger; Apple Speech says "Auto". */
     readonly automaticLabel?: string | undefined;
     readonly onChange: (speechLanguage: string) => Msg;
+    /** Why this device's choice is read-only in the page's scope, if it is. */
+    readonly lock: string | null;
   },
 ) {
   // apps/web's SpeechLanguageSelect: the trigger names what transcription will actually use.
@@ -1562,7 +1569,7 @@ function LanguageRow<Msg>(
       .toSorted((left, right) => left.label.localeCompare(right.label, locale)),
   ];
   const languageValue = preference;
-  return Settings.Row(h, {
+  return DeviceRow(h, options.lock, {
     id: "speech-language",
     title: m(msg("Language")),
     description: options.description,
@@ -1614,7 +1621,7 @@ class LoadAppleSpeechLocales extends Command.Service<LoadAppleSpeechLocales>()(
 /** apps/web's Language row for Apple Speech: the Mac's installed speech locales. */
 const AppleSpeechLanguageRow = Html.component({
   name: "AppleSpeechLanguageRow",
-  props: Schema.Struct({ speechLanguage: Schema.String }),
+  props: Schema.Struct({ speechLanguage: Schema.String, lock: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({ locales: Schema.Array(Schema.String) }),
   message: AppleSpeechLanguageMessage,
   reads: { i18n: I18n },
@@ -1641,6 +1648,7 @@ const AppleSpeechLanguageRow = Html.component({
         ),
         automaticLabel: m(msg({ context: "automatic language detection" })`Auto`),
         onChange: (speechLanguage) => AppleSpeechLanguageMessage.PickedLanguage({ speechLanguage }),
+        lock: h.props.lock,
       });
     },
   })
@@ -1654,6 +1662,7 @@ function ModelLanguageRows(h: CoreFormH, context: CoreFormContext, status: CoreS
   const { m, client } = context;
   return [
     LanguageRow(h, m, uiLocale(client), client.speechLanguage, {
+      lock: devicePreferenceLock(context.props, m),
       onChange: (speechLanguage) => setClient({ speechLanguage }),
       languages: status.languages,
       supportsLanguageDetection: status.supportsLanguageDetection,
@@ -1662,7 +1671,7 @@ function ModelLanguageRows(h: CoreFormH, context: CoreFormContext, status: CoreS
         : m(msg`${{ model: status.model }} uses one fixed language.`),
     }),
     status.supportsTranslation
-      ? Settings.Row(h, {
+      ? DeviceRow(h, devicePreferenceLock(context.props, m), {
           title: m(msg("Translate to English")),
           description: m(msg("Speak any language and get English text.")),
           control: Switch(h, {
@@ -1678,6 +1687,8 @@ function ModelLanguageRows(h: CoreFormH, context: CoreFormContext, status: CoreS
 function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
   const { m } = context;
   const { client, device, server, model, props } = context;
+  // apps/web: what this device saves stays read-only while a project is selected.
+  const lock = devicePreferenceLock(props, m);
   const order = microphoneOrder(client);
   const remembered = rememberMicrophones(order, model.microphones);
   const destination = device.voiceDestination;
@@ -1723,23 +1734,27 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               title: m(msg({ context: "speech-to-text model setting" })`Model`),
               description: m(msg("The OpenRouter model that transcribes your dictation.")),
               controls: [
-                h.div.class("w-64 max-w-full").children(
-                  OpenRouterDictationModel(h, {
-                    key: `openrouter-dictation-model-${device.voiceEnvironmentId}`,
-                    props: {
-                      environmentId: device.voiceEnvironmentId,
-                      model: device.voiceCloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-                    },
-                    onEmit: {
-                      PickedModel: ({ model: picked }) =>
-                        device.voiceEnvironmentId === null
-                          ? undefined
-                          : setDevice(
-                              cloudDestination("openrouter", device.voiceEnvironmentId, picked),
-                            ),
-                    },
-                  }),
-                ),
+                h.div
+                  .class("w-64 max-w-full", lock === null ? "" : "opacity-50")
+                  .attr("inert", lock === null ? undefined : "")
+                  .attr("title", lock ?? undefined)
+                  .children(
+                    OpenRouterDictationModel(h, {
+                      key: `openrouter-dictation-model-${device.voiceEnvironmentId}`,
+                      props: {
+                        environmentId: device.voiceEnvironmentId,
+                        model: device.voiceCloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+                      },
+                      onEmit: {
+                        PickedModel: ({ model: picked }) =>
+                          device.voiceEnvironmentId === null
+                            ? undefined
+                            : setDevice(
+                                cloudDestination("openrouter", device.voiceEnvironmentId, picked),
+                              ),
+                      },
+                    }),
+                  ),
               ],
             })
           : null,
@@ -1762,34 +1777,39 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             })
           : null,
         destination === "device" && appleSpeechBridge
-          ? AppleSpeechLanguageRow(h, { props: { speechLanguage: client.speechLanguage } })
+          ? AppleSpeechLanguageRow(h, { props: { speechLanguage: client.speechLanguage, lock } })
           : null,
         cloudProvider !== null
           ? LanguageRow(h, m, uiLocale(client), client.speechLanguage, {
+              lock,
               onChange: (speechLanguage) => setClient({ speechLanguage }),
               ...cloudSpeechLanguages,
               description: m(msg("The provider detects your language automatically.")),
             })
           : null,
         languageRow ?? null,
-        Settings.Row(h, {
+        DeviceRow(h, lock, {
           id: "speech-dictionary",
           title: m(msg("Your dictionary")),
           description: m(msg("Names and terms to spell your way, saved on this device.")),
           children: [
             h.div.class("mt-3 pb-2").children(
-              DictionaryEditor(h, m, model, {
-                draftId: "speech-dictionary",
-                label: m(msg("Dictionary")),
-                words: client.speechCustomWords,
-                change: (speechCustomWords) => ({ client: { speechCustomWords } }),
-              }),
+              lockedBlock(
+                h,
+                lock,
+                DictionaryEditor(h, m, model, {
+                  draftId: "speech-dictionary",
+                  label: m(msg("Dictionary")),
+                  words: client.speechCustomWords,
+                  change: (speechCustomWords) => ({ client: { speechCustomWords } }),
+                }),
+              ),
             ),
           ],
         }),
         withSearchFallbacks(
           h,
-          Settings.Row(h, {
+          DeviceRow(h, lock, {
             id: "speech-post-processing",
             title: m(msg("Clean up transcripts")),
             description: m(
@@ -1827,7 +1847,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           resolve: m,
           children: [
             AdvancedGroup(h, m(msg("Microphone")), "voice-input", [
-              Settings.Row(h, {
+              DeviceRow(h, lock, {
                 id: "voice-microphone",
                 title: m(msg("Microphone")),
                 description: m(
@@ -1849,7 +1869,13 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                 children: [
                   h.div
                     .class("mt-3 pb-2")
-                    .children(MicrophoneList(h, m, remembered ?? order, model.microphones)),
+                    .children(
+                      lockedBlock(
+                        h,
+                        lock,
+                        MicrophoneList(h, m, remembered ?? order, model.microphones),
+                      ),
+                    ),
                 ],
               }),
               (() => {
@@ -1860,7 +1886,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   onEmit: { GrantedMicrophone: () => CoreFormMessage.PressedRefreshMicrophones() },
                 });
               })(),
-              Settings.Row(h, {
+              DeviceRow(h, lock, {
                 id: "dictation-shortcut-mode",
                 title: m(msg("Dictation shortcut")),
                 description: `${m(SHORTCUT_MODES[client.voiceShortcutMode].hint)}.`,
@@ -1882,7 +1908,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             ]),
             AdvancedGroup(h, m(msg("Recognition")), undefined, [
               translateRow ?? null,
-              Settings.Row(h, {
+              DeviceRow(h, lock, {
                 id: "speech-silence-filtering",
                 title: m(msg("Silence filtering")),
                 description:
@@ -1898,7 +1924,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   onToggle: setClient({ speechSilenceFiltering: !client.speechSilenceFiltering }),
                 }),
               }),
-              Settings.Row(h, {
+              DeviceRow(h, lock, {
                 id: "remove-filler-words",
                 title: m(msg("Remove filler words")),
                 description:
@@ -1920,6 +1946,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                       part: "engine",
                       language: client.speechLanguage,
                       active: advancedOpen,
+                      lock,
                     },
                   })
                 : null,
@@ -1946,7 +1973,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             cleanup
               ? AdvancedGroup(h, m(msg("Cleanup")), undefined, [
                   cleanup
-                    ? Settings.Row(h, {
+                    ? DeviceRow(h, lock, {
                         title: m(msg("Instructions")),
                         description:
                           prompt.mode === "custom"
@@ -2035,7 +2062,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                       })
                     : null,
                   cleanup
-                    ? Settings.Row(h, {
+                    ? DeviceRow(h, lock, {
                         id: "speech-correction-word",
                         title: m(msg("Correction cue")),
                         description: m(
@@ -2067,7 +2094,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
         }),
       ],
     }),
-    ReadAloudSettingsSection(h, { key: "read-aloud", props: {} }),
+    ReadAloudSettingsSection(h, { key: "read-aloud", props: { lock } }),
   ];
 }
 
