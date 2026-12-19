@@ -130,4 +130,7 @@ it("copies cells on Cmd/Ctrl+C alone, not with Shift, Alt or during IME composit
   assert.isFalse(press("c", { altKey: true }));
   assert.isFalse(press("c", { isComposing: true }));
   assert.isFalse(press("c", { metaKey: false }));
+  // Physical C on a Cyrillic layout copies; Dvorak's J on that key does not.
+  assert.isTrue(press("с", { code: "KeyC", metaKey: false, ctrlKey: true }));
+  assert.isFalse(press("j", { code: "KeyC", metaKey: false, ctrlKey: true }));
 });
