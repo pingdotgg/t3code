@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import {
+  BOT_TOKEN_USAGE_IDLE_POLL_MS,
   BOT_TOKEN_USAGE_POLL_MS,
   botTokenUsageActivity,
 } from "@t3tools/client-runtime/state/bot-token-usage";
@@ -57,14 +58,15 @@ export function useBotTokenUsage(
       : null,
   );
   const { refresh } = view;
-  const polling = poll && supported && activity.active;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server while runs report counts no event carries
+  const polling = poll && supported;
+  const pollMs = activity.active ? BOT_TOKEN_USAGE_POLL_MS : BOT_TOKEN_USAGE_IDLE_POLL_MS;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server: running counts and the rolling window change without an event
   useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") refresh();
-    }, BOT_TOKEN_USAGE_POLL_MS);
+    }, pollMs);
     return () => clearInterval(timer);
-  }, [polling, refresh]);
+  }, [polling, pollMs, refresh]);
   return { supported, view, active: activity.active };
 }

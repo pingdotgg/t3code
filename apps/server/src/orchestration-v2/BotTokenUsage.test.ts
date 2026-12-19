@@ -20,6 +20,7 @@ const ROOT = ThreadId.make("bot-env");
 const CHILD = ThreadId.make("child-a");
 const GRANDCHILD = ThreadId.make("grandchild-a");
 const NATIVE_CHILD = ThreadId.make("native-child");
+const NATIVE_LIVE = ThreadId.make("native-live");
 
 // $1 per uncached input token, $0.5 per cache read, $2 per cache write and output token.
 const RATES = createOverrideRateTable({
@@ -277,6 +278,21 @@ const seed = Effect.gen(function* () {
     completedAt: "2026-12-19T11:30:00.000Z",
     payload: { turnTokenUsage: usage({ inputTokens: 30, outputTokens: 3, models: ["claude-x"] }) },
   });
+  // A Codex native child's running turn has no run attempt; its subagent record says it is open.
+  yield* subagent({
+    id: "sub-native-live",
+    parent: ROOT,
+    child: NATIVE_LIVE,
+    origin: "provider_native",
+    status: "running",
+    startedAt: "2026-12-15T12:00:00.000Z",
+  });
+  yield* turn({
+    threadId: NATIVE_LIVE,
+    status: "running",
+    startedAt: "2026-12-15T12:00:00.000Z",
+    payload: {},
+  });
 
   yield* thread(CHILD, "Fix the login bug");
   yield* subagent({
@@ -415,6 +431,13 @@ it.effect("attributes a bot thread's turns to main, routines, and delegations", 
       otherTokens: { inputTokens: 50, outputTokens: 5 },
       lastActivityAt: "2026-12-19T11:30:00.000Z",
       running: [
+        {
+          threadId: NATIVE_LIVE,
+          startedAt: "2026-12-15T12:00:00.000Z",
+          totals: null,
+          costUsd: null,
+          contextTokens: null,
+        },
         {
           threadId: ROOT,
           startedAt: "2026-12-16T12:00:00.000Z",

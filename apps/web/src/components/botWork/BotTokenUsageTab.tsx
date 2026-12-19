@@ -142,9 +142,12 @@ function UsageReport({
   const [grouping, setGrouping] = useState<"source" | "item">("source");
   if (total === 0 && summary.running.length === 0) {
     return (
-      <p className="px-2 py-3 text-xs text-muted-foreground">
-        <T>No token usage in this window.</T>
-      </p>
+      <div className="flex flex-col gap-1 px-1 pt-1 pb-2">
+        <p className="m-0 px-1 py-2 text-xs text-muted-foreground">
+          <T>No token usage in this window.</T>
+        </p>
+        <Footnotes usage={usage} summary={summary} />
+      </div>
     );
   }
   return (

@@ -186,7 +186,14 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
             SELECT
               t.thread_id,
               delegation.value AS delegation_thread_id,
-              (t.status = 'running' AND a.status = 'running') AS live,
+              (t.status = 'running' AND (
+                a.status = 'running'
+                OR (t.run_attempt_id IS NULL AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents live_child
+                  WHERE live_child.child_thread_id = t.thread_id
+                    AND live_child.status IN ('pending', 'running', 'waiting')
+                ))
+              )) AS live,
               t.started_at,
               t.completed_at,
               a.run_id,
@@ -214,9 +221,17 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
             LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id
             JOIN json_each(${encodeDelegations(Object.fromEntries(delegations))}) delegation
               ON delegation.key = t.thread_id
-            -- A turn can stay running after its attempt ended, so the attempt decides what is live.
+            -- A turn can stay running after its attempt ended, so the attempt decides what is live; a
+            -- native child's turn has no attempt, so its subagent record does.
             WHERE (
-                (t.status = 'running' AND a.status = 'running')
+                (t.status = 'running' AND (
+                a.status = 'running'
+                OR (t.run_attempt_id IS NULL AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents live_child
+                  WHERE live_child.child_thread_id = t.thread_id
+                    AND live_child.status IN ('pending', 'running', 'waiting')
+                ))
+              ))
                 OR (t.status <> 'pending' AND COALESCE(t.completed_at, t.started_at) >= ${since})
               )
           )
@@ -396,7 +411,9 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
           )?.[0] ?? null,
         runs: runIds.size,
         totals,
-        running,
+        running: running.toSorted((left, right) =>
+          (left.startedAt ?? "").localeCompare(right.startedAt ?? ""),
+        ),
       }))
       .toSorted((left, right) =>
         left.key === "main"

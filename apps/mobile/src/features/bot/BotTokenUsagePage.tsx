@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  BOT_TOKEN_USAGE_IDLE_POLL_MS,
   BOT_TOKEN_USAGE_POLL_MS,
   BOT_TOKEN_USAGE_SOURCES,
   BOT_TOKEN_USAGE_WINDOWS,
@@ -95,7 +96,7 @@ function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
   );
 }
 
-/** Re-reads when a run of the bot or of a task it delegated starts or ends, and polls meanwhile. */
+/** Re-reads when a run of the bot or of a task it delegated starts or ends, and polls while shown. */
 function useBotTokenUsage(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -123,17 +124,15 @@ function useBotTokenUsage(
           : DateTime.toEpochMillis(shell.latestRunCompletedAt),
     })),
   ]);
-  const polling = shown && activity.active;
-  const pollTick = useVisibleSecondClock(polling, (nowMs) =>
-    Math.floor(nowMs / BOT_TOKEN_USAGE_POLL_MS),
-  );
+  const pollMs = activity.active ? BOT_TOKEN_USAGE_POLL_MS : BOT_TOKEN_USAGE_IDLE_POLL_MS;
+  const pollTick = useVisibleSecondClock(shown, (nowMs) => Math.floor(nowMs / pollMs));
   return useEnvironmentQuery(
     revisionedQuery(
       orchestrationEnvironment.botTokenUsage({
         environmentId,
         input: { threadId, window: usageWindow },
       }),
-      polling ? `${activity.revision}:${pollTick}` : activity.revision,
+      shown ? `${activity.revision}:${pollTick}` : activity.revision,
     ),
   );
 }

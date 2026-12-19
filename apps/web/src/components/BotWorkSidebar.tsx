@@ -70,7 +70,7 @@ import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
 import { isElectron } from "../env";
-import { setLocalStorageItem, useLocalStorage } from "../hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn, newMessageId } from "../lib/utils";
@@ -140,7 +140,7 @@ function useBotWorkSidebarOpen() {
 export function useShowBotWorkTab() {
   const { setOpen } = useBotWorkSidebarOpen();
   return (tab: BotWorkTab) => {
-    setLocalStorageItem(TAB_STORAGE_KEY, tab, BotWorkTab);
+    writeLocalStorageValue(TAB_STORAGE_KEY, tab, "coding", BotWorkTab);
     setOpen(true);
   };
 }

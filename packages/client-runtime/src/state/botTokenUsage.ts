@@ -13,6 +13,8 @@ export const BOT_TOKEN_USAGE_WINDOWS = ["24h", "7d", "30d"] as const;
 export const DEFAULT_BOT_TOKEN_USAGE_WINDOW: BotTokenUsageWindow = "24h";
 /** Unviewed threads persist running counts at most every 10 s, so polling faster finds nothing new. */
 export const BOT_TOKEN_USAGE_POLL_MS = 10_000;
+/** While nothing runs, a shown report still reads again so old work leaves the rolling window. */
+export const BOT_TOKEN_USAGE_IDLE_POLL_MS = 5 * 60_000;
 
 export interface BotRunActivity {
   readonly active: boolean;

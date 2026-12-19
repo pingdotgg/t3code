@@ -5794,11 +5794,22 @@ const runningTurnTokenUsage = (context: ActiveClaudeTurnContext) => {
   return turnTokenUsage === undefined ? {} : { turnTokenUsage };
 };
 
-// A turn that ends without an SDK result, as a stop does, keeps what its requests reported.
-const endedTurnTokenUsage = (context: ActiveClaudeTurnContext, settled: TurnTokenUsage) =>
-  settled.usageStatus === "unavailable" && settled.localCommand !== true
-    ? (runningTurnTokenUsage(context).turnTokenUsage ?? settled)
+// A turn that ends without its SDK result, as a stop does, keeps what its requests reported when
+// that covers more than the results of earlier steered segments.
+const endedTurnTokenUsage = (
+  context: ActiveClaudeTurnContext,
+  settled: TurnTokenUsage,
+  hasResult: boolean,
+) => {
+  if (hasResult || settled.localCommand === true) return settled;
+  const running = runningTurnTokenUsage(context).turnTokenUsage;
+  return running !== undefined &&
+    (settled.usageStatus === "unavailable" ||
+      (running.inputTokens ?? 0) + (running.outputTokens ?? 0) >
+        (settled.inputTokens ?? 0) + (settled.outputTokens ?? 0))
+    ? running
     : settled;
+};
 
 interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
@@ -11453,6 +11464,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                             }),
                       },
                     ),
+                    input.result !== undefined,
                   ),
                 },
               }),
