@@ -211,12 +211,23 @@ function hostKeyVerificationMessage(input: {
   return `${guidance}\n\n${stderr.trim()}`;
 }
 
-function normalizeSshErrorMessage(input: {
+// OpenSSH prints this to stderr on first connect or whenever UserKnownHostsFile=/dev/null is set.
+const BENIGN_SSH_STDERR_LINE = /^Warning: Permanently added .+ to the list of known hosts\.$/u;
+
+function stripBenignSshStderr(stderr: string): string {
+  return stderr
+    .split(/\r?\n/u)
+    .filter((line) => !BENIGN_SSH_STDERR_LINE.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+export function normalizeSshErrorMessage(input: {
   readonly stdout?: string;
   readonly stderr: string;
   readonly fallbackMessage: string;
 }): string {
-  const cleanedStderr = input.stderr.trim();
+  const cleanedStderr = stripBenignSshStderr(input.stderr);
   if (cleanedStderr.length > 0) {
     return cleanedStderr;
   }
