@@ -455,6 +455,8 @@ const make = Effect.gen(function* () {
     const sessionId = input.sessionId ?? CouncilSessionId.make(`csess-${generatedSessionId}`);
     const hostParticipantId =
       input.hostParticipantId ?? CouncilParticipantId.make(`${sessionId}:host`);
+    const initialPlannerThreadId =
+      input.plannerThreadId ?? ThreadId.make(`council-loop-${sessionId}-planner`);
 
     const createdSession = yield* store.createSession({
       sessionId,
@@ -467,7 +469,7 @@ const make = Effect.gen(function* () {
         participantId: hostParticipantId,
         providerInstanceId: input.plannerModelSelection.instanceId,
         modelId: input.plannerModelSelection.model,
-        threadId: input.hostThreadId,
+        threadId: initialPlannerThreadId,
         status: "ready",
       },
     });
@@ -533,12 +535,23 @@ const make = Effect.gen(function* () {
       metadata: { kind: "loop_task" },
     });
 
+    const plannerThreadId =
+      hostParticipant?.threadId !== undefined &&
+      hostParticipant.threadId !== null &&
+      hostParticipant.threadId !== input.hostThreadId
+        ? hostParticipant.threadId
+        : (input.plannerThreadId ?? ThreadId.make(`council-loop-${activeSessionId}-planner`));
     const timeoutMs = input.timeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
+    yield* store.updateParticipantStatus({
+      participantId: effectiveHostId,
+      sessionId: activeSessionId,
+      status: "running",
+    });
     const plannerResult = yield* executeTurn({
       sessionId: activeSessionId,
       projectId: input.projectId,
       commandId: CommandId.make(`council-loop:${activeSessionId}:plan`),
-      threadId: input.plannerThreadId ?? ThreadId.make(`council-loop-${activeSessionId}-planner`),
+      threadId: plannerThreadId,
       messageId: MessageId.make(`council-loop-msg-${activeSessionId}-plan`),
       title: `${input.title} (plan)`,
       prompt: buildPlanPrompt(input.task),
@@ -548,6 +561,7 @@ const make = Effect.gen(function* () {
       workspaceStrategy: { type: "root" },
       timeoutMs,
       label: "planner",
+      participantId: effectiveHostId,
     });
 
     const planSha256 = yield* sha256Hex(activeSessionId, plannerResult.reply);
@@ -563,6 +577,11 @@ const make = Effect.gen(function* () {
         threadId: plannerResult.threadId,
         runId: plannerResult.runId,
       },
+    });
+    yield* store.updateParticipantStatus({
+      participantId: effectiveHostId,
+      sessionId: activeSessionId,
+      status: "completed",
     });
 
     yield* store.updateParticipantStatus({

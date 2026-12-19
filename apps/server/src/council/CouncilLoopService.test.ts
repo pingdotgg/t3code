@@ -211,6 +211,10 @@ describe("CouncilLoopService", () => {
         assert.strictEqual(fake.launchInputs.length, 2);
         assert.strictEqual(fake.launchInputs[0]?.runtimeMode, "auto");
         assert.strictEqual(fake.launchInputs[1]?.runtimeMode, "auto");
+        const hostParticipant = started.snapshot.participants.find((p) => p.role === "host");
+        assert.strictEqual(hostParticipant?.status, "completed");
+        assert.strictEqual(hostParticipant?.threadId, fake.launchInputs[0]?.threadId);
+        assert.notStrictEqual(hostParticipant?.threadId, HOST_THREAD_ID);
 
         const replayedStart = yield* service.start(startInput);
         assert.strictEqual(replayedStart.planSha256, started.planSha256);

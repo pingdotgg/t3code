@@ -99,17 +99,21 @@ function MessageMetadataDetails(props: { readonly message: CouncilMessage }) {
         </div>
       ) : null}
       {planSha256 ? (
-        <div className="break-all font-mono">
-          <T>
-            Plan SHA-256: <Var>{planSha256}</Var>
-          </T>
+        <div className="space-y-0.5">
+          <div>
+            <T>Plan SHA-256</T>
+          </div>
+          <div className="overflow-x-auto whitespace-nowrap font-mono select-all">{planSha256}</div>
         </div>
       ) : null}
       {inspectionSha256 ? (
-        <div className="break-all font-mono">
-          <T>
-            Inspection SHA-256: <Var>{inspectionSha256}</Var>
-          </T>
+        <div className="space-y-0.5">
+          <div>
+            <T>Inspection SHA-256</T>
+          </div>
+          <div className="overflow-x-auto whitespace-nowrap font-mono select-all">
+            {inspectionSha256}
+          </div>
         </div>
       ) : null}
       {diffSummary ? (
@@ -344,10 +348,13 @@ function SessionApprovalControls(props: {
 
       {loopGate?.kind === "plan" ? (
         <div className="space-y-3">
-          <div className="break-all font-mono text-2xs text-muted-foreground">
-            <T>
-              Plan SHA-256: <Var>{loopGate.planSha256}</Var>
-            </T>
+          <div className="space-y-0.5 text-2xs text-muted-foreground">
+            <div className="font-medium">
+              <T>Plan SHA-256</T>
+            </div>
+            <div className="overflow-x-auto whitespace-nowrap font-mono select-all">
+              {loopGate.planSha256}
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -477,10 +484,13 @@ function SessionApprovalControls(props: {
           </div>
         </div>
       ) : loopGate?.kind === "final" ? (
-        <div className="break-all font-mono text-2xs text-muted-foreground">
-          <T>
-            Inspection SHA-256: <Var>{loopGate.inspectionSha256}</Var>
-          </T>
+        <div className="space-y-0.5 text-2xs text-muted-foreground">
+          <div className="font-medium">
+            <T>Inspection SHA-256</T>
+          </div>
+          <div className="overflow-x-auto whitespace-nowrap font-mono select-all">
+            {loopGate.inspectionSha256}
+          </div>
         </div>
       ) : null}
 

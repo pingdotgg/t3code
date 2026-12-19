@@ -260,7 +260,10 @@ describe("CouncilHandoffService", () => {
         assert.strictEqual(result.diffSummary?.changedFileCount, 2);
         assert.strictEqual(result.diffSummary?.baseRef, "main");
         assert.include(result.reviewSummary, "Hand-off ready for human approval.");
-        assert.include(result.reviewSummary, "/wt/ho-1");
+        assert.include(result.reviewSummary, "- Base ref: `main`");
+        assert.include(result.reviewSummary, "- Branch: `t3/ho-retry`");
+        assert.include(result.reviewSummary, "- Worktree: `/wt/ho-1`");
+        assert.include(result.reviewSummary, "```text\n");
         assert.include(result.reviewSummary, "Added retry guard and verified unit tests.");
 
         const replayed = yield* service.run(input);

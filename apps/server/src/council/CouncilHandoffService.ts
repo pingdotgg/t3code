@@ -93,6 +93,13 @@ function buildBuilderPrompt(input: {
   ].join("\n\n");
 }
 
+function inlineCode(value: string): string {
+  const longest = Math.max(0, ...(value.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${fence}${pad}${value}${pad}${fence}`;
+}
+
 function buildDeterministicReviewSummary(params: {
   readonly baseRef: string;
   readonly worktreePath: string | null;
@@ -100,35 +107,35 @@ function buildDeterministicReviewSummary(params: {
   readonly diffSummary: CouncilHandoffDiffSummary | null;
   readonly builderReply: string;
 }): string {
-  const lines: Array<string> = ["Hand-off ready for human approval."];
-  lines.push(`Base ref: ${params.baseRef}`);
-  lines.push(`Branch: ${params.branch ?? "unknown"}`);
-  lines.push(
-    params.worktreePath === null
-      ? "Worktree: none reported (changes were not confirmed in an isolated worktree)."
-      : `Worktree: ${params.worktreePath}`,
-  );
+  const sections: Array<string> = [
+    "Hand-off ready for human approval.",
+    [
+      `- Base ref: ${inlineCode(params.baseRef)}`,
+      `- Branch: ${inlineCode(params.branch ?? "unknown")}`,
+      params.worktreePath === null
+        ? "- Worktree: none reported (changes were not confirmed in an isolated worktree)."
+        : `- Worktree: ${inlineCode(params.worktreePath)}`,
+    ].join("\n"),
+  ];
   if (params.diffSummary === null) {
-    lines.push("Diff summary: unavailable.");
+    sections.push("Diff summary: unavailable.");
   } else {
-    lines.push(
-      `Changed files (${params.diffSummary.changedFileCount} uncommitted/untracked in status, diff vs ${params.diffSummary.baseRef}):`,
-    );
-    if (params.diffSummary.diffStat.trim().length > 0) {
-      lines.push(params.diffSummary.diffStat.trimEnd());
-    } else if (params.diffSummary.statusShort.trim().length > 0) {
-      lines.push(params.diffSummary.statusShort.trimEnd());
-    } else {
-      lines.push("No tracked or untracked changes detected.");
-    }
+    const heading = `Changed files (${params.diffSummary.changedFileCount} uncommitted/untracked in status, diff vs ${inlineCode(params.diffSummary.baseRef)}):`;
+    const body =
+      params.diffSummary.diffStat.trim().length > 0
+        ? `\`\`\`text\n${params.diffSummary.diffStat.trimEnd()}\n\`\`\``
+        : params.diffSummary.statusShort.trim().length > 0
+          ? `\`\`\`text\n${params.diffSummary.statusShort.trimEnd()}\n\`\`\``
+          : "No tracked or untracked changes detected.";
+    sections.push(`${heading}\n\n${body}`);
     if (params.diffSummary.truncated) {
-      lines.push("Note: git diff output was truncated.");
+      sections.push("Note: git diff output was truncated.");
     }
   }
   if (params.builderReply.trim().length > 0) {
-    lines.push("", "Builder summary:", params.builderReply.trim());
+    sections.push(`Builder summary:\n\n${params.builderReply.trim()}`);
   }
-  return lines.join("\n");
+  return sections.join("\n\n");
 }
 
 function buildHostReviewPrompt(params: {
