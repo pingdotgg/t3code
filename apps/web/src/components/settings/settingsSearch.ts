@@ -1194,7 +1194,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "agent-feedback",
     title: msg("Agent feedback"),
-    to: "/settings/maintenance",
+    to: "/settings/labs",
     scope: "environment-defaults",
     agentFeedbackOnly: true,
     searchTerms: [
