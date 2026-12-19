@@ -59,11 +59,7 @@ import {
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
-import {
-  MOBILE_DEFAULT_STORED_LAYOUT,
-  resolveSidebarRowLayout,
-  withoutSidebarRowItem,
-} from "@t3tools/client-runtime/thread-row-layout";
+import { mobileThreadRowLayouts } from "@t3tools/client-runtime/thread-row-layout";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -1157,13 +1153,18 @@ function ChatsContent() {
     () => createThreadRowProviderInstanceResolver(providersByEnvironmentId),
     [providersByEnvironmentId],
   );
-  const threadRowLayout = useMemo(
+  const { layoutFor } = useMemo(
     () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
+      mobileThreadRowLayouts(
+        preferences.threadRowLayout,
+        preferences.groupedThreadRowLayout,
+        preferences.groupedThreadRowsUseLayout,
       ),
-    [preferences.threadRowLayout],
+    [
+      preferences.threadRowLayout,
+      preferences.groupedThreadRowLayout,
+      preferences.groupedThreadRowsUseLayout,
+    ],
   );
   const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
@@ -1202,7 +1203,7 @@ function ChatsContent() {
         searchQuery: rowSearchQuery,
         threadSwipes: preferences.threadSwipes,
         titleQuery: searchQuery,
-        rowLayout: threadRowLayout,
+        rowLayout: layoutFor(item.item.outline),
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
@@ -1229,7 +1230,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       searchQuery,
-      threadRowLayout,
+      layoutFor,
       preferences.threadSwipes,
       selectedThreadKey,
       selectionMode,

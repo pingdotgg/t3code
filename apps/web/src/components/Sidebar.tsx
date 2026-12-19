@@ -48,7 +48,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import { groupDifferences, threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -634,6 +634,7 @@ function useSidebarThreads(input: {
     settledCount,
     hiddenSettledCount,
     renderedSettledThreads,
+    visibleSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
@@ -725,6 +726,7 @@ function useSidebarThreads(input: {
         return next;
       }),
     renderedSettledThreads,
+    visibleSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
@@ -1108,6 +1110,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const groupedOverride = useClientSettings((settings) => settings.groupedThreadRowLayout);
+  const differencesOnly = useClientSettings((settings) => !settings.groupedThreadRowsUseLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1335,6 +1339,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const groupedRowLayout =
+    groupedOverride === null ? rowLayout : resolveSidebarRowLayout(groupedOverride);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1480,6 +1486,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
+    visibleSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
@@ -1523,6 +1530,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadKeys: allOrderedThreadKeys,
       settledThreads,
       loadedThreads: threads,
+      differencesOnly,
     });
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
@@ -2409,7 +2417,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
     // Match the sorting strategy's measured card height and fallback when the list has only slim rows.
     const cardGrowth =
-      activeSection === "settled" || activeSection === "snoozed"
+      (activeSection === "settled" || activeSection === "snoozed") &&
+      !threadByKey.get(activeKey)?.group
         ? (list
             ?.querySelector('[data-testid="sidebar-row-card"]')
             ?.closest("li")
@@ -2428,7 +2437,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKey,
       activeSection,
       targetSection: activeSection,
-      targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      targetGroup: threadByKey.get(activeKey)?.group?.id ?? null,
       contextDrag: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
       // and the room the list gains for the labels.
@@ -2478,7 +2487,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       list.flatMap((thread): SidebarListItem[] => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
-        if (!outline) return [{ kind: "thread", key, section }];
+        if (!outline) {
+          return thread.group && (section === "snoozed" || section === "settled")
+            ? [{ kind: "thread", key, section, group: thread.group.id }]
+            : [{ kind: "thread", key, section }];
+        }
         const group = outline.group.id;
         return [
           ...(outline.members[0] === thread
@@ -2597,21 +2610,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
-  const handleThreadDragOver = (event: DragOverEvent) => {
-    const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
-      : null;
-    const targetSection = target?.section ?? null;
-    const targetGroup = target?.group ?? null;
-    setDragState((current) =>
-      current === null ||
-      current.activeKey !== String(event.active.id) ||
-      (current.targetSection === targetSection && current.targetGroup === targetGroup)
-        ? current
-        : { ...current, targetSection, targetGroup },
-    );
-  };
-
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
   const draggedSettledOrder =
     dragState === null
@@ -2723,6 +2721,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return { target, thread, source, group, plan };
   };
+  const handleThreadDragOver = (event: DragOverEvent) => {
+    const activeKey = String(event.active.id);
+    const planned = event.over ? planDrop(activeKey, String(event.over.id)) : null;
+    const targetSection = planned?.target.section ?? null;
+    const targetGroup =
+      planned?.group === undefined
+        ? (threadByKey.get(activeKey)?.group?.id ?? null)
+        : (planned.group.to?.id ?? null);
+    setDragState((current) =>
+      current === null ||
+      current.activeKey !== activeKey ||
+      (current.targetSection === targetSection && current.targetGroup === targetGroup)
+        ? current
+        : { ...current, targetSection, targetGroup },
+    );
+  };
+
   const dndCollisionDetection =
     draggedKey === undefined
       ? createSidebarCollisionDetection(() => true)
@@ -4078,15 +4093,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const drag =
+                        dragState?.activeKey === threadKey && !isContextDrag ? dragState : null;
+                      const destination = drag?.targetSection ?? section;
+                      const groupId = drag
+                        ? drag.targetGroup
+                        : isCard
+                          ? outline?.group.id
+                          : thread.group?.id;
+                      const closedShelf =
+                        (destination === "settled" && !settledShelfExpanded) ||
+                        (destination === "snoozed" && !snoozedShelfExpanded);
+                      let differences = outline?.differences;
+                      if (
+                        differencesOnly &&
+                        groupId != null &&
+                        (groupId !== outline?.group.id || destination !== section)
+                      ) {
+                        const target = groupOutlines.get(`group:${destination}:${groupId}`);
+                        const shelf =
+                          destination === "settled" ? visibleSettledThreads : snoozedThreads;
+                        const members = closedShelf
+                          ? shelf.filter(
+                              (member) => member.group?.id === groupId && member !== thread,
+                            )
+                          : (target?.members ?? []);
+                        differences = groupDifferences([...members, thread]);
+                      }
+                      const rowVariant =
+                        groupId != null
+                          ? closedShelf
+                            ? "grouped"
+                            : "outline"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4103,17 +4148,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
-                          dragInGroup={
-                            dragState?.activeKey === threadKey && !isContextDrag
-                              ? dragState.targetSection !== "settled" &&
-                                dragState.targetGroup !== null
-                              : null
-                          }
                           activeGroup={outline?.active}
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
-                          layout={rowLayout}
+                          layout={
+                            groupId == null ? rowLayout : (differences?.layout ?? groupedRowLayout)
+                          }
+                          showModel={groupId != null && differences?.model}
                           section={section}
                           navigationParent={
                             outline?.id ??

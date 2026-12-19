@@ -10,6 +10,7 @@ import {
   type StoredSidebarRowLayout,
 } from "@t3tools/shared/sidebarRowLayout";
 import type { ServerSettings } from "@t3tools/contracts";
+import type { ThreadGroupRow } from "./state/threadGroups.ts";
 import { msg } from "gt-i18n";
 
 export type {
@@ -332,4 +333,58 @@ export function newestAgentSidebarRowLayout(
  */
 export function sidebarRowLayoutEditedAt(localSetAt: string, now: string): string {
   return localSetAt > now ? localSetAt : now;
+}
+
+type MobileRowPreferences = {
+  readonly threadRowLayout?: StoredSidebarRowLayout;
+  readonly groupedThreadRowLayout?: StoredSidebarRowLayout | null;
+  readonly threadRowLayoutSetAt?: string;
+};
+
+export function mobileRowEditorLayout(preferences: MobileRowPreferences, grouped: boolean) {
+  const override = grouped ? preferences.groupedThreadRowLayout : null;
+  return resolveSidebarRowLayout(
+    override ?? preferences.threadRowLayout ?? {},
+    MOBILE_DEFAULT_STORED_LAYOUT,
+  );
+}
+
+/** An edit starts with the current effective layout. Resetting a group resumes following regular rows. */
+export function editMobileRowLayout(
+  preferences: MobileRowPreferences,
+  grouped: boolean,
+  change: ((layout: SidebarRowLayout) => SidebarRowLayout) | null,
+  now: string,
+) {
+  const stored = change
+    ? storedSidebarRowLayout(
+        change(mobileRowEditorLayout(preferences, grouped)),
+        MOBILE_DEFAULT_STORED_LAYOUT,
+      )
+    : null;
+  return grouped
+    ? { groupedThreadRowLayout: stored, groupedThreadRowsUseLayout: true }
+    : {
+        threadRowLayout: stored ?? {},
+        threadRowLayoutSetAt: sidebarRowLayoutEditedAt(preferences.threadRowLayoutSetAt ?? "", now),
+      };
+}
+
+export function mobileThreadRowLayouts(
+  regular: StoredSidebarRowLayout | undefined,
+  grouped: StoredSidebarRowLayout | null | undefined,
+  useLayout: boolean | undefined,
+) {
+  const resolve = (stored: StoredSidebarRowLayout) =>
+    withoutSidebarRowItem(
+      resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
+      "terminals",
+    );
+  const rowLayout = resolve(regular ?? {});
+  const groupLayout = useLayout === false ? null : grouped == null ? rowLayout : resolve(grouped);
+  return {
+    rowLayout,
+    layoutFor: (outline: ThreadGroupRow | undefined) =>
+      outline ? (groupLayout ?? outline.differences.layout) : rowLayout,
+  };
 }

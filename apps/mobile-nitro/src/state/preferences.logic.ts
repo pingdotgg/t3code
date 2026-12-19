@@ -278,6 +278,8 @@ const Preferences = Schema.Struct({
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
+  groupedThreadRowLayout: Schema.NullOr(ThreadRowLayoutSchema),
+  groupedThreadRowsUseLayout: Schema.Boolean,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
@@ -347,6 +349,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
+  groupedThreadRowLayout: null,
+  groupedThreadRowsUseLayout: true,
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
@@ -537,6 +541,15 @@ export function decodePreferences(raw: string | undefined): Preferences {
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
     threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
+    groupedThreadRowLayout: fieldOr(
+      ThreadRowLayoutSchema,
+      record.groupedThreadRowLayout,
+      DEFAULT_PREFERENCES.groupedThreadRowLayout,
+    ),
+    groupedThreadRowsUseLayout: boolOr(
+      record.groupedThreadRowsUseLayout,
+      DEFAULT_PREFERENCES.groupedThreadRowsUseLayout,
+    ),
     threadRowLayoutSetAt: stringOr(
       record.threadRowLayoutSetAt,
       DEFAULT_PREFERENCES.threadRowLayoutSetAt,
