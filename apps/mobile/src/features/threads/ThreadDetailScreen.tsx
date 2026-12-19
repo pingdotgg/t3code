@@ -17,6 +17,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { createThreadDeliveryStatusRefresh } from "@t3tools/client-runtime/state/thread-delivery-status-refresh";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
@@ -409,6 +410,7 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
   const theme = useHtmlRenderTheme();
   useAtomMount(threadStreamHaptics(threadRef));
+  useAtomMount(threadDeliveryStatusRefresh.openAtom(threadRef));
   useAtomMount(
     previewEnvironment.htmlPreviewTheme(
       config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
@@ -467,6 +469,25 @@ const threadVisitTracker = createThreadVisitTracker({
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
 });
+
+const threadDeliveryStatusRefresh = createThreadDeliveryStatusRefresh({
+  refresh: orchestrationEnvironment.refreshThreadDeliveryStatus,
+  serverConfigAtom: serverEnvironment.configValueAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+});
+
+// A child, so the start and end of a refresh do not re-render the thread body.
+function RefreshedThreadDeliveryStatusBar(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly deliveryStatus: EnvironmentThreadShell["deliveryStatus"];
+}) {
+  return (
+    <ThreadDeliveryStatusBar
+      deliveryStatus={props.deliveryStatus}
+      refreshing={useAtomValue(threadDeliveryStatusRefresh.refreshingAtom(props.threadRef))}
+    />
+  );
+}
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;
@@ -2099,7 +2120,10 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
-                    <ThreadDeliveryStatusBar deliveryStatus={props.selectedThread.deliveryStatus} />
+                    <RefreshedThreadDeliveryStatusBar
+                      threadRef={props.selectedThreadDetailRef}
+                      deliveryStatus={props.selectedThread.deliveryStatus}
+                    />
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}

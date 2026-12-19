@@ -332,6 +332,10 @@
       "types": "./src/state/bot.ts",
       "default": "./src/state/bot.ts"
     },
+    "./state/bot-work": {
+      "types": "./src/state/botWork.ts",
+      "default": "./src/state/botWork.ts"
+    },
     "./state/connections": {
       "types": "./src/state/connections.ts",
       "default": "./src/state/connections.ts"
@@ -623,6 +627,10 @@
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
+    },
+    "./state/thread-delivery-status-refresh": {
+      "types": "./src/state/threadDeliveryStatusRefresh.ts",
+      "default": "./src/state/threadDeliveryStatusRefresh.ts"
     },
     "./state/thread-search": {
       "types": "./src/state/threadSearch.ts",
