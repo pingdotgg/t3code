@@ -1075,38 +1075,3 @@ export function isPullRequestSearchShortcut(event: ShortcutEventLike): boolean {
     resolveEventKeys(event).has("f")
   );
 }
-
-export type LinkedItemsSection = "issues" | "pullRequests";
-
-export interface CollapsedLinkedSections {
-  readonly issues?: boolean | undefined;
-  readonly pullRequests?: boolean | undefined;
-}
-
-export type CollapsedLinkedSectionsByThread = Readonly<Record<string, CollapsedLinkedSections>>;
-
-const MAX_COLLAPSED_LINKED_THREADS = 200;
-
-export function setLinkedSectionCollapsed(
-  current: CollapsedLinkedSectionsByThread,
-  threadKey: string,
-  section: LinkedItemsSection,
-  collapsed: boolean,
-  maxThreads = MAX_COLLAPSED_LINKED_THREADS,
-): CollapsedLinkedSectionsByThread {
-  const previous = current[threadKey];
-  const nextEntry: { issues?: boolean; pullRequests?: boolean } = {
-    ...(previous?.issues ? { issues: true } : {}),
-    ...(previous?.pullRequests ? { pullRequests: true } : {}),
-  };
-  if (collapsed) nextEntry[section] = true;
-  else delete nextEntry[section];
-
-  const entries = Object.entries(current).filter(([key]) => key !== threadKey);
-  if (nextEntry.issues || nextEntry.pullRequests) {
-    entries.push([threadKey, nextEntry]);
-  }
-  const trimmed =
-    entries.length > maxThreads ? entries.slice(entries.length - maxThreads) : entries;
-  return Object.fromEntries(trimmed);
-}

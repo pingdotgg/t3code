@@ -44,7 +44,7 @@ import {
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import type { Unresolved } from "~/i18n/messages";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
@@ -85,13 +85,7 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import {
-  type CollapsedLinkedSectionsByThread,
-  type LinkedItemsSection,
-  linkedPullRequestRowDetails,
-  pullRequestQuickActions,
-  setLinkedSectionCollapsed,
-} from "./pullRequestList.logic";
+import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   PullRequestSpeedActions,
   PullRequestSpeedModeContext,
@@ -112,6 +106,7 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
 const SORT_STORAGE_KEY = "t3code.linkedPullRequestsSort";
 const SortSchema = Schema.Literals(LINKED_PULL_REQUEST_SORTS);
 const COLLAPSED_SECTIONS_STORAGE_KEY = "t3code:linked-items-collapsed:v1";
+const MAX_COLLAPSED_LINKED_THREADS = 200;
 const CollapsedSectionsSchema = Schema.Record(
   Schema.String,
   Schema.Struct({
@@ -119,8 +114,35 @@ const CollapsedSectionsSchema = Schema.Record(
     pullRequests: Schema.optional(Schema.Boolean),
   }),
 );
+type LinkedItemsSection = "issues" | "pullRequests";
+type CollapsedLinkedSectionsByThread = typeof CollapsedSectionsSchema.Type;
 const EMPTY_COLLAPSED_SECTIONS: CollapsedLinkedSectionsByThread = {};
 const EMPTY_LINES: ReadonlyArray<PullRequestListLine> = [];
+
+function setLinkedSectionCollapsed(
+  current: CollapsedLinkedSectionsByThread,
+  threadKey: string,
+  section: LinkedItemsSection,
+  collapsed: boolean,
+): CollapsedLinkedSectionsByThread {
+  const previous = current[threadKey];
+  const nextEntry: { issues?: boolean; pullRequests?: boolean } = {
+    ...(previous?.issues ? { issues: true } : {}),
+    ...(previous?.pullRequests ? { pullRequests: true } : {}),
+  };
+  if (collapsed) nextEntry[section] = true;
+  else delete nextEntry[section];
+
+  const entries = Object.entries(current).filter(([key]) => key !== threadKey);
+  if (nextEntry.issues || nextEntry.pullRequests) {
+    entries.push([threadKey, nextEntry]);
+  }
+  const trimmed =
+    entries.length > MAX_COLLAPSED_LINKED_THREADS
+      ? entries.slice(entries.length - MAX_COLLAPSED_LINKED_THREADS)
+      : entries;
+  return Object.fromEntries(trimmed);
+}
 const [readySort, blockedSort, updatedSort] = SORT_OPTIONS;
 const LINKED_SORT_OPTIONS = [
   readySort,
@@ -621,7 +643,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
-  const [collapsedSections, setCollapsedSections] = useLocalStorage(
+  const [collapsedSections] = useLocalStorage(
     COLLAPSED_SECTIONS_STORAGE_KEY,
     EMPTY_COLLAPSED_SECTIONS,
     CollapsedSectionsSchema,
@@ -631,8 +653,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const issuesCollapsed = threadCollapsed?.issues === true;
   const pullRequestsCollapsed = threadCollapsed?.pullRequests === true;
   const toggleSection = (section: LinkedItemsSection, nextCollapsed: boolean) => {
-    setCollapsedSections((current) =>
-      setLinkedSectionCollapsed(current, threadKey, section, nextCollapsed),
+    writeLocalStorageValue(
+      COLLAPSED_SECTIONS_STORAGE_KEY,
+      (current) => setLinkedSectionCollapsed(current, threadKey, section, nextCollapsed),
+      EMPTY_COLLAPSED_SECTIONS,
+      CollapsedSectionsSchema,
+      { keepRejected: true },
     );
   };
   const rawLinks = thread?.pullRequests ?? [];

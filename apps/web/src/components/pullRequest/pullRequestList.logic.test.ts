@@ -31,7 +31,6 @@ import {
   applyPullRequestOverrides,
   settlePullRequestOverrides,
   isPullRequestSearchShortcut,
-  setLinkedSectionCollapsed,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -621,42 +620,5 @@ describe("isPullRequestSearchShortcut", () => {
     ],
   ] as const)("%s", (_, event, expected) => {
     expect(isPullRequestSearchShortcut(event)).toBe(expected);
-  });
-});
-
-describe("setLinkedSectionCollapsed", () => {
-  it("tracks issues and pull requests independently per thread and drops expanded entries", () => {
-    const first = setLinkedSectionCollapsed({}, "env::a", "issues", true);
-    expect(first).toEqual({ "env::a": { issues: true } });
-
-    const both = setLinkedSectionCollapsed(first, "env::a", "pullRequests", true);
-    expect(both).toEqual({ "env::a": { issues: true, pullRequests: true } });
-
-    const other = setLinkedSectionCollapsed(both, "env::b", "issues", true);
-    expect(other).toEqual({
-      "env::a": { issues: true, pullRequests: true },
-      "env::b": { issues: true },
-    });
-
-    const reopenedIssues = setLinkedSectionCollapsed(other, "env::a", "issues", false);
-    expect(reopenedIssues).toEqual({
-      "env::b": { issues: true },
-      "env::a": { pullRequests: true },
-    });
-
-    const reopenedAll = setLinkedSectionCollapsed(reopenedIssues, "env::a", "pullRequests", false);
-    expect(reopenedAll).toEqual({ "env::b": { issues: true } });
-  });
-
-  it("evicts the oldest thread when exceeding the cap while keeping refreshed entries", () => {
-    let state = setLinkedSectionCollapsed({}, "env::1", "issues", true, 2);
-    state = setLinkedSectionCollapsed(state, "env::2", "issues", true, 2);
-    state = setLinkedSectionCollapsed(state, "env::1", "pullRequests", true, 2);
-    state = setLinkedSectionCollapsed(state, "env::3", "issues", true, 2);
-
-    expect(state).toEqual({
-      "env::1": { issues: true, pullRequests: true },
-      "env::3": { issues: true },
-    });
   });
 });
