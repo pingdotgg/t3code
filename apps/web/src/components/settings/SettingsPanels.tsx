@@ -1117,7 +1117,12 @@ export function GeneralSettingsPanel() {
         {isElectron ? (
           <SettingsRow
             {...setting("quit-confirmation")}
-            description={<T>Hold mode also quits on two quick presses.</T>}
+            description={
+              <T>
+                Choose whether the desktop app quits immediately, after a hold, or after two quick
+                presses.
+              </T>
+            }
             resetAction={
               settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
                 <SettingResetButton
