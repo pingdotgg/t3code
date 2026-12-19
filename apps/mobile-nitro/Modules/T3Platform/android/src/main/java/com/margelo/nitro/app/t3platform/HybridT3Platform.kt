@@ -64,6 +64,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -731,13 +732,15 @@ private object AndroidStartupPrefetch {
 
   private data class Entry(
     val startedAtMs: Long,
+    val generation: Long,
     val future: CompletableFuture<PrefetchedHttpResponse?>,
+    val claimed: AtomicBoolean = AtomicBoolean(false),
   )
 
-  private val client = OkHttpClient.Builder()
-    .connectTimeout(3, TimeUnit.SECONDS)
-    .readTimeout(3, TimeUnit.SECONDS)
-    .build()
+  private val networkLock = Any()
+  private var networkCallbackRegistered = false
+  private var activeNetwork: Network? = null
+  private var activeTransportMask: Int? = null
 
   private val executor = Executors.newCachedThreadPool { r ->
     Thread(r, "t3-startup-prefetch").apply { isDaemon = true }
@@ -747,6 +750,7 @@ private object AndroidStartupPrefetch {
 
   fun start(appContext: Context) {
     executor.execute {
+      registerNetworkCallback(appContext)
       val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
       val urls = extractDescriptorUrls(raw)
       for (url in urls.take(MAX_PREFETCH_HOSTS)) {
@@ -758,48 +762,168 @@ private object AndroidStartupPrefetch {
   fun takeIfReady(rawUrl: String): PrefetchedHttpResponse? {
     val key = normalizeUrl(rawUrl)
     val entry = entries[key] ?: return null
-    if (SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS) {
+    if (
+      entry.generation != T3AndroidNetwork.currentGeneration ||
+      SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
+    ) {
       entries.remove(key, entry)
       return null
     }
     if (!entry.future.isDone) return null
+    if (!entry.claimed.compareAndSet(false, true)) return null
     entries.remove(key, entry)
-    return runCatching { entry.future.getNow(null) }.getOrNull()
+    val response = runCatching { entry.future.getNow(null) }.getOrNull()
+    if (entry.generation != T3AndroidNetwork.currentGeneration) return null
+    return response
   }
 
   fun take(rawUrl: String): PrefetchedHttpResponse? {
     val key = normalizeUrl(rawUrl)
-    val entry = entries.remove(key) ?: return null
+    val entry = entries[key] ?: return null
     val elapsed = SystemClock.elapsedRealtime() - entry.startedAtMs
-    if (elapsed > PREFETCH_TTL_MS) return null
-    return runCatching {
-      entry.future.get((PREFETCH_TTL_MS - elapsed).coerceAtLeast(100L), TimeUnit.MILLISECONDS)
+    val remaining = PREFETCH_TTL_MS - elapsed
+    if (entry.generation != T3AndroidNetwork.currentGeneration || remaining <= 0L) {
+      entries.remove(key, entry)
+      return null
+    }
+    if (!entry.claimed.compareAndSet(false, true)) return null
+    val response = runCatching {
+      entry.future.get(remaining, TimeUnit.MILLISECONDS)
     }.getOrNull()
+    entries.remove(key, entry)
+    if (
+      entry.generation != T3AndroidNetwork.currentGeneration ||
+      SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS
+    ) {
+      return null
+    }
+    return response
+  }
+
+  private fun clearEntries(maxGeneration: Long) {
+    for ((key, entry) in entries) {
+      if (entry.generation <= maxGeneration && entries.remove(key, entry)) {
+        entry.future.complete(null)
+      }
+    }
+  }
+
+  private fun transportMask(capabilities: NetworkCapabilities): Int {
+    var mask = 0
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask = mask or 1
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask = mask or 2
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask = mask or 4
+    if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask = mask or 8
+    return mask
+  }
+
+  private fun registerNetworkCallback(appContext: Context) {
+    synchronized(networkLock) {
+      if (networkCallbackRegistered) return
+      val registered = runCatching {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return@runCatching false
+        activeNetwork = cm.activeNetwork
+        activeTransportMask = activeNetwork?.let { cm.getNetworkCapabilities(it)?.let(::transportMask) }
+        cm.registerDefaultNetworkCallback(
+          object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+              // Track the handle, not the transport: Wi-Fi to Wi-Fi switches yield a new Network.
+              val changed = synchronized(networkLock) {
+                val previous = activeNetwork
+                activeNetwork = network
+                if (previous != network) activeTransportMask = null
+                previous != null && previous != network
+              }
+              if (changed) resetNetworkState()
+            }
+
+            override fun onCapabilitiesChanged(
+              network: Network,
+              networkCapabilities: NetworkCapabilities,
+            ) {
+              // VPN underlay switches (e.g. Wi-Fi <-> Cellular) keep the same Network handle.
+              val mask = transportMask(networkCapabilities)
+              val changed = synchronized(networkLock) {
+                if (activeNetwork != network) return@synchronized false
+                val previous = activeTransportMask
+                activeTransportMask = mask
+                previous != null && previous != mask
+              }
+              if (changed) resetNetworkState()
+            }
+
+            override fun onLost(network: Network) {
+              val lost = synchronized(networkLock) {
+                val isActive = activeNetwork == network
+                if (isActive) {
+                  activeNetwork = null
+                  activeTransportMask = null
+                }
+                isActive
+              }
+              if (lost) resetNetworkState()
+            }
+          },
+        )
+        true
+      }.getOrDefault(false)
+      if (registered) networkCallbackRegistered = true
+    }
+  }
+
+  private fun resetNetworkState() {
+    val prevGeneration = T3AndroidNetwork.resetPrefetchNetwork()
+    clearEntries(prevGeneration)
   }
 
   private fun beginPrefetch(url: String) {
     val key = normalizeUrl(url)
+    val clients = T3AndroidNetwork.currentClients()
+    val generation = clients.generation
     val future = CompletableFuture<PrefetchedHttpResponse?>()
-    val entry = Entry(SystemClock.elapsedRealtime(), future)
+    val entry = Entry(SystemClock.elapsedRealtime(), generation, future)
     entries[key] = entry
     executor.execute {
-      val result = runCatching {
+      val call = runCatching {
         val req = Request.Builder()
           .url(url)
           .get()
           .header("Cache-Control", "no-cache")
           .build()
-        client.newCall(req).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          val contentType = resp.header("Content-Type") ?: "application/json"
-          PrefetchedHttpResponse(
-            status = resp.code.toDouble(),
-            body = body,
-            contentType = contentType,
-          )
-        }
+        clients.prefetchClient.newCall(req)
       }.getOrNull()
-      future.complete(result)
+      if (call == null) {
+        future.complete(null)
+        return@execute
+      }
+      try {
+        T3AndroidNetwork.trackPrefetchCall(call, generation)
+        if (T3AndroidNetwork.currentGeneration != generation) {
+          call.cancel()
+          future.complete(null)
+          return@execute
+        }
+        val result = runCatching {
+          call.execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            val contentType = resp.header("Content-Type") ?: "application/json"
+            PrefetchedHttpResponse(
+              status = resp.code.toDouble(),
+              body = body,
+              contentType = contentType,
+            )
+          }
+        }.getOrNull()
+        future.complete(if (T3AndroidNetwork.currentGeneration == generation) result else null)
+      } finally {
+        T3AndroidNetwork.untrackPrefetchCall(call)
+        if (T3AndroidNetwork.currentGeneration != generation) {
+          entries.remove(key, entry)
+          future.complete(null)
+          clients.connectionPool.evictAll()
+        }
+      }
     }
   }
 
@@ -820,13 +944,19 @@ private object AndroidStartupPrefetch {
       }
     }
     val seen = HashSet<String>()
-    val urls = ArrayList<String>()
+    val seenEnvIds = HashSet<String>()
+    val primaryUrls = ArrayList<String>()
+    val fallbackUrls = ArrayList<String>()
     json.optJSONArray("targets")?.let { arr ->
       for (i in 0 until arr.length()) {
         val t = arr.optJSONObject(i) ?: continue
-        if (t.optString("_tag") != "BearerConnectionTarget") continue
         val envId = t.optString("environmentId")
         if (envId.isEmpty() || disabled.contains(envId)) continue
+        if (t.optString("_tag") != "BearerConnectionTarget") {
+          // Non-direct primary route (e.g. Relay/SSH): demote later direct fallbacks.
+          seenEnvIds.add(envId)
+          continue
+        }
         val connId = t.optString("connectionId")
         val base = profileById[connId] ?: continue
         val resolved = runCatching {
@@ -834,10 +964,12 @@ private object AndroidStartupPrefetch {
           URI(baseWithSlash).resolve(".well-known/t3/environment").toString()
         }.getOrNull() ?: continue
         val norm = normalizeUrl(resolved)
-        if (seen.add(norm)) urls.add(resolved)
+        if (!seen.add(norm)) continue
+        // Fill prefetch slots with each environment's first valid route before alternate routes.
+        if (seenEnvIds.add(envId)) primaryUrls.add(resolved) else fallbackUrls.add(resolved)
       }
     }
-    urls
+    primaryUrls + fallbackUrls
   } catch (_: Throwable) {
     emptyList()
   }
