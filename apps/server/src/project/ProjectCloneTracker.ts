@@ -20,8 +20,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -31,12 +33,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
 import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
   {
+    /** Opens a checkout of the same repository already at the destination instead of cloning. */
     readonly start: (
       input: ProjectCloneStartInput,
       hooks: ProjectCloneHooks,
@@ -99,6 +103,8 @@ interface TrackedClone {
 /** @public */
 export const make = Effect.gen(function* () {
   const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const clones = yield* Ref.make(new Map<ProjectId, TrackedClone>());
   const changes = yield* PubSub.unbounded<ReadonlyArray<ProjectCloneSnapshot>>();
   const retentionFibers = new Map<ProjectId, Fiber.Fiber<unknown, never>>();
@@ -290,9 +296,113 @@ export const make = Effect.gen(function* () {
       return [true, next] as const;
     });
 
+  /** Reported as a finished clone so clients copy files and open the project as they do after one. */
+  const adoptCheckout = Effect.fn("ProjectCloneTracker.adoptCheckout")(function* (
+    input: ProjectCloneStartInput,
+    hooks: ProjectCloneHooks,
+    prepared: SourceControlRepositoryService.SourceControlPreparedClone,
+  ) {
+    // An unfinished clone's folder can hold a checkout git could not complete, and its project
+    // still waits on that clone.
+    const refuseUnfinished = Effect.fnUntraced(function* (
+      matches: (tracked: TrackedClone) => boolean,
+    ) {
+      const unfinished = Array.from((yield* Ref.get(clones)).values()).find(
+        (tracked) => tracked.snapshot.phase !== "done" && matches(tracked),
+      );
+      if (!unfinished) return;
+      return yield* new SourceControlRepositoryError({
+        operation: "cloneRepository",
+        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+        detail:
+          unfinished.snapshot.phase === "running"
+            ? "A clone into this destination is already in progress."
+            : "An earlier clone into this destination did not finish. Retry it or choose another folder.",
+      });
+    });
+    yield* refuseUnfinished(
+      (tracked) =>
+        tracked.snapshot.projectId === input.projectId ||
+        tracked.input.destinationPath === prepared.destinationPath,
+    );
+    const nested =
+      input.subdirectory === undefined
+        ? null
+        : path.join(prepared.destinationPath, input.subdirectory);
+    const workspaceRoot =
+      nested !== null &&
+      isWithinRoot(path, nested, prepared.destinationPath) &&
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ))
+        ? nested
+        : prepared.destinationPath;
+    // The project opens where it would after a clone, and one that already owns that folder keeps it.
+    const projectId = yield* hooks
+      .createProject({
+        projectId: input.projectId,
+        title: input.title,
+        workspaceRoot,
+        createdAt: input.createdAt,
+      })
+      .pipe(
+        Effect.as(input.projectId),
+        Effect.catchTags({
+          ProjectConflictError: (conflict) =>
+            refuseUnfinished(
+              (tracked) => tracked.snapshot.projectId === conflict.conflictingProjectId,
+            ).pipe(Effect.as(conflict.conflictingProjectId)),
+        }),
+      );
+    const now = yield* nowIso;
+    yield* clearRetention(projectId);
+    yield* Ref.update(clones, (map) => {
+      const next = new Map(map);
+      next.set(projectId, {
+        snapshot: {
+          projectId,
+          remoteUrl: prepared.remoteUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          phase: "done",
+          stage: "checkout",
+          percent: 100,
+          detail: null,
+          stalled: false,
+          error: null,
+          startedAt: now,
+          endedAt: now,
+          sequence: ++sequence,
+        },
+        fiber: null,
+        hooks,
+        input: {
+          cloneUrl: prepared.cloneUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          protocol: input.protocol ?? "auto",
+          subdirectory: input.subdirectory ?? null,
+        },
+      });
+      return next;
+    });
+    yield* publish;
+    yield* scheduleRemoval(projectId);
+    return {
+      projectId,
+      cwd: prepared.destinationPath,
+      remoteUrl: prepared.remoteUrl,
+      repository: prepared.repository,
+    };
+  });
+
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
-      const prepared = yield* repositories.prepareClone(input);
+      const prepared = yield* repositories.prepareClone(input, {
+        acceptExistingCheckout: input.adoptExistingCheckout === true,
+      });
+      if (prepared.existingCheckout) return yield* adoptCheckout(input, hooks, prepared);
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,

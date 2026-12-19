@@ -655,6 +655,7 @@ export const make = Effect.gen(function* () {
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
+    if (replacesFile && input.overwrite === false) return { relativePath: target.relativePath };
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
@@ -675,16 +676,22 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
+    const written = yield* Effect.tryPromise({
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
       try: () =>
         NodeFSP.writeFile(realTargetPath, contents, {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
+            (input.overwrite === false ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
+        }).then(
+          () => true,
+          (cause: NodeJS.ErrnoException) => {
+            if (input.overwrite === false && cause.code === "EEXIST") return false;
+            throw cause;
+          },
+        ),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -698,7 +705,7 @@ export const make = Effect.gen(function* () {
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
-    if (!replacesFile) {
+    if (written && !replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
     return { relativePath: target.relativePath };

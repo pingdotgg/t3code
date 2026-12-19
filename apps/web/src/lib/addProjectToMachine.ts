@@ -177,6 +177,7 @@ export async function addProjectToMachine(
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
         ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
+        adoptExistingCheckout: true,
       },
     },
     { label: "Add project to machine", reportFailure: false },
@@ -185,7 +186,7 @@ export async function addProjectToMachine(
     setFileCopy(requestedKey, null);
     throw new Error(failureMessage(started, await getMessages()));
   }
-  // The server clones for the existing project when one already owns the empty destination.
+  // The answer names the existing project when one already owns the destination.
   const { projectId } = started.value;
   const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
@@ -218,21 +219,33 @@ export async function addProjectToMachine(
         failed.push(`${read.relativePath}: ${read.error}`);
         continue;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
+      const { contents } = read;
+      const write = (cwd: string, relativePath: string) =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: {
+              cwd,
+              relativePath,
+              contents,
+              // An existing checkout the server opened instead of cloning keeps its own copies.
+              overwrite: false,
+            },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+      // A nested project opens at its subdirectory, the only folder a write may use, unless the
+      // target lacks that directory and the project opened at the repository root instead.
+      let written = await write(
+        input.subdirectory ? `${started.value.cwd}/${input.subdirectory}` : started.value.cwd,
+        read.relativePath,
       );
+      if (written._tag === "Failure" && input.subdirectory) {
+        const atRoot = await write(started.value.cwd, `${input.subdirectory}/${read.relativePath}`);
+        if (atRoot._tag === "Success") written = atRoot;
+      }
       if (written._tag === "Failure")
         failed.push(`${read.relativePath}: ${failureMessage(written, await getMessages())}`);
     }
