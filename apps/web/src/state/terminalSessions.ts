@@ -18,7 +18,7 @@ import {
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
@@ -337,4 +337,23 @@ export function useTerminalLabelsByThreadKey(
   return encoded === ""
     ? EMPTY_TERMINAL_LABELS
     : new Map(JSON.parse(encoded) as Array<[string, string]>);
+}
+
+/** Reads the first terminal label for `threadId` from the current metadata snapshot without subscribing. */
+export function readKnownTerminalLabel(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): string | null {
+  if (
+    !sessionHasScope(
+      registry.get(environmentSession.sessionStateAtom(environmentId)),
+      AuthTerminalReadScope,
+    )
+  ) {
+    return null;
+  }
+  const metadata = registry.get(terminalEnvironment.metadata({ environmentId, input: null }));
+  if (!AsyncResult.isSuccess(metadata)) return null;
+  return terminalMetadataIndex(metadata.value).byThreadId.get(threadId)?.[0]?.label ?? null;
 }
