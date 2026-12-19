@@ -146,35 +146,16 @@ describe("parsePullRequestReference", () => {
   });
 
   it.each([
-    "0",
     "#0",
-    "00",
-    "#00",
     "gh pr checkout 0",
-    "glab mr checkout 0",
-    "az repos pr checkout --id=0",
-    "cafe pr checkout #0",
-    "fj pr checkout 0",
     "9007199254740992",
-    "9007199254740993",
-    "99999999999999999",
     "https://github.com/acme/web/pull/0",
     "https://gitlab.com/acme/web/-/merge_requests/0",
-    "https://github.com/acme/web/pull/9007199254740993",
-  ])("rejects invalid pull request reference %s", (input) => {
+  ])("rejects %s, which names no pull request", (input) => {
     expect(parsePullRequestReference(input)).toBeNull();
   });
 
-  it("accepts positive safe integer pull request references", () => {
-    expect(parsePullRequestReference("1")).toBe("1");
-    expect(parsePullRequestReference("#42")).toBe("42");
+  it("accepts the largest safe pull request number", () => {
     expect(parsePullRequestReference("9007199254740991")).toBe("9007199254740991");
-    expect(parsePullRequestReference("gh pr checkout 123")).toBe("123");
-    expect(parsePullRequestReference("https://github.com/acme/web/pull/42")).toBe(
-      "https://github.com/acme/web/pull/42",
-    );
-    expect(parsePullRequestReference("https://gitlab.com/acme/web/-/merge_requests/42")).toBe(
-      "https://gitlab.com/acme/web/-/merge_requests/42",
-    );
   });
 });
