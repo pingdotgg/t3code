@@ -483,6 +483,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background-color: var(--read-aloud-word);
 }
 
+/* The text a quote menu is open for, painted like a selection while the menu's field has focus. */
+:root[data-selection-quote-highlight] ::highlight(t3-selection-quote) {
+  color: HighlightText;
+  background-color: Highlight;
+}
+
 /* Formulas take the read-aloud tint whole; a text highlight through their SVG hides glyphs. */
 [data-read-aloud="block"] {
   background-color: var(--read-aloud-block);

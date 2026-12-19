@@ -59,6 +59,10 @@ import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
+const QUOTE_HIGHLIGHT = "t3-selection-quote";
+/** On the root while the quote menu paints its text; the `::highlight` rule matches only under it. */
+const QUOTE_HIGHLIGHT_MARKER = "data-selection-quote-highlight";
+
 type BookmarkEditorState = { readonly citation: AssistantCitation; readonly value: string };
 
 export function AssistantSelectionToolbar({
@@ -392,6 +396,22 @@ export function AssistantSelectionToolbar({
     };
   }, [open, view]);
 
+  const quotedRange = selection && !selection.attachment ? selection.sourceAnchor.range : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the menu's field takes the document selection, so the CSS highlight registry keeps the quoted text painted
+  useEffect(() => {
+    // A popout window has its own highlight registry and constructor.
+    const scope = view as Window & typeof globalThis;
+    const highlights = scope.CSS?.highlights;
+    if (!quotedRange || !highlights || typeof scope.Highlight !== "function") return;
+    const root = view.document.documentElement;
+    highlights.set(QUOTE_HIGHLIGHT, new scope.Highlight(quotedRange));
+    root.setAttribute(QUOTE_HIGHLIGHT_MARKER, "");
+    return () => {
+      highlights.delete(QUOTE_HIGHLIGHT);
+      root.removeAttribute(QUOTE_HIGHLIGHT_MARKER);
+    };
+  }, [quotedRange, view]);
+
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const typedLabel = query.replace(/\s+/g, " ").trim();
@@ -532,6 +552,24 @@ export function AssistantSelectionToolbar({
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
+        // The menu's field takes focus from the chat, so Ctrl/Cmd+C copies the quoted chat text
+        // unless text is selected in one of the menu's fields.
+        const field = event.target as Partial<HTMLInputElement>;
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === "c" &&
+          !selection.attachment &&
+          (field.selectionStart ?? null) === (field.selectionEnd ?? null)
+        ) {
+          const quoted = selection.sourceAnchor.range.toString();
+          if (quoted) {
+            event.preventDefault();
+            void navigator.clipboard?.writeText(quoted).catch(() => {});
+            return;
+          }
+        }
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.preventDefault();
         if (bookmarkEditor) closeBookmarkEditor();
@@ -553,22 +591,6 @@ export function AssistantSelectionToolbar({
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          // Until something is typed, Ctrl/Cmd+C copies what was selected in the chat, not the
-          // empty field; afterwards it copies the field like any text input.
-          if (
-            (event.ctrlKey || event.metaKey) &&
-            !event.altKey &&
-            !event.shiftKey &&
-            event.key.toLowerCase() === "c" &&
-            query === ""
-          ) {
-            const copied = view.getSelection()?.toString() ?? "";
-            if (copied) {
-              event.preventDefault();
-              void navigator.clipboard?.writeText(copied).catch(() => {});
-              return;
-            }
-          }
           if (event.key === "Tab") {
             event.preventDefault();
             complete();
