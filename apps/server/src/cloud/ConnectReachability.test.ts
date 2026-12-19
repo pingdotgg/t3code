@@ -189,6 +189,35 @@ describe("ConnectReachability stale connector recovery", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  // Just after a fresh tunnel registers, Cloudflare can answer 1033 once before routing it.
+  it.effect("looks again soon after a 530 the ready connector recovers from by itself", () =>
+    Effect.gen(function* () {
+      let served: ServedResponse = { status: 530, body: { cloudflareError: 1033 } };
+      const layer = reachabilityLayer(
+        Effect.sync(() => served),
+        () => Effect.succeed(false),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        expect(yield* reachability.check).toMatchObject({ cause: "no_connector" });
+        served = { status: 200, body: "" };
+        const reachable = yield* reachability.tunnelChanges.pipe(
+          Stream.filter((tunnel) => tunnel?.unreachable === false),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(Duration.seconds(30));
+        // The follow-up check does real I/O after the clock moves; allow it a moment.
+        const settled = yield* Fiber.join(reachable).pipe(
+          Effect.raceFirst(
+            TestClock.withLive(Effect.sleep(Duration.seconds(1))).pipe(Effect.as(Option.none())),
+          ),
+        );
+        expect(Option.isSome(settled)).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });
 
 describe("ConnectReachability latest result", () => {
