@@ -66,6 +66,7 @@ describe("HtmlRender", () => {
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
+      yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
         false,

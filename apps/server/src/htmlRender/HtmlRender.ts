@@ -285,8 +285,9 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
   "gid",
 );
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+// The lookahead-and-backreference makes the tag name atomic, so an unterminated tag cannot backtrack quadratically.
 const HTML_TOKEN = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)([a-z][^\s"'<>/=]*)${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)(?=([a-z][^\s"'<>/=]*))\2${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
   "gi",
 );
 const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
