@@ -262,6 +262,41 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reports Antigravity thought-level variants under their base model", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      yield* seedDatabase(path.join(dir, "thought-levels.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          for (const [idx, name] of [
+            "gemini-4-neon",
+            "gemini-4-neon-control",
+            "gemini-4-neon-medium",
+            "gemini-4-carbon-high",
+            "claude-sonnet-5-5-medium",
+          ].entries()) {
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              idx,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, name),
+                  ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `response-${idx}`)]),
+                ]),
+              ),
+            ]);
+          }
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result).map((record) => record.model),
+        ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon", "gemini-4-carbon", "claude-sonnet-5-5"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
     () =>
