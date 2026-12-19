@@ -996,7 +996,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         <div className="space-y-2">
           <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Reviewers`}>
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {reviewerEntries.length === 0 && !detail.reviewDecision ? (
+              {reviewerEntries.length === 0 && !detail.reviewDecision && activityPending ? (
+                <span className="text-muted-foreground">{"…"}</span>
+              ) : reviewerEntries.length === 0 && !detail.reviewDecision ? (
                 <span className="text-muted-foreground">
                   <T context="no reviewers">None</T>
                 </span>
@@ -1232,7 +1234,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={gt`Comments (${{ count: detail.commentCount }})`}
+        title={gt`Comments (${{ count: activityPending ? "…" : detail.commentCount }})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>
