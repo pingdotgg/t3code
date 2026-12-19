@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderSessionId } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -79,6 +81,39 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.shell(t1, (shell) => {
         assert.isNull(shell.latestVisibleMessage);
         assert.deepEqual(shell.pendingBackgroundTasks ?? [], []);
+      }),
+    );
+  });
+
+  it.effect("resends an edited only message in a fresh session without an empty handoff", () => {
+    const t1 = Thread.ref("rollback-edit-only-message");
+    return Story.make({
+      name: "rollback-edit-only-message",
+      providers: { codex: { scriptResumeThread: true } },
+    })(
+      Story.runningTurn(t1, "one"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.emit(Provider.streamEnded(t1)),
+
+      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+
+      Story.when(Thread.send(t1, "two")),
+      Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(t1, "two"),
+      Story.projection(t1, ({ contextHandoffs, turnItems }) => {
+        assert.isEmpty(contextHandoffs);
+        assert.isFalse(turnItems.some((item) => item.type === "handoff"));
       }),
     );
   });
