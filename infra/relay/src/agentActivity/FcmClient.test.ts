@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync or verify.
 import * as NodeCrypto from "node:crypto";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -77,6 +77,8 @@ function layerTest(requests: HttpClientRequest.HttpClientRequest[], responses: R
 }
 
 describe("FCM delivery", () => {
+  beforeEach(() => FcmClient.__resetFcmAccessTokenCacheForTest());
+
   it.effect("signs a verifiable Google OAuth assertion scoped to messaging", () =>
     Effect.gen(function* () {
       const signer = yield* FcmAssertionSigner.FcmAssertionSigner;
@@ -149,6 +151,27 @@ describe("FCM delivery", () => {
       );
     },
   );
+
+  it.effect("reuses OAuth authorization across separately built clients in one isolate", () => {
+    const requests: HttpClientRequest.HttpClientRequest[] = [];
+    const responses = [
+      Response.json({ access_token: "access-token" }),
+      Response.json({ name: "one" }),
+      Response.json({ name: "two" }),
+    ];
+    const sendOnce = Effect.flatMap(FcmClient.FcmClient, (client) => client.send(input)).pipe(
+      Effect.provide(layerTest(requests, responses)),
+    );
+    return Effect.gen(function* () {
+      yield* sendOnce;
+      yield* sendOnce;
+      expect(requests.map((request) => request.url)).toEqual([
+        "https://oauth2.googleapis.com/token",
+        "https://fcm.googleapis.com/v1/projects/test-project/messages:send",
+        "https://fcm.googleapis.com/v1/projects/test-project/messages:send",
+      ]);
+    });
+  });
 
   it.effect("invalidates authorization after 401 and recognizes unregistered device tokens", () => {
     const requests: HttpClientRequest.HttpClientRequest[] = [];

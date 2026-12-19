@@ -38,6 +38,7 @@ import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPu
 import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
+import * as FcmClient from "../../src/agentActivity/FcmClient.ts";
 import * as FcmDeliveryQueueConsumer from "../../src/agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueueSender.ts";
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
@@ -866,6 +867,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 ) {
   EnvironmentCredentials.__resetCredentialCachesForTest();
   ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
+  FcmClient.__resetFcmAccessTokenCacheForTest();
 
   const boundaryCalls: Array<string> = [];
   const logBoundaryCall = (line: string) => {

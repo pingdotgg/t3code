@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -47,6 +48,18 @@ export class FcmClientError extends Schema.TaggedError<FcmClientError>()("FcmCli
   override get message() {
     return `FCM ${this.operation} failed${this.status === null ? "" : ` (${this.status})`}.`;
   }
+}
+
+const ACCESS_TOKEN_TTL_MS = 50 * 60_000;
+
+// Queue batches rebuild their layers, and a Google access token lasts an hour, so keep it per isolate.
+const isolateAccessTokens = new Map<
+  string,
+  { readonly token: string; readonly expiresAtMs: number }
+>();
+
+export function __resetFcmAccessTokenCacheForTest(): void {
+  isolateAccessTokens.clear();
 }
 
 export class FcmClient extends Context.Service<
@@ -109,9 +122,21 @@ const make = Effect.gen(function* () {
       ),
     );
   });
-  const [accessToken, invalidateToken] = yield* Effect.cachedInvalidateWithTTL(
-    authorize,
-    "50 minutes",
+  const cacheKey = Option.isSome(account) ? account.value.client_email : "";
+  const authorizeOrReuse = Effect.gen(function* () {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const cached = isolateAccessTokens.get(cacheKey);
+    if (cached && cached.expiresAtMs > nowMs) return cached.token;
+    const token = yield* authorize;
+    isolateAccessTokens.set(cacheKey, { token, expiresAtMs: nowMs + ACCESS_TOKEN_TTL_MS });
+    return token;
+  });
+  const [accessToken, invalidateCachedToken] = yield* Effect.cachedInvalidateWithTTL(
+    authorizeOrReuse,
+    Duration.millis(ACCESS_TOKEN_TTL_MS),
+  );
+  const invalidateToken = invalidateCachedToken.pipe(
+    Effect.andThen(Effect.sync(() => isolateAccessTokens.delete(cacheKey))),
   );
 
   return FcmClient.of({
