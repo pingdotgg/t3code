@@ -1445,7 +1445,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     if value.isEmpty && !placeholderHint.isEmpty {
       let fitted = fittedPlaceholderSize()
       measuredHeight = min(lineHeight * 4, max(lineHeight, fitted.height))
-      width = fitted.height <= lineHeight + 0.5 ? fitted.width : 0
+      width = fitted.width
     } else {
       // Fit independently of the animated viewport: when scrolling is disabled,
       // its current height can clip TextKit's laid-out line fragments.
