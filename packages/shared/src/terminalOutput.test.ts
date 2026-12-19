@@ -34,6 +34,13 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
+  it("applies C1 next line to live and resumed output", () => {
+    const first = feed(["web: FAIL\u0085"]);
+    const expected = "web: FAIL\napi: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
