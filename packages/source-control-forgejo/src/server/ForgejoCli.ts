@@ -273,6 +273,9 @@ export function parseForgejoRemote(value: string) {
     : null;
 }
 
+// gt treats `host` and `host:22` as the same SSH host.
+const withoutDefaultSshPort = (host: string) => host.replace(/^([^:]+|\[[^\]]*\]):22$/, "$1");
+
 export function matchForgejoLogin(
   logins: ReturnType<typeof parseForgejoLogins>,
   remote: NonNullable<ReturnType<typeof parseForgejoRemote>>,
@@ -286,9 +289,10 @@ export function matchForgejoLogin(
           const url = parseForgejoRemote(login.url);
           if (!url) return false;
           if (requestedHost !== undefined && url.host !== requestedHost.toLowerCase()) return false;
+          const sshHost = login.ssh_host && withoutDefaultSshPort(login.ssh_host.toLowerCase());
           return remote.ssh
-            ? login.ssh_host?.toLowerCase() === remote.host ||
-                login.ssh_host?.toLowerCase() === remote.hostname ||
+            ? sshHost === withoutDefaultSshPort(remote.host) ||
+                sshHost === remote.hostname ||
                 url.hostname === remote.hostname
             : url.host === remote.host &&
                 ((hostOnly && !remote.path) ||
