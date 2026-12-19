@@ -454,9 +454,12 @@ export const layer = Api.make(
       ),
     );
 
-    // Build once so services that cache across queue batches (FcmClient's OAuth token, signing
-    // key) outlive a single invocation instead of starting cold on every batch.
-    const runtimeContext = yield* Layer.build(layerRuntime);
+    // One build per isolate so caches (FcmClient's OAuth token) outlive a batch. Built on first use:
+    // init also runs at deploy, where the secrets these services read are not resolved.
+    const runtimeContext = yield* Effect.cached(
+      Layer.buildWithScope(layerRuntime, yield* Effect.scope),
+    );
+    const layerSharedRuntime = Layer.effectContext(runtimeContext);
 
     const layerApp = RelayRuntime.layerRelayHttpApp.pipe(
       Layer.provide(
@@ -467,7 +470,7 @@ export const layer = Api.make(
           layerMobileTelemetry,
         ),
       ),
-      Layer.provide(Layer.succeedContext(runtimeContext)),
+      Layer.provide(layerSharedRuntime),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -482,7 +485,7 @@ export const layer = Api.make(
       (stream) =>
         Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
           deliveries.processBatch(stream),
-        ).pipe(Effect.provide(runtimeContext)),
+        ).pipe(Effect.provide(layerSharedRuntime)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -496,7 +499,7 @@ export const layer = Api.make(
         deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
       },
       (stream) =>
-        FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(runtimeContext)),
+        FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerSharedRuntime)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -512,7 +515,7 @@ export const layer = Api.make(
         deadLetterQueue: tunnelReleaseDeadLetterQueue,
       },
       (stream) =>
-        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(runtimeContext)),
+        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerSharedRuntime)),
     );
 
     // Tunnel cleanup lists a little every minute: deletions follow the 5 minute grace closely and
@@ -521,7 +524,7 @@ export const layer = Api.make(
       RelayRuntime.runRelayCronTunnelReaper.pipe(
         Effect.withSpan("relay.cron.tunnel_reaper"),
         Observability.withSchemaErrorSpanAttributes,
-        Effect.provide(runtimeContext),
+        Effect.provide(layerSharedRuntime),
       ),
     );
 
@@ -556,7 +559,7 @@ export const layer = Api.make(
       ).pipe(
         Effect.withSpan("relay.cron.prune_expired_state"),
         Observability.withSchemaErrorSpanAttributes,
-        Effect.provide(runtimeContext),
+        Effect.provide(layerSharedRuntime),
       ),
     );
 
