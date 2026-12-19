@@ -32,7 +32,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { acpRegistryProbeResult, normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -518,21 +518,27 @@ describe("acpRegistrySnapshotReadiness", () => {
   });
 });
 
-describe("normalizeAcpRegistryLiveConfiguration", () => {
+describe("acpRegistryProbeResult", () => {
   it("keeps every advertised model when a catalog exceeds 256 entries", () => {
     const availableModels = Array.from({ length: 400 }, (_, index) => ({
-      modelId: `kilo/model-${String(index).padStart(3, "0")}`,
-      name: `Kilo Model ${index}`,
+      modelId: `gateway/model-${index}`,
+      name: `Model ${index}`,
     }));
 
-    const live = normalizeAcpRegistryLiveConfiguration([], undefined, {
-      currentModelId: "kilo/model-399",
-      availableModels,
+    const result = acpRegistryProbeResult(identity.instanceId, {
+      sessionId: "probe-session",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: {
+        sessionId: "probe-session",
+        models: { currentModelId: "gateway/model-399", availableModels },
+      },
+      modelConfigId: undefined,
     });
 
-    expect(live.models).toHaveLength(400);
-    expect(live.models.at(-1)?.id).toBe("kilo/model-399");
-    expect(live.currentModelId).toBe("kilo/model-399");
+    expect(result.models.map((model) => model.id)).toEqual(
+      availableModels.map((model) => model.modelId),
+    );
+    expect(result.currentModelId).toBe("gateway/model-399");
   });
 });
 

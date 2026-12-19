@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  ACP_REGISTRY_PROBE_MAX_MODELS,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -44,8 +45,6 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const MAX_AUTH_METHODS = 32;
-// Large reseller catalogs (Kilo advertises ~470 gateway models) must stay reachable.
-const MAX_MODELS = 1_024;
 const MAX_ID_LENGTH = 128;
 const MAX_NAME_LENGTH = 160;
 const MAX_DESCRIPTION_LENGTH = 1_024;
@@ -128,17 +127,21 @@ function normalizeModels(
   const seen = new Set<string>();
   const models: Array<AcpRegistryProbeModel> = [];
   for (const candidate of candidates) {
-    if (models.length === MAX_MODELS) break;
+    if (models.length === ACP_REGISTRY_PROBE_MAX_MODELS) break;
     const id = boundedOpaqueValue(candidate.id, MAX_ID_LENGTH);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
     models.push(normalizedModel(id, candidate));
   }
   // Keep the running model visible even when its advertised position exceeds the cap.
-  if (currentModelId !== null && models.length === MAX_MODELS && !seen.has(currentModelId)) {
+  if (
+    currentModelId !== null &&
+    models.length === ACP_REGISTRY_PROBE_MAX_MODELS &&
+    !seen.has(currentModelId)
+  ) {
     const current = candidates.find((candidate) => candidate.id === currentModelId);
     if (current !== undefined) {
-      models[MAX_MODELS - 1] = normalizedModel(currentModelId, current);
+      models[ACP_REGISTRY_PROBE_MAX_MODELS - 1] = normalizedModel(currentModelId, current);
     }
   }
   return models;
