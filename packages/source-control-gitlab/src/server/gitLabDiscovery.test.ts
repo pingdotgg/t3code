@@ -8,6 +8,7 @@ import {
 } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { VcsProcessTimeoutError } from "@t3tools/contracts";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,49 @@ ${defaultHostOnly}`;
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+// `glab auth status` from a checkout on gitlab.com checks every login, and a self-managed host
+// that does not resolve kept it past the probe timeout (13s on glab 1.89 and 1.140).
+it.effect.each([
+  { scoped: "signed-in", expected: "authenticated" },
+  { scoped: "signed-out", expected: "unknown" },
+])(
+  "asks the default host by name when checking every login times out ($scoped)",
+  ({ scoped, expected }) =>
+    Effect.gen(function* () {
+      const probes: Array<string> = [];
+      const item = yield* probeSourceControlProvider({
+        spec: GitLabSourceControlProvider.discovery,
+        cwd: "/repo",
+        process: {
+          run: ({ args, operation, command, cwd }) => {
+            if (args[0] === "--version") return Effect.succeed(processOutput("glab 1.89.0\n"));
+            probes.push(args.join(" "));
+            if (!args.includes("--hostname")) {
+              return Effect.fail(
+                new VcsProcessTimeoutError({ operation, command, cwd, timeoutMs: 5_000 }),
+              );
+            }
+            return Effect.succeed(
+              scoped === "signed-in"
+                ? processOutput(`gitlab.com
+  ✓ Logged in to gitlab.com as gitlab-user (/home/user/.config/glab-cli/config.yml)
+`)
+                : processOutput("", {
+                    stderr: "gitlab.com has not been authenticated with glab.\n",
+                    exitCode: ChildProcessSpawner.ExitCode(1),
+                  }),
+            );
+          },
+        },
+      });
+      assert.deepStrictEqual(probes, ["auth status", "auth status --hostname gitlab.com"]);
+      assert.strictEqual(item.auth.status, expected);
+      if (expected === "authenticated") {
+        assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
+      }
+    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("sends the environment token only to glab's default host while probing", () =>
