@@ -18,8 +18,8 @@ export function normalizeSearchText(value: string): string {
   return (
     value
       .normalize("NFKD")
-      // Fold accents, presentation selectors and Arabic hamza/madda, not vowel signs that distinguish words.
-      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\u0653-\u0655]/gu, "")
+      // Fold accents, presentation selectors and optional Arabic marks, not vowel signs that distinguish words.
+      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
       .toLowerCase()
       .replace(/ς/g, "σ")
       .replace(/\s+/g, " ")
