@@ -131,6 +131,7 @@ const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
 const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
+const failAuthenticate = process.env.T3_ACP_FAIL_AUTHENTICATE === "1";
 const permissionOptionIds = {
   allowOnce: "allow-once",
   allowAlways: "allow-always",
@@ -581,6 +582,9 @@ const program = Effect.gen(function* () {
           `Unknown mock authentication method: ${request.methodId}`,
         );
       }
+      if (failAuthenticate) {
+        return yield* AcpError.AcpRequestError.internalError("Mock sign-in failed");
+      }
       authenticated = true;
       return {};
     }),
@@ -690,6 +694,7 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleLoadSession((request) =>
     Effect.gen(function* () {
+      yield* requireAuthentication();
       const requestedSessionId = String(request.sessionId ?? sessionId);
       sessionsLoading.add(requestedSessionId);
       if (loadedCommandNames !== undefined) {
