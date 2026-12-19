@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
+import { createSilentAudioContext } from "./silentAudioContext";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { msg } from "gt-react";
 import {
@@ -102,7 +103,7 @@ export function createBrowserPcmCapture(
       }
       stream = captured;
       try {
-        const context = new AudioContext();
+        const context = createSilentAudioContext();
         audioContext = context;
         await context.audioWorklet.addModule(workletUrl);
         captureSignal.throwIfAborted();
