@@ -2837,6 +2837,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
+              env: adapterOptions.environment,
             })
             .pipe(
               // The SDK session lives until this session closes it, not until the caller's scope ends.

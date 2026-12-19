@@ -191,6 +191,16 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
   Effect.scoped,
 );
 
+// Mirrors os.homedir() in the worker, which reads USERPROFILE on Windows and HOME elsewhere.
+function workerHomeDirectory(
+  environment: NodeJS.ProcessEnv | undefined,
+  platform: NodeJS.Platform,
+  fallback: string,
+): string {
+  const home = platform === "win32" ? environment?.USERPROFILE : environment?.HOME;
+  return home || fallback;
+}
+
 export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(function* (
   cursorSettings: CursorSettings,
   environment?: NodeJS.ProcessEnv,
@@ -236,8 +246,14 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
         new TextGenerationError({ operation, detail, cause });
+      const runInWorker = sdkRunner?.textGenerate;
+      const hostHome = yield* HostProcess.HomeDirectory;
+      const sandboxHome =
+        runInWorker !== undefined
+          ? workerHomeDirectory(environment, yield* HostProcess.Platform, hostHome)
+          : hostHome;
       // sandbox.json expands writable paths independently of settingSources; the public API cannot override it.
-      if (yield* fs.exists(`${yield* HostProcess.HomeDirectory}/.cursor/sandbox.json`)) {
+      if (yield* fs.exists(`${sandboxHome}/.cursor/sandbox.json`)) {
         return yield* new TextGenerationError({
           operation,
           detail:
@@ -252,7 +268,6 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getModels?.() ?? [],
         getSdkModels?.() ?? [],
       );
-      const runInWorker = sdkRunner?.textGenerate;
       let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
       if (runInWorker !== undefined) {
         executePrompt = runInWorker({
@@ -261,6 +276,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           model: resolvedModel,
           cwd,
           stateRoot,
+          ...(environment === undefined ? {} : { env: environment }),
         }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
       } else {
         const { Agent } = yield* Effect.try({

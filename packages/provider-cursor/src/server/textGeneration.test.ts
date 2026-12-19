@@ -37,8 +37,10 @@ vi.mock("./sdk.ts", () => ({
 }));
 
 let hasCustomPolicy = false;
+let customPolicyPaths: ReadonlySet<string> | undefined;
 const layerFs = FileSystem.layerNoop({
-  exists: () => Effect.succeed(hasCustomPolicy),
+  exists: (filePath) =>
+    Effect.succeed(customPolicyPaths ? customPolicyPaths.has(filePath) : hasCustomPolicy),
   makeTempDirectoryScoped: () => Effect.succeed("/isolated-text-generation"),
 });
 const layerTest = CursorSdk.layer.pipe(Layer.provideMerge(Layer.merge(layerFs, Path.layer)));
@@ -48,6 +50,7 @@ const cursorSettings = decodeCursorSettings({ enabled: true });
 
 beforeEach(() => {
   hasCustomPolicy = false;
+  customPolicyPaths = undefined;
   cursorSdkMock.create.mockReset();
   cursorSdkMock.send.mockReset();
   cursorSdkMock.create.mockImplementation(async (options) => {
@@ -326,9 +329,49 @@ describe("CursorTextGeneration", () => {
         },
       });
       expect(result.title).toBe("Worker title");
-      expect(textGenerate).toHaveBeenCalledOnce();
+      expect(textGenerate).toHaveBeenCalledWith(
+        expect.objectContaining({ env: { CURSOR_API_KEY: "test-cursor-key" } }),
+      );
       expect(cursorSdkMock.create).not.toHaveBeenCalled();
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "checks the worker instance home for custom sandbox.json before running in worker",
+    () =>
+      Effect.gen(function* () {
+        const workerHome = "/instance-home";
+        customPolicyPaths = new Set([`${workerHome}/.cursor/sandbox.json`]);
+        const textGenerate = vi.fn(() =>
+          Effect.succeed({
+            id: "run-worker-title",
+            status: "finished",
+            result: JSON.stringify({ title: "Should not run" }),
+          } satisfies RunResult),
+        );
+        const generation = yield* makeCursorTextGeneration(
+          cursorSettings,
+          { CURSOR_API_KEY: "test-cursor-key", HOME: workerHome, USERPROFILE: workerHome },
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            open: () => Effect.die("unused"),
+            assertComplete: Effect.void,
+            textGenerate,
+          },
+        );
+        const failure = yield* Effect.flip(
+          generation.generateThreadTitle({
+            cwd: "/real-workspace",
+            message: "Title",
+            modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
+          }),
+        );
+        expect(failure.detail).toContain("custom ~/.cursor/sandbox.json");
+        expect(textGenerate).not.toHaveBeenCalled();
+      }).pipe(Effect.provide(layerTest)),
   );
 });
