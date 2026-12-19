@@ -994,6 +994,7 @@ function FloatingBotAirFloatShell({
               threadRef={threadRef}
               open={open}
               desktopPanel={desktopPanel}
+              keepPlace
               optimisticMessages={optimisticMessages}
               working={status === "working" || status === "preparing"}
               onPruneOptimisticMessages={pruneOptimisticMessages}

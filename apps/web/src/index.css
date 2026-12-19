@@ -3213,4 +3213,52 @@ html[data-floating-bot-window="true"] body {
     padding-block: var(--floating-bot-feed-overscan);
     overflow-y: clip;
   }
+
+  /*
+   * In a pane of the main window the feed scrolls across the whole pane, its scrollbar at the
+   * pane's edge, and its bubbles keep to the chat's column, as wide as the composer below.
+   */
+  .floating-bot-feed[data-pane] {
+    --floating-bot-feed-overscan: 0px;
+    margin: 0;
+    padding: 0;
+    scrollbar-gutter: stable both-edges;
+
+    & > .floating-bot-feed-glide-clip > * {
+      box-sizing: content-box;
+      max-width: var(--chat-content-max-width);
+      margin-inline: auto;
+    }
+  }
+
+  /*
+   * There the islands lie on the pane's opaque surface, where glass has nothing to blur: they
+   * are plain cards, and the user's bubble takes the chat's message color.
+   */
+  .floating-bot-feed[data-pane] .floating-bot-glass-island {
+    background: var(--card);
+    border-color: var(--border);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
+
+    &.floating-bot-bubble-user {
+      background: var(--message-surface);
+      border-color: transparent;
+      box-shadow: none;
+    }
+
+    &.floating-bot-bubble-error {
+      background: color-mix(in srgb, var(--error) 10%, var(--card));
+      border-color: color-mix(in srgb, var(--error) 36%, transparent);
+    }
+
+    @media (prefers-contrast: more) {
+      &,
+      &.floating-bot-bubble-user,
+      &.floating-bot-bubble-error {
+        border-color: var(--contrast-foreground);
+      }
+    }
+  }
 }
