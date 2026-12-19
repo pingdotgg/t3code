@@ -62,6 +62,7 @@ function layer(input: {
   readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly fileSystem?: FileSystem.FileSystem;
+  readonly realGit?: boolean;
 }) {
   const provider = input.provider ?? makeProvider();
   const baseGitLayer = GitVcsDriver.layer.pipe(
@@ -87,7 +88,7 @@ function layer(input: {
         Effect.map(GitVcsDriver.GitVcsDriver, (base) =>
           GitVcsDriver.GitVcsDriver.of({
             ...base,
-            execute: () => Effect.succeed(processOutput()),
+            execute: input.realGit ? base.execute : () => Effect.succeed(processOutput()),
             invalidateRefs: () => Effect.void,
             ensureRemote: () => Effect.succeed("origin"),
             pushCurrentBranch: () =>
@@ -726,3 +727,35 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+it.effect("accepts a destination that is already a checkout of the same repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-existing-" });
+    const destinationPath = path.join(parent, "t3code");
+    yield* fs.makeDirectory(destinationPath);
+    const gitDir = path.join(destinationPath, ".git");
+    yield* fs.makeDirectory(path.join(gitDir, "objects"), { recursive: true });
+    yield* fs.makeDirectory(path.join(gitDir, "refs", "heads"), { recursive: true });
+    yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+    yield* fs.writeFileString(
+      path.join(gitDir, "config"),
+      `[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = ${CLONE_URLS.url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+    );
+    yield* fs.writeFileString(path.join(destinationPath, "README.md"), "hand-made checkout");
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const prepared = yield* service.prepareClone({
+        remoteUrl: CLONE_URLS.url,
+        destinationPath,
+      });
+      assert.strictEqual(prepared.destinationPath, destinationPath);
+    }).pipe(Effect.provide(layer({ realGit: true })));
+    assert.strictEqual(
+      yield* fs.readFileString(path.join(destinationPath, "README.md")),
+      "hand-made checkout",
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
