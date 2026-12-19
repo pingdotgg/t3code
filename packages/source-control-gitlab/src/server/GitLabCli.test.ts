@@ -326,6 +326,50 @@ layer("GitLabCli.layer", (it) => {
       }),
   );
 
+  // glab 1.110 and older read GITLAB_HOST only outside a checkout; inside one, `glab api` used
+  // whichever remote it preferred and read a merge request on gitlab.com from another host.
+  it.effect.each([
+    {
+      host: "gitlab.com",
+      args: ["api", "projects/group%2Fproject/merge_requests/7"],
+      expected: ["api", "--hostname", "gitlab.com", "projects/group%2Fproject/merge_requests/7"],
+    },
+    {
+      host: "https://GitLab.example.com/",
+      args: ["api", "graphql", "--method", "POST"],
+      expected: ["api", "--hostname", "gitlab.example.com", "graphql", "--method", "POST"],
+    },
+    {
+      host: "gitlab.example.com:8443",
+      args: ["api", "user"],
+      expected: ["api", "user"],
+    },
+    {
+      host: "gitlab.example.com",
+      args: ["api", "--hostname", "gitlab.example.com", "user"],
+      expected: ["api", "--hostname", "gitlab.example.com", "user"],
+    },
+    {
+      host: "gitlab.com",
+      args: ["mr", "view", "7", "--output", "json"],
+      expected: ["mr", "view", "7", "--output", "json"],
+    },
+  ])("names $host to glab api as --hostname, not only GITLAB_HOST", ({ host, args, expected }) =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
+
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* glab.execute({ cwd: "/repo", host, args });
+
+      expect(mockedRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          args: expected,
+          env: expect.objectContaining({ GITLAB_HOST: host }),
+        }),
+      );
+    }),
+  );
+
   it.effect.each([
     { remote: "git@gitlab.com:group/project.git", reference: "42", withheld: {} },
     {
