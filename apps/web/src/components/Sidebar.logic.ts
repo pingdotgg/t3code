@@ -17,6 +17,7 @@ import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests
 import * as React from "react";
 import { type M, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
@@ -1551,4 +1552,8 @@ export function threadGroupDestinations(input: {
     environmentLabel:
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
+}
+
+export function isPlatformModKey(event: { readonly metaKey: boolean; readonly ctrlKey: boolean }) {
+  return isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
 }
