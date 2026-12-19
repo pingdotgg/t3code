@@ -935,6 +935,51 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
+  it.effect.each([
+    { selected: "priority", shown: "default" },
+    { selected: "default", shown: "priority" },
+  ])(
+    "sends the tier the picker shows when a resumed turn drops the $selected override",
+    ({ selected, shown }) =>
+      Effect.gen(function* () {
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "resume-service-tier",
+          models: Effect.succeed<ReadonlyArray<ServerProviderModel>>([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: CODEX_TEST_MODEL_SELECTION.model,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "serviceTier",
+                    label: "Service Tier",
+                    type: "select",
+                    options: [
+                      { id: "default", label: "Standard" },
+                      { id: "priority", label: "Fast" },
+                    ],
+                    currentValue: shown,
+                  },
+                ],
+              },
+            },
+          ]),
+        });
+        yield* thread.turn("Start.", {
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            options: [{ id: "serviceTier", value: selected }],
+          },
+        });
+        yield* thread.resume();
+        yield* thread.turn("Continue.");
+        const starts = controller.requests().filter((request) => request.method === "turn/start");
+        assert.deepInclude(starts[0]?.params, { serviceTier: selected });
+        assert.deepInclude(starts[1]?.params, { serviceTier: shown });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
