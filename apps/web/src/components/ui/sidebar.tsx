@@ -1,7 +1,8 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
-import { T, useGT } from "gt-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { type M, T, useGT, useMessages } from "gt-react";
 import { PanelLeftCloseIcon, PanelLeftIcon } from "lucide-react";
 import * as React from "react";
 import { cn } from "~/lib/utils";
@@ -181,6 +182,7 @@ interface SidebarOpenState {
 function createSidebarOpenStore(
   defaultOpen: boolean,
   displayModes: boolean,
+  m: M,
   storageKey: string | undefined,
 ) {
   const initialMode = (readStoredSidebarOpen(storageKey) ?? defaultOpen) ? "expanded" : "closed";
@@ -206,7 +208,7 @@ function createSidebarOpenStore(
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
     }
-    if (next.open !== state.open && !isMobileViewport()) announceSidebarVisibility(next.open);
+    if (next.open !== state.open && !isMobileViewport()) announceSidebarVisibility(next.open, m);
     publish(next);
   };
   const setDisplayMode = (displayMode: SidebarDisplayMode) => {
@@ -288,8 +290,9 @@ function SidebarProvider({
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
+  const m = useStableCallback(useMessages());
   const [store] = React.useState(() =>
-    createSidebarOpenStore(defaultOpen, displayModes, storageKey),
+    createSidebarOpenStore(defaultOpen, displayModes, m, storageKey),
   );
   const { open, openMobile, displayMode, hoverEnabled, hoverOpen } = React.useSyncExternalStore(
     store.subscribe,

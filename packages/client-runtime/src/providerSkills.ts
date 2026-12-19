@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ProjectReadFileResult,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
@@ -11,8 +12,17 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
+import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
+
+export function providerSkillInstructions(
+  file: Pick<ProjectReadFileResult, "contents" | "exists" | "truncated">,
+): string | null {
+  if (file.exists === false || file.truncated) return null;
+  return maskMarkdownFrontmatter(file.contents).trim() || null;
+}
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
 
@@ -25,12 +35,16 @@ export function providerSkillSearchText(value: string | undefined): string {
   return value?.toLowerCase().normalize("NFC") ?? "";
 }
 
+function skillNameKey({ name }: { readonly name: string }) {
+  return providerSkillSearchText(name.trim());
+}
+
 export function dedupeProviderSkillsByName(
   skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSkill[] {
   const seenNames = new Set<string>();
   return skills.filter((skill) => {
-    const normalizedName = skill.name.trim().toLowerCase();
+    const normalizedName = skillNameKey(skill);
     if (seenNames.has(normalizedName)) {
       return false;
     }
@@ -72,10 +86,8 @@ export function getProviderSlashCommandsForSlashMenu(
     return slashCommands;
   }
 
-  const skillNames = new Set(
-    skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
-  );
-  return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
+  const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
+  return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
 }
 
 export function dedupeSlashMenuItems<
@@ -88,10 +100,10 @@ export function dedupeSlashMenuItems<
   const commands = new Set<string>();
   for (const item of items) {
     if (item.type === "provider-slash-command" && typeof item.command === "object") {
-      commands.add(item.command.name.trim().toLowerCase());
+      commands.add(skillNameKey(item.command));
     }
   }
-  return items.filter((item) => !item.skill || !commands.has(item.skill.name.trim().toLowerCase()));
+  return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
 }
 
 export function resolveProviderSkillSourceKind(
@@ -167,6 +179,28 @@ export function resolveProviderSkillsForCwd(
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
+/** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
+export type ProviderMentionSkill = Pick<ServerProviderSkill, "name"> &
+  Partial<Pick<ServerProviderSkill, "displayName" | "description" | "shortDescription" | "path">>;
+
+/**
+ * The skills sent messages show as chips. A provider that lists skills per folder has none before
+ * the folder's scan answers, so the names kept from its last scan stand in until then. Never offer
+ * these as commands: the folder's own skills and overrides are not known yet.
+ */
+export function resolveProviderMentionSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+  retained: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<ProviderMentionSkill> {
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (snapshot !== undefined) return snapshot.skills;
+  if (provider.skills.length > 0) return provider.skills;
+  return (
+    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
+  );
+}
+
 export function resolveProviderSlashCommandsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
@@ -200,8 +234,9 @@ const WORKSPACE_SNAPSHOT_MAX_ATTEMPTS = 3;
 
 export interface ProviderWorkspaceSnapshotRefreshState {
   /**
-   * When the last scan was requested. A request inside the TTL is not
-   * repeated, so a client clock ahead of the server's cannot loop rescans.
+   * When the last scan was requested. A request inside the TTL (the retry
+   * cooldown for a fallback snapshot) is not repeated, so a client clock
+   * ahead of the server's cannot loop rescans.
    */
   readonly requestedAt: number | null;
   /** A failed scan is not retried before this time. */
@@ -257,9 +292,16 @@ function planProviderWorkspaceSnapshotRefresh(
     hadSnapshot: hasSnapshot,
     snapshotPending: pending,
   };
+  // A fallback snapshot lists another directory's skills because this cwd's folder was missing.
+  // Nothing announces the folder's return, so the next checks ask again; the server answers
+  // from its cached scan while the folder is still gone.
+  const fallback =
+    snapshot?.fallbackCwd !== undefined && state.failedAttempts < WORKSPACE_SNAPSHOT_MAX_ATTEMPTS;
   const refresh =
-    (requestedAt === null || now - requestedAt >= PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS) &&
-    !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now) &&
+    (requestedAt === null ||
+      now - requestedAt >=
+        (fallback ? WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS : PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS)) &&
+    (fallback || !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now)) &&
     retryNotBefore === null;
   if (refresh) {
     return { state: { ...state, requestedAt: now }, refresh: true, recheckAt: null };

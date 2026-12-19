@@ -88,6 +88,9 @@ export const makeRemoteForkUpdate = Effect.fn("makeRemoteForkUpdate")(function* 
   return prepare;
 });
 
+export const isForkBuild =
+  typeof __T3CODE_BUILD_FORK__ !== "undefined" && Boolean(__T3CODE_BUILD_FORK__?.repository);
+
 export const remoteForkUpdate = Effect.gen(function* () {
   if (typeof __T3CODE_BUILD_FORK__ === "undefined" || !__T3CODE_BUILD_FORK__?.repository) return;
   const host = yield* forkUpdateHost;

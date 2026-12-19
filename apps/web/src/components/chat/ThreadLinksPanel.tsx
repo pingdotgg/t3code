@@ -1,4 +1,4 @@
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, PaperclipIcon, TicketIcon } from "lucide-react";
@@ -177,6 +177,7 @@ function ThreadLinkGroup(props: {
 
 function ThreadLinkCopyButton(props: { readonly url: string }) {
   const gt = useGT();
+  const m = useMessages();
   const ref = useRef<HTMLButtonElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     target: {
@@ -184,7 +185,7 @@ function ThreadLinkCopyButton(props: { readonly url: string }) {
       unavailableMessage: msg("Clipboard API is unavailable while copying link."),
       failureMessage: msg("Failed to copy link to the clipboard."),
     },
-    onError: (error) => showAnchoredCopyErrorToast(ref, error),
+    onError: (error) => showAnchoredCopyErrorToast(ref, error, m),
     timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
   });
   return (

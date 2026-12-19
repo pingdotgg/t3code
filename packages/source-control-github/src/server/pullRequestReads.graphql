@@ -53,6 +53,141 @@ fragment CheckContext on StatusCheckRollupContext {
   }
 }
 
+fragment RepositoryMergeMethods on Repository {
+  mergeCommitAllowed
+  squashMergeAllowed
+  rebaseMergeAllowed
+}
+
+fragment PullRequestLinearHistory on Ref {
+  refUpdateRule {
+    requiresLinearHistory
+  }
+}
+
+fragment PullRequestCoreFields on PullRequest {
+  number
+  title
+  url
+  body
+  state
+  isDraft
+  mergeable
+  mergeStateStatus
+  reviewDecision
+  additions
+  deletions
+  changedFiles
+  createdAt
+  updatedAt
+  mergedAt
+  mergeCommit {
+    oid
+  }
+  mergedBy {
+    login
+    avatarUrl
+    ... on User {
+      name
+    }
+  }
+  closedAt
+  headRefName
+  baseRefName
+  headRefOid
+  isCrossRepository
+  maintainerCanModify
+  headRepositoryOwner {
+    login
+  }
+  # The source branch's own repository and ref, which is what deleting the branch needs: write
+  # there, and a branch still to delete.
+  headRepository {
+    nameWithOwner
+    viewerPermission
+  }
+  headRef {
+    id
+  }
+  author {
+    login
+    avatarUrl
+    ... on User {
+      id
+      name
+    }
+  }
+  autoMergeRequest {
+    mergeMethod
+  }
+  # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
+  # can keep a green head. Only this event says it left without merging.
+  mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
+    @include(if: $mergeQueue) {
+    nodes {
+      ... on RemovedFromMergeQueueEvent {
+        id
+        createdAt
+        reason
+      }
+    }
+  }
+  isInMergeQueue
+  mergeQueueEntry {
+    state
+    position
+  }
+  viewerCanUpdate
+  viewerDidAuthor
+  viewerCanUpdateBranch
+  reviewRequests(first: $requestedReviewers) {
+    nodes {
+      requestedReviewer {
+        ... on User {
+          login
+          name
+        }
+        ... on Bot {
+          login
+        }
+        # A team's name and avatar are nullable differently from a person's, so they travel
+        # under their own aliases. `combinedSlug` is the `org/slug` a reviewer row shows.
+        ... on Team {
+          slug
+          combinedSlug
+          teamName: name
+          teamAvatarUrl: avatarUrl
+        }
+      }
+    }
+  }
+  labels(first: 100) {
+    nodes {
+      name
+      color
+      description
+    }
+  }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          state
+          contexts(first: 100) @include(if: $detailedChecks) {
+            nodes {
+              ...CheckContext
+            }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 # The detail of a pull request with the viewer's standing on it. Pull refs let the comparison
 # (`$headRef` is `refs/pull/<number>/head`) share this read without first resolving a fork branch.
 query PullRequestCore(
@@ -62,138 +197,80 @@ query PullRequestCore(
   $headRef: String!
   $required: Boolean!
   $requestedReviewers: Int!
+  $detailedChecks: Boolean!
   $mergeQueue: Boolean!
+  $branchRules: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
-    mergeCommitAllowed
-    squashMergeAllowed
-    rebaseMergeAllowed
+    ...RepositoryMergeMethods
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
-      number
-      title
-      url
-      body
-      state
-      isDraft
-      mergeable
-      mergeStateStatus
-      reviewDecision
-      additions
-      deletions
-      changedFiles
-      createdAt
-      updatedAt
-      mergedAt
-      mergeCommit {
-        oid
+      ...PullRequestCoreFields
+      stack @include(if: $branchRules) {
+        baseRefName
       }
-      mergedBy {
-        login
-        avatarUrl
-        ... on User {
-          name
+      baseRef {
+        compare(headRef: $headRef) {
+          behindBy
         }
-      }
-      closedAt
-      headRefName
-      baseRefName
-      headRefOid
-      isCrossRepository
-      maintainerCanModify
-      headRepositoryOwner {
-        login
-      }
-      # The source branch's own repository and ref, which is what deleting the branch needs: write
-      # there, and a branch still to delete.
-      headRepository {
-        nameWithOwner
-        viewerPermission
-      }
-      headRef {
-        id
-      }
-      author {
-        login
-        avatarUrl
-        ... on User {
-          id
-          name
+        rules(first: 100) @include(if: $branchRules) {
+          ...PullRequestMergeRules
         }
+        ...PullRequestLinearHistory @include(if: $branchRules)
       }
-      autoMergeRequest {
-        mergeMethod
-      }
-      # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
-      # can keep a green head. Only this event says it left without merging.
-      mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
-        @include(if: $mergeQueue) {
-        nodes {
-          ... on RemovedFromMergeQueueEvent {
-            id
-            createdAt
-            reason
-          }
-        }
-      }
-      isInMergeQueue
-      mergeQueueEntry {
-        state
-        position
-      }
-      viewerCanUpdate
-      viewerDidAuthor
-      viewerCanUpdateBranch
+    }
+  }
+}
+
+# GraphQL validates even skipped fields. GHES does not expose all of the cloud branch fields.
+query PullRequestCoreEnterprise(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+  $required: Boolean!
+  $requestedReviewers: Int!
+  $detailedChecks: Boolean!
+  $mergeQueue: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    viewerPermission
+    pullRequest(number: $number) {
+      ...PullRequestCoreFields
       baseRef {
         compare(headRef: $headRef) {
           behindBy
         }
       }
-      reviewRequests(first: $requestedReviewers) {
-        nodes {
-          requestedReviewer {
-            ... on User {
-              login
-              name
-            }
-            ... on Bot {
-              login
-            }
-            # A team's name and avatar are nullable differently from a person's, so they travel
-            # under their own aliases. `combinedSlug` is the `org/slug` a reviewer row shows.
-            ... on Team {
-              slug
-              combinedSlug
-              teamName: name
-              teamAvatarUrl: avatarUrl
-            }
-          }
-        }
+    }
+  }
+}
+
+fragment PullRequestMergeRules on RepositoryRuleConnection {
+  nodes {
+    type
+    parameters {
+      ... on PullRequestParameters {
+        allowedMergeMethods
       }
-      labels(first: 100) {
-        nodes {
-          name
-          color
-          description
-        }
-      }
-      commits(last: 1) {
-        nodes {
-          commit {
-            statusCheckRollup {
-              contexts(first: 100) {
-                nodes {
-                  ...CheckContext
-                }
-                pageInfo {
-                  hasNextPage
-                  endCursor
-                }
-              }
-            }
-          }
-        }
+    }
+  }
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+}
+
+query PullRequestBaseMergeRules($owner: String!, $name: String!, $ref: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    ref(qualifiedName: $ref) {
+      ...PullRequestLinearHistory
+      rules(first: 100, after: $after) {
+        ...PullRequestMergeRules
       }
     }
   }
@@ -421,12 +498,9 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
   }
 }
 
-# Core detail and write checks share one read of permissions and merge settings.
+# The lightweight permission check does not resolve merge methods.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    mergeCommitAllowed
-    squashMergeAllowed
-    rebaseMergeAllowed
     autoMergeAllowed
     viewerPermission
     pullRequest(number: $number) {
@@ -636,16 +710,55 @@ query PullRequestMergeMessage(
   }
 }
 
+fragment PullRequestActionFields on PullRequest {
+  id
+  headRefOid
+  baseRefName
+  isMergeQueueEnabled
+  isInMergeQueue
+  mergeStateStatus
+}
+
 # What `gh pr merge` and `gh pr update-branch` read before they act.
-query PullRequestActionState($owner: String!, $name: String!, $number: Int!, $headRef: String!) {
+query PullRequestActionState(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+  $branchRules: Boolean!
+) {
   repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
     autoMergeAllowed
     pullRequest(number: $number) {
-      id
-      headRefOid
-      isMergeQueueEnabled
-      isInMergeQueue
-      mergeStateStatus
+      ...PullRequestActionFields
+      stack @include(if: $branchRules) {
+        baseRefName
+      }
+      baseRef {
+        compare(headRef: $headRef) {
+          behindBy
+        }
+        rules(first: 100) @include(if: $branchRules) {
+          ...PullRequestMergeRules
+        }
+        ...PullRequestLinearHistory @include(if: $branchRules)
+      }
+    }
+  }
+}
+
+query PullRequestActionStateEnterprise(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    pullRequest(number: $number) {
+      ...PullRequestActionFields
       baseRef {
         compare(headRef: $headRef) {
           behindBy

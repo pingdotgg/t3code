@@ -91,12 +91,6 @@ const FORK_FEATURES = [
     ),
   },
   {
-    title: msg("Filter threads by environment"),
-    description: msg(
-      "Open the filter beside Search and select a computer by name. You can combine it with a project filter, or choose All environments to see threads across computers again.",
-    ),
-  },
-  {
     title: msg("Hover to reveal the sidebar"),
     description: msg(
       "Move the pointer to the left edge of the window and the sidebar slides in over the chat. It stays open over the project filter and hides when the pointer leaves both.",

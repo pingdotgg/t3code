@@ -180,6 +180,9 @@ export const make = Effect.gen(function* () {
         appendSeparator();
         hasInsertedDestructiveSeparator = true;
       }
+      if (!item.destructive) {
+        sectionStartedByExplicitSeparator = false;
+      }
 
       const itemOption: Electron.MenuItemConstructorOptions = {
         // Electron reads a single & as a mnemonic marker and drops it.

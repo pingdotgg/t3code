@@ -2,8 +2,8 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 import type { ResponseContextRecord, ScopedThreadRef } from "@t3tools/contracts";
 import { MessageId } from "@t3tools/contracts";
-import { responseContextRecord, responseContextReference } from "../../lib/composerContextRecords";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { responseContextRecord } from "../../lib/composerContextRecords";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import type { TimelineRow } from "./timelineRowContext";
@@ -45,7 +45,13 @@ export function TaskCardReply({
     });
     const sendAnswer = async () => {
       await send(
-        formatInlineContextReference(responseContextReference(record)) + " " + text,
+        formatComposerContextReference({
+          kind: "response",
+          contextId: record.contextId,
+          label: record.label,
+        }) +
+          " " +
+          text,
         record,
       );
       setSent(text);

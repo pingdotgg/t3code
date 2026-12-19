@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -12,8 +12,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuSeparator } from "../ui/menu";
-import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
+import { textDirection } from "~/textDirection";
 
 export interface SidebarThreadHeaderProps {
   threadFilters: ReactNode;
@@ -27,6 +26,7 @@ export interface SidebarThreadHeaderProps {
 
 interface SidebarThreadSearchProps {
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onSearchFocus: () => void;
   autoFocus?: boolean;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
@@ -39,6 +39,7 @@ interface SidebarThreadSearchProps {
 
 export function SidebarThreadSearch({
   searchInputRef,
+  onSearchFocus,
   autoFocus,
   searchQuery,
   onSearchQueryChange,
@@ -49,20 +50,22 @@ export function SidebarThreadSearch({
   onClearSearch,
 }: SidebarThreadSearchProps) {
   const gt = useGT();
-  const history = useSearchQueryHistoryStore();
-  const resultsVisible = isSearching && searchResultCount > 0;
+  const resultsVisible = searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
-  const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
+  const activeResultExists =
+    activeSearchResultIndex >= 0 && activeSearchResultIndex < searchResultCount;
   return (
     <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
       <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
       <SidebarInput
         ref={searchInputRef}
-        autoFocus={autoFocus}
         nativeInput
+        autoFocus={autoFocus}
         type="search"
+        dir={textDirection(searchQuery) ?? "auto"}
         value={searchQuery}
         onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
+        onFocus={onSearchFocus}
         onKeyDown={onSearchKeyDown}
         placeholder={gt({ context: "search field placeholder" })`Search`}
         aria-label={gt`Search threads`}
@@ -75,33 +78,6 @@ export function SidebarThreadSearch({
         }
         className="min-w-0 flex-1"
       />
-      {history.queries.length > 0 ? (
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
-            }
-          >
-            <HistoryIcon className="size-3" />
-          </MenuTrigger>
-          <MenuPopup align="end" finalFocus={searchInputRef}>
-            {history.queries.map((query) => (
-              <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
-                <MenuItemLabel>{query}</MenuItemLabel>
-              </MenuItem>
-            ))}
-            <MenuSeparator />
-            <MenuItem
-              onClick={() => {
-                onSearchQueryChange("");
-                history.clear();
-              }}
-            >
-              <MenuItemLabel>{gt`Clear search history`}</MenuItemLabel>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      ) : null}
       {isSearching ? (
         <Button
           type="button"
@@ -120,7 +96,6 @@ export function SidebarThreadSearch({
     </div>
   );
 }
-
 export function SidebarThreadHeader({
   threadFilters,
   threadSearch,

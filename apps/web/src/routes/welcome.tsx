@@ -8,7 +8,11 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentCatalogReady,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
 const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
@@ -39,7 +43,8 @@ function WelcomeRouteView() {
       ? Option.getOrUndefined(decodeEnvironmentId(hash.slice(hash.indexOf(":") + 1)))
       : undefined;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { environments, isReady } = useEnvironments();
+  const environments = useEnvironmentIdentities();
+  const isReady = useEnvironmentCatalogReady();
   // Trust the id only once the catalog has it.
   const waitingForCatalog =
     !isReady && (resumeEnvironmentId !== undefined || primaryEnvironmentId === null);
@@ -66,6 +71,11 @@ function WelcomeRouteView() {
         environmentId={environmentId}
         reviewProjects={reviewProjects}
         setupInstanceId={setupForEnvironment}
+        onCancel={
+          reviewProjects
+            ? () => void navigate({ to: "/settings/projects", replace: true })
+            : undefined
+        }
         onDone={async (projectRef) => {
           setDismissed(true);
           if (projectRef !== undefined) {

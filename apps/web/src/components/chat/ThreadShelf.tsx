@@ -1,4 +1,4 @@
-import { m } from "../../i18n/messages";
+import { getMessages } from "gt-react";
 import { T, msg, useGT } from "gt-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ChatImageAttachment, ScopedThreadRef } from "@t3tools/contracts";
@@ -8,7 +8,10 @@ import { useEffect, useState } from "react";
 
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { useComposerThreadDraft, type DraftId } from "../../composerDraftStore";
-import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
+import {
+  assistantCitationNavigation,
+  sideChatParentId,
+} from "../../lib/assistantCitationNavigation";
 import {
   resolveThreadDetailRef,
   useQuietThreadShell,
@@ -27,7 +30,9 @@ import { openExpandedImagePreview } from "./ExpandedImageDialog";
 
 function reportShelfWrite(saved: boolean) {
   if (!saved)
-    toastManager.add({ type: "error", title: m(msg("Could not save the shelf on this device")) });
+    void getMessages().then((m) =>
+      toastManager.add({ type: "error", title: m(msg("Could not save the shelf on this device")) }),
+    );
   return saved;
 }
 
@@ -97,7 +102,7 @@ export function ThreadShelf({
                 void navigate(
                   assistantCitationNavigation(
                     citation,
-                    citation.threadId === threadRef.threadId ? shell : null,
+                    citation.threadId === threadRef.threadId ? sideChatParentId(shell) : null,
                   ),
                 )
               }

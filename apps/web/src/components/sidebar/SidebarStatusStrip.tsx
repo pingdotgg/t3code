@@ -31,6 +31,7 @@ const STATUS_INDICATORS = {
     color: "text-info-foreground",
   },
   offline: { label: msg("Disconnected"), icon: CircleDotIcon, color: "text-muted-foreground" },
+  action: { label: msg("Action needed"), icon: CircleAlertIcon, color: "text-warning-foreground" },
   approval: {
     label: msg("Approval needed"),
     icon: CircleAlertIcon,

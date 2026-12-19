@@ -64,7 +64,12 @@ function Harness() {
       <div ref={setViewport} className="h-48 overflow-auto p-4">
         <p data-assistant-citation-source="reply-1">A useful passage worth keeping.</p>
       </div>
-      <AssistantSelectionToolbar viewport={viewport} threadRef={threadRef} onCite={() => true} />
+      <AssistantSelectionToolbar
+        isWorking={false}
+        viewport={viewport}
+        threadRef={threadRef}
+        onCite={() => true}
+      />
       <div className="w-72">
         <ThreadShelf threadRef={threadRef} />
       </div>

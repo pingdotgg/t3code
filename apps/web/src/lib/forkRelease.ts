@@ -1,5 +1,5 @@
-import { m, type MessageResolver } from "../i18n/messages";
-import { msg } from "gt-react";
+import { type MessageResolver } from "../i18n/messages";
+import { msg, getMessages, mSource } from "gt-react";
 import type { DesktopForkUpdateState } from "@t3tools/contracts";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { useSyncExternalStore } from "react";
@@ -106,6 +106,7 @@ function checkForkReleaseNow(): Promise<boolean> {
 
 export async function checkForkReleaseFromButton() {
   if (await checkForkReleaseNow()) return;
+  const m = await getMessages();
   toastManager.add({
     type: "error",
     title: m(msg("Could not check for updates")),
@@ -140,9 +141,10 @@ function replaceStaleDownload() {
 function refreshLocal() {
   const bridge = forkUpdateBridge();
   if (!canCheck || !bridge) return;
-  void bridge.getState().then((local) => {
+  void bridge.getState().then(async (local) => {
     applyLocal(local);
     if (local.status === "downloaded" && local.message && local.tag !== FORK_RELEASE_TAG) {
+      const m = await getMessages();
       toastManager.add({
         type: "error",
         title: m(msg`Installing ${{ tag: local.tag }} failed`),
@@ -225,6 +227,7 @@ async function downloadForkRelease(tag: string, discardPrevious = false) {
   const local = await download.catch(failedState(tag));
   applyLocal(local);
   if (local.status === "failed") {
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: m(msg("Update download failed")),
@@ -266,6 +269,7 @@ async function installForkRelease(tag: string) {
   const local = await bridge.install(tag).catch(failedState(tag));
   applyLocal(local);
   if (local.status === "failed") {
+    const m = await getMessages();
     toastManager.add({
       type: "error",
       title: m(msg("Update install failed")),
@@ -284,7 +288,7 @@ export function runForkUpdateAction(action: ForkUpdateAction) {
 
 export function forkUpdateActionLabel(
   action: ForkUpdateAction,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (action.kind) {
     case "check":
