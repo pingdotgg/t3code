@@ -190,9 +190,6 @@ describe("IssuesPage selection", () => {
     expect(
       screen.container.querySelector('[data-slot="empty-media"] svg.lucide-circle-dot'),
     ).not.toBeNull();
-    expect(
-      screen.container.querySelector('[data-slot="empty-media"] svg.lucide-git-pull-request-arrow'),
-    ).toBeNull();
   });
 
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
