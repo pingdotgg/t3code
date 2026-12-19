@@ -177,6 +177,16 @@ do {
   check(view.editor.accessibilityLabel == "Ask anything", "VoiceOver label: \(String(describing: view.editor.accessibilityLabel))")
 }
 
+// Typed text raises its baseline to stay centered with the plain UILabel placeholder.
+do {
+  let view = makeEditor("Ask anything")
+  view.setFontSize(16)
+  view.setLineHeight(23)
+  let expected = max(0, (23 - (view.editor.font ?? UIFont.systemFont(ofSize: 16)).lineHeight) / 2)
+  let offset = view.editor.attributedText.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat
+  check(offset.map { abs($0 - expected) < 0.01 } == true, "Rendered baselineOffset: \(String(describing: offset))")
+}
+
 // Cutting a chip is undoable: Undo restores the chip and tells the parent, Redo removes it again.
 // The parent echoes each edit with its re-derived chips; those echoes must not rebuild the text.
 do {
