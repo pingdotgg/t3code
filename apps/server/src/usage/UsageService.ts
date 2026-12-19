@@ -698,27 +698,23 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Check new models immediately. LiteLLM can publish rates after that first check, so
-  // retry on the next scan after an hour instead of fetching on every visit for custom models.
+  // LiteLLM can publish missing prices after the first lookup, so retry after an hour.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
     models: ReadonlySet<string>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs >= UNLISTED_RATES_TTL_MS) {
-      checkedUnlistedModels.clear();
-    }
+    // During a background refresh, only newly encountered models should wait for rates.
+    const retryDue =
+      !backgroundRatesRefreshRunning &&
+      ratesFetchedAtMs !== null &&
+      now - ratesFetchedAtMs >= UNLISTED_RATES_TTL_MS;
     const unlisted = [...models].filter(
-      (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
+      (model) => (retryDue || !checkedUnlistedModels.has(model)) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
-    // A running background refresh is this retry; forcing one would wait on its lock and stall the scan.
-    if (backgroundRatesRefreshRunning) {
-      for (const model of unlisted) checkedUnlistedModels.add(model);
-      return;
-    }
     yield* ensureRates(true);
-    // A failed fetch leaves the models unchecked, so a later scan tries again.
+    // Leave new models unchecked after a failed fetch so a later scan can retry.
     if (ratesFetchedAtMs === null || ratesLastFailedAtMs !== null) return;
     for (const model of unlisted) checkedUnlistedModels.add(model);
   });
