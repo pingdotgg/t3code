@@ -2,6 +2,7 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildReviewThreads,
   decodeCommentsJson,
   decodePipelineJson,
   decodePullRequestJson,
@@ -178,6 +179,34 @@ describe("decodeCommentsJson", () => {
     );
 
     expect(decoded.comments[0]).toMatchObject({ kind: "review-comment", path: "src/app.ts" });
+  });
+});
+
+describe("buildReviewThreads", () => {
+  const comment = (id: number, parent: number | null, path: string | null = null) => ({
+    id,
+    created_on: `2026-05-15T02:00:${String(id % 60).padStart(2, "0")}+00:00`,
+    parent: parent === null ? null : { id: parent },
+    inline: path === null ? null : { path, to: 3 },
+  });
+
+  it("files every reply under its root, through cycles that have no root", () => {
+    const threads = buildReviewThreads([
+      comment(4, 3),
+      comment(5, 3),
+      comment(1, null, "src/a.ts"),
+      comment(2, 1),
+      comment(3, 2),
+      comment(40, null, "src/b.ts"),
+      comment(41, 40),
+      comment(50, 51, "src/c.ts"),
+      comment(51, 50),
+    ]);
+
+    expect(threads.map((thread) => [thread.id, thread.comments.map(({ id }) => id)])).toEqual([
+      ["1", ["1", "2", "3", "4", "5"]],
+      ["40", ["40", "41"]],
+    ]);
   });
 });
 

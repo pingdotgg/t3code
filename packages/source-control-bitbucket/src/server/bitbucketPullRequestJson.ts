@@ -439,12 +439,27 @@ export function buildReviewThreads(
   comments: ReadonlyArray<BitbucketRawComment>,
 ): ReadonlyArray<PullRequestReviewThread> {
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
-  const rootOf = (comment: typeof RawCommentSchema.Type) => {
+  const parentOf = (comment: BitbucketRawComment) =>
+    comment.parent === null ? undefined : byId.get(comment.parent?.id ?? -1);
+  // Keyed by ancestor id only: ancestors come from byId, so a duplicate id never reads another
+  // comment's root. Only chains that end at a root are cached; a cycle keeps the bounded walk.
+  const rootByAncestorId = new Map<number, BitbucketRawComment>();
+  const rootOf = (comment: BitbucketRawComment) => {
+    const ancestors: Array<number> = [];
     let current = comment;
     for (let step = 0; step < byId.size; step += 1) {
-      const parent = current.parent === null ? undefined : byId.get(current.parent?.id ?? -1);
-      if (parent === undefined) return current;
+      const parent = parentOf(current);
+      if (parent === undefined) break;
+      const cached = rootByAncestorId.get(parent.id);
+      if (cached !== undefined) {
+        current = cached;
+        break;
+      }
+      ancestors.push(parent.id);
       current = parent;
+    }
+    if (parentOf(current) === undefined) {
+      for (const id of ancestors) rootByAncestorId.set(id, current);
     }
     return current;
   };
