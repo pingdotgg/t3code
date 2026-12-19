@@ -9156,6 +9156,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     readonly runId?: string;
     readonly skipTranscript?: boolean;
     readonly ambient?: boolean;
+    readonly parentTaskId?: string;
   }) =>
     F.taskStarted({
       taskId: input.taskId,
@@ -9169,6 +9170,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       ...(input.runId === undefined ? {} : { runId: input.runId }),
       ...(input.skipTranscript === undefined ? {} : { skipTranscript: input.skipTranscript }),
       ...(input.ambient === undefined ? {} : { ambient: input.ambient }),
+      ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
     });
 
   const subagentAssistant = (input: {
@@ -9588,10 +9590,50 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       assert.equal(outer?.status, "completed");
       assert.equal(nested?.status, "completed");
       assert.equal(nested?.parentNodeId, outer?.id);
+      const createdThreads = h.harness.eventsOf("app_thread.created");
+      const outerThread = createdThreads.find((e) => e.appThread.id === outer?.childThreadId);
+      const nestedThread = createdThreads.find((e) => e.appThread.id === nested?.childThreadId);
+      assert.equal(outerThread?.appThread.lineage.parentThreadId, h.threadId);
+      assert.equal(nestedThread?.appThread.lineage.parentThreadId, outer?.childThreadId);
+      assert.equal(
+        nestedThread?.appThread.lineage.rootThreadId,
+        outerThread?.appThread.lineage.rootThreadId,
+      );
       assert.deepEqual(
         subagentRouting(h.harness.events(), []).assistantTexts(outer?.childThreadId),
         ["OUTER_WORKING", "OUTER_DONE"],
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("parents a nested subagent by parent_task_id before its launch frame arrives", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Ask Outer to ask Inner.");
+      yield* h.claude.emitAll([
+        subagentStarted({ taskId: "task-outer", toolUseId: "toolu-outer", isBackgrounded: false }),
+        subagentStarted({
+          taskId: "task-inner",
+          toolUseId: "toolu-inner",
+          isBackgrounded: false,
+          spawnDepth: 2,
+          parentTaskId: "task-outer",
+        }),
+      ]);
+      const threadOf = Effect.fnUntraced(function* (taskId: string) {
+        const { subagent } = yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.nativeTaskRef?.nativeId === taskId,
+        );
+        return h.harness
+          .eventsOf("app_thread.created")
+          .find((e) => e.appThread.id === subagent.childThreadId)?.appThread;
+      });
+      const outer = yield* threadOf("task-outer");
+      const inner = yield* threadOf("task-inner");
+      assert.equal(outer?.lineage.parentThreadId, h.threadId);
+      assert.equal(inner?.lineage.parentThreadId, outer?.id);
+      assert.equal(inner?.lineage.rootThreadId, outer?.lineage.rootThreadId);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
