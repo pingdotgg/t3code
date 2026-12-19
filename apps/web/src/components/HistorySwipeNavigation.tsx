@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { cn, isMacPlatform } from "../lib/utils";
 import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../navigationHistory";
+import type { ProjectSwipe, ProjectSwipeSession } from "./sidebar/projectSwipe";
 
 const SWIPE_TRIGGER_DISTANCE = 120;
 // Movement needed before the gesture picks an axis; first events are often diagonal.
@@ -12,22 +13,11 @@ const SWIPE_AXIS_LOCK_DISTANCE = 8;
 const SWIPE_HORIZONTAL_DOMINANCE = 2;
 const SWIPE_DOMINANCE_DISTANCE = 30;
 const MOMENTUM_SAMPLE_SIZE = 5;
+const WHEEL_IDLE_MS = 200;
+// Electron can lose scroll-end. Give a native gesture room to pause before snapping it home.
+const NATIVE_SWIPE_IDLE_MS = 1000;
 
 type SwipeBounds = { left: number; top: number; width: number; height: number };
-type SwipeGesture =
-  | { kind: "pending"; path: EventTarget[]; y: number; sumX: number; sumY: number }
-  | {
-      kind: "tracking";
-      direction: HistoryDirection;
-      distance: number;
-      deltas: number[];
-      travelX: number;
-      travelY: number;
-      y: number;
-      bounds: SwipeBounds;
-    }
-  // Not a swipe, or one already decided: the rest of its events are ignored.
-  | { kind: "ignored" };
 type SwipeIndicatorState = {
   direction: HistoryDirection;
   progress: number;
@@ -43,55 +33,14 @@ function readMainContentBounds(): SwipeBounds {
   return { left, top, width, height };
 }
 
-// `event.target` stops at a shadow host; the composed path also reaches scrollers inside it.
-function hasHorizontalScroller(path: readonly EventTarget[]): boolean {
-  for (const element of path) {
-    if (!(element instanceof Element) || element.scrollWidth <= element.clientWidth) continue;
-    const { overflowX } = getComputedStyle(element);
-    if (overflowX !== "auto" && overflowX !== "scroll") continue;
-    return true;
-  }
-  return false;
-}
-
-function isVerticalScroll(travelX: number, travelY: number): boolean {
-  return (
-    travelX + travelY >= SWIPE_DOMINANCE_DISTANCE && travelX <= SWIPE_HORIZONTAL_DOMINANCE * travelY
-  );
-}
-
-function lockSwipeAxis(
-  pending: Extract<SwipeGesture, { kind: "pending" }>,
-): Exclude<SwipeGesture, { kind: "pending" }> {
-  const { path, sumX, sumY } = pending;
-  if (Math.abs(sumX) <= Math.abs(sumY) || isVerticalScroll(Math.abs(sumX), Math.abs(sumY))) {
-    return { kind: "ignored" };
-  }
-  // Preview contents can scroll in another document or on the server, outside this DOM.
-  if (
-    path.some(
-      (node) =>
-        node instanceof Element &&
-        node.matches(
-          '[role="dialog"], [role="alertdialog"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface]',
-        ),
-    )
-  ) {
-    return { kind: "ignored" };
-  }
-  if (hasHorizontalScroller(path)) return { kind: "ignored" };
-  const direction = sumX < 0 ? "back" : "forward";
-  if (!canNavigateHistory(direction)) return { kind: "ignored" };
-  return {
-    kind: "tracking",
-    direction,
-    distance: Math.abs(sumX),
-    deltas: [],
-    travelX: Math.abs(sumX),
-    travelY: Math.abs(sumY),
-    y: pending.y,
-    bounds: readMainContentBounds(),
-  };
+// The composed path reaches shadow scrollers. Preview documents may scroll outside this DOM.
+const SWIPE_EXCLUSIONS =
+  '[role="dialog"], [role="alertdialog"], [data-preview-panel-mode], [data-preview-viewport], [data-server-browser-surface]';
+function blocksSwipe(node: EventTarget) {
+  if (!(node instanceof Element)) return false;
+  if (node.matches(SWIPE_EXCLUSIONS)) return true;
+  if (node.scrollWidth <= node.clientWidth) return false;
+  return ["auto", "scroll"].includes(getComputedStyle(node).overflowX);
 }
 
 /**
@@ -110,81 +59,143 @@ export function isMomentumTail(deltas: readonly number[]): boolean {
 }
 
 /**
- * Two-finger horizontal trackpad swipes go back and forward, like a browser.
+ * Two-finger swipes switch sidebar projects or navigate history, based on where they start.
  * macOS only: on Windows and Linux a mouse tilt wheel is indistinguishable from a trackpad swipe.
  */
-export function HistorySwipeNavigation() {
+export function HistorySwipeNavigation({ sidebarSwipe }: { sidebarSwipe?: ProjectSwipeSession }) {
   const [swipe, setSwipe] = useState<SwipeIndicatorState | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
   useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
-    let gesture: SwipeGesture | null = null;
-    const hideIndicator = () =>
-      setSwipe((current) => (current === null ? null : { ...current, tracking: false }));
-    // The fingers lifted: navigate if the swipe went far enough, then ignore its momentum.
-    const release = () => {
-      if (gesture?.kind === "tracking" && gesture.distance >= SWIPE_TRIGGER_DISTANCE) {
-        navigateHistory(gesture.direction);
+    let native = false;
+    let pressed = false;
+    let idle: number | undefined;
+    let origin: { path: EventTarget[]; sidebar: boolean; y: number } | undefined;
+    let ignored = false;
+    let sign = 0;
+    const distance = { x: 0, y: 0 };
+    const travel = { x: 0, y: 0 };
+    let project: ProjectSwipe | null = null;
+    let history: Omit<SwipeIndicatorState, "progress"> | undefined;
+    const deltas: number[] = [];
+
+    function release(cancel = false, press?: PointerEvent) {
+      if (native) clearTimeout(idle);
+      const commit = !cancel && sign * distance.x >= SWIPE_TRIGGER_DISTANCE;
+      if (project) project.finish(commit, press);
+      if (history) {
+        if (commit) navigateHistory(history.direction);
+        setSwipe((current) => current && { ...current, tracking: false });
       }
-      gesture = { kind: "ignored" };
-      hideIndicator();
-    };
-    // Chromium brackets each trackpad scroll, momentum included, with these.
-    const unsubscribeScrollBegin = window.desktopBridge?.onTrackpadScrollBegin(() => {
-      if (gesture?.kind === "ignored") gesture = null;
+      project = null;
+      history = undefined;
+      ignored = true;
+    }
+    function end(cancel = false) {
+      clearTimeout(idle);
+      release(cancel);
+      native = ignored = false;
+      origin = undefined;
+      sign = distance.x = distance.y = 0;
+      deltas.length = 0;
+    }
+    function resetIdle() {
+      clearTimeout(idle);
+      if (!native || (origin?.sidebar && !ignored)) {
+        idle = window.setTimeout(onIdle, native ? NATIVE_SWIPE_IDLE_MS : WHEEL_IDLE_MS);
+      }
+    }
+    // A late first begin belongs to this swipe. A second begin replaces a lost end.
+    const offBegin = window.desktopBridge?.onTrackpadScrollBegin(() => {
+      if (native) end(true);
+      native = true;
+      resetIdle();
     });
-    const unsubscribeScrollEnd = window.desktopBridge?.onTrackpadScrollEnd(() => {
-      if (gesture?.kind === "tracking") release();
-      gesture = null;
-    });
-    const onWheel = (event: WheelEvent) => {
-      if (event.shiftKey) {
-        if (gesture?.kind === "tracking") hideIndicator();
-        gesture = { kind: "ignored" };
+    const offEnd = window.desktopBridge?.onTrackpadScrollEnd(end);
+    function onIdle() {
+      if (native) release();
+      else end(!origin?.sidebar);
+    }
+    function onWheel(event: WheelEvent) {
+      const startPath = origin?.path;
+      if (!origin) {
+        const path = event.composedPath();
+        const sidebar = path.some(
+          (el) => el instanceof Element && el.matches("[data-app-sidebar]"),
+        );
+        origin = { path, sidebar, y: event.clientY };
+        ignored = event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL;
+      }
+      const { sidebar } = origin;
+      if (native && ignored) return;
+      resetIdle();
+      const { deltaX: dx, deltaY: dy } = event;
+      const cancel =
+        event.shiftKey || event.ctrlKey || (sidebar && (pressed || event.buttons !== 0));
+      if (!dx && !dy) {
+        if (!native) end(cancel);
+        else if (sign) release(cancel);
         return;
       }
-      if (gesture === null) {
-        gesture =
-          event.ctrlKey || event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL
-            ? { kind: "ignored" }
-            : { kind: "pending", path: event.composedPath(), y: event.clientY, sumX: 0, sumY: 0 };
+      if (ignored) return;
+      if (cancel) return release(true);
+      travel.x = sign ? travel.x + Math.abs(dx) : Math.abs(distance.x + dx);
+      travel.y = sign ? travel.y + Math.abs(dy) : Math.abs(distance.y + dy);
+      const total = travel.x + travel.y;
+      if (total >= SWIPE_DOMINANCE_DISTANCE && travel.x <= SWIPE_HORIZONTAL_DOMINANCE * travel.y)
+        return release(true);
+      if (sign) {
+        deltas.push(sign * dx);
+        if (deltas.length > MOMENTUM_SAMPLE_SIZE) deltas.shift();
+        if (isMomentumTail(deltas)) return release();
       }
-      if (gesture.kind === "ignored") return;
-      if (gesture.kind === "pending") {
-        gesture.sumX += event.deltaX;
-        gesture.sumY += event.deltaY;
-        if (Math.abs(gesture.sumX) + Math.abs(gesture.sumY) < SWIPE_AXIS_LOCK_DISTANCE) return;
-        gesture = lockSwipeAxis({ ...gesture, path: [...gesture.path, ...event.composedPath()] });
-        if (gesture.kind === "ignored") return;
-      } else {
-        const delta = gesture.direction === "back" ? -event.deltaX : event.deltaX;
-        if (event.deltaX === 0 && event.deltaY === 0) return release();
-        gesture.travelX += Math.abs(event.deltaX);
-        gesture.travelY += Math.abs(event.deltaY);
-        if (isVerticalScroll(gesture.travelX, gesture.travelY)) {
-          gesture = { kind: "ignored" };
-          return hideIndicator();
-        }
-        gesture.deltas = [...gesture.deltas.slice(1 - MOMENTUM_SAMPLE_SIZE), delta];
-        if (isMomentumTail(gesture.deltas)) return release();
-        gesture.distance = Math.max(0, gesture.distance + delta);
+      distance.x += dx;
+      distance.y += dy;
+      if (!sign) {
+        if (total < SWIPE_AXIS_LOCK_DISTANCE) return;
+        if (travel.x <= travel.y) return release(true);
+        if (origin.path.some(blocksSwipe)) return release(true);
+        if (startPath && event.composedPath().some(blocksSwipe)) return release(true);
       }
-      setSwipe({
-        direction: gesture.direction,
-        progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
-        y: gesture.y,
-        bounds: gesture.bounds,
-        tracking: true,
-      });
-    };
-    window.addEventListener("wheel", onWheel, { capture: true, passive: true });
+      if (!sign || (sidebar && sign * distance.x < -SWIPE_AXIS_LOCK_DISTANCE)) {
+        project?.cancel();
+        deltas.length = 0;
+        sign = Math.sign(distance.x);
+        const direction = sign < 0 ? "back" : "forward";
+        if (sidebar) project = sidebarSwipe?.start(direction) ?? null;
+        else if (canNavigateHistory(direction))
+          history = { direction, y: origin.y, bounds: readMainContentBounds(), tracking: true };
+        if (!project && !history) return release(true);
+      }
+      if (project) return project.move(Math.max(0, distance.x * sign));
+      if (distance.x * sign < 0) distance.x = 0;
+      const progress = Math.min(1, Math.abs(distance.x) / SWIPE_TRIGGER_DISTANCE);
+      if (history) setSwipe({ ...history, progress });
+    }
+    const listeners = new AbortController();
+    const capture = { capture: true, passive: true, signal: listeners.signal };
+    function onPointer(e: Event) {
+      pressed = e.type === "pointerdown";
+      if (pressed && e instanceof PointerEvent) {
+        if (project) release(false, e);
+        else sidebarSwipe?.settle(e);
+      }
+      if (e.type === "blur") end(true);
+    }
+    for (const type of ["pointerdown", "pointerup", "pointercancel"])
+      window.addEventListener(type, onPointer, capture);
+    window.addEventListener("blur", onPointer, { signal: listeners.signal });
+    window.addEventListener("wheel", onWheel, capture);
     return () => {
-      unsubscribeScrollBegin?.();
-      unsubscribeScrollEnd?.();
-      window.removeEventListener("wheel", onWheel, { capture: true });
+      project?.cancel();
+      sidebarSwipe?.settle();
+      clearTimeout(idle);
+      offBegin?.();
+      offEnd?.();
+      listeners.abort();
     };
-  }, []);
+  }, [sidebarSwipe]);
 
   return swipe === null ? null : <SwipeIndicator {...swipe} />;
 }

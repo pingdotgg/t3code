@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../test/render";
+import { render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
@@ -34,6 +34,8 @@ describe("HistorySwipeNavigation", () => {
     ],
     ["scrolling at a scroller's left edge keeps the thread", "light", 0, -130, false],
     ["scrolling at a scroller's right edge keeps the thread", "light", 800, 130, false],
+    ["a body swipe crossing into the sidebar keeps history navigation", "body", 0, -130, true],
+    ["a gesture starting in the sidebar never falls through to history", "sidebar", 0, 130, false],
     ["scrolling over a preview panel keeps the thread", "preview-panel", 0, -130, false],
     ["scrolling over a desktop preview keeps the thread", "preview-viewport", 0, 130, false],
     ["scrolling over a streamed preview keeps the thread", "server-browser", 0, -130, false],
@@ -57,8 +59,11 @@ describe("HistorySwipeNavigation", () => {
     content.style.cssText = `height: 20px; width: ${noOverflow ? 100 : 1000}px`;
     viewport.scrollLeft = scrollLeft;
 
-    if (scroller === "closed-dialog") {
-      panel.setAttribute("role", "dialog");
+    if (scroller === "body" || scroller === "sidebar") panel.setAttribute("data-app-sidebar", "");
+    if (scroller === "body")
+      screen.container.dispatchEvent(new WheelEvent("wheel", { deltaX: -1, bubbles: true }));
+    if (scroller === "closed-dialog" || scroller === "sidebar") {
+      if (scroller === "closed-dialog") panel.setAttribute("role", "dialog");
       content.dispatchEvent(new WheelEvent("wheel", { deltaX: -1, bubbles: true, composed: true }));
       panel.remove();
       screen.container.appendChild(viewport);
@@ -77,6 +82,24 @@ describe("HistorySwipeNavigation", () => {
     expect(navigateHistory).toHaveBeenCalledTimes(navigates ? 1 : 0);
   });
 
+  it("keeps a rejected sidebar scroll out of history when native begin arrives late", async () => {
+    navigateHistory.mockReset();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const bridge = {
+      onTrackpadScrollBegin: vi.fn((_listener: () => void) => () => {}),
+      onTrackpadScrollEnd: vi.fn((_listener: () => void) => () => {}),
+    };
+    using _bridge = stubGlobal("desktopBridge", bridge);
+    await using screen = await render(<HistorySwipeNavigation />);
+    const sidebar = screen.container.appendChild(document.createElement("div"));
+    sidebar.setAttribute("data-app-sidebar", "");
+    sidebar.dispatchEvent(new WheelEvent("wheel", { deltaX: 10, deltaY: 90, bubbles: true }));
+    bridge.onTrackpadScrollBegin.mock.lastCall![0]();
+    swipe(screen.container, -130);
+    bridge.onTrackpadScrollEnd.mock.lastCall![0]();
+    expect(navigateHistory).not.toHaveBeenCalled();
+  });
+
   it("a horizontal mouse wheel tick off macOS keeps the thread", async () => {
     navigateHistory.mockReset();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -91,6 +114,13 @@ describe("HistorySwipeNavigation", () => {
 
   it.each([
     ["Shift-scroll keeps the thread", [[-130, true]]],
+    [
+      "Shift on the final wheel event cancels an armed swipe",
+      [
+        [-130, false],
+        [0, true],
+      ],
+    ],
     [
       "pressing Shift during a swipe cancels navigation",
       [

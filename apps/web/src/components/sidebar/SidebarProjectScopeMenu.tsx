@@ -70,6 +70,7 @@ export interface SidebarProjectScopeMenuProps {
   readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onChangeEnvironmentFilter: (next: ReadonlySet<EnvironmentId>) => void;
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
+  readonly iconGroups?: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
   readonly showProjectEnvironments: boolean;
@@ -92,6 +93,7 @@ export function SidebarProjectScopeMenu({
   onChangeEnvironmentFilter,
   scopeGroups,
   scopedProjectGroups,
+  iconGroups = scopedProjectGroups,
   projectScopeKeys,
   showProjectEnvironments,
   primaryEnvironmentId,
@@ -279,9 +281,10 @@ export function SidebarProjectScopeMenu({
           />
         }
       >
-        {scopedProjectGroups.length > 1 ? (
-          <span className="flex shrink-0">
-            {scopedProjectGroups.slice(0, 2).map((project, index) => (
+        <span className="relative flex size-6 shrink-0 overflow-clip">
+          <span data-project-swipe-icon="" className="flex size-full items-center justify-center">
+            {iconGroups.length === 0 && <ListFilterIcon className="size-4" />}
+            {iconGroups.slice(0, 2).map((project, index) => (
               <span
                 key={project.projectKey}
                 className={
@@ -291,25 +294,12 @@ export function SidebarProjectScopeMenu({
                 <ProjectFavicon
                   project={project}
                   fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                  className="size-3.5"
+                  className={iconGroups.length > 1 ? "size-3.5" : "size-4"}
                 />
               </span>
             ))}
           </span>
-        ) : scopedProjectGroups[0] ? (
-          <span className="flex shrink-0">
-            <ProjectFavicon
-              project={scopedProjectGroups[0]}
-              fallbackProjects={groupIconFallbacks(
-                scopedProjectGroups[0].memberProjects,
-                scopedProjectGroups[0],
-              )}
-              className="size-4"
-            />
-          </span>
-        ) : (
-          <ListFilterIcon className="size-4" />
-        )}
+        </span>
         {filtered ? (
           <span
             aria-hidden

@@ -32,6 +32,8 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
+import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { ProjectSwipeSession } from "./sidebar/projectSwipe";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -51,6 +53,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -83,6 +86,7 @@ vi.mock(import("../state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+tab", command: "thread.next" },
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
@@ -161,8 +165,7 @@ describe("sidebar header new thread", () => {
   });
 });
 
-it("hides and restores an environment's threads and drafts from the project picker", async () => {
-  using stack = new DisposableStack();
+function setupProjectPicker(stack: DisposableStack, extra = 0) {
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
@@ -179,13 +182,21 @@ it("hides and restores an environment's threads and drafts from the project pick
     { environmentId: remote.environmentId, label: "Studio" },
   ]);
   vi.mocked(useProjects).mockReturnValue([local, remote]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([
+  const threads = [
     threadShell(local.id, 0),
     { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
-  ]);
+    ...Array.from({ length: extra }, (_, i) => threadShell(local.id, 200 + i)),
+  ];
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
   stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
   stack.defer(() => vi.mocked(useProjects).mockRestore());
   stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  return { drafts, remote, threads };
+}
+
+it("hides and restores an environment's threads and drafts from the project picker", async () => {
+  using stack = new DisposableStack();
+  const { drafts, remote } = setupProjectPicker(stack);
   const draftId = DraftId.make("studio-draft");
   drafts.setProjectDraftThreadId(scopeProjectRef(remote.environmentId, remote.id), draftId, {
     threadId: ThreadId.make("studio-thread"),
@@ -210,6 +221,282 @@ it("hides and restores an environment's threads and drafts from the project pick
   await page.getByRole("checkbox", { name: "All environments" }).click();
   await expect.element(remoteThread).toBeInTheDocument();
   await expect.element(draft).toBeInTheDocument();
+});
+
+it("tracks sidebar swipes through cancellation, reversal, grouping and an immediate thread click", async () => {
+  using stack = new DisposableStack();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const { threads } = setupProjectPicker(stack, 59);
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  stack.defer(() => vi.mocked(useEnvironmentScope).mockRestore());
+  const first = threads[0]!;
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    { ...first, pinnedAt: first.createdAt },
+    ...threads.slice(1),
+  ]);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        first.environmentId,
+        { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+  stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+  const bridge = {
+    getClientSettings: async () => DEFAULT_CLIENT_SETTINGS,
+    onTrackpadScrollBegin: vi.fn((_listener: () => void) => () => {}),
+    onTrackpadScrollEnd: vi.fn((_listener: () => void) => () => {}),
+  };
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const sidebarSwipe = new ProjectSwipeSession();
+  const root = createRootRoute({
+    component: () => (
+      <SidebarProvider data-app-sidebar="" className="h-96 min-h-0 w-[420px] flex-col">
+        <Sidebar sidebarSwipe={sidebarSwipe} routeReveal={routeReveal} />
+        <HistorySwipeNavigation sidebarSwipe={sidebarSwipe} />
+      </SidebarProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/remote/thread-1"] }),
+  });
+  // Traversal needs the live route params during a swipe.
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const [begin] = bridge.onTrackpadScrollBegin.mock.lastCall!;
+  const [end] = bridge.onTrackpadScrollEnd.mock.lastCall!;
+  const list = screen.container.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+  const icon = screen.container.querySelector<HTMLElement>("[data-project-swipe-icon]")!;
+  const panel = list.parentElement!;
+  const outgoing = (node: HTMLElement) => node.parentElement!.lastElementChild as HTMLElement;
+  const rows = (node: Element) => node.querySelectorAll("[data-thread-item]").length;
+  const scope = () => useUiStateStore.getState().sidebarProjectScopeKeys;
+  const wheel = (deltaX: number, deltaY = 0) =>
+    list.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, bubbles: true }));
+  const swipe = async (distance: number, projects: number) => {
+    wheel(distance);
+    await act(end);
+    await vi.waitFor(() => expect(list.inert).toBe(false));
+    expect(scope()).toHaveLength(projects);
+  };
+  const settled = async (thread: number) => {
+    await vi.waitFor(() => expect(list.inert).toBe(false));
+    expect(list.textContent).toContain(`Thread ${thread}`);
+    for (const node of [list, icon]) {
+      const parent = node.parentElement!;
+      expect(node.style).toMatchObject({ translate: "", opacity: "" });
+      expect(node.getBoundingClientRect().left).toBe(parent.getBoundingClientRect().left);
+      expect(parent.childElementCount).toBe(1);
+    }
+  };
+  const bounce = async (direction: -1 | 1) => {
+    const before = scope();
+    begin();
+    wheel(direction * 1200);
+    const offset = -direction * parseFloat(list.style.translate);
+    expect(offset).to.be.above(0).and.below(6);
+    end();
+    for (const node of [list, icon]) {
+      const { left, width } = node.parentElement!.getBoundingClientRect();
+      node.getAnimations()[0]!.currentTime = 80;
+      const shift = direction * (left - node.getBoundingClientRect().left);
+      const percent = (100 * shift) / width;
+      expect(percent).to.be.above(0).and.below(offset);
+    }
+    expect(scope()).toEqual(before);
+    await settled(1);
+  };
+  const loseEnd = async (distance: number, lateBegin = false) => {
+    using _timers = fakeTimers();
+    wheel(distance);
+    if (lateBegin) begin();
+    expect(list.style.translate).not.toBe("");
+    await act(() => vi.advanceTimersByTime(lateBegin ? 1100 : 250));
+    expect(panel.childElementCount).toBe(2);
+    expect(outgoing(list).textContent).toContain("Thread 1");
+  };
+  wheel(10, 90);
+  expect(list.inert).toBe(false);
+  end();
+  {
+    const media = window.matchMedia.bind(window);
+    using _motion = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        media(query === "(prefers-reduced-motion: reduce)" ? "all" : query),
+      );
+    begin();
+    wheel(-40);
+    wheel(180);
+    await act(end);
+    expect(scope()).toHaveLength(1);
+    await swipe(-140, 0);
+  }
+  await bounce(-1);
+  wheel(100);
+  expect(scope()).toEqual([]);
+  expect(panel.childElementCount).toBe(2);
+  expect(rows(list)).toBeLessThan(60);
+  expect(rows(outgoing(list))).toBeLessThan(61);
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  expect(outgoing(icon).style.translate).toBe(outgoing(list).style.translate);
+  expect(outgoing(list).style.translate).not.toBe("");
+  expect(list.textContent).toContain("Thread 0");
+  expect(list.textContent).not.toContain("Thread 1");
+  await act(end);
+  await loseEnd(70);
+  await settled(1);
+  expect(rows(list)).toBe(61);
+  expect(scope()).toEqual([]);
+  list.scrollTop = Math.floor(list.scrollHeight / 2);
+  const top = list.scrollTop;
+  const centerRow = (element: Element) => {
+    const { top, height } = element.getBoundingClientRect();
+    const middle = top + height / 2;
+    return [...element.querySelectorAll<HTMLElement>("[data-thread-item]")].find(
+      (row) => row.getBoundingClientRect().bottom >= middle,
+    )?.dataset.threadItem;
+  };
+  const center = centerRow(list);
+  expect(center).toBeTruthy();
+  const focusedRow = () =>
+    list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(center!)}"]`)!;
+  focusedRow().focus({ preventScroll: true });
+  begin();
+  wheel(80);
+  expect(rows(outgoing(list))).toBeLessThan(20);
+  expect(centerRow(outgoing(list))).toBe(center);
+  await act(end);
+  await settled(1);
+  expect(list.scrollTop).toBe(top);
+  expect(centerRow(list)).toBe(center);
+  expect(document.activeElement).toBe(focusedRow());
+  list.scrollTop = 0;
+  // A new native begin cancels a gesture whose end never arrived.
+  begin();
+  wheel(140);
+  begin();
+  expect(scope()).toEqual([]);
+  {
+    using _timers = fakeTimers();
+    wheel(80);
+    await act(() => vi.advanceTimersByTime(350));
+    await swipe(list.clientWidth - 80, 1);
+  }
+  await vi.waitFor(() => expect(rows(list)).toBe(60));
+  await settled(0);
+  // Rows restored beyond the preview are immediately interactive.
+  const tail = list.querySelectorAll<HTMLElement>("[data-thread-item]").item(30);
+  expect(tail.getAnimations()).toHaveLength(0);
+  await userEvent.click(tail.querySelector("[data-sidebar-row]")!);
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-229"));
+  list.scrollTop = 0;
+  begin();
+  wheel(60);
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-230"));
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-231"));
+  await userEvent.keyboard("{Meta>}2{/Meta}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-200"));
+  await swipe(-200, 0);
+  await swipe(140, 1);
+  await screen.getByRole("combobox", { name: "Projects: web" }).click();
+  await userEvent.click(page.getByText("api", { exact: true }).first(), { modifiers: ["Shift"] });
+  await userEvent.keyboard("{Escape}");
+  expect(scope()).toHaveLength(2);
+  await swipe(-140, 0);
+  await swipe(140, 2);
+  await screen.getByRole("combobox", { name: "Projects: web, api" }).click();
+  await page.getByText("All projects", { exact: true }).click();
+  wheel(140);
+  end();
+  await swipe(140, 1);
+  expect(list.textContent).toContain("Thread 1");
+  await bounce(1);
+  await loseEnd(-list.clientWidth + 12, true);
+  await settled(0);
+  wheel(-30);
+  expect(list.inert).toBe(false);
+
+  // Start another gesture while the mouse button is still down.
+  panel.addEventListener(
+    "pointerdown",
+    () => {
+      end();
+      begin();
+      wheel(-26);
+    },
+    true,
+  );
+  const press = async (
+    distance: number,
+    side: "incoming" | "outgoing",
+    phase: "dragging" | "settling",
+    action?: "select" | "unpin",
+  ) => {
+    // Browser automation can take longer than the idle timeout to position the pointer.
+    using _timers = fakeTimers();
+    const from = list.textContent!.includes("Thread 0") ? 0 : 1;
+    const direction = from === 0 ? 1 : -1;
+    const expected = side === "incoming" ? 1 - from : from;
+    const selection = useThreadSelectionStore.getState();
+    if (action === "select") await act(() => selection.toggleThread("local:thread-200"));
+    begin();
+    wheel(-direction * 40);
+    wheel(direction * (distance + 40));
+    if (phase === "settling") {
+      end();
+      for (const layer of [list, outgoing(list)]) {
+        const animation = layer.getAnimations()[0]!;
+        animation.pause();
+        animation.currentTime = 32;
+      }
+    }
+    const visible = side === "incoming" ? list : outgoing(list);
+    const row = visible.querySelector("[data-sidebar-row]")!;
+    expect(row.textContent).toContain(`Thread ${expected}`);
+    const bounds = panel.getBoundingClientRect();
+    const selector =
+      action === "unpin" ? 'button[aria-label="Unpin thread"]' : "[data-sidebar-row]";
+    const rect = visible.querySelector(selector)!.getBoundingClientRect();
+    const x = (Math.max(rect.left, bounds.left) + Math.min(rect.right, bounds.right)) / 2;
+    const y = rect.top + rect.height / 2;
+    const click = vi.fn<(event: MouseEvent) => void>();
+    panel.addEventListener("click", click, { capture: true, once: true });
+    await userEvent.click(panel, {
+      modifiers: action === "select" ? ["Meta"] : [],
+      position: { x: x - bounds.left, y: y - bounds.top },
+    });
+    const event = click.mock.calls[0]![0];
+    expect(event.isTrusted).toBe(true);
+    expect(event.target).toBe(list.querySelector(selector));
+    if (action === "select") {
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set(["local:thread-200", "local:thread-0"]),
+      );
+      await act(selection.clearSelection);
+    }
+    expect(list.inert).toBe(false);
+    await settled(expected);
+    if (action) return end();
+    const path = expected ? "/remote/thread-1" : "/local/thread-0";
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(path));
+    end();
+  };
+  await press(124, "outgoing", "settling", "select");
+  await press(10, "outgoing", "dragging", "unpin");
+  // Either side can still be visible just below or above the 120px commit threshold.
+  for (const phase of ["dragging", "settling"] as const) {
+    for (const distance of [116, 124]) {
+      await press(distance, "outgoing", phase);
+      await press(distance, "incoming", phase);
+    }
+  }
 });
 
 it("offers a way back when the environment filter hides every thread", async () => {

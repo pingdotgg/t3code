@@ -109,11 +109,11 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   }
 
   return {
-    update() {
+    update(scopeChanged = false) {
       const next = readTops(list);
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
-      const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
+      const ownMove = scopeChanged || tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
       for (const [row, top] of next) {
         const previous = tops.get(row);
         if (previous === top) continue;
