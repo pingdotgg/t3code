@@ -12,7 +12,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { useState, type ElementType, type ReactNode } from "react";
 import type {
   EnvironmentId,
   IssueTrackerConnection,
@@ -51,10 +51,21 @@ const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
  * environment's projects to the tracker's scopes so their issues list beside the git
  * host's. Generic over the trackers the server reports; nothing here names Linear but its icon.
  */
-export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function IssueTrackerSettings({
+  environmentId,
+  titleSuffix,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly titleSuffix?: ReactNode;
+}) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const title = gt`Issue trackers`;
+  const title = (
+    <>
+      {gt`Issue trackers`}
+      {titleSuffix}
+    </>
+  );
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
