@@ -368,6 +368,8 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      /** What an automatic host refresh sends: the `linkedAt` it last saw. */
+      readonly expectedLinkedAt?: () => string;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
@@ -414,6 +416,7 @@ export const User = {
             notificationsEnabled: options?.notificationsEnabled ?? true,
             liveActivitiesEnabled: options?.liveActivitiesEnabled ?? true,
             managedTunnelsEnabled: options?.managedTunnelsEnabled ?? true,
+            ...(options?.expectedLinkedAt ? { expectedLinkedAt: options.expectedLinkedAt() } : {}),
           }),
         });
         if (res.status === 200) {
@@ -436,6 +439,7 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      readonly expectedLinkedAt?: () => string;
     },
   ): ReadonlyArray<Runner.StoryStep> => [
     User.startLink(user, options),
@@ -444,11 +448,19 @@ export const User = {
     ok(),
   ],
 
-  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+  /** `linkedAt` is the link the client saw, read when the step runs. */
+  unlink: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly linkedAt?: () => string },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}`, {
+        const query = options?.linkedAt
+          ? `?${new URLSearchParams({ linkedAt: options.linkedAt() })}`
+          : "";
+        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}${query}`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),

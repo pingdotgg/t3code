@@ -444,7 +444,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
 /**
  * Prints the local disconnect outcome, then whether the relay record was revoked.
  * A missing CLI login or a failed relay DELETE leaves that record registered, so
- * those outcomes warn to deregister it from the T3 Connect account page.
+ * those outcomes warn to remove it from T3 Connect by hand.
  */
 const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_results")(
   function* (input: {
@@ -481,11 +481,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.`,
+          : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or choose Remove from T3 Connect for it in Settings → Environments on another device.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        `The relay-side environment record was not revoked.\nDeregister it from the T3 Connect page of your T3 account, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
+        `The relay-side environment record was not revoked.\nChoose Remove from T3 Connect for it in Settings → Environments on another device, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -616,10 +616,19 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   }
 
   const identity = yield* authorizeCli(options);
-  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  // A link the account removed is replaced now, or startup would only find it removed. A failed
+  // check fails the command, so the user retries instead of losing the request.
+  const token = yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+  yield* CliState.checkStoredCloudLink({
+    relayUrl: yield* relayUrlConfig,
+    accessToken: Option.getOrUndefined(token)?.accessToken,
+    environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
+  });
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
   }
+  // Recorded only once the check passed, so a failed one leaves the previous choice.
+  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   if (publishOnly) {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));

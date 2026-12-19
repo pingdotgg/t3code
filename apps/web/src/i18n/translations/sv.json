@@ -2924,6 +2924,20 @@
   "da5aa1c1c5cb3638": ["Anslutningsprofilen ", ["connectionId"], " är ingen SSH-anslutning."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Fjärrlänk",
+  "9c8c6811368395d5": ["Ta bort ", ["name"], " från ", ["connect"], "?"],
+  "c475a1a0fed1c818": [
+    "Dina enheter slutar ansluta till den via ",
+    ["connect"],
+    ", även vägar som skapats med ”Parkoppla direkt”. Anslutningar som lagts till utan ",
+    ["connect"],
+    " finns kvar. Länka den igen från den datorn för att lägga till den igen."
+  ],
+  "e7eff32c7dfaf382": ["Det går inte att ta bort ", ["name"], " just nu"],
+  "d8a9bc6222585f1c": [
+    "Vi kunde inte kontrollera din ",
+    ["connect"],
+    "-lista. Logga in eller anslut igen och försök sedan på nytt. Stäng av den för att sluta använda den här."
+  ],
   "8e52844c1ee827e5": ["Anslutningen till ", ["host"], " misslyckades oväntat."],
   "29896686c8f8f380": [["host"], " svarade inte när anslutningen konfigurerades."],
   "9d272cd97e977ff6": [["host"], " svarade inte på en hälsokontroll av anslutningen."],
@@ -2994,7 +3008,7 @@
   "c0f95819f7b40c4a": "Reläet avvisade den autentiserade begäran.",
   "d97bd3895f42af39": "Reläet avvisade ett utgånget bevis för miljölänken.",
   "ef1c3cc4ca798ef0": ["Reläet avvisade beviset för miljölänken (", ["reason"], ")."],
-  "f1d9007e232392b0": "Reläet har ingen aktiv länk för den här miljön. Om den avregistrerades från T3 Connect, länka den igen på den datorn.",
+  "7ad9e8a50364487b": "Reläet har ingen aktiv länk för den här miljön. Om den togs bort från T3 Connect, länka den igen på den datorn.",
   "8589743dd6d95593": "Miljöns T3 Connect-tunnel håller fortfarande på att konfigureras.",
   "7ce2293d65777d54": "Den här miljön är bara länkad för att publicera agentaktivitet, så den kan inte ta emot anslutningar. Öppna Inställningar > Delning och åtkomst på den datorn och aktivera T3 Connect.",
   "0185144978496216": ["Reläet avvisade miljöns anslutningsbegäran (", ["reason"], ")."],
@@ -3087,7 +3101,7 @@
   "6901989f53524711": "Kunde inte hämta sessionstoken för T3 Connect.",
   "33a1468c910c1c59": "Tidsgränsen nåddes när sessionstoken för T3 Connect skulle hämtas.",
   "8d8c6560ae7c6983": "Sessionstoken för T3 Connect är inte tillgänglig.",
-  "5dcd1920bf4390e5": "Logga in på T3 Connect innan du avregistrerar en miljö.",
+  "b0fcc4f570849096": "Logga in på T3 Connect innan du tar bort en miljö från det.",
   "90eecee7de5a621f": "Logga in på T3 Connect innan du länkar T3 Chat.",
   "165d0f587b040a74": "Logga in på T3 Connect innan du tar bort länken till T3 Chat.",
   "4ab74e5b04bcbbdb": "Logga in på T3 Connect innan du läser in reläets data.",
@@ -11709,37 +11723,6 @@
   "fe4e834cd36123fe": "Inga mobilklienter",
   "3260726e13a6882b": "Installera T3 Code på telefonen och logga in på T3 Connect för att få push-aviseringar och liveaktiviteter.",
   "de111af2fe5653a6": "Kunde inte läsa in mobilklienter",
-  "789f6d23627d33da": "T3 Connect-inställningar",
-  "095fd3460c161958": "Den finns inte längre på ditt T3 Connect-konto.",
-  "fba00de8e861f8c1": "T3 Connect-inställningar",
-  "9bcc27e193d36027": [
-    "Ta bort ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " från den här enheten?"
-  ],
-  "e4881cc289fa945c": "Det här glömmer dess parkoppling, autentiseringsuppgifter och cachade trådar här.",
-  "eb464eca3db75e1b": [
-    "Den finns kvar på ditt T3 Connect-konto och behåller sin värdplats. Avregistrera den under",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att frigöra den."
-  ],
-  "2addce828118b02b": [
-    "Det här ändrar inte ditt T3 Connect-konto. Använd",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att avregistrera den där."
-  ],
-  "3bd17825c03a079e": "Ta bort från den här enheten",
   "16a86ee8ddca9ea4": [
     "Länka ett betalt T3 Chat-konto för fler T3 Connect-tunnlar: upp till ",
     ["pro"],
@@ -11809,25 +11792,7 @@
   "94faa9bf76c95da8": ["Länkad ", ["date"]],
   "d72c13c30407b66f": "Hanterad tunnel",
   "e05efae41456075d": "Endast aktivitetspublicering",
-  "0f5ad7a7eada5770": ["Bekräfta avregistrering av ", ["environment"]],
-  "531e92cd18322177": "Avregistrerar…",
-  "69ab232e17f6e4b2": "Avregistrera",
-  "5edb5dd2581f34f0": "Servern avregistrerades",
-  "e9942aa9c39c7e16": "Åtkomsten till T3 Connect återkallades och en värdplats är nu ledig.",
-  "899d14ca4313cbfc": "Kunde inte avregistrera servern.",
-  "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "e8205a3b0f0edb04": "Miljöer som är registrerade på ditt konto. Anslutningar på den här enheten hanteras i Inställningar.",
-  "1ff145de35f3d3d2": "Avregistrera",
-  "f46ef5a6005bb954": "Avregistrera server",
-  "1e7a0f55656d5f9e": [
-    "”",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” tas bort från det här kontot."
-  ],
-  "f5dfd8cd69fc27fd": "Åtkomsten till T3 Connect återkallas, eventuella hanterade tunnlar tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte.",
   "7364ee75aca1673d": "Uppgradera på T3 Chat",
   "aba7671e39196e96": "Kunde inte läsa in T3 Connect-miljöer",
   "6e9c36110fff2893": "Läser in miljöer…",
@@ -11925,7 +11890,7 @@
   "40dbbd6107c419b3": "T3 Connect-tunnlar som används",
   "be7772d0ebb06b2d": "Byt till Tailscale eller få fler tunnlar genom att länka ditt T3 Chat-abonnemang (förlåt!)",
   "a774184c3c531c9b": "Byt till Tailscale eller få fler tunnlar genom att uppgradera ditt T3 Chat-abonnemang (förlåt!)",
-  "a9a310f1ecb28055": "Byt till Tailscale eller avregistrera en miljö som du inte längre använder (förlåt!)",
+  "51223fdfb9c37642": "Byt till Tailscale eller ta bort en miljö som du inte längre använder från T3 Connect (förlåt!)",
   "2e8204f5adb9ab51": "Länka T3 Chat",
   "15d0b952ce2b6cf7": "Hantera tunnlar",
   "2851d4a61427a90d": "Du har slut på tunnlar (de kostar oss pengar).",
@@ -16490,6 +16455,11 @@
   "1ef62094cb3f667b": "Kunde inte stänga av backenden",
   "5323bc0a3c5da090": "Det gick inte att ta bort backenden.",
   "530b136a993dd25b": "Kunde inte ta bort backenden",
+  "80fa6f533268c3d4": [["label"], " togs bort från T3 Connect"],
+  "2b6d1073befa289f": "Listan var inaktuell",
+  "ec84504f45b237d4": [["label"], " har redan tagits bort eller länkats igen."],
+  "f960d1109854dc04": ["Det gick inte att ta bort ", ["label"], " från T3 Connect"],
+  "01a9e24e85cacf1b": "Kontrollera listan och försök igen om den fortfarande finns där.",
   "8ddea165459c1f2a": [
     "Ta bort ",
     ["environment"],
@@ -17255,6 +17225,7 @@
   "dffcdfb797dc8a95": ["Alternativ för ", ["name"]],
   "0a50dcfccedd6ac3": "Anslut till en miljö för att rensa profildata",
   "f0d321812ac7d718": "Tar bort…",
+  "de76b2dd9e6dd678": "Ta bort från T3 Connect",
   "f49e36698fbde6b1": "Ta bort profil",
   "f63f7adfba08c279": "Kunde inte öppna Systeminställningar",
   "973682dea38b30bc": "Öppna Integritet och säkerhet → Full skivåtkomst manuellt.",
@@ -18564,6 +18535,7 @@
   "257f2edb4e1d924d": "Slå på",
   "587680cf8c576047": ["Fler åtgärder för ", ["label"]],
   "72d9ee76f49fdc3f": "Dölj rutter",
+  "1b3a43c4aa01dc3b": "Ta bort från T3 Connect…",
   "ef20582ba8216c2d": "Ta bort från den här enheten…",
   "aaa7548f8f1caed4": [
     "Tunneln är ansluten. Ge denna URL till en molnbaserad agent, till exempel ChatGPT: ",
@@ -23219,6 +23191,7 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
+  "60da0df24ed5ec8e": "Den här miljön finns på ditt T3 Connect-konto. Ta bort den från T3 Connect.",
   "7fb949a3145125c8": "Parkopplar…",
   "d1f5354a78226035": "Den här tråden är i ett eget fönster",
   "8f854df0cff4fba4": "Hämta tillbaka hit",

@@ -2456,32 +2456,26 @@
   "a7ddc2e3231f2462": "Odśwież środowiska",
   "b7a9f45c51f95881": ["Zaloguj się do swojego konta T3, aby skonfigurować ", ["product"], "."],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
-  "f340e3b7ed882d90": [
-    "Pozostaje na Twoim koncie ",
+  "9c8c6811368395d5": ["Usunąć ", ["name"], " z ", ["connect"], "?"],
+  "c475a1a0fed1c818": [
+    "Twoje urządzenia przestaną łączyć się z nim przez ",
     ["connect"],
-    " i zachowuje swoje miejsce na hoście. Wyrejestruj je w ",
-    ["account"],
-    " → ",
+    ", także przez trasy utworzone za pomocą „Sparuj bezpośrednio”. Połączenia dodane bez ",
     ["connect"],
-    ", aby je zwolnić."
+    " pozostaną. Aby dodać je ponownie, powiąż je jeszcze raz na tej maszynie."
   ],
-  "69d9229628160937": ["Nie ma go już na Twoim koncie ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "To nie zmienia Twojego konta ",
+  "c58aa238eb28e2e4": "Usuń z tego urządzenia",
+  "8fc22e8afc5e7338": ["Usuń z ", ["connect"]],
+  "08188a216e5794db": ["Nie można usunąć ", ["name"], " z ", ["connect"]],
+  "2b6d1073befa289f": "Ta lista była nieaktualna",
+  "3b03142d5804217a": [["name"], " zostało już usunięte lub ponownie połączone."],
+  "e7eff32c7dfaf382": ["Nie można teraz usunąć ", ["name"]],
+  "d8a9bc6222585f1c": [
+    "Nie udało się sprawdzić Twojej listy ",
     ["connect"],
-    ". Aby wyrejestrować je tam, użyj ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
+    ". Zaloguj się lub połącz ponownie, a potem spróbuj jeszcze raz. Wyłącz je, aby przestać go tu używać."
   ],
   "819a868b666b7c22": "Usunąć z tego urządzenia?",
-  "76f6f402837b10f8": [
-    "Zapomnij ",
-    ["name"],
-    " i jego wątki zapisane w pamięci podręcznej na tym urządzeniu."
-  ],
-  "c90db88f9421b5ae": ["Otwórz ", ["account"]],
   "27e712cc626ee211": [
     "Zapomnij ",
     ["name"],
@@ -3213,18 +3207,7 @@
   "94faa9bf76c95da8": ["Połączono ", ["date"]],
   "d72c13c30407b66f": "Zarządzany tunel",
   "e05efae41456075d": "Tylko publikowanie aktywności",
-  "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
-  "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
   "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
-  "69ab232e17f6e4b2": "Wyrejestruj",
-  "9c8411f7f834de25": "Wyrejestrować serwer?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” zostanie usunięte z tego konta. Dostęp ",
-    ["product"],
-    " zostanie cofnięty, wszelki zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
-  ],
   "5bd53cc3c8ecec50": "Wczytywanie środowisk",
   "4c233923f48b1abf": "Brak zarejestrowanych serwerów",
   "a82f6e5f21e1a8d8": [
@@ -3232,7 +3215,7 @@
     ["product"],
     "."
   ],
-  "531e92cd18322177": "Wyrejestrowywanie…",
+  "f0d321812ac7d718": "Usuwanie…",
   "ccea560ea29dcb76": "Zarejestrowane serwery",
   "42ab8bd084473b95": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
   "a7a73f7a39f6790a": "One line",
@@ -8223,6 +8206,7 @@
   "ced6b5dc74e91b82": "Relay zwrócił status innego środowiska.",
   "283d4534fc9560c4": "Relay zwrócił status innego punktu końcowego środowiska.",
   "5363258747067212": "Relay zwrócił deskryptor innego środowiska.",
+  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
   "324e032b346e5dd0": "URL DPoP jest nieprawidłowy.",
   "bebb7714dd6b1312": "Podpowiedź: sprawdź, że na obu urządzeniach włączono automatyczną datę i godzinę, a potem spróbuj ponownie.",
   "a0d101eb315155fe": "Podpowiedź: spróbuj ponownie. Jeśli nadal się nie uda, przyczyną może być rozjechany zegar; sprawdź, że na obu urządzeniach włączono automatyczną datę i godzinę.",
@@ -8232,7 +8216,7 @@
   "c0f95819f7b40c4a": "Relay odrzucił uwierzytelnione żądanie.",
   "d97bd3895f42af39": "Relay odrzucił wygasły dowód linku środowiska.",
   "ef1c3cc4ca798ef0": ["Relay odrzucił dowód linku środowiska (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay nie ma aktywnego linku dla tego środowiska. Jeśli został wyrejestrowany z T3 Connect, połącz go ponownie na tej maszynie.",
+  "7ad9e8a50364487b": "Relay nie ma aktywnego powiązania dla tego środowiska. Jeśli zostało usunięte z T3 Connect, powiąż je ponownie na tej maszynie.",
   "8589743dd6d95593": "Tunel T3 Connect tego środowiska jest nadal konfigurowany.",
   "7ce2293d65777d54": "To środowisko jest połączone tylko do publikowania aktywności agentów, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect.",
   "0185144978496216": ["Relay odrzucił żądanie połączenia środowiska (", ["reason"], ")."],
@@ -8325,7 +8309,7 @@
   "6901989f53524711": "Nie udało się uzyskać tokena sesji T3 Connect.",
   "33a1468c910c1c59": "Przekroczono limit czasu uzyskiwania tokena sesji T3 Connect.",
   "8d8c6560ae7c6983": "Token sesji T3 Connect jest niedostępny.",
-  "5dcd1920bf4390e5": "Zaloguj się do T3 Connect przed wyrejestrowaniem środowiska.",
+  "b0fcc4f570849096": "Zaloguj się do T3 Connect, zanim usuniesz z niego środowisko.",
   "90eecee7de5a621f": "Zaloguj się do T3 Connect przed połączeniem T3 Chat.",
   "165d0f587b040a74": "Zaloguj się do T3 Connect przed odłączeniem T3 Chat.",
   "4ab74e5b04bcbbdb": "Zaloguj się do T3 Connect przed wczytaniem danych relaya.",
@@ -15287,6 +15271,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
+  "60da0df24ed5ec8e": "To środowisko jest na Twoim koncie T3 Connect. Usuń je z T3 Connect.",
   "20102b1884591f73": "Brak agentów",
   "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
   "9fb5b0ab2b41bf4d": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",

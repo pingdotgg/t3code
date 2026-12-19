@@ -2940,6 +2940,20 @@
   ],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Lien distant",
+  "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
+  "c475a1a0fed1c818": [
+    "Vos appareils ne s’y connecteront plus via ",
+    ["connect"],
+    ", y compris les routes créées avec « Associer directement ». Les connexions ajoutées sans ",
+    ["connect"],
+    " sont conservées. Pour le rajouter, associez-le à nouveau depuis cette machine."
+  ],
+  "e7eff32c7dfaf382": ["Impossible de retirer ", ["name"], " pour le moment"],
+  "d8a9bc6222585f1c": [
+    "Impossible de vérifier votre liste ",
+    ["connect"],
+    ". Connectez-vous ou reconnectez-vous, puis réessayez. Désactivez-le pour ne plus l’utiliser ici."
+  ],
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],
   "29896686c8f8f380": [["host"], " n’a pas répondu pendant la configuration de la connexion."],
   "9d272cd97e977ff6": [["host"], " n’a pas répondu à une vérification de l’état de la connexion."],
@@ -3018,7 +3032,7 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de T3 Connect, associez-le à nouveau sur cette machine.",
+  "7ad9e8a50364487b": "Le relais n’a aucune association active pour cet environnement. S’il a été retiré de T3 Connect, associez-le à nouveau sur cette machine.",
   "8589743dd6d95593": "Le tunnel T3 Connect de l’environnement est encore en cours de configuration.",
   "7ce2293d65777d54": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez T3 Connect.",
   "0185144978496216": [
@@ -3123,7 +3137,7 @@
   "6901989f53524711": "Impossible d’obtenir le jeton de session T3 Connect.",
   "33a1468c910c1c59": "Délai dépassé pour l’obtention du jeton de session T3 Connect.",
   "8d8c6560ae7c6983": "Le jeton de session T3 Connect n’est pas disponible.",
-  "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
+  "b0fcc4f570849096": "Connectez-vous à T3 Connect avant d’en retirer un environnement.",
   "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
   "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
   "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",
@@ -11837,37 +11851,6 @@
   "fe4e834cd36123fe": "Aucun client mobile",
   "3260726e13a6882b": "Installez T3 Code sur votre téléphone et connectez-vous à T3 Connect pour recevoir les notifications push et les Activités en direct.",
   "de111af2fe5653a6": "Impossible de charger les clients mobiles",
-  "789f6d23627d33da": "Paramètres T3 Connect",
-  "095fd3460c161958": "Il ne figure plus sur votre compte T3 Connect.",
-  "fba00de8e861f8c1": "Paramètres T3 Connect",
-  "9bcc27e193d36027": [
-    "Retirer ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de cet appareil ?"
-  ],
-  "e4881cc289fa945c": "Cela oublie ici son appairage, ses identifiants et ses fils en cache.",
-  "eb464eca3db75e1b": [
-    "Il reste sur votre compte T3 Connect et conserve son emplacement d’hôte. Désinscrivez-le dans",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour le libérer."
-  ],
-  "2addce828118b02b": [
-    "Cela ne modifie pas votre compte T3 Connect. Pour l’y désinscrire, utilisez",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Retirer de cet appareil",
   "16a86ee8ddca9ea4": [
     "Associez un compte T3 Chat payant pour plus de tunnels T3 Connect : jusqu’à ",
     ["pro"],
@@ -11937,25 +11920,7 @@
   "94faa9bf76c95da8": ["Associé le ", ["date"]],
   "d72c13c30407b66f": "Tunnel géré",
   "e05efae41456075d": "Publication de l’activité uniquement",
-  "0f5ad7a7eada5770": ["Confirmer la désinscription de ", ["environment"]],
-  "531e92cd18322177": "Désinscription…",
-  "69ab232e17f6e4b2": "Désinscrire",
-  "5edb5dd2581f34f0": "Serveur désinscrit",
-  "e9942aa9c39c7e16": "L’accès T3 Connect a été révoqué et un emplacement d’hôte est désormais disponible.",
-  "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",
-  "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "e8205a3b0f0edb04": "Environnements inscrits sur votre compte. Les connexions de cet appareil se gèrent dans les Paramètres.",
-  "1ff145de35f3d3d2": "Désinscrire",
-  "f46ef5a6005bb954": "Désinscrire le serveur",
-  "1e7a0f55656d5f9e": [
-    "« ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " » sera retiré de ce compte."
-  ],
-  "f5dfd8cd69fc27fd": "L’accès T3 Connect sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte se libérera. Les connexions locales de vos appareils ne sont pas modifiées.",
   "7364ee75aca1673d": "Passer à l’offre supérieure sur T3 Chat",
   "aba7671e39196e96": "Impossible de charger les environnements T3 Connect",
   "6e9c36110fff2893": "Chargement des environnements…",
@@ -12053,7 +12018,7 @@
   "40dbbd6107c419b3": "Tunnels T3 Connect utilisés",
   "be7772d0ebb06b2d": "Passez à Tailscale ou obtenez plus de tunnels en associant votre abonnement T3 Chat (désolé !)",
   "a774184c3c531c9b": "Passez à Tailscale ou obtenez plus de tunnels en améliorant votre abonnement T3 Chat (désolé !)",
-  "a9a310f1ecb28055": "Passez à Tailscale ou désinscrivez un environnement que vous n’utilisez plus (désolé !)",
+  "51223fdfb9c37642": "Passez à Tailscale ou retirez de T3 Connect un environnement que vous n’utilisez plus (désolé !)",
   "2e8204f5adb9ab51": "Associer T3 Chat",
   "15d0b952ce2b6cf7": "Gérer les tunnels",
   "2851d4a61427a90d": "Vous n’avez plus de tunnels (ils nous coûtent de l’argent).",
@@ -16654,6 +16619,11 @@
   "1ef62094cb3f667b": "Impossible de désactiver le backend",
   "5323bc0a3c5da090": "Échec de la suppression du backend.",
   "530b136a993dd25b": "Impossible de supprimer le backend",
+  "80fa6f533268c3d4": [["label"], " a été retiré de T3 Connect"],
+  "2b6d1073befa289f": "Cette liste n’était plus à jour",
+  "ec84504f45b237d4": [["label"], " a déjà été retiré ou lié à nouveau."],
+  "f960d1109854dc04": ["Impossible de retirer ", ["label"], " de T3 Connect"],
+  "01a9e24e85cacf1b": "Vérifiez la liste et réessayez s’il y figure encore.",
   "8ddea165459c1f2a": [
     "Retirer ",
     ["environment"],
@@ -17436,6 +17406,7 @@
   "dffcdfb797dc8a95": ["Options de ", ["name"]],
   "0a50dcfccedd6ac3": "Connectez-vous à un environnement pour effacer les données du profil",
   "f0d321812ac7d718": "Suppression…",
+  "de76b2dd9e6dd678": "Retirer de T3 Connect",
   "f49e36698fbde6b1": "Supprimer le profil",
   "f63f7adfba08c279": "Impossible d’ouvrir les Réglages Système",
   "973682dea38b30bc": "Ouvrez manuellement Confidentialité et sécurité → Accès complet au disque.",
@@ -18771,6 +18742,7 @@
   "257f2edb4e1d924d": "Allumer",
   "587680cf8c576047": ["Plus d’actions pour ", ["label"]],
   "72d9ee76f49fdc3f": "Masquer les routes",
+  "1b3a43c4aa01dc3b": "Retirer de T3 Connect…",
   "ef20582ba8216c2d": "Retirer de cet appareil…",
   "aaa7548f8f1caed4": [
     "Tunnel connecté. Donnez cette URL à un agent hébergé, comme ChatGPT : ",
@@ -23490,6 +23462,7 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
+  "60da0df24ed5ec8e": "Cet environnement est sur votre compte T3 Connect. Retirez-le de T3 Connect.",
   "7fb949a3145125c8": "Association…",
   "d1f5354a78226035": "Ce fil est dans sa propre fenêtre",
   "8f854df0cff4fba4": "Ramener ici",

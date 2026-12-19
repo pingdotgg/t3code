@@ -2309,31 +2309,26 @@
   "a7ddc2e3231f2462": "Umgebungen aktualisieren",
   "b7a9f45c51f95881": ["Melde dich bei deinem T3-Konto an, um ", ["product"], " einzurichten."],
   "ec88a8212d95fe67": "Nicht mehr anzeigen",
-  "f340e3b7ed882d90": [
-    "Er bleibt in deinem ",
+  "9c8c6811368395d5": [["name"], " aus ", ["connect"], " entfernen?"],
+  "c475a1a0fed1c818": [
+    "Deine Geräte verbinden sich dann nicht mehr über ",
     ["connect"],
-    "-Konto und belegt weiterhin seinen Host-Platz. Melde ihn unter ",
-    ["account"],
-    " → ",
+    " damit, auch nicht über Routen, die mit „Direkt koppeln“ erstellt wurden. Verbindungen, die ohne ",
     ["connect"],
-    " ab, um den Platz freizugeben."
+    " hinzugefügt wurden, bleiben bestehen. Um es wieder hinzuzufügen, verknüpfe es auf diesem Rechner erneut."
   ],
-  "69d9229628160937": ["Er ist nicht mehr in deinem ", ["connect"], "-Konto."],
-  "bc2ca92986f086c5": [
-    "Dein ",
+  "c58aa238eb28e2e4": "Von diesem Gerät entfernen",
+  "8fc22e8afc5e7338": ["Aus ", ["connect"], " entfernen"],
+  "08188a216e5794db": [["name"], " konnte nicht aus ", ["connect"], " entfernt werden"],
+  "2b6d1073befa289f": "Diese Liste war veraltet",
+  "3b03142d5804217a": [["name"], " wurde bereits entfernt oder erneut verknüpft."],
+  "e7eff32c7dfaf382": [["name"], " kann gerade nicht entfernt werden"],
+  "d8a9bc6222585f1c": [
+    "Deine ",
     ["connect"],
-    "-Konto wird dadurch nicht geändert. Um ihn dort abzumelden, verwende ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
+    "-Liste konnte nicht geprüft werden. Melde dich an oder verbinde dich erneut und versuche es dann noch einmal. Schalte es aus, um es hier nicht mehr zu verwenden."
   ],
   "819a868b666b7c22": "Von diesem Gerät entfernen?",
-  "76f6f402837b10f8": [
-    ["name"],
-    " und seine zwischengespeicherten Threads auf diesem Gerät vergessen."
-  ],
-  "c90db88f9421b5ae": [["account"], " öffnen"],
   "27e712cc626ee211": [
     ["name"],
     " und seine zwischengespeicherten Threads auf diesem Gerät vergessen. Schalte es stattdessen aus, um es gespeichert zu lassen."
@@ -3082,18 +3077,7 @@
   "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
   "d72c13c30407b66f": "Verwalteter Tunnel",
   "e05efae41456075d": "Nur Aktivitätsveröffentlichung",
-  "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
-  "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace-ID: ", ["traceId"]],
-  "69ab232e17f6e4b2": "Abmelden",
-  "9c8411f7f834de25": "Server abmelden?",
-  "b6156f7ff674672f": [
-    "„",
-    ["environment"],
-    "“ wird aus diesem Konto entfernt. Der ",
-    ["product"],
-    "-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert."
-  ],
   "5bd53cc3c8ecec50": "Umgebungen werden geladen",
   "4c233923f48b1abf": "Keine Server registriert",
   "a82f6e5f21e1a8d8": [
@@ -3101,7 +3085,7 @@
     ["product"],
     " zu erreichen."
   ],
-  "531e92cd18322177": "Wird abgemeldet…",
+  "f0d321812ac7d718": "Wird entfernt…",
   "ccea560ea29dcb76": "Registrierte Server",
   "42ab8bd084473b95": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
   "a7a73f7a39f6790a": "One line",
@@ -7489,6 +7473,7 @@
   "ced6b5dc74e91b82": "Das Relay hat den Status einer anderen Umgebung zurückgegeben.",
   "283d4534fc9560c4": "Das Relay hat den Status eines anderen Umgebungsendpunkts zurückgegeben.",
   "5363258747067212": "Das Relay hat einen Deskriptor für eine andere Umgebung zurückgegeben.",
+  "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar.",
   "324e032b346e5dd0": "Die DPoP-URL ist ungültig.",
   "bebb7714dd6b1312": "Tipp: Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist, und versuche es dann erneut.",
   "a0d101eb315155fe": "Tipp: Versuche es erneut. Wenn es weiter fehlschlägt, kann eine abweichende Uhrzeit die Ursache sein. Prüfe, ob auf beiden Geräten automatisches Datum und Uhrzeit aktiviert ist.",
@@ -7502,7 +7487,7 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
+  "7ad9e8a50364487b": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie aus T3 Connect entfernt wurde, verknüpfe sie auf diesem Rechner erneut.",
   "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
   "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
   "0185144978496216": [
@@ -7607,7 +7592,7 @@
   "6901989f53524711": "Das Sitzungstoken für T3 Connect konnte nicht abgerufen werden.",
   "33a1468c910c1c59": "Zeitüberschreitung beim Abrufen des Sitzungstokens für T3 Connect.",
   "8d8c6560ae7c6983": "Das Sitzungstoken für T3 Connect ist nicht verfügbar.",
-  "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
+  "b0fcc4f570849096": "Melde dich bei T3 Connect an, bevor du eine Umgebung daraus entfernst.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
@@ -14230,6 +14215,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · direkt gekoppelt"],
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
+  "60da0df24ed5ec8e": "Diese Umgebung gehört zu deinem T3-Connect-Konto. Entferne sie aus T3 Connect.",
   "20102b1884591f73": "Noch keine Agenten",
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",

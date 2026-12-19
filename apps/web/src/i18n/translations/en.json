@@ -2873,6 +2873,20 @@
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Remote link",
+  "9c8c6811368395d5": ["Remove ", ["name"], " from ", ["connect"], "?"],
+  "c475a1a0fed1c818": [
+    "Your devices will stop connecting to it through ",
+    ["connect"],
+    ", including routes made with Pair directly. Connections added without ",
+    ["connect"],
+    " stay. To add it back, link it again from that machine."
+  ],
+  "e7eff32c7dfaf382": ["Can't remove ", ["name"], " right now"],
+  "d8a9bc6222585f1c": [
+    "We couldn't check your ",
+    ["connect"],
+    " list. Sign in or reconnect, then try again. Switch it off to stop using it here."
+  ],
   "8e52844c1ee827e5": [["host"], " connection failed unexpectedly."],
   "29896686c8f8f380": [["host"], " did not respond during connection setup."],
   "9d272cd97e977ff6": [["host"], " did not respond to a connection health check."],
@@ -2939,7 +2953,7 @@
   "c0f95819f7b40c4a": "Relay rejected the authenticated request.",
   "d97bd3895f42af39": "Relay rejected an expired environment link proof.",
   "ef1c3cc4ca798ef0": ["Relay rejected the environment link proof (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay has no active link for this environment. If it was deregistered from T3 Connect, link it again on that machine.",
+  "7ad9e8a50364487b": "Relay has no active link for this environment. If it was removed from T3 Connect, link it again on that machine.",
   "8589743dd6d95593": "The environment's T3 Connect tunnel is still being set up.",
   "7ce2293d65777d54": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T3 Connect on.",
   "0185144978496216": ["Relay rejected the environment connection request (", ["reason"], ")."],
@@ -3028,7 +3042,7 @@
   "6901989f53524711": "Could not obtain the T3 Connect session token.",
   "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
   "8d8c6560ae7c6983": "The T3 Connect session token is unavailable.",
-  "5dcd1920bf4390e5": "Sign in to T3 Connect before deregistering an environment.",
+  "b0fcc4f570849096": "Sign in to T3 Connect before removing an environment from it.",
   "90eecee7de5a621f": "Sign in to T3 Connect before linking T3 Chat.",
   "165d0f587b040a74": "Sign in to T3 Connect before unlinking T3 Chat.",
   "4ab74e5b04bcbbdb": "Sign in to T3 Connect before loading relay data.",
@@ -11571,37 +11585,6 @@
   "fe4e834cd36123fe": "No mobile clients",
   "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Could not load mobile clients",
-  "789f6d23627d33da": "T3 Connect settings",
-  "095fd3460c161958": "It's no longer on your T3 Connect account.",
-  "fba00de8e861f8c1": "T3 Connect settings",
-  "9bcc27e193d36027": [
-    "Remove ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " from this device?"
-  ],
-  "e4881cc289fa945c": "This forgets its pairing, credentials, and cached threads here.",
-  "eb464eca3db75e1b": [
-    "It stays on your T3 Connect account and keeps its host space. Deregister it in",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " to free it."
-  ],
-  "2addce828118b02b": [
-    "This doesn't change your T3 Connect account. To deregister it there, use",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Remove from this device",
   "16a86ee8ddca9ea4": [
     "Link a paid T3 Chat account for more T3 Connect tunnels: up to ",
     ["pro"],
@@ -11671,25 +11654,7 @@
   "94faa9bf76c95da8": ["Linked ", ["date"]],
   "d72c13c30407b66f": "Managed tunnel",
   "e05efae41456075d": "Activity publishing only",
-  "0f5ad7a7eada5770": ["Confirm deregistration of ", ["environment"]],
-  "531e92cd18322177": "Deregistering…",
-  "69ab232e17f6e4b2": "Deregister",
-  "5edb5dd2581f34f0": "Server deregistered",
-  "e9942aa9c39c7e16": "T3 Connect access was revoked and a host space is now available.",
-  "899d14ca4313cbfc": "Could not deregister the server.",
-  "c99e8d1021a90ea8": "Could not deregister server",
   "e8205a3b0f0edb04": "Environments registered to your account. Connections on this device are managed in Settings.",
-  "1ff145de35f3d3d2": "Deregister",
-  "f46ef5a6005bb954": "Deregister server",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” will be removed from this account."
-  ],
-  "f5dfd8cd69fc27fd": "T3 Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
   "7364ee75aca1673d": "Upgrade on T3 Chat",
   "aba7671e39196e96": "Could not load T3 Connect environments",
   "6e9c36110fff2893": "Loading environments…",
@@ -11787,7 +11752,7 @@
   "40dbbd6107c419b3": "T3 Connect tunnels in use",
   "be7772d0ebb06b2d": "Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)",
   "a774184c3c531c9b": "Switch to Tailscale or get more tunnels by upgrading your T3 Chat sub (sorry!)",
-  "a9a310f1ecb28055": "Switch to Tailscale or deregister an environment you no longer use (sorry!)",
+  "51223fdfb9c37642": "Switch to Tailscale or remove an environment you no longer use from T3 Connect (sorry!)",
   "2e8204f5adb9ab51": "Link T3 Chat",
   "15d0b952ce2b6cf7": "Manage tunnels",
   "2851d4a61427a90d": "You're out of tunnels (they cost us money).",
@@ -16374,6 +16339,11 @@
   "1ef62094cb3f667b": "Could not switch backend off",
   "5323bc0a3c5da090": "Failed to remove backend.",
   "530b136a993dd25b": "Could not remove backend",
+  "80fa6f533268c3d4": ["Removed ", ["label"], " from T3 Connect"],
+  "2b6d1073befa289f": "This list was out of date",
+  "ec84504f45b237d4": [["label"], " was already removed or linked again."],
+  "f960d1109854dc04": ["Could not remove ", ["label"], " from T3 Connect"],
+  "01a9e24e85cacf1b": "Check the list and try again if it is still there.",
   "8ddea165459c1f2a": [
     "Remove ",
     ["environment"],
@@ -17144,6 +17114,7 @@
   "dffcdfb797dc8a95": [["name"], " options"],
   "0a50dcfccedd6ac3": "Connect to an environment to clear profile data",
   "f0d321812ac7d718": "Removing…",
+  "de76b2dd9e6dd678": "Remove from T3 Connect",
   "f49e36698fbde6b1": "Remove profile",
   "f63f7adfba08c279": "Could not open System Settings",
   "973682dea38b30bc": "Open Privacy & Security → Full Disk Access manually.",
@@ -18450,6 +18421,7 @@
   "257f2edb4e1d924d": "Switch on",
   "587680cf8c576047": ["More actions for ", ["label"]],
   "72d9ee76f49fdc3f": "Hide routes",
+  "1b3a43c4aa01dc3b": "Remove from T3 Connect…",
   "ef20582ba8216c2d": "Remove from this device…",
   "aaa7548f8f1caed4": [
     "Tunnel connected. Give this URL to a hosted agent, such as ChatGPT: ",
@@ -23085,6 +23057,7 @@
   "cae9a2562d292fb2": "Removed when you sign out of T3 Connect or switch accounts.",
   "d26940b4c84bc412": "Could not pair directly",
   "cf60d69dc03bf548": "This route changed or was removed while pairing.",
+  "60da0df24ed5ec8e": "This environment is on your T3 Connect account. Remove it from T3 Connect.",
   "7fb949a3145125c8": "Pairing…",
   "d1f5354a78226035": "This thread is in its own window",
   "8f854df0cff4fba4": "Bring back here",

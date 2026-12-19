@@ -2919,6 +2919,20 @@
   "da5aa1c1c5cb3638": ["El perfil de conexión ", ["connectionId"], " no es una conexión SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Enlace remoto",
+  "9c8c6811368395d5": ["¿Quitar ", ["name"], " de ", ["connect"], "?"],
+  "c475a1a0fed1c818": [
+    "Tus dispositivos dejarán de conectarse a él a través de ",
+    ["connect"],
+    ", incluidas las rutas creadas con «Emparejar directamente». Las conexiones añadidas sin ",
+    ["connect"],
+    " se mantienen. Para volver a añadirlo, vincúlalo de nuevo desde esa máquina."
+  ],
+  "e7eff32c7dfaf382": ["No se puede quitar ", ["name"], " ahora"],
+  "d8a9bc6222585f1c": [
+    "No pudimos comprobar tu lista de ",
+    ["connect"],
+    ". Inicia sesión o vuelve a conectarte y vuelve a intentarlo. Desactívalo para dejar de usarlo aquí."
+  ],
   "8e52844c1ee827e5": ["La conexión con ", ["host"], " falló de forma inesperada."],
   "29896686c8f8f380": [["host"], " no respondió durante la configuración de la conexión."],
   "9d272cd97e977ff6": [["host"], " no respondió a una comprobación de estado de la conexión."],
@@ -3001,7 +3015,7 @@
   "c0f95819f7b40c4a": "El relay rechazó la solicitud autenticada.",
   "d97bd3895f42af39": "El relay rechazó una prueba de vinculación de entorno caducada.",
   "ef1c3cc4ca798ef0": ["El relay rechazó la prueba de vinculación del entorno (", ["reason"], ")."],
-  "f1d9007e232392b0": "El relay no tiene ningún vínculo activo para este entorno. Si se dio de baja de T3 Connect, vuelve a vincularlo en esa máquina.",
+  "7ad9e8a50364487b": "El relay no tiene ningún vínculo activo para este entorno. Si se quitó de T3 Connect, vuelve a vincularlo en esa máquina.",
   "8589743dd6d95593": "El túnel de T3 Connect del entorno aún se está configurando.",
   "7ce2293d65777d54": "Este entorno solo está vinculado para publicar la actividad de los agentes, así que no puede aceptar conexiones. En ese equipo, abre Ajustes > Compartir y acceso y activa T3 Connect.",
   "0185144978496216": ["El relay rechazó la solicitud de conexión al entorno (", ["reason"], ")."],
@@ -3094,7 +3108,7 @@
   "6901989f53524711": "No se pudo obtener el token de sesión de T3 Connect.",
   "33a1468c910c1c59": "Se agotó el tiempo al obtener el token de sesión de T3 Connect.",
   "8d8c6560ae7c6983": "El token de sesión de T3 Connect no está disponible.",
-  "5dcd1920bf4390e5": "Inicia sesión en T3 Connect antes de dar de baja un entorno.",
+  "b0fcc4f570849096": "Inicia sesión en T3 Connect antes de quitar un entorno de él.",
   "90eecee7de5a621f": "Inicia sesión en T3 Connect antes de vincular T3 Chat.",
   "165d0f587b040a74": "Inicia sesión en T3 Connect antes de desvincular T3 Chat.",
   "4ab74e5b04bcbbdb": "Inicia sesión en T3 Connect antes de cargar los datos del relay.",
@@ -11753,37 +11767,6 @@
   "fe4e834cd36123fe": "No hay clientes móviles",
   "3260726e13a6882b": "Instala T3 Code en tu teléfono e inicia sesión en T3 Connect para recibir notificaciones push y Actividades en directo.",
   "de111af2fe5653a6": "No se pudieron cargar los clientes móviles",
-  "789f6d23627d33da": "Ajustes de T3 Connect",
-  "095fd3460c161958": "Ya no está en tu cuenta de T3 Connect.",
-  "fba00de8e861f8c1": "Ajustes de T3 Connect",
-  "9bcc27e193d36027": [
-    "¿Quitar ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de este dispositivo?"
-  ],
-  "e4881cc289fa945c": "Esto olvida aquí su emparejamiento, sus credenciales y sus hilos en caché.",
-  "eb464eca3db75e1b": [
-    "Sigue en tu cuenta de T3 Connect y conserva su plaza de host. Dalo de baja en",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para liberarla."
-  ],
-  "2addce828118b02b": [
-    "Esto no cambia tu cuenta de T3 Connect. Para darlo de baja allí, usa",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Quitar de este dispositivo",
   "16a86ee8ddca9ea4": [
     "Vincula una cuenta de pago de T3 Chat para tener más túneles de T3 Connect: hasta ",
     ["pro"],
@@ -11853,25 +11836,7 @@
   "94faa9bf76c95da8": ["Vinculado el ", ["date"]],
   "d72c13c30407b66f": "Túnel gestionado",
   "e05efae41456075d": "Solo publicación de actividad",
-  "0f5ad7a7eada5770": ["Confirmar la baja de ", ["environment"]],
-  "531e92cd18322177": "Dando de baja…",
-  "69ab232e17f6e4b2": "Dar de baja",
-  "5edb5dd2581f34f0": "Servidor dado de baja",
-  "e9942aa9c39c7e16": "Se revocó el acceso a T3 Connect y ahora hay una plaza de host disponible.",
-  "899d14ca4313cbfc": "No se pudo dar de baja el servidor.",
-  "c99e8d1021a90ea8": "No se pudo dar de baja el servidor",
   "e8205a3b0f0edb04": "Entornos registrados en tu cuenta. Las conexiones de este dispositivo se gestionan en Ajustes.",
-  "1ff145de35f3d3d2": "Dar de baja",
-  "f46ef5a6005bb954": "Dar de baja el servidor",
-  "1e7a0f55656d5f9e": [
-    "«",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "» se quitará de esta cuenta."
-  ],
-  "f5dfd8cd69fc27fd": "Se revocará el acceso a T3 Connect, se quitará cualquier túnel gestionado y quedará disponible una plaza de host. Las conexiones locales de tus dispositivos no cambian.",
   "7364ee75aca1673d": "Mejora en T3 Chat",
   "aba7671e39196e96": "No se pudieron cargar los entornos de T3 Connect",
   "6e9c36110fff2893": "Cargando entornos…",
@@ -11969,7 +11934,7 @@
   "40dbbd6107c419b3": "Túneles de T3 Connect en uso",
   "be7772d0ebb06b2d": "Cámbiate a Tailscale o consigue más túneles vinculando tu suscripción de T3 Chat (¡lo sentimos!)",
   "a774184c3c531c9b": "Cámbiate a Tailscale o consigue más túneles mejorando tu suscripción de T3 Chat (¡lo sentimos!)",
-  "a9a310f1ecb28055": "Cámbiate a Tailscale o da de baja un entorno que ya no uses (¡lo sentimos!)",
+  "51223fdfb9c37642": "Cámbiate a Tailscale o quita de T3 Connect un entorno que ya no uses (¡lo sentimos!)",
   "2e8204f5adb9ab51": "Vincular T3 Chat",
   "15d0b952ce2b6cf7": "Gestionar túneles",
   "2851d4a61427a90d": "Te has quedado sin túneles (nos cuestan dinero).",
@@ -16569,6 +16534,11 @@
   "1ef62094cb3f667b": "No se pudo desactivar el backend",
   "5323bc0a3c5da090": "No se pudo quitar el backend.",
   "530b136a993dd25b": "No se pudo quitar el backend",
+  "80fa6f533268c3d4": ["Se quitó ", ["label"], " de T3 Connect"],
+  "2b6d1073befa289f": "Esta lista estaba desactualizada",
+  "ec84504f45b237d4": [["label"], " ya se quitó o se vinculó de nuevo."],
+  "f960d1109854dc04": ["No se pudo quitar ", ["label"], " de T3 Connect"],
+  "01a9e24e85cacf1b": "Revisa la lista y vuelve a intentarlo si sigue ahí.",
   "8ddea165459c1f2a": [
     "¿Quitar ",
     ["environment"],
@@ -17343,6 +17313,7 @@
   "dffcdfb797dc8a95": ["Opciones de ", ["name"]],
   "0a50dcfccedd6ac3": "Conéctate a un entorno para borrar los datos del perfil",
   "f0d321812ac7d718": "Quitando…",
+  "de76b2dd9e6dd678": "Quitar de T3 Connect",
   "f49e36698fbde6b1": "Quitar perfil",
   "f63f7adfba08c279": "No se pudo abrir Ajustes del Sistema",
   "973682dea38b30bc": "Abre manualmente Privacidad y seguridad → Acceso total al disco.",
@@ -18673,6 +18644,7 @@
   "257f2edb4e1d924d": "Encender",
   "587680cf8c576047": ["Más acciones para ", ["label"]],
   "72d9ee76f49fdc3f": "Ocultar rutas",
+  "1b3a43c4aa01dc3b": "Quitar de T3 Connect…",
   "ef20582ba8216c2d": "Quitar de este dispositivo…",
   "aaa7548f8f1caed4": [
     "Túnel conectado. Dale esta URL a un agente alojado, como ChatGPT: ",
@@ -23382,6 +23354,7 @@
   "cae9a2562d292fb2": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
+  "60da0df24ed5ec8e": "Este entorno está en tu cuenta de T3 Connect. Quítalo de T3 Connect.",
   "7fb949a3145125c8": "Emparejando…",
   "d1f5354a78226035": "Este hilo está en su propia ventana",
   "8f854df0cff4fba4": "Traer de vuelta aquí",

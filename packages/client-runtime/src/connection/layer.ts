@@ -13,7 +13,12 @@ import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
-import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
+import {
+  connectionRoutes,
+  hasConnectOwnedRoute,
+  hasRelayRoute,
+  isRelayLearnedRoute,
+} from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -121,8 +126,9 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation it started in, so a
- * listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them, and drops the T3 Connect routes of saved environments it no longer
+ * lists. A listing applies only in the relay generation it started in, so a listing still in
+ * memory does not undo the sign-out cleanup.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
@@ -154,6 +160,24 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
         Effect.fnUntraced(function* ({ current, generation }) {
           if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
+          const unlisted = [...saved.values()]
+            .filter((entry) => !current.environments.has(entry.target.environmentId))
+            .filter(hasConnectOwnedRoute)
+            .map((entry) => entry.target.environmentId);
+          // A buffered listing may be older than the latest, which must agree under the lock.
+          if (unlisted.length > 0 && RelayEnvironmentDiscovery.isTrustedListing(current)) {
+            yield* registry.detachRelayEnvironments(unlisted, {
+              adopt: generation,
+              stillUnlisted: (environmentId) =>
+                SubscriptionRef.get(discovery.state).pipe(
+                  Effect.map(
+                    (latest) =>
+                      RelayEnvironmentDiscovery.isTrustedListing(latest) &&
+                      !latest.environments.has(environmentId),
+                  ),
+                ),
+            });
+          }
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
             // A machine saved over another route gets no T3 Connect route. An incompatible host

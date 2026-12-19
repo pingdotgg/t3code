@@ -2913,6 +2913,20 @@
   "da5aa1c1c5cb3638": ["O perfil de conexão ", ["connectionId"], " não é uma conexão SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Link remoto",
+  "9c8c6811368395d5": ["Remover ", ["name"], " do ", ["connect"], "?"],
+  "c475a1a0fed1c818": [
+    "Seus dispositivos deixarão de se conectar a ele pelo ",
+    ["connect"],
+    ", incluindo rotas criadas com \"Parear diretamente\". As conexões adicionadas sem o ",
+    ["connect"],
+    " continuam. Para adicioná-lo de novo, vincule-o novamente naquela máquina."
+  ],
+  "e7eff32c7dfaf382": ["Não é possível remover ", ["name"], " agora"],
+  "d8a9bc6222585f1c": [
+    "Não foi possível verificar sua lista do ",
+    ["connect"],
+    ". Entre ou reconecte e tente de novo. Desative para parar de usá-lo aqui."
+  ],
   "8e52844c1ee827e5": ["A conexão com ", ["host"], " falhou inesperadamente."],
   "29896686c8f8f380": [["host"], " não respondeu durante a configuração da conexão."],
   "9d272cd97e977ff6": [["host"], " não respondeu a uma verificação de integridade da conexão."],
@@ -2991,7 +3005,7 @@
   "c0f95819f7b40c4a": "O relay rejeitou a solicitação autenticada.",
   "d97bd3895f42af39": "O relay rejeitou uma prova de vínculo de ambiente expirada.",
   "ef1c3cc4ca798ef0": ["O relay rejeitou a prova de vínculo do ambiente (", ["reason"], ")."],
-  "f1d9007e232392b0": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do T3 Connect, vincule-o novamente naquela máquina.",
+  "7ad9e8a50364487b": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do T3 Connect, vincule-o novamente naquela máquina.",
   "8589743dd6d95593": "O túnel do T3 Connect do ambiente ainda está sendo configurado.",
   "7ce2293d65777d54": "Este ambiente está vinculado apenas para publicar a atividade dos agentes, então não aceita conexões. Naquele computador, abra Configurações > Compartilhamento e acesso e ative o T3 Connect.",
   "0185144978496216": ["O relay rejeitou a solicitação de conexão do ambiente (", ["reason"], ")."],
@@ -3088,7 +3102,7 @@
   "6901989f53524711": "Não foi possível obter o token de sessão do T3 Connect.",
   "33a1468c910c1c59": "Tempo esgotado ao obter o token de sessão do T3 Connect.",
   "8d8c6560ae7c6983": "O token de sessão do T3 Connect não está disponível.",
-  "5dcd1920bf4390e5": "Entre no T3 Connect antes de cancelar o registro de um ambiente.",
+  "b0fcc4f570849096": "Entre no T3 Connect antes de remover um ambiente dele.",
   "90eecee7de5a621f": "Entre no T3 Connect antes de vincular o T3 Chat.",
   "165d0f587b040a74": "Entre no T3 Connect antes de desvincular o T3 Chat.",
   "4ab74e5b04bcbbdb": "Entre no T3 Connect antes de carregar os dados do relay.",
@@ -11793,37 +11807,6 @@
   "fe4e834cd36123fe": "Nenhum cliente móvel",
   "3260726e13a6882b": "Instale o T3 Code no seu celular e entre no T3 Connect para receber notificações push e Live Activities.",
   "de111af2fe5653a6": "Não foi possível carregar os clientes móveis",
-  "789f6d23627d33da": "Configurações do T3 Connect",
-  "095fd3460c161958": "Ele não está mais na sua conta do T3 Connect.",
-  "fba00de8e861f8c1": "Configurações do T3 Connect",
-  "9bcc27e193d36027": [
-    "Remover ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " deste dispositivo?"
-  ],
-  "e4881cc289fa945c": "Isso esquece o pareamento, as credenciais e as threads em cache dele aqui.",
-  "eb464eca3db75e1b": [
-    "Ele continua na sua conta do T3 Connect e mantém o espaço de host. Cancele o registro em",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para liberá-lo."
-  ],
-  "2addce828118b02b": [
-    "Isso não altera sua conta do T3 Connect. Para cancelar o registro lá, use",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Remover deste dispositivo",
   "16a86ee8ddca9ea4": [
     "Vincule uma conta paga do T3 Chat para ter mais túneis do T3 Connect: até ",
     ["pro"],
@@ -11893,25 +11876,7 @@
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
   "d72c13c30407b66f": "Túnel gerenciado",
   "e05efae41456075d": "Só publicação de atividade",
-  "0f5ad7a7eada5770": ["Confirmar o cancelamento do registro de ", ["environment"]],
-  "531e92cd18322177": "Cancelando o registro…",
-  "69ab232e17f6e4b2": "Cancelar registro",
-  "5edb5dd2581f34f0": "Registro do servidor cancelado",
-  "e9942aa9c39c7e16": "O acesso ao T3 Connect foi revogado e um espaço de host está disponível agora.",
-  "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
-  "c99e8d1021a90ea8": "Não foi possível cancelar o registro do servidor",
   "e8205a3b0f0edb04": "Ambientes registrados na sua conta. As conexões deste dispositivo são gerenciadas nas Configurações.",
-  "1ff145de35f3d3d2": "Cancelar registro",
-  "f46ef5a6005bb954": "Cancelar registro do servidor",
-  "1e7a0f55656d5f9e": [
-    "“",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "” será removido desta conta."
-  ],
-  "f5dfd8cd69fc27fd": "O acesso ao T3 Connect será revogado, os túneis gerenciados serão removidos e um espaço de host ficará disponível. As conexões locais nos seus dispositivos não mudam.",
   "7364ee75aca1673d": "Fazer upgrade no T3 Chat",
   "aba7671e39196e96": "Não foi possível carregar os ambientes do T3 Connect",
   "6e9c36110fff2893": "Carregando ambientes…",
@@ -12013,7 +11978,7 @@
   "40dbbd6107c419b3": "Túneis do T3 Connect em uso",
   "be7772d0ebb06b2d": "Mude para o Tailscale ou ganhe mais túneis vinculando sua assinatura do T3 Chat (desculpe!)",
   "a774184c3c531c9b": "Mude para o Tailscale ou ganhe mais túneis fazendo upgrade da sua assinatura do T3 Chat (desculpe!)",
-  "a9a310f1ecb28055": "Mude para o Tailscale ou cancele o registro de um ambiente que você não usa mais (desculpe!)",
+  "51223fdfb9c37642": "Mude para o Tailscale ou remova do T3 Connect um ambiente que você não usa mais (desculpe!)",
   "2e8204f5adb9ab51": "Vincular T3 Chat",
   "15d0b952ce2b6cf7": "Gerenciar túneis",
   "2851d4a61427a90d": "Seus túneis acabaram (eles custam dinheiro para nós).",
@@ -16609,6 +16574,11 @@
   "1ef62094cb3f667b": "Não foi possível desativar o backend",
   "5323bc0a3c5da090": "Falha ao remover o backend.",
   "530b136a993dd25b": "Não foi possível remover o backend",
+  "80fa6f533268c3d4": [["label"], " foi removido do T3 Connect"],
+  "2b6d1073befa289f": "Esta lista estava desatualizada",
+  "ec84504f45b237d4": [["label"], " já foi removido ou vinculado novamente."],
+  "f960d1109854dc04": ["Não foi possível remover ", ["label"], " do T3 Connect"],
+  "01a9e24e85cacf1b": "Confira a lista e tente de novo se ainda estiver lá.",
   "8ddea165459c1f2a": [
     "Remover ",
     ["environment"],
@@ -17387,6 +17357,7 @@
   "dffcdfb797dc8a95": ["Opções de ", ["name"]],
   "0a50dcfccedd6ac3": "Conecte-se a um ambiente para limpar os dados do perfil",
   "f0d321812ac7d718": "Removendo…",
+  "de76b2dd9e6dd678": "Remover do T3 Connect",
   "f49e36698fbde6b1": "Remover perfil",
   "f63f7adfba08c279": "Não foi possível abrir os Ajustes do Sistema",
   "973682dea38b30bc": "Abra Privacidade e Segurança → Acesso Total ao Disco manualmente.",
@@ -18704,6 +18675,7 @@
   "257f2edb4e1d924d": "Ligar",
   "587680cf8c576047": ["Mais ações para ", ["label"]],
   "72d9ee76f49fdc3f": "Ocultar rotas",
+  "1b3a43c4aa01dc3b": "Remover do T3 Connect…",
   "ef20582ba8216c2d": "Remover deste dispositivo…",
   "aaa7548f8f1caed4": [
     "Túnel conectado. Forneça esta URL a um agente hospedado, como o ChatGPT: ",
@@ -23391,6 +23363,7 @@
   "cae9a2562d292fb2": "Removido quando você sai do T3 Connect ou troca de conta.",
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
+  "60da0df24ed5ec8e": "Este ambiente está na sua conta do T3 Connect. Remova-o do T3 Connect.",
   "7fb949a3145125c8": "Pareando…",
   "d1f5354a78226035": "Esta thread está em sua própria janela",
   "8f854df0cff4fba4": "Trazer de volta para cá",

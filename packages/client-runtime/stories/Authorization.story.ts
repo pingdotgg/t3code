@@ -1,8 +1,10 @@
 import { describe, it } from "@effect/vitest";
 
+import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
+import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth } = Story;
+const { Auth, Connection } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {
@@ -245,37 +247,104 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   );
 
   it.effect(
-    "adopts discovered relay environments, respects removal tombstones, and resets tombstones on sign-out",
+    "adopts listed environments, detaches unlisted ones without data loss, and keeps device removals out",
     () => {
-      const discoveredBox = Story.Host.define("env-discovered", {
+      const box = Story.Host.define("env-discovered", {
         label: "Discovered Box",
         httpBaseUrl: "https://discovered.example.test",
         dpopEnabled: true,
       });
+      // Another tab saves a direct route this tab's registry does not hold.
+      const otherTabSaves = (connectionId: string) =>
+        Story.do(`another tab saves ${connectionId}`, (state) => {
+          const environmentId = box.environmentId;
+          const target = new BearerConnectionTarget({ environmentId, label: "Lab", connectionId });
+          state.storage.targetsByEnv.set(environmentId, [
+            ...(state.storage.targetsByEnv.get(environmentId) ?? []),
+            target,
+          ]);
+          state.storage.profiles.set(
+            connectionId,
+            new BearerConnectionProfile({
+              connectionId,
+              environmentId,
+              label: "Lab",
+              httpBaseUrl: `https://${connectionId}.example.test`,
+              wsBaseUrl: `wss://${connectionId}.example.test`,
+            }),
+          );
+          state.storage.credentials.set(
+            connectionId,
+            new BearerConnectionCredential({ token: connectionId }),
+          );
+        });
+      const relist = [Story.Relay.refreshDiscovery(), Story.settle(12)];
 
       return Story.make({
-        name: "relay-discovery-adoption-and-tombstones",
-        hosts: [discoveredBox],
+        name: "relay-discovery-adoption-detach-and-tombstones",
+        hosts: [box],
       })(
         Story.advance("10 seconds"),
         Story.Relay.signIn("account-2"),
-        Story.Relay.linkHost(discoveredBox, {
-          status: "online",
-          checkedAt: "2026-06-06T01:00:00.000Z",
-        }),
+        Story.Relay.linkHost(box, { status: "online", checkedAt: "2026-06-06T01:00:00.000Z" }),
         Story.Relay.refreshDiscovery(),
-        Story.Client.awaitConnected(discoveredBox, { minGeneration: 1 }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.expectRemoveRejected(box, "ConnectionBlockedError"),
 
-        Story.Client.remove(discoveredBox),
-        Story.Relay.refreshDiscovery(),
+        // The account drops it: it goes without a tombstone and comes back Off and pinned.
+        Connection.setPinned(box, true),
+        Story.Client.setEnabled(box, false),
+        Story.do("account removes the host", (state) => state.relay.unlinkHost(box.environmentId)),
+        ...relist,
+        Auth.expectRegistryState({ absent: [box], removedTombstonesEmpty: true }),
+        // A route saved after that listing stays while offline: the listing may be out of date.
+        Story.Client.registerRelay(box),
+        Story.Network.setStatus("offline"),
         Story.settle(12),
-        Auth.expectRegistryState({ absent: [discoveredBox], removedTombstones: [discoveredBox] }),
+        Connection.expectEntry(box, { targetTag: "RelayConnectionTarget" }),
+        Story.Network.setStatus("online"),
+        ...relist,
+        Auth.expectRegistryState({ absent: [box] }),
+        Story.Relay.linkHost(box, { status: "online", checkedAt: "2026-06-06T01:00:00.000Z" }),
+        ...relist,
+        Connection.expectEntry(box, {
+          targetTag: "RelayConnectionTarget",
+          enabled: false,
+          pinned: true,
+        }),
 
+        // Detach drops only Connect routes, judged on storage: other tabs' routes stay.
+        otherTabSaves("bearer-other-tab"),
+        Story.do("account removes the host", (state) => state.relay.unlinkHost(box.environmentId)),
+        ...relist,
+        Connection.expectEntry(box, {
+          targetTag: "BearerConnectionTarget",
+          alternateRouteCount: 0,
+        }),
+        Connection.expectStorage(box, {
+          bearerCredential: { connectionId: "bearer-other-tab", token: "bearer-other-tab" },
+        }),
+        Story.Relay.linkHost(box, { status: "online", checkedAt: "2026-06-06T01:00:00.000Z" }),
+        ...relist,
+        Story.Client.registerRelay(box),
+        otherTabSaves("bearer-third-tab"),
+        Story.do("account removes the host", (state) => state.relay.unlinkHost(box.environmentId)),
+        ...relist,
+        Connection.expectEntry(box, {
+          targetTag: "BearerConnectionTarget",
+          alternateRouteCount: 1,
+        }),
+
+        // With no Connect route left it can be removed here, and the tombstone holds off adoption.
+        Story.Client.remove(box),
+        Story.Relay.linkHost(box, { status: "online", checkedAt: "2026-06-06T01:00:00.000Z" }),
+        ...relist,
+        Auth.expectRegistryState({ absent: [box], removedTombstones: [box] }),
         Story.Relay.signOut(),
         Auth.expectRegistryState({ removedTombstonesEmpty: true }),
         Story.Relay.signIn("account-2"),
         Story.Relay.refreshDiscovery(),
-        Story.Client.awaitConnected(discoveredBox, { minGeneration: 1 }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
       );
     },
   );

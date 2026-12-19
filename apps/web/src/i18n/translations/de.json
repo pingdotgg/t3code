@@ -2941,6 +2941,20 @@
   "da5aa1c1c5cb3638": ["Verbindungsprofil ", ["connectionId"], " ist keine SSH-Verbindung."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Remote-Verbindung",
+  "9c8c6811368395d5": [["name"], " aus ", ["connect"], " entfernen?"],
+  "c475a1a0fed1c818": [
+    "Deine Geräte verbinden sich dann nicht mehr über ",
+    ["connect"],
+    " damit, auch nicht über Routen, die mit „Direkt koppeln“ erstellt wurden. Verbindungen, die ohne ",
+    ["connect"],
+    " hinzugefügt wurden, bleiben bestehen. Um es wieder hinzuzufügen, verknüpfe es auf diesem Rechner erneut."
+  ],
+  "e7eff32c7dfaf382": [["name"], " kann gerade nicht entfernt werden"],
+  "d8a9bc6222585f1c": [
+    "Deine ",
+    ["connect"],
+    "-Liste konnte nicht geprüft werden. Melde dich an oder verbinde dich erneut und versuche es dann noch einmal. Schalte es aus, um es hier nicht mehr zu verwenden."
+  ],
   "8e52844c1ee827e5": ["Die Verbindung zu ", ["host"], " ist unerwartet fehlgeschlagen."],
   "29896686c8f8f380": [["host"], " hat während der Verbindungseinrichtung nicht geantwortet."],
   "9d272cd97e977ff6": [["host"], " hat auf eine Verbindungsprüfung nicht geantwortet."],
@@ -3023,7 +3037,7 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie bei T3 Connect abgemeldet wurde, verknüpfe sie auf diesem Rechner erneut.",
+  "7ad9e8a50364487b": "Das Relay hat keine aktive Verknüpfung für diese Umgebung. Falls sie aus T3 Connect entfernt wurde, verknüpfe sie auf diesem Rechner erneut.",
   "8589743dd6d95593": "Der T3-Connect-Tunnel der Umgebung wird noch eingerichtet.",
   "7ce2293d65777d54": "Diese Umgebung ist nur zum Veröffentlichen von Agentenaktivität verknüpft und kann daher keine Verbindungen annehmen. Öffne auf diesem Computer Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect.",
   "0185144978496216": [
@@ -3128,7 +3142,7 @@
   "6901989f53524711": "Das Sitzungstoken für T3 Connect konnte nicht abgerufen werden.",
   "33a1468c910c1c59": "Zeitüberschreitung beim Abrufen des Sitzungstokens für T3 Connect.",
   "8d8c6560ae7c6983": "Das Sitzungstoken für T3 Connect ist nicht verfügbar.",
-  "5dcd1920bf4390e5": "Melde dich bei T3 Connect an, bevor du eine Umgebung abmeldest.",
+  "b0fcc4f570849096": "Melde dich bei T3 Connect an, bevor du eine Umgebung daraus entfernst.",
   "90eecee7de5a621f": "Melde dich bei T3 Connect an, bevor du T3 Chat verknüpfst.",
   "165d0f587b040a74": "Melde dich bei T3 Connect an, bevor du T3 Chat trennst.",
   "4ab74e5b04bcbbdb": "Melde dich bei T3 Connect an, bevor du Relay-Daten lädst.",
@@ -11890,36 +11904,6 @@
   "fe4e834cd36123fe": "Keine mobilen Clients",
   "3260726e13a6882b": "Installiere T3 Code auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
-  "789f6d23627d33da": "T3-Connect-Einstellungen",
-  "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
-  "fba00de8e861f8c1": "T3-Connect-Einstellungen",
-  "9bcc27e193d36027": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von diesem Gerät entfernen?"
-  ],
-  "e4881cc289fa945c": "Dadurch werden Kopplung, Anmeldedaten und zwischengespeicherte Threads hier vergessen.",
-  "eb464eca3db75e1b": [
-    "Es bleibt in deinem T3-Connect-Konto und belegt weiter seinen Host-Platz. Melde es unter",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ab, um ihn freizugeben."
-  ],
-  "2addce828118b02b": [
-    "Dein T3-Connect-Konto bleibt unverändert. Um es dort abzumelden, verwende",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Von diesem Gerät entfernen",
   "16a86ee8ddca9ea4": [
     "Verknüpfe ein kostenpflichtiges T3-Chat-Konto für mehr T3-Connect-Tunnel: bis zu ",
     ["pro"],
@@ -11989,25 +11973,7 @@
   "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
   "d72c13c30407b66f": "Verwalteter Tunnel",
   "e05efae41456075d": "Nur Aktivitätsveröffentlichung",
-  "0f5ad7a7eada5770": ["Abmeldung von ", ["environment"], " bestätigen"],
-  "531e92cd18322177": "Wird abgemeldet…",
-  "69ab232e17f6e4b2": "Abmelden",
-  "5edb5dd2581f34f0": "Server abgemeldet",
-  "e9942aa9c39c7e16": "Der T3-Connect-Zugriff wurde widerrufen, und ein Host-Platz ist jetzt frei.",
-  "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
-  "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
   "e8205a3b0f0edb04": "Umgebungen, die in deinem Konto registriert sind. Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
-  "1ff145de35f3d3d2": "Abmelden",
-  "f46ef5a6005bb954": "Server abmelden",
-  "1e7a0f55656d5f9e": [
-    "„",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "“ wird aus diesem Konto entfernt."
-  ],
-  "f5dfd8cd69fc27fd": "Der T3-Connect-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt, und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
   "7364ee75aca1673d": "Auf T3 Chat upgraden",
   "aba7671e39196e96": "T3-Connect-Umgebungen konnten nicht geladen werden",
   "6e9c36110fff2893": "Umgebungen werden geladen…",
@@ -12105,7 +12071,7 @@
   "40dbbd6107c419b3": "T3-Connect-Tunnel in Gebrauch",
   "be7772d0ebb06b2d": "Wechsle zu Tailscale oder hol dir mehr Tunnel, indem du dein T3-Chat-Abo verknüpfst (sorry!)",
   "a774184c3c531c9b": "Wechsle zu Tailscale oder hol dir mehr Tunnel mit einem Upgrade deines T3-Chat-Abos (sorry!)",
-  "a9a310f1ecb28055": "Wechsle zu Tailscale oder melde eine Umgebung ab, die du nicht mehr nutzt (sorry!)",
+  "51223fdfb9c37642": "Wechsle zu Tailscale oder entferne eine Umgebung, die du nicht mehr nutzt, aus T3 Connect (sorry!)",
   "2e8204f5adb9ab51": "T3 Chat verknüpfen",
   "15d0b952ce2b6cf7": "Tunnel verwalten",
   "2851d4a61427a90d": "Du hast keine Tunnel mehr (sie kosten uns Geld).",
@@ -16653,6 +16619,11 @@
   "1ef62094cb3f667b": "Backend konnte nicht ausgeschaltet werden",
   "5323bc0a3c5da090": "Das Backend konnte nicht entfernt werden.",
   "530b136a993dd25b": "Backend konnte nicht entfernt werden",
+  "80fa6f533268c3d4": [["label"], " wurde aus T3 Connect entfernt"],
+  "2b6d1073befa289f": "Diese Liste war veraltet",
+  "ec84504f45b237d4": [["label"], " wurde bereits entfernt oder erneut verknüpft."],
+  "f960d1109854dc04": [["label"], " konnte nicht aus T3 Connect entfernt werden"],
+  "01a9e24e85cacf1b": "Prüfe die Liste und versuche es erneut, wenn es noch da ist.",
   "8ddea165459c1f2a": [
     ["environment"],
     " von diesem Gerät entfernen?\nDadurch werden Kopplung, Anmeldedaten und zwischengespeicherte Threads hier vergessen. Schalte es stattdessen aus, um es gespeichert zu lassen."
@@ -17439,6 +17410,7 @@
   "dffcdfb797dc8a95": ["Optionen für ", ["name"]],
   "0a50dcfccedd6ac3": "Verbinde dich mit einer Umgebung, um Profildaten zu löschen",
   "f0d321812ac7d718": "Wird entfernt…",
+  "de76b2dd9e6dd678": "Aus T3 Connect entfernen",
   "f49e36698fbde6b1": "Profil entfernen",
   "f63f7adfba08c279": "Systemeinstellungen konnten nicht geöffnet werden",
   "973682dea38b30bc": "Öffne „Datenschutz & Sicherheit → Festplattenvollzugriff“ manuell.",
@@ -18744,6 +18716,7 @@
   "257f2edb4e1d924d": "Einschalten",
   "587680cf8c576047": ["Weitere Aktionen für ", ["label"]],
   "72d9ee76f49fdc3f": "Routen ausblenden",
+  "1b3a43c4aa01dc3b": "Aus T3 Connect entfernen…",
   "ef20582ba8216c2d": "Von diesem Gerät entfernen…",
   "aaa7548f8f1caed4": [
     "Tunnel verbunden. Gib diese URL einem gehosteten Agenten, z. B. ChatGPT: ",
@@ -23458,6 +23431,7 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
+  "60da0df24ed5ec8e": "Diese Umgebung gehört zu deinem T3-Connect-Konto. Entferne sie aus T3 Connect.",
   "7fb949a3145125c8": "Wird gekoppelt…",
   "d1f5354a78226035": "Dieser Thread ist in einem eigenen Fenster",
   "8f854df0cff4fba4": "Hierher zurückholen",

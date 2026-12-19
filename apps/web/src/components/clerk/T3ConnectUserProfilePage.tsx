@@ -1,3 +1,4 @@
+import { relayLinkedAtLabel, relayRemovalCopy } from "@t3tools/client-runtime/connection";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -6,7 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { ServerIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
 import {
@@ -34,19 +35,6 @@ import { type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
 
-function linkedAtLabel(
-  value: string,
-  locale: string | undefined,
-  resolve: MessageResolver,
-): string {
-  const linkedAt = new Date(value);
-  return Number.isNaN(linkedAt.getTime())
-    ? resolve(msg("Link date unavailable"))
-    : resolve(
-        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
-      );
-}
-
 function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
@@ -61,7 +49,7 @@ function T3ConnectEnvironmentRow(props: {
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
-  readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
+  readonly onDeregister: () => void;
 }) {
   const { environment } = props;
   const gt = useGT();
@@ -76,13 +64,14 @@ function T3ConnectEnvironmentRow(props: {
               {environment.label}
             </h3>
             <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-              {linkedAtLabel(environment.linkedAt, locale, m)} · {endpointLabel(environment, m)}
+              {relayLinkedAtLabel(environment.linkedAt, m, locale)} ·{" "}
+              {endpointLabel(environment, m)}
             </p>
           </div>
           <CollapsibleTrigger
             render={
               <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
-                <T>Deregister</T>
+                {gt`Remove from T3 Connect…`}
               </Button>
             }
           />
@@ -93,21 +82,13 @@ function T3ConnectEnvironmentRow(props: {
             <div
               className="rounded-lg border border-input bg-muted/32 px-5 py-4 shadow-xs/5"
               role="group"
-              aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
+              aria-label={m(relayRemovalCopy.title(environment.label))}
             >
               <h4 className="text-sm leading-4.5 font-semibold text-foreground">
-                <T>Deregister server</T>
+                {m(relayRemovalCopy.title(environment.label))}
               </h4>
-              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  “<Var>{environment.label}</Var>” will be removed from this account.
-                </T>
-              </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
-                </T>
+                {m(relayRemovalCopy.warning)}
               </p>
               <div className="mt-4 flex justify-end gap-2">
                 <Button
@@ -122,9 +103,9 @@ function T3ConnectEnvironmentRow(props: {
                   size="sm"
                   variant="destructive"
                   disabled={props.mutationPending}
-                  onClick={() => props.onDeregister(environment)}
+                  onClick={props.onDeregister}
                 >
-                  {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
+                  {props.mutationPending ? gt`Removing…` : gt`Remove from T3 Connect`}
                 </Button>
               </div>
             </div>
@@ -196,52 +177,66 @@ export function T3ConnectUserProfilePage() {
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-  const [confirmingEnvironmentId, setConfirmingEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
+  // Captured when the confirmation opens, so a refresh cannot retarget it at a newer link.
+  const [confirming, setConfirming] = useState<{
+    readonly accountId: string;
+    readonly environment: RelayClientEnvironmentRecord;
+  } | null>(null);
   const mutationPendingRef = useRef(false);
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
     readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
   }>({ accountId: null, linkedAtById: new Map() });
 
-  const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
-    const accountId = environmentsState.accountId;
-    if (!accountId || mutationPendingRef.current) return;
+  const handleDeregister = async ({
+    accountId,
+    environment,
+  }: {
+    readonly accountId: string;
+    readonly environment: RelayClientEnvironmentRecord;
+  }) => {
+    if (mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
-    setConfirmingEnvironmentId(null);
+    setConfirming(null);
+    if (isAtomCommandInterrupted(result)) return;
 
+    // A failed request may still have removed it, so both lists reload either way.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
+    if (result._tag === "Success" && !result.value) {
+      toastManager.add({
+        type: "warning",
+        title: gt`This list was out of date`,
+        description: gt`${{ label: environment.label }} was already removed or linked again.`,
+      });
+      return;
+    }
     if (result._tag === "Success") {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void refreshRelayEnvironments();
       toastManager.add({
         type: "success",
-        title: gt`Server deregistered`,
-        description: gt`T3 Connect access was revoked and a host space is now available.`,
+        title: gt`Removed ${{ label: environment.label }} from T3 Connect`,
       });
       return;
     }
-    if (isAtomCommandInterrupted(result)) return;
-
-    // The relay may have removed it before failing.
-    environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
-    const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
+    const message =
+      thrownErrorMessage(cause, m) ?? gt`Check the list and try again if it is still there.`;
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not deregister environment", {
+    console.error("[t3-connect] Could not remove environment from T3 Connect", {
       environmentId: environment.environmentId,
       message,
       traceId,
@@ -250,7 +245,7 @@ export function T3ConnectUserProfilePage() {
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: gt`Could not deregister server`,
+        title: gt`Could not remove ${{ label: environment.label }} from T3 Connect`,
         description: relayFailureReason(cause, m) ?? message,
         ...(traceId
           ? {
@@ -316,13 +311,26 @@ export function T3ConnectUserProfilePage() {
             {environments.map((environment) => (
               <T3ConnectEnvironmentRow
                 key={environment.environmentId}
-                environment={environment}
-                confirmationOpen={confirmingEnvironmentId === environment.environmentId}
-                mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) =>
-                  setConfirmingEnvironmentId(open ? environment.environmentId : null)
+                // An open confirmation shows the link it removes, even after a refresh.
+                environment={
+                  confirming?.environment.environmentId === environment.environmentId
+                    ? confirming.environment
+                    : environment
                 }
-                onDeregister={(selected) => void handleDeregister(selected)}
+                confirmationOpen={
+                  confirming?.environment.environmentId === environment.environmentId
+                }
+                mutationPending={deregisteringEnvironmentId !== null}
+                onConfirmationChange={(open) => {
+                  const accountId = environmentsState.accountId;
+                  setConfirming(open && accountId ? { accountId, environment } : null);
+                }}
+                onDeregister={() => {
+                  // A panel still closing must not submit another row's confirmation.
+                  if (confirming?.environment.environmentId === environment.environmentId) {
+                    void handleDeregister(confirming);
+                  }
+                }}
               />
             ))}
           </ul>

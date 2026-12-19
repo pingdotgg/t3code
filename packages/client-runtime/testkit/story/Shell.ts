@@ -605,6 +605,8 @@ export const Shell = {
 
         if (transport === "relay") {
           yield* Relay.linkHost(box).run(state);
+          // Listed first, as in the app: an older listing without it would detach the route.
+          yield* Relay.refreshDiscovery().run(state);
           yield* Client.registerRelay(box).run(state);
           const preloadOnEnable = waitConnected && options.http !== undefined;
           // Attach shell state before enabling so early HTTP preload runs against prepared.

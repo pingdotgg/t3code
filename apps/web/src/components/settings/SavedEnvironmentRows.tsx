@@ -26,6 +26,7 @@ import {
   connectionStatusText,
   environmentMcpUrl,
   localEnvironmentMcpUrl,
+  removalOptions,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
@@ -88,7 +89,7 @@ type SavedBackendListRowProps = {
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
-  onRemove: (environment: EnvironmentPresentation) => void;
+  onRemove: (environment: EnvironmentPresentation, from: "account" | "device") => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
   /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
@@ -213,6 +214,7 @@ export function SavedBackendListRow({
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
+  const removal = removalOptions(environment.entry, relayDiscovery);
   const discoveredDescriptor = Option.getOrNull(
     relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
   )?.descriptor;
@@ -524,9 +526,17 @@ export function SavedBackendListRow({
             </MenuItem>
           ) : null}
           <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
-          </MenuItem>
+          {/* Kept while the account's list reloads; a click then says why it has to wait. */}
+          {removal.account || !removal.device ? (
+            <MenuItem variant="destructive" onClick={() => onRemove(environment, "account")}>
+              {gt`Remove from T3 Connect…`}
+            </MenuItem>
+          ) : null}
+          {removal.device ? (
+            <MenuItem variant="destructive" onClick={() => onRemove(environment, "device")}>
+              {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
+            </MenuItem>
+          ) : null}
         </MenuPopup>
       </Menu>
       <RenameEnvironmentDialog
