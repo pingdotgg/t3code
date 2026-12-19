@@ -64,6 +64,8 @@ import {
   addPreparingComposerImages,
   composerAttachmentCancelGeneration,
   getPreparingComposerImages,
+  holdComposerSend,
+  joinPreparedImagesToDraft,
   movedPreparingImageThread,
   removePreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
@@ -1469,6 +1471,63 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   store.setPrompt(here, "Typed after the move");
   expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
   expect(composerAttachmentCancelGeneration(scopedThreadKey(there))).toBe(keptSend);
+});
+
+it("moves a draft whose only content is an image that finished compressing after the move", () => {
+  resetComposerDraftStore();
+  const here = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-image-only"));
+  const there = scopeThreadRef(EnvironmentId.make("environment-there"), ThreadId.make("moved"));
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      task();
+      return () => {};
+    },
+  });
+  onTestFinished(() => registry.dispose());
+  onTestFinished(
+    subscribeMovedComposerDrafts({
+      registry,
+      threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([here]),
+      threadShellAtom: () =>
+        Atom.make({
+          handoff: {
+            handoffId: "handoff",
+            environmentId: there.environmentId,
+            label: "There",
+            state: "departed" as const,
+            threadId: there.threadId,
+          },
+        }),
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+    }),
+  );
+  const file = new File([new Uint8Array(4)], "shot.png", { type: "image/png" });
+  const tile = { id: "shot", name: file.name, file, hidden: false };
+  const ids = new Set([tile.id]);
+  addPreparingComposerImages(scopedThreadKey(here), [tile]);
+  onTestFinished(() => void removePreparingComposerImages(scopedThreadKey(there), ids));
+
+  // The intake's completion: the image joins the draft it was added to, then its tile is cleared.
+  const store = useComposerDraftStore.getState();
+  joinPreparedImagesToDraft(() =>
+    store.addImages(here, [
+      {
+        type: "image",
+        id: tile.id,
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: "blob:shot",
+        file,
+      },
+    ]),
+  );
+  removePreparingComposerImages(scopedThreadKey(here), ids);
+
+  expect(store.getComposerDraft(there)?.images.map((image) => image.id)).toEqual(["shot"]);
+  expect(getPreparingComposerImages(scopedThreadKey(here))).toEqual([]);
+  expect(getPreparingComposerImages(scopedThreadKey(there))).toEqual([]);
+  expect(holdComposerSend(there)).toBeNull();
 });
 
 describe("composerDraftStore draft promotion", () => {

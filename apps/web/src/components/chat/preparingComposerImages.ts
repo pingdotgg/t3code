@@ -40,12 +40,19 @@ export function movedPreparingImageThread(image: PreparingComposerImage) {
   return movedImageThreads.get(image);
 }
 
-/** Carries the live tiles to the thread, where they can still be removed or awaited. */
+/**
+ * Carries the live tiles to the thread, where they can still be removed or awaited. A tile whose
+ * image already joined the draft (`joinedImageIds`) stays for its own completion to clear.
+ */
 export function movePreparingComposerImagesToThread(
   sourceKey: string,
   thread: ScopedThreadRef,
+  joinedImageIds?: ReadonlySet<string>,
 ): void {
-  const images = getPreparingComposerImages(sourceKey);
+  const staying = getPreparingComposerImages(sourceKey).filter(
+    (image) => joinedImageIds?.has(image.id) === true,
+  );
+  const images = getPreparingComposerImages(sourceKey).filter((image) => !staying.includes(image));
   if (images.length === 0) return;
   const threadKey = scopedThreadKey(thread);
   for (const image of images) movedImageThreads.set(image, thread);
@@ -53,7 +60,8 @@ export function movePreparingComposerImagesToThread(
   heldSends.get(threadKey)?.({ status: "cancelled" });
   usePreparingComposerImageStore.setState(({ byTargetKey }) => {
     const next = { ...byTargetKey };
-    delete next[sourceKey];
+    if (staying.length > 0) next[sourceKey] = staying;
+    else delete next[sourceKey];
     next[threadKey] = [...(next[threadKey] ?? NO_PREPARING_IMAGES), ...images];
     return { byTargetKey: next };
   });

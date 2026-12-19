@@ -4997,8 +4997,18 @@ export function subscribeMovedComposerDrafts(
       if (!composerDraftStore.getState().moveComposerContent(from, to)) return;
       // A send queued behind a dictation there was pressed without the moved draft in view.
       invalidatePendingSubmit(scopedThreadKey(to));
-      // An image still compressing would otherwise finish in the draft left behind.
-      movePreparingComposerImagesToThread(scopedThreadKey(from), to);
+      // An image still compressing would otherwise finish in the draft left behind. One whose
+      // finish caused this move is in the draft already, and its tile is cleared where it was.
+      movePreparingComposerImagesToThread(
+        scopedThreadKey(from),
+        to,
+        new Set(
+          composerDraftStore
+            .getState()
+            .getComposerDraft(to)
+            ?.images.map(({ id }) => id),
+        ),
+      );
     },
   });
   return () => {
