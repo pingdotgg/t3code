@@ -541,10 +541,14 @@ it.effect("says where each repository carries on, and from nothing it has run ou
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          listChangeRequests: ({ repository }) =>
+          listChangeRequests: ({ repository, cursor }) =>
             Effect.succeed({
-              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-              truncated: repository === "pingdotgg/t3code",
+              items: [
+                cursor === undefined
+                  ? changeRequest(1, "2026-07-02T00:00:00Z")
+                  : changeRequest(2, "2026-07-01T00:00:00Z"),
+              ],
+              truncated: repository !== "acme/web" && cursor === undefined,
               continues: true,
             }),
         }),
@@ -556,6 +560,16 @@ it.effect("says where each repository carries on, and from nothing it has run ou
     assert.deepStrictEqual(result.nextCursors, {
       "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1",
     });
+
+    // A fork can list upstream without a second checkout. Its own cached page stays separate.
+    const fork = { projectId: ProjectId.make("p2"), host: "github.com", state: "open" } as const;
+    expect((yield* service.list(fork)).entries).toMatchObject([{ repository: "acme/web" }]);
+    const upstream = { ...fork, repository: "upstream/web" };
+    const first = yield* service.list(upstream);
+    expect(first.entries).toMatchObject([{ repository: "upstream/web", number: 1 }]);
+    expect(Object.keys(first.nextCursors)).toEqual(["github.com upstream/web"]);
+    const next = yield* service.list({ ...upstream, cursors: first.nextCursors });
+    expect(next.entries).toMatchObject([{ repository: "upstream/web", number: 2 }]);
   }),
 );
 

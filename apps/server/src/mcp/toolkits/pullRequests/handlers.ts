@@ -1343,9 +1343,18 @@ const make = Effect.gen(function* () {
     pull_request_list: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined, false);
+        // Validate the repository using the same forge URL rules as a numbered read.
+        const target =
+          input.repository === undefined
+            ? undefined
+            : yield* resolveTarget(
+                { repository: input.repository, number: 1 },
+                yield* projectOf(thread, PullRequestForgeError),
+              );
         const listed = yield* pullRequests
           .list({
             projectId: thread.projectId,
+            ...(target === undefined ? {} : { host: target.host, repository: target.repository }),
             state: input.state ?? "open",
             involvement: input.involvement ?? "all",
             limit: input.limit ?? 30,
