@@ -11,6 +11,7 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -416,7 +417,109 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+const creditExpiry = (at: string | undefined): number | undefined => {
+  if (at === undefined) return undefined;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) ? ms : undefined;
+};
+
+const validCreditExpiry = (at: string | undefined): string | undefined =>
+  creditExpiry(at) === undefined ? undefined : at;
+
+const creditExpired = (at: string | undefined, now: number): boolean => {
+  const ms = creditExpiry(at);
+  return ms !== undefined && ms <= now;
+};
+
+const earliestExpiry = <T>(
+  items: readonly T[],
+  at: (item: T) => string | undefined,
+): T | undefined =>
+  items.reduce<T | undefined>(
+    (first, item) =>
+      first === undefined ||
+      (creditExpiry(at(item)) ?? Number.POSITIVE_INFINITY) <
+        (creditExpiry(at(first)) ?? Number.POSITIVE_INFINITY)
+        ? item
+        : first,
+    undefined,
+  );
+
+/** Drops expired reset credits, keeping the live count, next expiry and next redeemable credit. */
+export function activeResetCredits(
+  credits: ServerProviderResetCredits | undefined,
+  now: number,
+): ServerProviderResetCredits | undefined {
+  if (credits === undefined) return undefined;
+  if (credits.options && credits.options.length > 0) {
+    const options = credits.options.filter(
+      (option) => option.availableCount > 0 && !creditExpired(option.expiresAt, now),
+    );
+    const optionTotal = credits.options.reduce((total, option) => total + option.availableCount, 0);
+    const extraCount = Math.max(0, credits.availableCount - optionTotal);
+    const extraExpired =
+      extraCount > 0 &&
+      creditExpired(credits.nextExpiresAt, now) &&
+      !credits.options.some(
+        (option) =>
+          creditExpired(option.expiresAt, now) &&
+          creditExpiry(option.expiresAt) === creditExpiry(credits.nextExpiresAt),
+      );
+    const extra = extraExpired ? extraCount - 1 : extraCount;
+    const availableCount = options.reduce((total, option) => total + option.availableCount, extra);
+    if (availableCount === 0) return { availableCount: 0 };
+    const next =
+      options.find((option) => option.creditId === credits.nextCreditId) ??
+      earliestExpiry(options, (option) => option.expiresAt);
+    const optionNext = validCreditExpiry(next?.expiresAt);
+    const extraNext =
+      extra > 0 && !creditExpired(credits.nextExpiresAt, now)
+        ? validCreditExpiry(credits.nextExpiresAt)
+        : undefined;
+    const nextExpiresAt =
+      optionNext === undefined
+        ? extraNext
+        : extraNext === undefined
+          ? optionNext
+          : (creditExpiry(extraNext) ?? Number.POSITIVE_INFINITY) <
+              (creditExpiry(optionNext) ?? Number.POSITIVE_INFINITY)
+            ? extraNext
+            : optionNext;
+    const extraCreditId =
+      next === undefined &&
+      extraNext !== undefined &&
+      credits.nextCreditId !== undefined &&
+      !credits.options.some((option) => option.creditId === credits.nextCreditId)
+        ? credits.nextCreditId
+        : undefined;
+    return {
+      availableCount,
+      ...(nextExpiresAt === undefined ? {} : { nextExpiresAt }),
+      ...(next?.creditId === undefined && extraCreditId === undefined
+        ? {}
+        : { nextCreditId: next?.creditId ?? extraCreditId }),
+      ...(options.length === 0 ? {} : { options }),
+    };
+  }
+  const nextExpiresAt = validCreditExpiry(credits.nextExpiresAt);
+  if (credits.availableCount === 0 || !creditExpired(nextExpiresAt, now)) {
+    return nextExpiresAt === credits.nextExpiresAt ? credits : { ...credits, nextExpiresAt };
+  }
+  return { availableCount: credits.availableCount - 1 };
+}
+
+function withActiveResetCredits(
+  limits: ServerProviderUsageLimits,
+  now: number,
+): ServerProviderUsageLimits {
+  const resetCredits = activeResetCredits(limits.resetCredits, now);
+  return resetCredits === limits.resetCredits ? limits : { ...limits, resetCredits };
+}
+
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  now: number,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -544,7 +647,19 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       }
     }
   }
-  return [...accounts.values()];
+  return [...accounts.values()].map((account) => {
+    const limits = withActiveResetCredits(account.limits, now);
+    const creditId = limits.resetCredits?.nextCreditId;
+    const redeem =
+      account.redeem && "creditId" in account.redeem.input
+        ? creditId === undefined
+          ? null
+          : { ...account.redeem, input: { ...account.redeem.input, creditId } }
+        : account.redeem;
+    return limits === account.limits && redeem === account.redeem
+      ? account
+      : { ...account, limits, redeem };
+  });
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
@@ -976,6 +1091,7 @@ export interface ResetCreditChoice {
   readonly actionLabel: string;
   readonly confirmDescription: string;
   readonly availableCount: number;
+  readonly expiresAt?: string | undefined;
   readonly input: ProviderConsumeResetCreditInput;
 }
 
@@ -1253,5 +1369,25 @@ export function collectProviderUsageLimits(
       notices.push(`${source.label}: ${source.error}`);
     }
   }
-  return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
+  return {
+    createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+    accounts: accounts.map((account) => {
+      const limits = withActiveResetCredits(account.limits, now);
+      const input = account.resetCreditInput;
+      const creditId = limits.resetCredits?.nextCreditId;
+      if (!input || !("creditId" in input)) return { ...account, limits };
+      if (creditId !== undefined) {
+        return { ...account, limits, resetCreditInput: { ...input, creditId } };
+      }
+      const { resetCreditInput: _stale, ...rest } = account;
+      return {
+        ...rest,
+        limits,
+        ...(account.instanceId === undefined
+          ? {}
+          : { resetCreditInput: { instanceId: account.instanceId } }),
+      };
+    }),
+    notices,
+  };
 }

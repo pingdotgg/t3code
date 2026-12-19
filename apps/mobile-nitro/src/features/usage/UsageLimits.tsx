@@ -611,7 +611,7 @@ export function useUsageLimitBlocks(props: {
   return useMemo(() => {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
-    const pools = collectLimitPools(collectLimitAccounts(selected), now);
+    const pools = collectLimitPools(collectLimitAccounts(selected, now), now);
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);

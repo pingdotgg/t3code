@@ -23,6 +23,7 @@ import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
@@ -291,6 +292,10 @@ export function useResetCredit(environmentId: EnvironmentId) {
   const redeem = async () => {
     setConfirming(false);
     if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (choice.expiresAt !== undefined && Date.parse(choice.expiresAt) <= Date.now()) {
+      setStatus(m(OUTCOME_TEXT.noCredit));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
@@ -433,5 +438,11 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  const nowMinute = useNowMinute();
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      now={Math.max(now, Date.parse(`${nowMinute}:00Z`))}
+    />
+  );
 }

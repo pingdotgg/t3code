@@ -643,6 +643,7 @@ it.effect(
                 },
               ],
             ]),
+            NOW,
           );
 
         // Before the hub re-polls, the peer's newer reading wins.

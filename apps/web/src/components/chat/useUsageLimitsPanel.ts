@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
@@ -42,6 +43,7 @@ export function useUsageLimitsPanel(input: {
     sources,
   } = input;
   const messages = useMessages();
+  const nowMinute = useNowMinute();
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -54,6 +56,8 @@ export function useUsageLimitsPanel(input: {
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
       ? panel
       : null;
+  const panelNow =
+    activePanel === null ? 0 : Math.max(activePanel.now, Date.parse(`${nowMinute}:00Z`));
   // `providers` ignores checkedAt; read the raw timestamps only while the panel is open.
   const liveProvidersAtom =
     providerEnvironmentId === undefined
@@ -65,13 +69,7 @@ export function useUsageLimitsPanel(input: {
     ) ?? providers;
   const report =
     activePanel !== null && providerInstanceId !== null
-      ? collectProviderUsageLimits(
-          providerInstanceId,
-          liveProviders,
-          sources,
-          activePanel.now,
-          model,
-        )
+      ? collectProviderUsageLimits(providerInstanceId, liveProviders, sources, panelNow, model)
       : null;
   const banner =
     report !== null && activePanel !== null

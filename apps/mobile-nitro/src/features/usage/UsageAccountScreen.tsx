@@ -103,6 +103,10 @@ export function ResetCredits(props: {
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
+    if (choice.expiresAt !== undefined && Date.parse(choice.expiresAt) <= Date.now()) {
+      setStatus(mNow(OUTCOME_TEXT.noCredit));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
@@ -182,7 +186,7 @@ export function UsageAccountScreen() {
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
-  const accounts = collectLimitAccounts(selected);
+  const accounts = collectLimitAccounts(selected, now);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
@@ -285,7 +289,9 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem && account.limits.resetCredits ? (
+          {account.redeem &&
+          account.limits.resetCredits &&
+          account.limits.resetCredits.availableCount > 0 ? (
             <Card>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Reset credits"))}

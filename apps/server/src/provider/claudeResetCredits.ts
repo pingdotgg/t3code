@@ -146,34 +146,48 @@ export function claudeResetCreditsToContract(
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
   };
-  const byKind = new Map<ResetKind, Array<typeof Grant.Type>>();
-  for (const grant of live) {
-    if (grant.resets_left === 0) continue;
-    const kind = grantKind(grant);
-    byKind.set(kind, [...(byKind.get(kind) ?? []), grant]);
-  }
+  const usable = live.filter((grant) => grant.resets_left > 0);
   const options = (Object.keys(RESET_KINDS) as Array<ResetKind>).flatMap(
     (kind): Array<ServerProviderResetCreditOption> => {
-      const grants = byKind.get(kind);
-      const target = grants?.[0];
-      if (!grants || !target) return [];
-      const optionExpiresAt = expiresAt(target);
-      return [
-        {
-          creditId: target.id,
-          ...RESET_KINDS[kind],
-          availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
-          ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
-        },
-      ];
+      const byExpiry = new Map<string, Array<typeof Grant.Type>>();
+      for (const grant of usable) {
+        if (grantKind(grant) !== kind) continue;
+        const expiry = expiresAt(grant) ?? "";
+        byExpiry.set(expiry, [...(byExpiry.get(expiry) ?? []), grant]);
+      }
+      return [...byExpiry]
+        .sort(
+          ([left], [right]) =>
+            (left === "" ? Number.POSITIVE_INFINITY : Date.parse(left)) -
+            (right === "" ? Number.POSITIVE_INFINITY : Date.parse(right)),
+        )
+        .flatMap(([expiry, grants]) => {
+          const target = grants.find((grant) => grant.id === next?.id) ?? grants[0];
+          if (target === undefined) return [];
+          return [
+            {
+              creditId: target.id,
+              ...RESET_KINDS[kind],
+              availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
+              ...(expiry ? { expiresAt: expiry } : {}),
+            },
+          ];
+        });
     },
   );
-  const nextExpiresAt = expiresAt(next);
+  const nextGrant =
+    usable.find((grant) => grant.id === next?.id) ??
+    [...usable].sort(
+      (left, right) =>
+        (left.ends_at ? Date.parse(left.ends_at) : Number.POSITIVE_INFINITY) -
+        (right.ends_at ? Date.parse(right.ends_at) : Number.POSITIVE_INFINITY),
+    )[0];
+  const nextExpiresAt = expiresAt(nextGrant);
   return {
-    availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
+    availableCount: usable.reduce((sum, grant) => sum + grant.resets_left, 0),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
-    ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { options } : {}),
+    ...(nextGrant ? { nextCreditId: nextGrant.id } : {}),
+    ...(options.length > 0 ? { options } : {}),
   };
 }
 

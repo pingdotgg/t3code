@@ -58,17 +58,92 @@ describe("claudeResetCreditsToContract", () => {
       NOW,
     );
     expect(
-      credits?.options?.map(({ creditId, label, availableCount }) => [
+      credits?.options?.map(({ creditId, label, availableCount, expiresAt }) => [
         creditId,
         label,
         availableCount,
+        expiresAt,
       ]),
     ).toEqual([
-      ["session_a", "5-hour reset", 1],
-      ["weekly_a", "Weekly reset", 1],
-      ["fable_a", "Fable reset", 2],
+      ["session_a", "5-hour reset", 1, undefined],
+      ["weekly_a", "Weekly reset", 1, "2026-12-10T22:00:00.000Z"],
+      ["fable_a", "Fable reset", 1, "2027-03-09T07:59:00.000Z"],
+      ["fable_b", "Fable reset", 1, undefined],
     ]);
-    expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
+    expect(credits).toMatchObject({
+      availableCount: 4,
+      nextCreditId: "weekly_a",
+      nextExpiresAt: "2026-12-10T22:00:00.000Z",
+    });
+  });
+
+  it("combines same-kind grants only when their expiry matches", () => {
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "weekly_b",
+        grants: [
+          grant({ id: "weekly_a", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
+          grant({ id: "weekly_b", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits).toMatchObject({
+      availableCount: 2,
+      nextCreditId: "weekly_b",
+      nextExpiresAt: "2027-01-01T00:00:00.000Z",
+      options: [
+        {
+          creditId: "weekly_b",
+          label: "Weekly reset",
+          availableCount: 2,
+          expiresAt: "2027-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+  });
+
+  it("orders one kind's options by expiry", () => {
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "weekly_b",
+        grants: [
+          grant({ id: "weekly_b", type: "weekly", ends_at: "2027-02-01T00:00:00Z" }),
+          grant({ id: "weekly_a", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits?.options?.map(({ creditId, expiresAt }) => [creditId, expiresAt])).toEqual([
+      ["weekly_a", "2027-01-01T00:00:00.000Z"],
+      ["weekly_b", "2027-02-01T00:00:00.000Z"],
+    ]);
+    expect(credits).toMatchObject({
+      nextCreditId: "weekly_b",
+      nextExpiresAt: "2027-02-01T00:00:00.000Z",
+    });
+  });
+
+  it("ignores a next grant that has no resets left", () => {
+    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
+      {
+        eligible: true,
+        next_grant_id: "spent",
+        grants: [
+          grant({ id: "spent", resets_left: 0 }),
+          grant({ id: "weekly", type: "weekly", ends_at: "2027-01-01T00:00:00Z" }),
+        ],
+      },
+      NOW,
+    );
+    expect(credits).toMatchObject({
+      availableCount: 1,
+      nextCreditId: "weekly",
+      nextExpiresAt: "2027-01-01T00:00:00.000Z",
+      options: [{ creditId: "weekly", label: "Weekly reset", availableCount: 1 }],
+    });
   });
 });
 

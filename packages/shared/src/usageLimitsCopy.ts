@@ -8,6 +8,7 @@ import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  activeResetCredits,
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
@@ -148,10 +149,12 @@ export function resetCreditChoices(
   compact = false,
   resolve: M = mSource,
 ): ReadonlyArray<ResetCreditChoice> {
+  const active = activeResetCredits(credits, now);
+  if (active === undefined || active.availableCount === 0) return [];
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
-  if (credits.options && "instanceId" in input) {
-    return credits.options.map((option) => {
+  if (active.options && "instanceId" in input) {
+    return active.options.map((option) => {
       const expires = expiresIn(option.expiresAt);
       const values = { label: option.label, count: option.availableCount };
       return {
@@ -166,12 +169,20 @@ export function resetCreditChoices(
           msg`${{ label: option.label }}: ${{ description: option.description }} This cannot be undone.`,
         ),
         availableCount: option.availableCount,
+        ...(option.expiresAt === undefined ? {} : { expiresAt: option.expiresAt }),
         input: { ...input, creditId: option.creditId },
       };
     });
   }
-  const count = credits.availableCount;
-  const expires = expiresIn(credits.nextExpiresAt);
+  const choiceInput =
+    "creditId" in input
+      ? active.nextCreditId === undefined
+        ? null
+        : { ...input, creditId: active.nextCreditId }
+      : input;
+  if (choiceInput === null) return [];
+  const count = active.availableCount;
+  const expires = expiresIn(active.nextExpiresAt);
   return [
     {
       key: "next",
@@ -208,7 +219,8 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
-      input,
+      ...(active.nextExpiresAt === undefined ? {} : { expiresAt: active.nextExpiresAt }),
+      input: choiceInput,
     },
   ];
 }
