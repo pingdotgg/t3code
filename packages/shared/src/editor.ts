@@ -151,7 +151,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
 
   if (platform === "darwin") {
     const roots = [...(home ? [path.join(home, "Applications")] : []), "/Applications"];
-    for (const root of roots) {
+    if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      for (const name of names) {
+        candidates.push(...roots.map((root) => path.join(root, `${name}.app/Contents/MacOS/cli`)));
+      }
+    }
+    for (const root of editor.id === "zed" ? [] : roots) {
       // JetBrains Toolbox appends versions to bundle names; accept exact and versioned names.
       const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
       const bundles = new Set(names.map((name) => `${name}.app`));
@@ -163,8 +169,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
-          ...(jetbrains || editor.id === "zed"
-            ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
+          ...(jetbrains
+            ? [path.join(contents, "MacOS", command)]
             : [
                 path.join(contents, "Resources/app/bin", command),
                 path.join(contents, "Resources/app/bin/code"),
