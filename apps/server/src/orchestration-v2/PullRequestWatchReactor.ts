@@ -994,6 +994,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       for (const cache of [readFailures, lastReads, threadTails]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
+    } else if (typeof trigger === "object") {
+      const next = new Map(
+        currentGroups
+          .filter((group) => pullRequestOf(group) !== trigger.pullRequest)
+          .map((group) => [group.key, group]),
+      );
+      for (const group of groups) next.set(group.key, group);
+      currentGroups = [...next.values()];
     }
     yield* Effect.forEach(
       ending,
@@ -1165,36 +1173,40 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
-    const follow = Effect.gen(function* () {
-      const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
-      const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(
-        (pullRequest) => !wanted.has(pullRequest),
-      );
-      yield* Effect.forEach(stale, (pullRequest) => FiberMap.remove(feeds, pullRequest), {
-        discard: true,
-      });
-      for (const [pullRequest, group] of wanted) {
-        if (yield* FiberMap.has(feeds, pullRequest)) continue;
-        // An ended feed restarts here, so a host that refused it is asked again each sweep.
-        const feed = yield* pullRequests.changes(referenceOf(group));
-        yield* FiberMap.run(
-          feeds,
-          pullRequest,
-        )(
-          feed.pipe(
-            // A review sends an event per comment; those landing during a read make one more.
-            Stream.buffer({ capacity: 1, strategy: "sliding" }),
-            Stream.runForEach(() => readOnChange(pullRequest)),
-          ),
+    const followLock = yield* Semaphore.make(1);
+    const follow = followLock.withPermits(1)(
+      Effect.gen(function* () {
+        const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
+        const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(
+          (pullRequest) => !wanted.has(pullRequest),
         );
-      }
-    });
+        yield* Effect.forEach(stale, (pullRequest) => FiberMap.remove(feeds, pullRequest), {
+          discard: true,
+        });
+        for (const [pullRequest, group] of wanted) {
+          if (yield* FiberMap.has(feeds, pullRequest)) continue;
+          // An ended feed restarts here, so a host that refused it is asked again each sweep.
+          const feed = yield* pullRequests.changes(referenceOf(group));
+          yield* FiberMap.run(
+            feeds,
+            pullRequest,
+          )(
+            feed.pipe(
+              // A review sends an event per comment; those landing during a read make one more.
+              Stream.buffer({ capacity: 1, strategy: "sliding" }),
+              Stream.runForEach(() => readOnChange(pullRequest)),
+            ),
+          );
+        }
+      }),
+    );
     // A watch's first read is its baseline, so it reads now: CI that finishes before the next
     // sweep would otherwise be taken as old news and never wake the thread. A push or rerun
     // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) => {
-        if (event.type !== "thread.pull-request-synced") return Effect.void;
+        if (event.type !== "thread.pull-request-synced" && event.type !== "thread.created")
+          return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined ||
           (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&
@@ -1202,7 +1214,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             ? []
             : [threadPullRequestKeyOf(link)],
         );
-        return Effect.forEach(new Set(unread), readOnChange, { discard: true });
+        if (unread.length === 0) return Effect.void;
+        return pullRequests.withSharedProjectReads(
+          Effect.forEach(new Set(unread), readOnChange, { discard: true }).pipe(
+            Effect.andThen(follow),
+          ),
+        );
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(

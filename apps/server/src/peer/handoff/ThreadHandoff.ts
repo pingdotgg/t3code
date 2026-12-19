@@ -10,12 +10,14 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpThreadImportState,
   type ProjectId,
   type RuntimeMode,
   type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
+  ThreadTag,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -27,6 +29,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -44,6 +47,7 @@ import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -59,6 +63,39 @@ const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+
+const decodeImportTag = Schema.decodeUnknownOption(ThreadTag);
+
+const importStateOf = (
+  thread: OrchestrationV2AppThread,
+): OrchestratorMcpThreadImportState | undefined => {
+  const tags = [
+    ...new Set(
+      (thread.tags ?? []).flatMap((tag) => {
+        const decoded = decodeImportTag(tag);
+        return Option.isSome(decoded) ? [decoded.value] : [];
+      }),
+    ),
+  ];
+  const hasToolOverrides =
+    Object.keys(thread.toolOverrides?.mcpServers ?? {}).length > 0 ||
+    Object.keys(thread.toolOverrides?.skills ?? {}).length > 0;
+  const pullRequests = threadPullRequestsOf(thread);
+  const issues = (thread.issues ?? []).map(({ projectId: _projectId, ...issue }) => issue);
+  const state: OrchestratorMcpThreadImportState = {
+    ...(thread.pinnedAt != null ? { pin: { orderKey: thread.pinOrderKey ?? null } } : {}),
+    ...(thread.activeOrderKey != null ? { activeOrderKey: thread.activeOrderKey } : {}),
+    ...(thread.autoSettleDisabledAt != null ? { autoSettleDisabled: true } : {}),
+    ...(thread.titleRenamed === true ? { titleRenamed: true } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(hasToolOverrides && thread.toolOverrides !== undefined
+      ? { toolOverrides: thread.toolOverrides }
+      : {}),
+    ...(pullRequests.length > 0 ? { pullRequests } : {}),
+    ...(issues.length > 0 ? { issues } : {}),
+  };
+  return Object.keys(state).length > 0 ? state : undefined;
+};
 
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
@@ -315,6 +352,14 @@ const make = Effect.gen(function* () {
         runtimeModeRank(mode) <= runtimeModeRank(link.access)
           ? mode
           : link.access,
+      ),
+    );
+
+  const takesImportState = (environmentId: EnvironmentId) =>
+    links.resolve(environmentId).pipe(
+      Effect.map((peer) => peer.capabilities.threadImportState === true),
+      Effect.mapError(
+        (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
       ),
     );
 
@@ -768,6 +813,11 @@ const make = Effect.gen(function* () {
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
+      const importState = importStateOf(thread);
+      const state =
+        importState !== undefined && (yield* takesImportState(handoff.environmentId))
+          ? importState
+          : undefined;
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -779,6 +829,7 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
+        ...(state === undefined ? {} : { state }),
         messages: yield* conversation(threadId, subagentReports(subagents, extras)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),

@@ -5,7 +5,9 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  IssueTrackerKind,
   NodeId,
+  PeerLinkError,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -72,7 +74,7 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", { threadImportState: true });
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -301,6 +303,7 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  onResolve?: (environmentId: EnvironmentId) => Effect.Effect<void, PeerLinkError>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -407,6 +410,20 @@ const makeLaptop = (
               }),
             ),
           );
+    const peerLinksHere =
+      onResolve === undefined
+        ? Layer.empty
+        : Layer.effect(
+            PeerLinks.PeerLinks,
+            Effect.gen(function* () {
+              const peerLinks = yield* PeerLinks.PeerLinks;
+              return PeerLinks.PeerLinks.of({
+                ...peerLinks,
+                resolve: (environmentId) =>
+                  onResolve(environmentId).pipe(Effect.andThen(peerLinks.resolve(environmentId))),
+              });
+            }),
+          ).pipe(Layer.provide(Layer.succeedContext(linking)));
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
@@ -419,6 +436,7 @@ const makeLaptop = (
           getDescriptor: Effect.succeed(laptop),
         }),
       ),
+      Layer.provide(peerLinksHere),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(threadsHere),
       Layer.provide(Layer.succeedContext(core)),
@@ -569,6 +587,76 @@ it.live.each([
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "thread.active.reorder",
+          commandId: CommandId.make("command:active-order:laptop-login"),
+          threadId,
+          orderKey: "k",
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:laptop-login"),
+          threadId,
+          orderKey: "m",
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.auto-settle.set",
+          commandId: CommandId.make("command:auto-settle:laptop-login"),
+          threadId,
+          enabled: false,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("command:tag:laptop-login"),
+          threadId,
+          tag: "urgent",
+          tagged: true,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.tool-overrides.set",
+          commandId: CommandId.make("command:tools:laptop-login"),
+          threadId,
+          toolOverrides: { mcpServers: { github: true }, skills: { review: false } },
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:rename:laptop-login"),
+          threadId,
+          title: "Renamed login fix",
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make("command:pr-link:laptop-login"),
+          threadId,
+          host: "github.com",
+          repository: "acme/handoff-app",
+          number: 42,
+          url: "https://github.com/acme/handoff-app/pull/42",
+          source: "manual",
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("command:pr-watch:laptop-login"),
+          threadId,
+          host: "github.com",
+          repository: "acme/handoff-app",
+          number: 42,
+          watching: true,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.issue.link",
+          commandId: CommandId.make("command:issue-link:laptop-login"),
+          threadId,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/handoff-app",
+          key: "7",
+          projectId: ProjectId.make("project:laptop"),
+          url: "https://github.com/acme/handoff-app/issues/7",
+          displayKey: "#7",
+          title: "Fix flaky login",
+          source: "manual",
+        });
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -612,6 +700,37 @@ it.live.each([
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        expect(there.thread.pinnedAt).not.toBeNull();
+        expect(there.thread.pinOrderKey).toBe("m");
+        expect(there.thread.activeOrderKey).toBe("k");
+        expect(there.thread.activeOrderAt).toEqual(there.thread.createdAt);
+        expect(there.thread.autoSettleDisabledAt).not.toBeNull();
+        expect(there.thread.titleRenamed).toBe(true);
+        expect(there.thread.tags).toEqual(["urgent"]);
+        expect(there.thread.toolOverrides).toEqual({
+          mcpServers: { github: true },
+          skills: { review: false },
+        });
+        expect(there.thread.pullRequests).toMatchObject([
+          {
+            host: "github.com",
+            repository: "acme/handoff-app",
+            number: 42,
+            url: "https://github.com/acme/handoff-app/pull/42",
+            watch: expect.anything(),
+          },
+        ]);
+        expect(there.thread.issues).toMatchObject([
+          {
+            tracker: "github",
+            host: "github.com",
+            scope: "acme/handoff-app",
+            key: "7",
+            projectId: "project:box",
+            displayKey: "#7",
+            title: "Fix flaky login",
+          },
+        ]);
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
@@ -646,6 +765,120 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread with saved state still moves to an older box without threadImportState", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        descriptorOf("environment-box", "Box"),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("command:pin:older-box"),
+        threadId,
+        orderKey: "m",
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("command:tag:older-box"),
+        threadId,
+        tag: "urgent",
+        tagged: true,
+      });
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
+      expect(there.thread.pinnedAt).toBeNull();
+      expect(there.thread.tags ?? []).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a transient capability lookup failure aborts handoff instead of dropping saved thread state",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const resolveCalls = yield* Ref.make(0);
+        const a = yield* makeLaptop(
+          laptopRepo,
+          laptopTurns,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          () =>
+            Ref.updateAndGet(resolveCalls, (count) => count + 1).pipe(
+              Effect.flatMap((count) =>
+                count === 2
+                  ? Effect.fail(
+                      new PeerLinkError({
+                        reason: "unreachable",
+                        message: "The linked environment stopped answering.",
+                      }),
+                    )
+                  : Effect.void,
+              ),
+            ),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:transient-resolve"),
+          threadId,
+          orderKey: "m",
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("command:tag:transient-resolve"),
+          threadId,
+          tag: "urgent",
+          tagged: true,
+        });
+
+        const failed = yield* a.handoff
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
+        expect(failed.reason).toBe("failed");
+        expect(failed.message).toBe("The linked environment stopped answering.");
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+          "failed",
+        );
+        expect(yield* Ref.get(boxTurns)).toEqual([]);
+
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(moved?.state).toBe("departed");
+        if (moved?.state !== "departed") return;
+        const there = yield* idle(b.orchestrator, moved.threadId);
+        expect(there.thread.pinnedAt).not.toBeNull();
+        expect(there.thread.pinOrderKey).toBe("m");
+        expect(there.thread.tags).toEqual(["urgent"]);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

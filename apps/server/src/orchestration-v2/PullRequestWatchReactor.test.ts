@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2DomainEvent,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1567,6 +1568,170 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           after.messages.map((message) => message.id),
           deliverable ? [wakeMessageId] : [],
         );
+      }),
+  );
+
+  it.effect(
+    "reads and follows a watched pull request carried onto a newly created thread without waiting for a sweep",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("runtime-pull-request-watch-created-thread");
+        const projectId = ProjectId.make("pr-watch-created-thread-project");
+        yield* seedProject({
+          projectId,
+          title: "Watch created thread",
+          workspaceRoot: "/workspace/watch-created-thread",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+
+        let checks: PullRequestDetail["checks"] = [
+          { name: "lint", status: "pending", description: null, url: null, required: true },
+        ];
+        let fingerprints = 0;
+        const events = yield* Queue.unbounded<void>();
+        const following = yield* Deferred.make<void>();
+        const detailReads = yield* Queue.unbounded<void>();
+        const subscribed = yield* Queue.unbounded<void>();
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerWatchSource({
+            detail: (input) =>
+              (input.projectId === projectId
+                ? Queue.offer(detailReads, undefined)
+                : Effect.void
+              ).pipe(
+                Effect.as({
+                  ...watchedPullRequestDetail({
+                    projectId,
+                    number: 917,
+                    at: "2026-10-02T12:00:00.000Z",
+                  }),
+                  headSha: "cccccccccc",
+                  checks,
+                }),
+              ),
+            watchFingerprint: () =>
+              Effect.sync(() => ({ status: String(++fingerprints), remarks: "" })),
+            changes: (reference) =>
+              Effect.succeed(
+                reference.projectId === projectId
+                  ? Stream.fromEffectDrain(Deferred.succeed(following, undefined)).pipe(
+                      Stream.concat(Stream.fromQueue(events)),
+                    )
+                  : Stream.never,
+              ),
+          }),
+          Layer.succeed(
+            Orchestrator.OrchestratorV2,
+            Orchestrator.OrchestratorV2.of({
+              ...orchestrator,
+              streamDomainEvents: Stream.unwrap(
+                eventSink.latestSequence().pipe(
+                  Effect.orDie,
+                  Effect.tap(() => Queue.offer(subscribed, undefined)),
+                  Effect.map((afterSequence) => orchestrator.streamDomainEventsFrom(afterSequence)),
+                ),
+              ),
+            }),
+          ),
+        );
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
+        yield* reactor.start();
+        yield* Queue.take(subscribed);
+        yield* Queue.take(subscribed);
+
+        const now = yield* DateTime.now;
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 917 };
+        const createdEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make("pr-watch-created-thread-event"),
+          type: "thread.created",
+          threadId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "mcp",
+            id: threadId,
+            projectId,
+            title: "Imported watched thread",
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            linkedPullRequest: null,
+            pullRequests: [
+              {
+                ...key,
+                url: "https://github.com/pingdotgg/t3code/pull/917",
+                source: "agent",
+                linkedAt: "2026-10-02T11:55:00.000Z",
+                snapshot: null,
+                stack: null,
+                watch: {
+                  startedAt: "2026-10-02T11:55:00.000Z",
+                  headSha: null,
+                  failedChecks: [],
+                  passed: false,
+                  passedChecks: [],
+                  remarksThrough: "2026-10-02T11:55:00.000Z",
+                  remarkIds: [],
+                  conflicting: false,
+                  wakes: 0,
+                  awaitingBaseline: "all",
+                },
+              },
+            ],
+            branchPullRequest: null,
+            activeProviderThreadId: null,
+            historyOrigin: "v1_import",
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            pinnedAt: null,
+            autoSettleDisabledAt: null,
+            pinOrderKey: null,
+            activeOrderKey: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        };
+        yield* eventSink.write({ events: [createdEvent] });
+        yield* Queue.take(detailReads);
+        yield* Deferred.await(following);
+
+        checks = [
+          { name: "lint", status: "success", description: null, url: null, required: true },
+        ];
+        yield* Queue.offer(events, undefined);
+        yield* Queue.take(detailReads);
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const woken = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        const summaries = woken.messages.flatMap((message) => message.notification?.summary ?? []);
+        assert.deepEqual(summaries, ["#917: checks passed"]);
+
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-watch-created-thread-end"),
+          threadId,
+          ...key,
+          watching: false,
+        });
+        yield* worker.drain();
       }),
   );
 });
