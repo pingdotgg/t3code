@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const listPending = Atom.make(false);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -77,7 +78,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     useIssueList: () => ({
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
-      isPending: false,
+      isPending: useAtomValue(listPending),
       error: null,
       refresh: () => {},
       reload: () => {},
@@ -236,5 +237,30 @@ describe("IssuesPage selection", () => {
     });
 
     expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
+  });
+
+  it("announces loading issues while the initial list is pending", async () => {
+    using setupState = setup();
+    setupState.registry.set(listPending, true);
+    state.search = { who: "all", status: "open" };
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    await expect
+      .element(screen.getByRole("status", { name: "Loading issues" }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("status", { name: "Loading pull requests" }))
+      .not.toBeInTheDocument();
+
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Loaded issue", "next")]]);
+    setupState.registry.set(listPending, false);
+    await expect.element(screen.getByRole("button", { name: /Loaded issue/ })).toBeVisible();
+    await expect
+      .element(screen.getByRole("status", { name: "Loading issues" }))
+      .not.toBeInTheDocument();
   });
 });
