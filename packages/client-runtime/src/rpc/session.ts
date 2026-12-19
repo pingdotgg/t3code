@@ -68,10 +68,43 @@ import { recordServerClock } from "../clock.ts";
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
+const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
 const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
+
+interface PingCohort {
+  readonly join: (wake: () => void) => () => void;
+  readonly notifyPing: (sender: () => void, nowNanos: bigint) => void;
+}
+
+/** Shares one ping wave across idle sockets so staggered environments wake the radio together. */
+function makePingCohort(minGapNanos: bigint): PingCohort {
+  const members = new Set<() => void>();
+  let lastWaveNanos: bigint | undefined;
+  return {
+    join: (wake) => {
+      members.add(wake);
+      return () => {
+        members.delete(wake);
+      };
+    },
+    notifyPing: (sender, nowNanos) => {
+      if (
+        lastWaveNanos !== undefined &&
+        nowNanos >= lastWaveNanos &&
+        nowNanos - lastWaveNanos < minGapNanos
+      ) {
+        return;
+      }
+      lastWaveNanos = nowNanos;
+      for (const wake of members) {
+        if (wake !== sender) wake();
+      }
+    },
+  };
+}
 
 function resolveAckWindow(advertised: number | undefined): number {
   if (advertised === undefined) return 1;
@@ -85,6 +118,7 @@ function withIdleOnlyClientPings(
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
     readonly onPingTimeout: () => void;
+    readonly pingCohort?: PingCohort | undefined;
   },
 ): Socket.Socket {
   const intervalMillis = Duration.toMillis(options.pingInterval);
@@ -97,6 +131,8 @@ function withIdleOnlyClientPings(
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the 15s silence deadline by another full interval after sleep.
   const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
+  // Sockets that just received a frame stay quiet while other idle sockets share the burst.
+  const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
   return Socket.make({
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
@@ -107,10 +143,35 @@ function withIdleOnlyClientPings(
       let firstPingSentNanos: bigint | undefined;
       let lastPingSentNanos: bigint | undefined;
       let closed = false;
+      let coalescedPingRequested = false;
+      let pingWakeup: ((effect: Effect.Effect<void>) => void) | undefined;
       let readyBatch: PullResult | undefined;
       let terminalEffect: Effect.Effect<never, PullError> | undefined;
       let consumerWaiter: ((effect: Effect.Effect<PullResult, PullError>) => void) | undefined;
       let demandWaiter: ((effect: Effect.Effect<void>) => void) | undefined;
+
+      const wakeForCoalescedPing = () => {
+        if (closed) return;
+        coalescedPingRequested = true;
+        if (pingWakeup === undefined) return;
+        const wake = pingWakeup;
+        pingWakeup = undefined;
+        wake(Effect.void);
+      };
+      const leavePingCohort = options.pingCohort?.join(wakeForCoalescedPing);
+
+      const waitForCoalescedPing = Effect.callback<void>((resume) => {
+        if (coalescedPingRequested || closed) return resume(Effect.void);
+        pingWakeup = resume;
+        return Effect.sync(() => {
+          if (pingWakeup === resume) pingWakeup = undefined;
+        });
+      });
+
+      const sleepForPing = (delayNanos: bigint) =>
+        options.pingCohort === undefined
+          ? Effect.sleep(Duration.nanos(delayNanos))
+          : Effect.raceFirst(Effect.sleep(Duration.nanos(delayNanos)), waitForCoalescedPing);
 
       const wakeDemand = () => {
         if (demandWaiter === undefined) return;
@@ -170,6 +231,8 @@ function withIdleOnlyClientPings(
       const pingLoop = Effect.gen(function* () {
         while (!closed) {
           const now = clock.monotonicTimeNanosUnsafe();
+          const coalesced = coalescedPingRequested;
+          coalescedPingRequested = false;
           if (firstPingSentNanos !== undefined) {
             const timeoutAt = maxBigInt(
               lastInboundNanos + timeoutNanos,
@@ -177,6 +240,7 @@ function withIdleOnlyClientPings(
             );
             if (now >= timeoutAt) {
               closed = true;
+              leavePingCohort?.();
               readyBatch = undefined;
               options.onPingTimeout();
               failPull(
@@ -192,24 +256,38 @@ function withIdleOnlyClientPings(
               yield* Fiber.interrupt(pumpFiber);
               return;
             }
-            const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
+            const lastPingAt = lastPingSentNanos ?? firstPingSentNanos;
+            const nextPingAt = lastPingAt + intervalNanos;
             if (now >= nextPingAt) {
+              lastPingSentNanos = now;
+              options.pingCohort?.notifyPing(wakeForCoalescedPing, now);
+              yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+              continue;
+            }
+            if (coalesced && now - lastPingAt >= minCoalescedIdleNanos) {
               lastPingSentNanos = now;
               yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
               continue;
             }
-            yield* Effect.sleep(Duration.nanos(minBigInt(timeoutAt, nextPingAt) - now));
+            yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
             continue;
           }
 
           const nextPingAt = lastInboundNanos + intervalNanos;
-          if (now < nextPingAt) {
-            yield* Effect.sleep(Duration.nanos(nextPingAt - now));
+          if (now >= nextPingAt) {
+            firstPingSentNanos = now;
+            lastPingSentNanos = now;
+            options.pingCohort?.notifyPing(wakeForCoalescedPing, now);
+            yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
             continue;
           }
-          firstPingSentNanos = now;
-          lastPingSentNanos = now;
-          yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+          if (coalesced && now - lastInboundNanos >= minCoalescedIdleNanos) {
+            firstPingSentNanos = now;
+            lastPingSentNanos = now;
+            yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+            continue;
+          }
+          yield* sleepForPing(nextPingAt - now);
         }
       });
 
@@ -217,6 +295,7 @@ function withIdleOnlyClientPings(
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           closed = true;
+          leavePingCohort?.();
           wakeDemand();
         }),
       );
@@ -451,6 +530,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
+  const pingIntervalMillis = Duration.toMillis(pingInterval);
+  const pingCohort =
+    Number.isFinite(pingIntervalMillis) && pingIntervalMillis > 0
+      ? makePingCohort(
+          minBigInt(Duration.toNanosUnsafe(pingInterval) / 4n, MIN_COALESCED_PING_IDLE_NANOS),
+        )
+      : undefined;
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => {
@@ -527,6 +613,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           onPingTimeout: () => {
             pingTimedOut = true;
           },
+          pingCohort,
         });
       }),
     ).pipe(
