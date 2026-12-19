@@ -366,6 +366,7 @@ export const layer = Api.make(
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerConfig),
     );
+    // Built once per isolate for queues and crons, so caches such as the FCM access token outlive a batch.
     const runtimeScope = Scope.makeUnsafe();
     const runtimeContext = yield* Layer.buildWithScope(layerRuntime, runtimeScope);
 
