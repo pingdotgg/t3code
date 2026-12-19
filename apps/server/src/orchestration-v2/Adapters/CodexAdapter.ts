@@ -8853,6 +8853,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             status: "completed",
             failure: null,
             threadDisposition: "reusable",
+            localCommand: true,
           });
         });
 
