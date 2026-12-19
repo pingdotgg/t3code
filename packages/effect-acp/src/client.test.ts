@@ -1261,6 +1261,45 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
+  it.effect("routes a request-scoped mcp/message from an ACP agent without a connection ID", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const acp = yield* AcpClient.make(stdio);
+        const params = {
+          serverId: "t3-code",
+          requestId: "list-1",
+          method: "tools/list",
+          sessionId: "agent-session",
+          toolCallId: "agent-tool-call",
+          params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        };
+        yield* acp.handleMcpMessage((request) => {
+          assert.deepEqual(request, params);
+          return Effect.succeed({ result: { tools: [] } });
+        });
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(jsonRpcRequest("mcp/message", Schema.Unknown), {
+            jsonrpc: "2.0",
+            id: "outer-1",
+            method: "mcp/message",
+            params,
+            headers: [],
+          }),
+        );
+        const response = yield* Queue.take(output).pipe(
+          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
+        );
+        assert.deepEqual(response, {
+          jsonrpc: "2.0",
+          id: "outer-1",
+          result: { result: { tools: [] } },
+        });
+      }),
+    ),
+  );
+
   it.effect("routes MCP-over-ACP connect, message, notification, and disconnect callbacks", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle({ ACP_MOCK_MCP_OVER_ACP: "1" });
