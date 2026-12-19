@@ -43,7 +43,9 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Slider, type SliderProps } from "../../ui/Slider.tsx";
 import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
+import { rem, useTextRoles } from "../../ui/typography.ts";
 import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
@@ -355,92 +357,33 @@ function ThemeCard(props: {
   );
 }
 
-/** Discrete stepper + visual fill bar matching RN's FontSizeSliderRow at 120fps. */
-function FontSizeSliderRow(props: {
-  readonly icon: string;
-  readonly label: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly valueLabel: string;
-  readonly onChange: (value: number) => void;
-}) {
+function FontSizeSliderRow({ section, ...props }: SliderProps & { readonly section?: string }) {
   const theme = useTheme();
-  const canDecrease = props.value > props.min;
-  const canIncrease = props.value < props.max;
-  const fraction =
-    props.max > props.min
-      ? Math.max(0, Math.min(1, (props.value - props.min) / (props.max - props.min)))
-      : 0;
-  const stepBy = (direction: -1 | 1) => {
-    const raw = props.value + direction * props.step;
-    const snapped = Math.round(raw / props.step) * props.step;
-    const clamped = Math.max(props.min, Math.min(props.max, Number(snapped.toFixed(2))));
-    if (clamped !== props.value) props.onChange(clamped);
-  };
+  const size = useTextRoles();
+  const ios = Platform.OS === "ios";
   return (
-    <View
-      layout={{ gap: 10, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
-    >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Icon name={props.icon} size={20} color={theme.icon} />
-        <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+    <View layout={{ gap: rem(ios ? 0.25 : 0.5), padding: rem(1) }}>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: rem(1) }}>
+        <Icon name="textformat.size" size={ios ? 22 : 24} color={theme.icon} />
+        <Text
+          fontSize={size(ios ? "headline" : "body")}
+          color={theme.foreground}
+          layout={{ flex: 1 }}
+        >
           {props.label}
         </Text>
-        <Text fontSize={15} color={theme.muted}>
+        <Text
+          fontSize={size(ios ? "body" : "footnote")}
+          fontWeight={ios ? "medium" : "regular"}
+          color={theme.muted}
+        >
           {props.valueLabel}
         </Text>
       </View>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <Pressable
-          onPress={() => {
-            if (canDecrease) stepBy(-1);
-          }}
-          layout={{
-            width: 34,
-            height: 34,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-          style={{
-            background: theme.subtle,
-            cornerRadius: 17,
-            opacity: canDecrease ? 1 : 0.4,
-          }}
-        >
-          <Icon name="minus" size={14} color={theme.foreground} />
-        </Pressable>
-        <View
-          layout={{ flex: 1, height: 6, flexDirection: "row", overflow: "hidden" }}
-          style={{ background: theme.subtleStrong, cornerRadius: 3 }}
-        >
-          {fraction > 0 ? (
-            <View
-              layout={{ flex: fraction }}
-              style={{ background: theme.primary, cornerRadius: 3 }}
-            />
-          ) : null}
-          {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
-        </View>
-        <Pressable
-          onPress={() => {
-            if (canIncrease) stepBy(1);
-          }}
-          layout={{
-            width: 34,
-            height: 34,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-          style={{
-            background: theme.subtle,
-            cornerRadius: 17,
-            opacity: canIncrease ? 1 : 0.4,
-          }}
-        >
-          <Icon name="plus" size={14} color={theme.foreground} />
-        </Pressable>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: rem(0.75) }}>
+        {ios ? <Icon name="textformat.size.smaller" size={15} color={theme.iconMuted} /> : null}
+        <Slider {...props} label={section ? `${section}, ${props.label}` : props.label} />
+        {ios ? <Icon name="textformat.size.larger" size={22} color={theme.iconMuted} /> : null}
       </View>
     </View>
   );
@@ -574,6 +517,8 @@ export function AppearanceScreen() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const terminalFontSizeFormat = fontSizeFormat(locale);
+  const codeTitle = m(msg("Code & Diffs"));
+  const terminalTitle = m(msg({ context: "settings section for the terminal" })`Terminal`);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
@@ -659,7 +604,6 @@ export function AppearanceScreen() {
           >
             <TextPreview fontSize={appearance.baseFontSize} />
             <FontSizeSliderRow
-              icon="textformat.size"
               label={m(msg("Text size"))}
               min={MIN_BASE_FONT_SIZE}
               max={MAX_BASE_FONT_SIZE}
@@ -688,7 +632,7 @@ export function AppearanceScreen() {
             />
           </GroupedSection>
 
-          <GroupedSection key="code" title={m(msg("Code & Diffs"))}>
+          <GroupedSection key="code" title={codeTitle}>
             <CodePreview fontSize={appearance.codeFontSize} wordBreak={appearance.codeWordBreak} />
             <ToggleRow
               title={m(msg("Custom font size"))}
@@ -699,7 +643,7 @@ export function AppearanceScreen() {
             />
             {appearance.isCodeFontSizeCustom ? (
               <FontSizeSliderRow
-                icon="textformat.size"
+                section={codeTitle}
                 label={m(msg("Font size"))}
                 min={MIN_CODE_FONT_SIZE}
                 max={MAX_CODE_FONT_SIZE}
@@ -716,10 +660,7 @@ export function AppearanceScreen() {
             />
           </GroupedSection>
 
-          <GroupedSection
-            key="terminal"
-            title={m(msg({ context: "settings section for the terminal" })`Terminal`)}
-          >
+          <GroupedSection key="terminal" title={terminalTitle}>
             <TerminalPreview fontSize={appearance.terminalFontSize} />
             <ToggleRow
               title={m(msg("Custom font size"))}
@@ -732,7 +673,7 @@ export function AppearanceScreen() {
             />
             {appearance.isTerminalFontSizeCustom ? (
               <FontSizeSliderRow
-                icon="textformat.size"
+                section={terminalTitle}
                 label={m(msg("Font size"))}
                 min={MIN_TERMINAL_FONT_SIZE}
                 max={MAX_TERMINAL_FONT_SIZE}
