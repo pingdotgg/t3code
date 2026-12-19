@@ -140,6 +140,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { codexDecodedAudioBudget, codexDecodedWavBytes } from "../../provider/CodexAudio.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -4595,18 +4596,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (path: string) {
             const file = yield* fileSystem.open(path);
             const size = Number((yield* file.stat).size);
-            if (size <= 44) return 0;
+            if (size <= 44) return undefined;
             const header = yield* file.readAlloc(12);
-            if (Option.isNone(header) || header.value.length < 12) return 0;
+            if (Option.isNone(header) || header.value.length < 12) return undefined;
             const bytes = Buffer.from(header.value);
             if (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8) !== "WAVE")
-              return 0;
+              return undefined;
             // Streaming encoders can leave the RIFF length unknown.
             const length = bytes.readUInt32LE(4);
-            return length === 0xffffffff || length + 8 <= size ? size : 0;
+            if (length !== 0xffffffff && length + 8 > size) return undefined;
+            return { size, decoded: yield* codexDecodedWavBytes(file, size) };
           },
           Effect.scoped,
-          Effect.orElseSucceed(() => 0),
+          Effect.orElseSucceed(() => undefined),
         );
 
         const toCodexInput = Effect.fn("CodexAdapterV2.toCodexInput")(function* (
@@ -4633,6 +4635,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
           let oversizedAudio = false;
+          let decodedAudioBytes = 0;
           for (const attachment of message.attachments) {
             if (isProviderNativeImageAttachment(attachment)) {
               inputItems.push(yield* resolveCodexAttachment(attachment));
@@ -4651,14 +4654,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               attachment,
             });
             if (path === null) continue;
-            const size = yield* wavBytes(path);
-            if (size === 0) continue;
-            oversizedAudio ||= size > codexAudioFileBudget;
-            audioBytes += size;
+            const audio = yield* wavBytes(path);
+            if (audio === undefined) continue;
+            oversizedAudio ||= audio.size > codexAudioFileBudget;
+            audioBytes += audio.size;
+            decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
-          if (oversizedAudio || audioBytes > codexEncodedAudioBudget) {
+          if (
+            oversizedAudio ||
+            audioBytes > codexEncodedAudioBudget ||
+            decodedAudioBytes > codexDecodedAudioBudget
+          ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
           if (inputItems.length === 0) {

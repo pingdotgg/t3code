@@ -248,7 +248,10 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
           lastTurn = { threadId, turnId };
           const runTurn = Effect.gen(function* () {
             yield* controller.emitTurnStarted({ threadId, turnId });
-            yield* options.onTurnStart?.({ threadId, turnId, controller }) ?? Effect.void;
+            yield* (
+              options.onTurnStart?.({ threadId, turnId, controller }) ??
+              controller.completeTurn({ threadId, turnId })
+            );
           });
           yield* controller.schedule(runTurn);
           return {

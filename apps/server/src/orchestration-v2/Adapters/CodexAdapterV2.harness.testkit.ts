@@ -34,8 +34,16 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy
 });
 
 export const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(
-  function* (options: { readonly scenario: string; readonly client: FakeCodexClientOptions }) {
+  function* (options: {
+    readonly scenario: string;
+    readonly client?: FakeCodexClientOptions;
+    readonly models?: CodexAdapter.CodexAdapterV2Options["models"];
+    readonly attachmentsDir?: string;
+  }) {
     const { scenario } = options;
+    const baseServerConfig = yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+      Effect.orDie,
+    );
     const fake = yield* makeFakeCodexClient(options.client);
     const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
       [];
@@ -49,9 +57,11 @@ export const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(
       digest: yield* Digest.Digest,
       fileSystem: yield* FileSystem.FileSystem,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
-      serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
-        Effect.orDie,
-      ),
+      serverConfig:
+        options.attachmentsDir === undefined
+          ? baseServerConfig
+          : { ...baseServerConfig, attachmentsDir: options.attachmentsDir },
+      ...(options.models === undefined ? {} : { models: options.models }),
       continuationRequests: {
         offer: (request) =>
           Effect.sync(() => {
