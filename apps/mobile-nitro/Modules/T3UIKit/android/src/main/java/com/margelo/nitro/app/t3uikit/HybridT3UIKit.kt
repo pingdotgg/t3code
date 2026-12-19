@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
-import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -329,12 +328,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     return layout
   }
 
-  /**
-   * Shows a Material dialog in the app theme. The Activity's XML theme can't follow the runtime
-   * palette, so the dialog is repainted in the menu colors with apps/mobile's dialog roles: the
-   * positive action filled in the prominent color (destructive ones in the danger fill), the others
-   * outlined.
-   */
+  // Shows a Material dialog in the menu colors: the Activity's XML theme can't follow the runtime palette.
   private fun MaterialAlertDialogBuilder.showThemed(
     destructive: Set<Int> = emptySet(),
     beforeShow: (AlertDialog) -> Unit = {},
@@ -350,22 +344,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     dialog.show()
     dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(style.foreground)
     dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(style.muted)
-    val pad = (24 * context.resources.displayMetrics.density).toInt()
     for (which in intArrayOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
       val button = dialog.getButton(which) as? MaterialButton ?: continue
-      val (fill, label) = when {
-        which in destructive -> style.dangerAction to Color.WHITE
-        which == DialogInterface.BUTTON_POSITIVE -> style.action to style.actionFg
-        else -> null to style.foreground
-      }
+      val label = if (which in destructive) style.danger else style.accent
       button.setTextColor(label)
-      button.backgroundTintList = ColorStateList.valueOf(fill ?: Color.TRANSPARENT)
       button.rippleColor = ColorStateList.valueOf((label and 0x00FFFFFF) or (0x29 shl 24))
-      if (fill == null) {
-        button.strokeColor = ColorStateList.valueOf(style.border)
-        button.strokeWidth = context.resources.displayMetrics.density.toInt().coerceAtLeast(1)
-      }
-      button.setPaddingRelative(pad, button.paddingTop, pad, button.paddingBottom)
     }
     // List rows are added at layout, after show().
     dialog.listView?.setOnHierarchyChangeListener(
@@ -388,11 +371,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
   private fun confirmButton(context: Context, onPress: () -> Unit): ImageButton {
-    val style = T3MenuStyle.resolve(context)
+    val isDark =
+      (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val (bg, fg) = confirmColors
+      ?: if (isDark) 0xFFF5F5F5.toInt() to 0xFF18181B.toInt() else 0xFF27272A.toInt() to 0xFFFAFAFA.toInt()
     return ImageButton(context).apply {
       background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(style.action)
+        setColor(bg)
       }
       scaleType = ImageView.ScaleType.CENTER_INSIDE
       contentDescription = context.getString(android.R.string.ok)
@@ -400,7 +387,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (iconRes != 0) {
         setImageDrawable(
           context.resources.getDrawable(iconRes, context.theme)?.mutate()?.apply {
-            setTint(style.actionFg)
+            setTint(fg)
           },
         )
       }
@@ -1551,6 +1538,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     T3MenuStyle.update(json)
     val text = color(json, "inputText") ?: return
     val placeholder = color(json, "inputPlaceholder") ?: return
+    confirmColors = color(json, "prominentAction")?.let { bg ->
+      color(json, "prominentActionFg")?.let { fg -> bg to fg }
+    }
     val cursor = color(json, "inputCursor") ?: return
     val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
     TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
@@ -1586,6 +1576,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
      * The theme's prominent action background and foreground, for a sheet's confirm button.
      * Shared: the theme reaches one T3UIKit instance and a sheet may open from another.
      */
+    @Volatile private var confirmColors: Pair<Int, Int>? = null
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     private var composerCamera: ComposerCamera? = null
     @Volatile private var pendingCapture: PendingCapture? = null

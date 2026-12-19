@@ -495,10 +495,7 @@ internal class T3Menu private constructor(
   }
 }
 
-/**
- * Menu and dialog colors and fonts from the theme's chrome config, with the navigation palette as
- * fallback.
- */
+/** Menu colors and fonts from the theme's chrome config, with the navigation palette as fallback. */
 internal object T3MenuStyle {
   class Resolved(
     val dark: Boolean,
@@ -510,11 +507,6 @@ internal object T3MenuStyle {
     val danger: Int,
     val border: Int,
     val pressed: Int,
-    /** A dialog's or sheet's confirming action, filled, and its label. */
-    val action: Int,
-    val actionFg: Int,
-    /** A destructive action's fill, dark enough for a white label. */
-    val dangerAction: Int,
     private val font: String?,
     private val fontMedium: String?,
   ) {
@@ -541,9 +533,6 @@ internal object T3MenuStyle {
       danger = color("menuDanger") ?: return,
       border = color("menuBorder") ?: return,
       pressed = color("menuPressed") ?: return,
-      action = color("prominentAction") ?: return,
-      actionFg = color("prominentActionFg") ?: return,
-      dangerAction = color("dangerAction") ?: return,
       font = json.optString("uiFont").takeIf { it.isNotEmpty() },
       fontMedium = json.optString("uiFontMedium").takeIf { it.isNotEmpty() },
     )
@@ -563,9 +552,6 @@ internal object T3MenuStyle {
       danger = if (palette.dark) 0xFFF87171.toInt() else 0xFFDC2626.toInt(),
       border = palette.borderColor,
       pressed = (palette.headerFg and 0x00FFFFFF) or (0x1A shl 24),
-      action = palette.actionBg,
-      actionFg = palette.actionFg,
-      dangerAction = 0xFFDC2626.toInt(),
       font = null,
       fontMedium = null,
     )
