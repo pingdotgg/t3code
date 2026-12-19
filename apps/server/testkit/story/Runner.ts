@@ -306,6 +306,20 @@ const run = Effect.fn("Story.run")(function* (
         if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
         return yield* settle;
       }
+      case "SeedEvents": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const projection = yield* projectionOf(orchestrator, threadId);
+        const now = yield* DateTime.now;
+        const events = yield* Effect.try({
+          try: () => step.build(projection, now),
+          catch: (cause) => new StepFailed({ message: String(cause) }),
+        });
+        yield* eventSink
+          .write({ events })
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
+      }
       case "Projection": {
         const threadId = resolve(step.threadId);
         touched.add(threadId);

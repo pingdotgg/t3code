@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -40,6 +41,14 @@ export type Step =
       readonly answer: (calls: Calls) => Effect.Effect<void, StepFailed>;
     }
   | { readonly _tag: "Emit"; readonly event: ProviderEventBuilder }
+  | {
+      readonly _tag: "SeedEvents";
+      readonly threadId: ThreadId;
+      readonly build: (
+        projection: OrchestrationV2ThreadProjection,
+        now: DateTime.Utc,
+      ) => ReadonlyArray<OrchestrationV2DomainEvent>;
+    }
   | {
       readonly _tag: "Projection";
       readonly threadId: ThreadId;
@@ -127,6 +136,12 @@ export const fail = <Name extends ProviderOpName>(
   answer(op, "fail", (view) => Exit.fail(typeof error === "function" ? error(view) : error));
 
 export const emit = (event: ProviderEventBuilder): Step => ({ _tag: "Emit", event });
+
+/** Restores event shapes that earlier versions could leave on disk. */
+export const seedEvents = (
+  threadId: ThreadId,
+  build: Extract<Step, { readonly _tag: "SeedEvents" }>["build"],
+): Step => ({ _tag: "SeedEvents", threadId, build });
 
 export const projection = (
   threadId: ThreadId,
