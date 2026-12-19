@@ -612,6 +612,7 @@ const quiet: HostResources.PressureSample = {
   memoryFull: 0,
   agentsMemoryFull: 0,
   memoryAvailableShare: 0.6,
+  agentsMemoryAvailableShare: 0.9,
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
@@ -625,6 +626,7 @@ const unread: HostResources.PressureSample = {
   memoryFull: null,
   agentsMemoryFull: null,
   memoryAvailableShare: null,
+  agentsMemoryAvailableShare: null,
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
@@ -644,8 +646,20 @@ describe("pressure levels", () => {
     {
       name: "throttled agents, as in the 4 h freeze",
       previous: {},
-      sample: { ...quiet, memorySome: 30, memoryFull: 3, agentsMemoryFull: 85 },
+      sample: {
+        ...quiet,
+        memorySome: 30,
+        memoryFull: 3,
+        agentsMemoryFull: 85,
+        agentsMemoryAvailableShare: 0,
+      },
       expected: { memory: "severe" },
+    },
+    {
+      name: "agents refaulting swap while RAM is free and they sit far below their limit",
+      previous: { memory: "elevated" },
+      sample: { ...quiet, agentsMemoryFull: 8 },
+      expected: {},
     },
     {
       name: "brief memory stalls",
@@ -811,6 +825,25 @@ describe("HostResources pressure on Linux", () => {
         }),
       ),
     ),
+  );
+
+  it.effect(
+    "ignores agents memory pressure at or above 10% slice headroom and warns below it",
+    () =>
+      Effect.gen(function* () {
+        expect((yield* readPressure).memory).toBe("none");
+        expect((yield* readPressure).memory).toBe("severe");
+      }).pipe(
+        Effect.provide(
+          pressured({
+            "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
+            "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=25.00\n"],
+            "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
+            "/sys/fs/cgroup/agents/memory.max": ["max\n"],
+            "/sys/fs/cgroup/agents/memory.current": [`${90 * GiB}\n`, `${91 * GiB}\n`],
+          }),
+        ),
+      ),
   );
 
   // Host I/O PSI counts threads parked on io_uring as stalled while the disk is idle.
