@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectFreeTextHumanGate,
   evaluateThreadContinuity,
+  isGitPathWithinAllowedPaths,
   type ContinuityEvaluationInput,
 } from "./ContinuityPolicy.ts";
 
@@ -73,6 +74,7 @@ function makeInput(overrides: Partial<ContinuityEvaluationInput> = {}): Continui
       settledOverride: null,
       snoozedUntil: null,
       hasActionableProposedPlan: false,
+      runtimeMode: "approval-required",
       interactionMode: "default",
       pendingRuntimeRequest: null,
       pendingGuestMessageCount: 0,
@@ -171,6 +173,7 @@ describe("ContinuityPolicy", () => {
       makeInput({
         config: { ...pilotConfig, allowIsolatedWorktreeEdits: true },
         contract,
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
         workspace: makeWorkspace({ isIsolatedWorktree: false }),
       }),
     );
@@ -181,6 +184,7 @@ describe("ContinuityPolicy", () => {
       makeInput({
         config: { ...pilotConfig, allowIsolatedWorktreeEdits: true },
         contract,
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
       }),
     );
     expect(allowed.destination).toBe("can_resume");
@@ -377,6 +381,111 @@ describe("ContinuityPolicy", () => {
     expect(detectFreeTextHumanGate("Reproduced the bug in search.ts and prepared the test.")).toBe(
       false,
     );
+    expect(detectFreeTextHumanGate("I need a decision: A or B.")).toBe(true);
+    expect(
+      detectFreeTextHumanGate("Preciso de uma decisão antes de prosseguir: opção 1 ou opção 2."),
+    ).toBe(true);
+    expect(detectFreeTextHumanGate("Let me know which approach you prefer.")).toBe(true);
+    expect(detectFreeTextHumanGate("Waiting on your sign-off to apply this change.")).toBe(true);
+    expect(detectFreeTextHumanGate("I need approval to continue.")).toBe(true);
+    expect(detectFreeTextHumanGate("I need you to pick A or B")).toBe(true);
+    expect(detectFreeTextHumanGate("Aguardo sua decisão.")).toBe(true);
+    expect(
+      detectFreeTextHumanGate(`Should we keep legacy behavior? ${"Summary detail. ".repeat(140)}`),
+    ).toBe(true);
+    expect(
+      detectFreeTextHumanGate("Checked the code:\n```ts\nconst x = a ? 1 : 2;\n```\nReady."),
+    ).toBe(false);
+    expect(detectFreeTextHumanGate("See https://example.com/path?a=1 for details.")).toBe(false);
+  });
+
+  it("enforces P1 unverified spend, R2 Codex-only sandbox gating, R3/R4 baseline/cap/symlink rules, and R11 raw Git path matching", () => {
+    const pilotConfig: ThreadContinuityConfig = {
+      ...DEFAULT_THREAD_CONTINUITY_CONFIG,
+      mode: "pilot",
+      maxCostUsdPerObjective: 5,
+      allowIsolatedWorktreeEdits: true,
+    };
+
+    const unverifiedSpend = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, estimatedContractCostUsd: null }),
+    );
+    expect(unverifiedSpend.destination).toBe("waiting");
+    expect(unverifiedSpend.primaryReason).toBe("incomplete_state");
+    expect(unverifiedSpend.canAutoAdmitInPilot).toBe(false);
+
+    const codexFullAccess = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "codex",
+        shell: { ...makeInput().shell, runtimeMode: "full-access" },
+      }),
+    );
+    expect(codexFullAccess.providerPilotSupported).toBe(false);
+    expect(codexFullAccess.canAutoAdmitInPilot).toBe(false);
+    expect(codexFullAccess.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const verifyOnlyWriteMode = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "codex",
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
+      }),
+    );
+    expect(verifyOnlyWriteMode.providerPilotSupported).toBe(false);
+    expect(verifyOnlyWriteMode.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const claudeAuto = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        providerDriver: "claudeAgent",
+        shell: { ...makeInput().shell, runtimeMode: "auto" },
+      }),
+    );
+    expect(claudeAuto.providerPilotSupported).toBe(false);
+    expect(claudeAuto.pilotBlockReason).toBe("provider_unsupported_for_pilot");
+
+    const verifyMissingBaseline = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        contract: makeContract({ allowedAction: "verify_only", baseHeadSha: null }),
+      }),
+    );
+    expect(verifyMissingBaseline.destination).toBe("needs_you");
+    expect(verifyMissingBaseline.primaryReason).toBe("base_changed");
+
+    const capped = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, workspaceCapped: true }),
+    );
+    expect(capped.destination).toBe("needs_you");
+    expect(capped.primaryReason).toBe("incomplete_state");
+
+    const escapingSymlink = evaluateThreadContinuity(
+      makeInput({ config: pilotConfig, hasEscapingSymlink: true }),
+    );
+    expect(escapingSymlink.destination).toBe("needs_you");
+    expect(escapingSymlink.primaryReason).toBe("write_not_authorized");
+
+    const outOfScope = evaluateThreadContinuity(
+      makeInput({
+        config: pilotConfig,
+        contract: makeContract({
+          allowedAction: "edit_and_verify",
+          requireIsolatedWorktree: true,
+          allowedPaths: ["src/search.ts"],
+        }),
+        shell: { ...makeInput().shell, runtimeMode: "auto-accept-edits" },
+        hasOutOfScopeDirtyPaths: true,
+      }),
+    );
+    expect(outOfScope.destination).toBe("needs_you");
+    expect(outOfScope.primaryReason).toBe("write_not_authorized");
+    expect(outOfScope.canAutoAdmitInPilot).toBe(false);
+
+    expect(isGitPathWithinAllowedPaths("src/z.ts", ["src"])).toBe(true);
+    expect(isGitPathWithinAllowedPaths(" src/z.ts", ["src"])).toBe(false);
+    expect(isGitPathWithinAllowedPaths("src\\evil.ts", ["src"])).toBe(false);
+    expect(isGitPathWithinAllowedPaths("src/../etc/passwd", ["src"])).toBe(false);
   });
 
   it("merges partial threadContinuity pause patches without overwriting other environment fields", () => {
