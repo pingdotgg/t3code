@@ -1168,7 +1168,9 @@ export function liveThoughtLine(markdown: string): string {
     blankLine.lastIndex *= 2;
     if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
     const unlinked = unlinkedText(prefix);
-    if (unlinked.includes("[") || unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+    if (unlinked.includes("[")) continue;
+    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
     const sentence = firstSentence(plainText(unlinked).trimStart());
     if (sentence !== undefined) return sentence;
   }
