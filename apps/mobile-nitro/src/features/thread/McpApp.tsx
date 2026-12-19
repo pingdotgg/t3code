@@ -35,6 +35,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -42,10 +43,13 @@ import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile, showAlert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
+import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { TIMELINE_GUTTER, useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -154,6 +158,7 @@ export function McpAppFrame(props: {
   }
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const insets = useSafeArea("bottom", "left", "right", "top");
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
@@ -238,6 +243,7 @@ export function McpAppFrame(props: {
     insets,
     toolDefinition,
     navigation,
+    openInspectorPreview,
     review,
   };
   const latest = useRef(live);
@@ -381,6 +387,25 @@ export function McpAppFrame(props: {
             { environmentId, threadId: conversationThreadId },
             link,
           );
+          return;
+        }
+        const loopback = readEnvironmentPreviewTunnelOff(environmentId)
+          ? null
+          : loopbackUrlForDevice(url);
+        if (loopback !== null) {
+          if (latest.current.openInspectorPreview !== null) {
+            latest.current.openInspectorPreview({
+              type: "localPreview",
+              environmentId,
+              url: loopback,
+            });
+          } else {
+            openLocalPreview(
+              latest.current.navigation,
+              { environmentId, threadId: conversationThreadId },
+              loopback,
+            );
+          }
           return;
         }
         if (!(await t3Platform().openURL(url))) {
