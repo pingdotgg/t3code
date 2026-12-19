@@ -9,6 +9,7 @@ export interface NormalizedGitHubPullRequestRecord {
   readonly baseRefName: string;
   readonly headRefName: string;
   readonly headSha?: string;
+  readonly mergeCommitSha?: string;
   readonly state: "open" | "closed" | "merged";
   readonly isDraft?: boolean;
   readonly closedAt?: string | null;
@@ -26,6 +27,7 @@ interface GitHubPullRequestInput {
   readonly baseRefName: string;
   readonly headRefName: string;
   readonly headRefOid?: string | null | undefined;
+  readonly mergeCommit?: { readonly oid: string } | null | undefined;
   readonly state?: string | null | undefined;
   readonly isDraft?: boolean | undefined;
   readonly closedAt?: string | null | undefined;
@@ -79,6 +81,8 @@ export function normalizeGitHubPullRequestRecord(
       ? `${headRepositoryOwnerLogin}/${headRepositoryName}`
       : null);
   const headSha = trimOptionalString(raw.headRefOid);
+  const state = normalizeGitHubPullRequestState(raw);
+  const mergeCommitSha = state === "merged" ? trimOptionalString(raw.mergeCommit?.oid) : null;
 
   return {
     number: raw.number,
@@ -87,7 +91,8 @@ export function normalizeGitHubPullRequestRecord(
     baseRefName: raw.baseRefName,
     headRefName: raw.headRefName,
     ...(headSha ? { headSha } : {}),
-    state: normalizeGitHubPullRequestState(raw),
+    ...(mergeCommitSha ? { mergeCommitSha } : {}),
+    state,
     ...(raw.isDraft === true ? { isDraft: true } : {}),
     closedAt: raw.closedAt ?? null,
     mergedAt: raw.mergedAt ?? null,

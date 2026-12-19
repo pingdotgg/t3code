@@ -27,6 +27,7 @@ export const ChangeRequest = Schema.Struct({
   baseRefName: GitRefName,
   headRefName: GitRefName,
   headSha: Schema.optional(TrimmedNonEmptyString),
+  mergeCommitSha: Schema.optional(TrimmedNonEmptyString),
   state: ChangeRequestState,
   isDraft: Schema.optional(Schema.Boolean),
   closedAt: Schema.optional(Schema.NullOr(Schema.String)),
