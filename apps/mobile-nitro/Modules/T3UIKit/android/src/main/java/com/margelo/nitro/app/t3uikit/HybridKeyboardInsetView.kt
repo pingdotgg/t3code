@@ -208,24 +208,21 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
-  private fun computeComposerOverlayHeightPx(): Int {
-    var maxOverlay = 0
-    for (i in 0 until childCount) {
+  // How far the bottom accessory (the composer, always the last riding child) reaches up from this
+  // view's bottom edge at rest, from its top edge so the gap it floats above counts too. Earlier
+  // overlays such as the browser preview are anchored to the top and cover no list end.
+  private fun bottomOverlayReachPx(): Int {
+    for (i in childCount - 1 downTo 0) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child.visibility == View.GONE) continue
-      // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
-      if (child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
-        maxOverlay = max(maxOverlay, childHeight)
-      }
+      if (child.visibility == View.GONE || !isRiding(child)) continue
+      return if (child.bottom > height / 2) height - child.top else 0
     }
-    return maxOverlay
+    return 0
   }
 
   private fun applyInsetsToChildren() {
     syncBoundList()
-    val overlayHeight = computeComposerOverlayHeightPx()
+    val overlayReach = bottomOverlayReachPx()
     imeBottomPx = keyboardLiftPx()
     val translation = -imeBottomPx.toFloat()
 
@@ -248,17 +245,16 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
 
-    // Pad the scrolling list's bottom by composer overlay height + active IME height so messages stay visible.
-    val extraListBottom = overlayHeight + imeBottomPx
-    boundList?.setExtraBottomPaddingPx(extraListBottom)
+    // Pad the list's end up to the composer's lifted top edge so the newest row rests above it.
+    boundList?.setExtraBottomPaddingPx(overlayReach + imeBottomPx)
 
-    positionScrollToEndButton(overlayHeight)
+    positionScrollToEndButton(overlayReach)
   }
 
-  private fun positionScrollToEndButton(overlayHeight: Int) {
+  private fun positionScrollToEndButton(overlayReach: Int) {
     if (width <= 0 || height <= 0) return
     val left = width - scrollToEndSizePx - scrollToEndMarginPx
-    val bottomClearance = overlayHeight + imeBottomPx + (12 * density).roundToInt()
+    val bottomClearance = overlayReach + imeBottomPx + (12 * density).roundToInt()
     val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
     scrollToEndButton.measure(
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
