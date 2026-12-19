@@ -339,6 +339,14 @@ function limitAccountKeyResolver(presentations: LimitPresentations) {
   );
 }
 
+/** The limits a native instance shows as a row. A signed-out one has none, whatever an older server retained. */
+const shownNativeLimits = (provider: ServerProvider): ServerProviderUsageLimits | null =>
+  provider.auth.status !== "unauthenticated" &&
+  provider.usageLimits &&
+  limitsNotice(provider.usageLimits) === null
+    ? provider.usageLimits
+    : null;
+
 const nativeRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
@@ -493,7 +501,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
+      const limits = shownNativeLimits(provider);
+      if (!limits) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -504,7 +513,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits,
       });
     }
   }
@@ -555,7 +564,7 @@ export function unshownFailedHubAccounts(
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
+      if (shownNativeLimits(provider)) {
         shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
       }
     }
@@ -1104,6 +1113,21 @@ export function hubRoutes(
     account.models ? listed(account) : serving.has(account.driver) || account.driver === driver;
 }
 
+/** What a signed-out instance reports: its sign-in guidance, never windows an older server retained. */
+function signedOutLimits(provider: ServerProvider): ServerProviderUsageLimits | null {
+  const limits = provider.usageLimits;
+  if (provider.auth.status !== "unauthenticated" || !limits) return null;
+  if (limitsNotice(limits) !== null) return limits;
+  return {
+    checkedAt: limits.checkedAt,
+    windows: [],
+    unavailable: {
+      reason: "probeFailed",
+      ...(provider.message ? { message: provider.message } : {}),
+    },
+  };
+}
+
 export function collectProviderUsageLimits(
   instanceId: ProviderInstanceId,
   providers: readonly ServerProvider[],
@@ -1145,7 +1169,7 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const snapshot = { provider, limits: provider.usageLimits };
+    const snapshot = { provider, limits: signedOutLimits(provider) ?? provider.usageLimits };
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
@@ -1175,6 +1199,7 @@ export function collectProviderUsageLimits(
     }),
   );
   const accounts: Array<UsageLimitsReport["accounts"][number]> = [];
+  const signedOut: typeof accounts = [];
   const notices: string[] = [];
   for (const {
     usage: { provider, limits },
@@ -1205,7 +1230,7 @@ export function collectProviderUsageLimits(
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
     const orderedLimits = withOrderedWindows(provider.driver, limits);
-    accounts.push({
+    (provider.auth.status === "unauthenticated" ? signedOut : accounts).push({
       id: provider.instanceId,
       driver: provider.driver,
       label: `${provider.displayName?.trim() || String(provider.driver)} [${provider.instanceId}]`,
@@ -1252,6 +1277,19 @@ export function collectProviderUsageLimits(
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
       notices.push(`${source.label}: ${source.error}`);
     }
+  }
+  // A signed-out instance is not an account to count: next to others, only its guidance is shown.
+  if (accounts.length === 0) {
+    accounts.push(...signedOut);
+  } else {
+    notices.unshift(
+      ...new Set(
+        signedOut.map(
+          (account) =>
+            `${account.displayName?.trim() || String(account.driver)}: ${limitsNotice(account.limits)}`,
+        ),
+      ),
+    );
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
 }
