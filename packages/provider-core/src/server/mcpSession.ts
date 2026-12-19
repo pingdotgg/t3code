@@ -55,6 +55,12 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 
+/** A process that relays MCP stdio to a T3 endpoint named by the `T3_ACP_MCP_*` variables. */
+export interface McpStdioBridgeCommand {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -63,6 +69,11 @@ export interface McpProviderSessionConfig {
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
   readonly authorizationHeader: string;
+  /**
+   * Lighter than running T3 itself as `acp-mcp-bridge`, which costs a full runtime per
+   * server per session. Absent when the host cannot offer one.
+   */
+  readonly stdioBridge?: McpStdioBridgeCommand;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
