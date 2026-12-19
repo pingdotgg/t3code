@@ -2017,6 +2017,7 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  commentary?: boolean;
 }
 
 interface ActiveTextStream {
@@ -2168,6 +2169,8 @@ interface ActiveAcpTurn {
   outcomeResumed: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
+  /** The assistant reply already shown when the latest prompt was sent. */
+  promptStartReply: ActiveTextSegment | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
@@ -4561,7 +4564,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       completedAt: completed ? now : null,
                       updatedAt: now,
                       type: "assistant_message",
-                      ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
+                      ...(segment.commentary === true
+                        ? { phase: "commentary" as const }
+                        : segment.finalAnswer === true
+                          ? { phase: "final_answer" as const }
+                          : {}),
                       messageId,
                       text,
                       streaming: !completed,
@@ -4643,7 +4650,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
-          if (segment.finalAnswer === true) return;
+          if (segment.finalAnswer === true || segment.commentary === true) return;
           segment.finalAnswer = true;
           yield* textEmissionPermit.withPermit(
             writeTextSegment(context, "assistant", segment, true),
@@ -4652,6 +4659,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null =>
           context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
+
+        // A transient outcome failure's warning streams as the failed prompt's reply; fold it into
+        // the retry. A reply from before that prompt (e.g. ahead of a textless steer) stays an answer.
+        const markFailedPromptReplyCommentary = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+        ) {
+          const reply = lastAssistantReply(context);
+          if (
+            reply === null ||
+            reply === context.promptStartReply ||
+            reply.finalAnswer === true ||
+            reply.text.trim().length === 0
+          ) {
+            return;
+          }
+          reply.commentary = true;
+          if (context.assistant.current === reply) {
+            yield* closeTextStream(context, "assistant");
+            return;
+          }
+          yield* textEmissionPermit.withPermit(writeTextSegment(context, "assistant", reply, true));
+        });
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           yield* closeTextStream(context, "user");
@@ -4664,7 +4693,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           segment: ActiveTextSegment,
         ) {
           const hasText = segment.text.trim().length > 0;
-          if (hasText && context.assistant.current === segment) {
+          if (hasText && context.assistant.current === segment && segment.commentary !== true) {
             segment.finalAnswer = true;
           }
           yield* closeTextStreams(context);
@@ -4813,7 +4842,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+            if (segment.finalAnswer === true || segment.commentary === true) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
             if (
@@ -12686,6 +12715,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.outcomeResumed
                   ) {
                     context.outcomeResumed = true;
+                    yield* markFailedPromptReplyCommentary(context);
                     yield* reportProviderRetry({
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
@@ -13118,6 +13148,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptSequence: 0,
               outcomeResumed: false,
               promptSentAt: null,
+              promptStartReply: null,
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
@@ -13505,6 +13536,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.backgroundFinalizeGeneration += 1;
                   yield* cancelUnsettledReplyVerification(context);
                   context.promptSentAt = yield* Clock.currentTimeMillis;
+                  context.promptStartReply = lastAssistantReply(context);
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
                   if (trackSteer && context.steerBoundary !== undefined) {
                     const existingReply = lastAssistantReply(context);
