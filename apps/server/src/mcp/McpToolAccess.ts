@@ -22,6 +22,7 @@ import type { Tool, Toolkit } from "effect/ai";
 
 import {
   DispatchModeLimit,
+  type DispatchModeLimitValue,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -236,6 +237,43 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
     () => writingCaller,
   );
 
+const assertTargets = Effect.fn("McpToolAccess.assertTargets")(function* (
+  caller: Caller,
+  threadIds: ReadonlyArray<ThreadId | undefined>,
+  modes: "within-limits" | "any",
+) {
+  for (const threadId of threadIds) {
+    if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
+    const target = yield* caller.threads
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(unavailable));
+    if (target !== null && target.deletedAt === null) {
+      if (modes === "within-limits") {
+        yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
+      }
+      yield* assertSameLink(caller, target);
+    }
+  }
+});
+
+const withDispatchModeLimit = Effect.fn("McpToolAccess.withDispatchModeLimit")(function* <A, E, R>(
+  limit: Omit<DispatchModeLimitValue, "refused">,
+  effect: Effect.Effect<A, E, R>,
+) {
+  // Modes can rise after preflight; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
+  const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+  return yield* effect.pipe(
+    Effect.provideService(DispatchModeLimit, { ...limit, refused }),
+    Effect.catch((error) =>
+      Effect.flatMap(Ref.get(refused), (refusal) =>
+        Effect.fail<E | OrchestratorMcpFailure>(
+          refusal === undefined ? error : escalationDenied(refusal),
+        ),
+      ),
+    ),
+  );
+});
+
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -244,27 +282,27 @@ export const writesThreads = <P, A, E, R>(
     (params: P) =>
       Effect.gen(function* () {
         const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
-          if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-          const target = yield* caller.threads
-            .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
-          if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
-            yield* assertSameLink(caller, target);
-          }
-        }
-        // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
-        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-        return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
-          Effect.catch((error) =>
-            Effect.flatMap(Ref.get(refused), (refusal) =>
-              Effect.fail<E | OrchestratorMcpFailure>(
-                refusal === undefined ? error : escalationDenied(refusal),
-              ),
-            ),
-          ),
+        yield* assertTargets(caller, threads(params), "within-limits");
+        return yield* withDispatchModeLimit(caller.limits, handle(params));
+      }),
+    () => writingCaller,
+  );
+
+// Group metadata has no execution side effects, so target modes are not checked.
+// Active-writer and link fencing still apply; the caller's limits still travel to
+// the orchestrator so cross-mode grouping cannot inherit a group's snooze.
+export const groupsThreads = <P, A, E, R>(
+  threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const caller = yield* writingCaller;
+        yield* assertTargets(caller, threads(params), "any");
+        return yield* withDispatchModeLimit(
+          { ...caller.limits, allowGroupMetadata: true },
+          handle(params),
         );
       }),
     () => writingCaller,

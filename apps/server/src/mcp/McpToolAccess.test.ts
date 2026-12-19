@@ -25,8 +25,8 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -285,6 +285,10 @@ const ProbeToolkit = Toolkit.make(
     ...probe,
     parameters: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
   }),
+  Tool.make("groups_threads", {
+    ...probe,
+    parameters: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
+  }),
   Tool.make("starts_threads", {
     ...probe,
     parameters: Schema.Struct({
@@ -305,6 +309,19 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   writes_threads: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     () => ran,
+  ),
+  groups_threads: McpToolAccess.groupsThreads(
+    (input) => [input.threadId],
+    () =>
+      Effect.gen(function* () {
+        const limit = yield* DispatchModeLimit;
+        return {
+          ran:
+            limit?.allowGroupMetadata === true
+              ? `${limit.runtimeMode}/${limit.interactionMode}`
+              : "unexpected",
+        };
+      }),
   ),
   starts_threads: McpToolAccess.startsThreads(
     (input) => input,
@@ -350,6 +367,7 @@ export const refusedAtCompileTime = () => {
       writes: unchecked,
       writes_with_capability: unchecked,
       writes_threads: unchecked,
+      groups_threads: unchecked,
       starts_threads: unchecked,
       writes_environment: unchecked,
       writes_owner_work: unchecked,
@@ -474,6 +492,16 @@ it.layer(probeServer())("local tool access", (it) => {
       "runtime_mode_escalation_denied",
     ],
     ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
+
+    ["groups_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
+    ["groups_threads", supervised, { threadId: fullAccessThreadId }, "approval-required/default"],
+    ["groups_threads", plan, { threadId: supervisedThreadId }, "approval-required/plan"],
+    [
+      "groups_threads",
+      supervisedClient,
+      { threadId: fullAccessThreadId },
+      "approval-required/default",
+    ],
 
     ["starts_threads", supervised, {}, "approval-required/default"],
     [

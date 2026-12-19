@@ -84,6 +84,13 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         .dispatch(rename)
         .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
       assert.equal(refused._tag, "OrchestratorThreadAboveModeLimitError");
+      const refusedWithGroupMetadata = yield* orchestrator
+        .dispatch(rename)
+        .pipe(
+          Effect.provideService(DispatchModeLimit, { ...supervised, allowGroupMetadata: true }),
+          Effect.flip,
+        );
+      assert.equal(refusedWithGroupMetadata._tag, "OrchestratorThreadAboveModeLimitError");
       assert.equal((yield* projections.getThreadShell(threadId))?.title, "Before");
 
       yield* orchestrator.dispatch({

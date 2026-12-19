@@ -727,6 +727,106 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect(
+    "an auto agent can group a full-access thread without snoozing it, while link fencing still applies",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const autoCaller = ThreadId.make("thread:auto-organizer");
+        const autoTarget = ThreadId.make("thread:auto-group-target");
+        const fullTarget = ThreadId.make("thread:full-access-target");
+        const snoozedMember = ThreadId.make("thread:snoozed-group-member");
+        const group = { id: "sidebar-cleanup", name: "Sidebar cleanup" };
+        for (const [threadId, runtimeMode, initialGroup] of [
+          [autoCaller, "auto", undefined],
+          [autoTarget, "auto", undefined],
+          [fullTarget, "full-access", undefined],
+          [snoozedMember, "auto", group],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: threadId,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode,
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            ...(initialGroup ? { group: initialGroup } : {}),
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const snoozedUntil = "2099-07-25T09:00:00.000Z";
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("snooze:group-member"),
+          threadId: snoozedMember,
+          snoozedUntil,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("start:auto-organizer"),
+          threadId: autoCaller,
+          messageId: MessageId.make("message:auto-organizer"),
+          text: "Organize the sidebar.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const callerScope: McpInvocationContext.McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:box"),
+          requestNamespace: "session:auto-organizer",
+          thread: {
+            threadId: autoCaller,
+            providerSessionId: "session",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+          threadGroups: true,
+        };
+        const groupedAuto = yield* call(callerScope, "t3_thread_group", {
+          threadId: autoTarget,
+          action: "group",
+          group,
+        });
+        assert.equal(groupedAuto.isError, false, JSON.stringify(groupedAuto.content));
+        const autoShell = yield* projections.getThreadShell(autoTarget);
+        assert.deepEqual(autoShell?.group, group);
+        assert.equal(DateTime.formatIso(autoShell!.snoozedUntil!), snoozedUntil);
+
+        const grouped = yield* call(callerScope, "t3_thread_group", {
+          threadId: fullTarget,
+          action: "group",
+          group,
+        });
+        assert.equal(grouped.isError, false, JSON.stringify(grouped.content));
+        const fullShell = yield* projections.getThreadShell(fullTarget);
+        assert.deepEqual(fullShell?.group, group);
+        assert.isNull(fullShell?.snoozedUntil ?? null);
+
+        const fenced: McpInvocationContext.McpInvocationScope = {
+          ...laptop,
+          threadGroups: true,
+        };
+        assert.equal(
+          failureCode(
+            yield* call(fenced, "t3_thread_group", {
+              threadId: fullTarget,
+              action: "ungroup",
+            }),
+          ),
+          "capability_denied",
+        );
+      }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

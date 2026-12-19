@@ -49,7 +49,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    calling a write tool.
 3. **Mode or policy escalation.** An agent, MCP client, or peer link acting
    above its runtime-mode ceiling, `linkOrigin`, `T3-Mode-Limit`, or managed
-   policy.
+   policy. Documented exception: `t3_thread_group` changes sidebar group
+   metadata only and skips target runtime/interaction mode checks while keeping
+   active-writer and `linkOrigin` fencing.
 4. **Guest escape.** A guest token reading another thread, acting beyond
    proposing messages, or surviving a closed or replaced share.
 5. **Revocation that doesn't take effect.** A revoked session, device key,
