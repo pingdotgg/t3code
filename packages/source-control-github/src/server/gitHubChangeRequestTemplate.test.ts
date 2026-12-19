@@ -12,7 +12,12 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
 
-const TEMPLATE_DIRECTORIES = [".github/PULL_REQUEST_TEMPLATE"] as const;
+const TEMPLATE_DIRECTORIES = [
+  ".github/PULL_REQUEST_TEMPLATE",
+  ".github/Pull_Request_Template",
+  ".GITHUB/PULL_REQUEST_TEMPLATE",
+  "Docs/Pull_Request_Template",
+] as const;
 
 const layerPrTemplateDetectionTest = Layer.merge(
   TestSourceControlHost.layerWithRealGit(),
@@ -144,6 +149,78 @@ it.effect.each(["docs/PuLl_ReQuEsT_TeMpLaTe.Md"])(
           Option.getOrUndefined(yield* detectTemplate(path.join(cwd, "nested"))),
           "committed template",
         );
+      }),
+    ),
+);
+
+it.effect(
+  "reads a mixed-case template directory from a subdirectory while ignoring nested and empty files",
+  () =>
+    runWithTempDirectory((cwd) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        yield* runGit(cwd, ["config", "grep.patternType", "fixed"]);
+        yield* runGit(cwd, ["config", "color.grep", "always"]);
+        yield* writeTemplate(cwd, ".GITHUB/PULL_REQUEST_TEMPLATE/only.txt", "only txt template");
+        yield* writeTemplate(cwd, ".github/Pull_Request_Template/nested/ignored.md", "nested");
+        yield* writeTemplate(cwd, ".github/pull_request_template/empty.md", "");
+        yield* writeTemplate(cwd, "Docs/Pull_Request_Template/default.md", "docs template");
+        yield* writeTemplate(cwd, "nested/README.md", "project");
+        yield* commitTemplates(cwd);
+
+        assert.strictEqual(
+          Option.getOrUndefined(yield* detectTemplate(path.join(cwd, "nested"))),
+          "only txt template",
+        );
+      }),
+    ),
+);
+
+it.effect("treats templates split across differently-cased directory variants as ambiguous", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/a.md", "first");
+      yield* writeTemplate(cwd, ".github/pull_request_template/b.txt", "second");
+      yield* writeTemplate(cwd, "docs/pull_request_template/fallback.md", "fallback");
+      yield* commitTemplates(cwd);
+
+      assert.isTrue(Option.isNone(yield* detectTemplate(cwd)));
+    }),
+  ),
+);
+
+it.effect("ignores nested-only mixed-case directories and falls through in precedence order", () =>
+  runWithTempDirectory((cwd) =>
+    Effect.gen(function* () {
+      yield* writeTemplate(cwd, ".github/Pull_Request_Template/nested/ignored.md", "nested");
+      yield* writeTemplate(cwd, "Docs/Pull_Request_Template/default.md", "docs template");
+      yield* commitTemplates(cwd);
+
+      assert.strictEqual(Option.getOrUndefined(yield* detectTemplate(cwd)), "docs template");
+    }),
+  ),
+);
+
+it.effect.skipIf(!symlinksSupported)(
+  "ignores a committed symlink inside a mixed-case template directory",
+  () =>
+    runWithTempDirectory((cwd) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const outsideDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-pr-template-outside-",
+        });
+        const outsideTemplate = path.join(outsideDirectory, "secret.md");
+        yield* fileSystem.writeFileString(outsideTemplate, "LOCAL_SECRET_SENTINEL");
+        const escapedTemplatePath = path.join(cwd, ".github", "Pull_Request_Template", "link.md");
+        yield* fileSystem.makeDirectory(path.dirname(escapedTemplatePath), { recursive: true });
+        yield* fileSystem.symlink(outsideTemplate, escapedTemplatePath);
+        yield* writeTemplate(cwd, ".github/Pull_Request_Template/bug.md", "bug template");
+        yield* commitTemplates(cwd);
+
+        const template = yield* detectTemplate(cwd);
+        assert.strictEqual(Option.getOrUndefined(template), "bug template");
       }),
     ),
 );
