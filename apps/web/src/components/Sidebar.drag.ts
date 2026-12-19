@@ -187,6 +187,8 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
+  /** Height of a row the virtualized list has not mounted, as its spacers lay it out. */
+  unmountedHeight?: (id: string) => number | undefined;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -335,7 +337,7 @@ export function createSidebarSortingStrategy(input: {
           : slimHeight
         : moved
           ? fallback
-          : (rect?.height ?? fallback);
+          : (rect?.height ?? input.unmountedHeight?.(sidebarListItemId(item)) ?? fallback);
     });
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];

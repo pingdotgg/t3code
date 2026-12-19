@@ -1,15 +1,39 @@
 const ROW = "[data-sidebar-row]";
+const TABBABLE =
+  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [contenteditable=""], [contenteditable="true"]';
+
+export interface SidebarTreeVirtualRow {
+  readonly id: string;
+  readonly parent?: string | undefined;
+}
+
+export interface SidebarTreeRevealOptions {
+  readonly preventScroll?: boolean;
+}
+
+export interface SidebarTreeVirtualNav {
+  /** Full logical row order when the list is virtualized; null/empty falls back to DOM rows. */
+  readonly getRows: () => ReadonlyArray<SidebarTreeVirtualRow> | null;
+  /** Mount `rowId` (scrolling into view unless `preventScroll` is set), then invoke `onMounted`. */
+  readonly revealRow: (
+    rowId: string,
+    onMounted: (row: HTMLElement) => void,
+    options?: SidebarTreeRevealOptions,
+  ) => void;
+  /** Reports which logical row currently owns focus so the virtualizer keeps it mounted. */
+  readonly onFocusRowChange?: ((rowId: string | null) => void) | undefined;
+}
 
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
-export function attachSidebarTree(element: HTMLElement | null) {
-  return element ? installSidebarTree(element) : undefined;
+export function attachSidebarTree(element: HTMLElement | null, virtualNav?: SidebarTreeVirtualNav) {
+  return element ? installSidebarTree(element, virtualNav) : undefined;
 }
 
 /**
  * Arrow keys move focus between rows without opening them, as in VS Code's list commands.
  * Rows stay ordinary buttons in the Tab order so screen readers can browse the list.
  */
-export function installSidebarTree(root: HTMLElement) {
+export function installSidebarTree(root: HTMLElement, virtualNav?: SidebarTreeVirtualNav) {
   let focusedId: string | undefined;
   let focusedParent: string | undefined;
   let focusedIndex = -1;
@@ -24,6 +48,10 @@ export function installSidebarTree(root: HTMLElement) {
   };
   const visibleRows = () =>
     Array.from(root.querySelectorAll<HTMLElement>(ROW)).filter(isVisibleRow);
+  const findMountedRow = (id: string) => {
+    const row = root.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(id)}"]`);
+    return row && isVisibleRow(row) ? row : null;
+  };
 
   const ownerRow = (element: HTMLElement) => {
     const row = element.closest<HTMLElement>(ROW);
@@ -33,11 +61,44 @@ export function installSidebarTree(root: HTMLElement) {
       ? root.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(linked)}"]`)
       : null;
   };
+  const directChildOfRoot = (element: HTMLElement) => {
+    let node: HTMLElement | null = element;
+    while (node !== null && node.parentElement !== root) node = node.parentElement;
+    return node;
+  };
+  const isTabbable = (element: HTMLElement) => {
+    if (element.tabIndex < 0 || !isVisibleRow(element)) return false;
+    return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
+  };
+  const tabbablesIn = (container: HTMLElement) => {
+    const result: HTMLElement[] = [];
+    if (container.matches(TABBABLE) && isTabbable(container)) result.push(container);
+    for (const candidate of container.querySelectorAll<HTMLElement>(TABBABLE)) {
+      if (isTabbable(candidate)) result.push(candidate);
+    }
+    return result;
+  };
 
   const focusRow = (row: HTMLElement) => {
     // Revealing before focusing also materializes content-visibility:auto descendants.
     row.scrollIntoView({ block: "nearest" });
     row.focus({ preventScroll: true });
+  };
+  const focusRowById = (rowId: string, preventScroll = false) => {
+    const mounted = findMountedRow(rowId);
+    if (mounted) {
+      if (preventScroll) mounted.focus({ preventScroll: true });
+      else focusRow(mounted);
+      return;
+    }
+    virtualNav?.revealRow(
+      rowId,
+      (row) => {
+        if (preventScroll) row.focus({ preventScroll: true });
+        else focusRow(row);
+      },
+      preventScroll ? { preventScroll: true } : undefined,
+    );
   };
 
   // A row that moves shelves remounts and drops focus to the body; follow it.
@@ -51,6 +112,17 @@ export function installSidebarTree(root: HTMLElement) {
         active.matches(ROW) &&
         !isVisibleRow(active));
     if (!lost) return;
+    const virtualRows = virtualNav?.getRows() ?? null;
+    if (virtualRows && virtualRows.length > 0) {
+      const targetId =
+        virtualRows.find((candidate) => candidate.id === focusedId)?.id ??
+        (focusedParent !== undefined
+          ? virtualRows.find((candidate) => candidate.id === focusedParent)?.id
+          : undefined) ??
+        virtualRows[Math.min(Math.max(focusedIndex, 0), virtualRows.length - 1)]?.id;
+      if (targetId !== undefined) focusRowById(targetId, true);
+      return;
+    }
     const rows = visibleRows();
     const target =
       rows.find((row) => row.dataset.sidebarRow === focusedId) ??
@@ -68,15 +140,24 @@ export function installSidebarTree(root: HTMLElement) {
         ? event.target.closest(`${ROW}, button, a[href], input, [tabindex]`)
         : null;
     ownsFocus = focusable !== null && root.contains(focusable);
+    if (!ownsFocus) virtualNav?.onFocusRowChange?.(null);
   };
   const onFocus = (event: FocusEvent) => {
     ownsFocus = root.contains(event.target as Node);
-    if (!ownsFocus || !(event.target instanceof HTMLElement)) return;
+    if (!ownsFocus || !(event.target instanceof HTMLElement)) {
+      virtualNav?.onFocusRowChange?.(null);
+      return;
+    }
     const row = ownerRow(event.target);
     if (!row) return;
     focusedId = row.dataset.sidebarRow;
     focusedParent = row.dataset.sidebarParent;
-    focusedIndex = visibleRows().indexOf(row);
+    const virtualRows = virtualNav?.getRows() ?? null;
+    focusedIndex =
+      virtualRows && virtualRows.length > 0
+        ? virtualRows.findIndex((candidate) => candidate.id === focusedId)
+        : visibleRows().indexOf(row);
+    virtualNav?.onFocusRowChange?.(focusedId ?? null);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     const row = event.target;
@@ -96,6 +177,49 @@ export function installSidebarTree(root: HTMLElement) {
       return;
     }
     if (
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      event.key === "Tab" &&
+      row instanceof HTMLElement
+    ) {
+      const virtualRows = virtualNav?.getRows() ?? null;
+      if (virtualRows && virtualRows.length > 0) {
+        const itemContainer = directChildOfRoot(row);
+        const itemRow = ownerRow(row) ?? itemContainer?.querySelector<HTMLElement>(ROW) ?? null;
+        const rowId = itemRow?.dataset.sidebarRow;
+        const index = rowId === undefined ? -1 : virtualRows.findIndex((c) => c.id === rowId);
+        if (itemContainer !== null && index >= 0) {
+          const rowTabbables = tabbablesIn(itemContainer);
+          const pos = rowTabbables.indexOf(row);
+          const leavesRow = event.shiftKey ? pos <= 0 : pos < 0 || pos >= rowTabbables.length - 1;
+          if (leavesRow) {
+            const targetIndex = index + (event.shiftKey ? -1 : 1);
+            if (targetIndex >= 0 && targetIndex < virtualRows.length) {
+              const targetId = virtualRows[targetIndex]!.id;
+              if (!findMountedRow(targetId)) {
+                event.preventDefault();
+                event.stopPropagation();
+                virtualNav?.revealRow(targetId, (mountedRow) => {
+                  mountedRow.scrollIntoView({ block: "nearest" });
+                  const targetContainer = directChildOfRoot(mountedRow) ?? mountedRow;
+                  const targetTabbables = tabbablesIn(targetContainer);
+                  const focusTarget = event.shiftKey
+                    ? (targetTabbables.at(-1) ?? mountedRow)
+                    : (targetTabbables[0] ?? mountedRow);
+                  focusTarget.scrollIntoView({ block: "nearest" });
+                  focusTarget.focus({ preventScroll: true });
+                });
+              }
+            }
+          }
+        }
+      }
+      return;
+    }
+    if (
       event.defaultPrevented ||
       event.isComposing ||
       event.altKey ||
@@ -105,6 +229,46 @@ export function installSidebarTree(root: HTMLElement) {
     )
       return;
     if (!(row instanceof HTMLElement) || !row.matches(ROW)) return;
+    const virtualRows = virtualNav?.getRows() ?? null;
+    if (virtualRows && virtualRows.length > 0) {
+      const rowId = row.dataset.sidebarRow;
+      const index = rowId === undefined ? -1 : virtualRows.findIndex((c) => c.id === rowId);
+      if (index < 0) return;
+      let targetId: string | undefined;
+      switch (event.key) {
+        case "ArrowDown":
+          targetId = virtualRows[Math.min(index + 1, virtualRows.length - 1)]?.id;
+          break;
+        case "ArrowUp":
+          targetId = virtualRows[Math.max(index - 1, 0)]?.id;
+          break;
+        case "Home":
+          targetId = virtualRows[0]?.id;
+          break;
+        case "End":
+          targetId = virtualRows.at(-1)?.id;
+          break;
+        case "ArrowRight":
+          if (row.getAttribute("aria-expanded") === "false") row.click();
+          else targetId = virtualRows.find((candidate) => candidate.parent === rowId)?.id;
+          break;
+        case "ArrowLeft":
+          if (row.getAttribute("aria-expanded") === "true") row.click();
+          else if (row.dataset.sidebarParent !== undefined) {
+            targetId = virtualRows.find(
+              (candidate) => candidate.id === row.dataset.sidebarParent,
+            )?.id;
+          }
+          break;
+        // Row handlers own Enter, Space, F2 rename, and the context menu.
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (targetId !== undefined) focusRowById(targetId);
+      return;
+    }
     const rows = visibleRows();
     const index = rows.indexOf(row);
     if (index < 0) return;
@@ -183,5 +347,6 @@ export function installSidebarTree(root: HTMLElement) {
     document.removeEventListener("pointerdown", onPointerDown, true);
     root.removeEventListener("keydown", onKeyDown, true);
     root.removeEventListener("keyup", onKeyUp, true);
+    virtualNav?.onFocusRowChange?.(null);
   };
 }
