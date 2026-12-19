@@ -16,6 +16,7 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   type IssueTrackerAccountId,
+  type ServerSettings as ServerSettingsType,
   SourceControlProviderKind,
   type IssueCandidates,
   type IssueCandidatesInput,
@@ -247,7 +248,6 @@ export class IssueService extends Context.Service<
 >()("t3/issue/IssueService") {}
 
 const make = Effect.gen(function* () {
-  const scope = yield* Effect.scope;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;
@@ -1064,7 +1064,8 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const sourceControlHostsOf = (settings: { readonly sourceControlHosts: unknown }) =>
+  // Cached details carry the viewer and permissions of the account that read them.
+  const sourceControlHostsOf = (settings: ServerSettingsType) =>
     JSON.stringify(settings.sourceControlHosts);
   const settingsChanges = yield* serverSettings.subscribeChanges;
   let sourceControlHosts = yield* serverSettings.getSettings.pipe(
@@ -1079,7 +1080,7 @@ const make = Effect.gen(function* () {
       return changed;
     }),
     Stream.runForEach(() => Cache.invalidateAll(details)),
-    Effect.forkIn(scope),
+    Effect.forkScoped,
   );
 
   return IssueService.of({
