@@ -58,7 +58,8 @@ internal object AttachmentImporter {
     val limit = options.selectionLimit.toInt().takeIf { it > 0 } ?: Int.MAX_VALUE
     val allowedImageMimes = options.imageMimeTypes.map { it.lowercase(Locale.ROOT) }.toSet()
 
-    for (uri in uris.take(limit)) {
+    for (uri in uris) {
+      if (attachments.size >= limit) break
       val displayName = resolveDisplayName(context, uri)
       try {
         val picked = importOne(context, uri, displayName, options, allowedImageMimes, treatImagesOnlyAsImage)
