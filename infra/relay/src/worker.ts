@@ -454,6 +454,10 @@ export const layer = Api.make(
       ),
     );
 
+    // Build once so services that cache across queue batches (FcmClient's OAuth token, signing
+    // key) outlive a single invocation instead of starting cold on every batch.
+    const runtimeContext = yield* Layer.build(layerRuntime);
+
     const layerApp = RelayRuntime.layerRelayHttpApp.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -463,7 +467,7 @@ export const layer = Api.make(
           layerMobileTelemetry,
         ),
       ),
-      Layer.provide(layerRuntime),
+      Layer.provide(Layer.succeedContext(runtimeContext)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -478,7 +482,7 @@ export const layer = Api.make(
       (stream) =>
         Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
           deliveries.processBatch(stream),
-        ).pipe(Effect.provide(layerRuntime)),
+        ).pipe(Effect.provide(runtimeContext)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -491,7 +495,8 @@ export const layer = Api.make(
         retryDelay: "30 seconds",
         deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
       },
-      (stream) => FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerRuntime)),
+      (stream) =>
+        FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(runtimeContext)),
     );
 
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
@@ -507,7 +512,7 @@ export const layer = Api.make(
         deadLetterQueue: tunnelReleaseDeadLetterQueue,
       },
       (stream) =>
-        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(layerRuntime)),
+        ManagedEndpointReleaseQueue.processBatch(stream).pipe(Effect.provide(runtimeContext)),
     );
 
     // Tunnel cleanup lists a little every minute: deletions follow the 5 minute grace closely and
@@ -516,7 +521,7 @@ export const layer = Api.make(
       RelayRuntime.runRelayCronTunnelReaper.pipe(
         Effect.withSpan("relay.cron.tunnel_reaper"),
         Observability.withSchemaErrorSpanAttributes,
-        Effect.provide(layerRuntime),
+        Effect.provide(runtimeContext),
       ),
     );
 
@@ -551,7 +556,7 @@ export const layer = Api.make(
       ).pipe(
         Effect.withSpan("relay.cron.prune_expired_state"),
         Observability.withSchemaErrorSpanAttributes,
-        Effect.provide(layerRuntime),
+        Effect.provide(runtimeContext),
       ),
     );
 
