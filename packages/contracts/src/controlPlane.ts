@@ -318,7 +318,6 @@ export const AttentionItemKind = Schema.Literals([
   "quota_parked_with_side_effects",
   "reviewer_findings",
   "schedule_auto_disabled",
-  "supervisor_alert",
 ]);
 export type AttentionItemKind = typeof AttentionItemKind.Type;
 
@@ -391,55 +390,6 @@ export const ControlPlaneAttentionListResult = Schema.Struct({
   items: Schema.Array(AttentionItem),
 });
 export type ControlPlaneAttentionListResult = typeof ControlPlaneAttentionListResult.Type;
-
-export const ThreadSupervisorClassification = Schema.Literals([
-  "ACTIVE",
-  "FALSE_STOP",
-  "HUMAN_GATE",
-  "STUCK_OR_ORPHANED",
-  "THRASHING",
-  "COLLISION",
-  "IDLE_ADVISORY",
-]);
-export type ThreadSupervisorClassification = typeof ThreadSupervisorClassification.Type;
-
-export const ThreadSupervisorAction = Schema.Literals([
-  "NOOP",
-  "NUDGE",
-  "ESCALATE",
-  "THRASH_ALERT",
-  "COLLISION_ALERT",
-]);
-export type ThreadSupervisorAction = typeof ThreadSupervisorAction.Type;
-
-export const ThreadSupervisorDecision = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  title: Schema.String,
-  classification: ThreadSupervisorClassification,
-  action: ThreadSupervisorAction,
-  reason: Schema.String,
-  /** Other live threads working in the same directory. */
-  collidesWith: Schema.Array(ThreadId),
-  /** The block is new or changed since the last applied sweep, so the user should hear about it. */
-  notify: Schema.Boolean,
-});
-export type ThreadSupervisorDecision = typeof ThreadSupervisorDecision.Type;
-
-export const ControlPlaneSupervisorSweepInput = Schema.Struct({
-  dryRun: Schema.optionalKey(Schema.Boolean),
-});
-export type ControlPlaneSupervisorSweepInput = typeof ControlPlaneSupervisorSweepInput.Type;
-
-export const ControlPlaneSupervisorSweepResult = Schema.Struct({
-  mode: Schema.Literals(["off", "shadow", "active"]),
-  dryRun: Schema.Boolean,
-  sweptAt: IsoDateTime,
-  decisions: Schema.Array(ThreadSupervisorDecision),
-  nudged: NonNegativeInt,
-  flagged: NonNegativeInt,
-});
-export type ControlPlaneSupervisorSweepResult = typeof ControlPlaneSupervisorSweepResult.Type;
 
 export const ControlPlaneAgentProfilesResult = Schema.Struct({
   profiles: Schema.Array(AgentProfile),

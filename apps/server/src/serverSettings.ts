@@ -657,7 +657,6 @@ function decodeSettingsFile(
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
           autoAssignScratchThreads: false,
-          threadSupervisorMode: "off",
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }

@@ -1536,9 +1536,6 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
-export const ThreadSupervisorMode = Schema.Literals(["off", "shadow", "active"]);
-export type ThreadSupervisorMode = typeof ThreadSupervisorMode.Type;
-
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1752,10 +1749,6 @@ export const ServerSettings = Schema.Struct({
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Automatically move completed No project threads into the local Git repository they worked in. */
   autoAssignScratchThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Thread supervisor: `shadow` records proposals only, `active` also nudges false stops and flags blocks. */
-  threadSupervisorMode: ThreadSupervisorMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("shadow" as const)),
-  ),
   textGenerationModelSelection: ModelSelection.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({
@@ -1887,9 +1880,6 @@ export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
   ...fields,
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoAssignScratchThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  threadSupervisorMode: ThreadSupervisorMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("off" as const)),
-  ),
 }));
 
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
@@ -2041,7 +2031,6 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
   const hydrated: Record<string, unknown> = {
     promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
     autoAssignScratchThreads: DEFAULT_SERVER_SETTINGS.autoAssignScratchThreads,
-    threadSupervisorMode: DEFAULT_SERVER_SETTINGS.threadSupervisorMode,
     ...sparse,
   };
   for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
@@ -2541,7 +2530,6 @@ export const ServerSettingsPatch = Schema.Struct({
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   autoAssignScratchThreads: Schema.optionalKey(Schema.Boolean),
-  threadSupervisorMode: Schema.optionalKey(ThreadSupervisorMode),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   textGenerationFallback: Schema.optionalKey(TextGenerationFallback),
   /** Omitted with a selection means the user picked it; resets send false to restore automatic. */

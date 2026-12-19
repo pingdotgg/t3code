@@ -12,8 +12,6 @@ import {
   ControlPlaneMemoryEntryIdInput,
   ControlPlaneMemorySearchInput,
   ControlPlaneMemorySearchResult,
-  ControlPlaneSupervisorSweepInput,
-  ControlPlaneSupervisorSweepResult,
   ControlPlaneTreeUsageInput,
   McpApprovalRecord,
   OrchestratorMcpFailure,
@@ -176,20 +174,6 @@ const ContinuityStatusTool = Tool.make("mn_continuity_status", {
   .annotate(Tool.Readonly, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
-const SupervisorSweepTool = Tool.make("mn_supervisor_sweep", {
-  ...sharedFailure,
-  description:
-    "Classify every open thread across projects (active, false stop, human gate, stuck or orphaned, looping, same-directory collision, idle) and show the action the thread supervisor proposes for each. dryRun defaults to true and changes nothing. With dryRun false, the sweep is recorded and, only when the user set the supervisor to active, false stops get one queued nudge per run and new blocks are marked unread. It never answers questions, approves, merges, deploys or wakes subagents.",
-  parameters: ControlPlaneSupervisorSweepInput,
-  success: ControlPlaneSupervisorSweepResult,
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
-})
-  .annotate(Tool.Title, "Supervise open threads")
-  .annotate(Tool.Destructive, false);
-
 export const ControlPlaneToolkit = Toolkit.make(
   TreeUsageTool,
   AgentProfilesTool,
@@ -201,5 +185,4 @@ export const ControlPlaneToolkit = Toolkit.make(
   MemoryRestoreTool,
   McpApprovalsListTool,
   ContinuityStatusTool,
-  SupervisorSweepTool,
 );

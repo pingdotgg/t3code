@@ -158,7 +158,6 @@ import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ScratchThreadAutoAssignService from "./project/ScratchThreadAutoAssignService.ts";
-import * as ThreadSupervisorService from "./supervisor/ThreadSupervisorService.ts";
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -777,13 +776,6 @@ const layerScratchThreadAutoAssignWorker = Layer.effectDiscard(
   ),
 ).pipe(Layer.provide(ScratchThreadAutoAssignService.layer), Layer.provide(ProcessRunner.layer));
 
-// Merged, not provided: the MCP sweep tool reads the same service the timer runs.
-const layerThreadSupervisorWorker = Layer.effectDiscard(
-  ThreadSupervisorService.ThreadSupervisorService.pipe(
-    Effect.flatMap((service) => service.start()),
-  ),
-).pipe(Layer.provideMerge(ThreadSupervisorService.layer));
-
 const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
@@ -855,7 +847,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   layerScratchThreadAutoAssignWorker,
-  layerThreadSupervisorWorker,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(
