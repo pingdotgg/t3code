@@ -62,6 +62,7 @@ import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
+  isQuotableAssistantMessage,
 } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
@@ -892,6 +893,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
+  const quotable =
+    canQuote && isQuotableAssistantMessage(message.projectedItem?.item.nativeItemRef);
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
@@ -902,7 +905,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={
-            canQuote ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
+            quotable ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
           }
           reply={message.projectedItem}
         />
@@ -931,7 +934,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={text} size={30} />
-          {canQuote && hasText ? (
+          {quotable && hasText ? (
             <Pressable
               onPress={() =>
                 openQuoteAssistantMessageSheet({
