@@ -44,24 +44,40 @@ export function ReactionPills(props: {
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
-  const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
+  const [pending, setPending] = useState<{
+    readonly signature: string;
+    readonly reactions: ReadonlyArray<PullRequestReaction> | null;
+    readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
+  }>({ signature: "", reactions: null, values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
   let values = pending.values;
-  if (pending.signature !== signature && values.size > 0) {
+  if (
+    values.size > 0 &&
+    (pending.signature !== signature || pending.reactions !== props.reactions)
+  ) {
     values = retainPendingPullRequestReactions(props.reactions, values);
-    setPending({ signature, values });
+    setPending({ signature, reactions: props.reactions, values });
   }
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
-    setPending({ signature, values: new Map([...values, [content, entry]]) });
+    setPending((current) => {
+      const base =
+        current.values.size > 0 &&
+        (current.signature !== signature || current.reactions !== props.reactions)
+          ? retainPendingPullRequestReactions(props.reactions, current.values)
+          : current.values;
+      const next = new Map(base);
+      next.set(content, entry);
+      return { signature, reactions: props.reactions, values: next };
+    });
     const saved = await props.onReact(content, reacted);
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
       const next = new Map(current.values);
       if (saved) next.set(content, { ...entry, saved });
       else next.delete(content);
-      return { signature: current.signature, values: next };
+      return { signature: current.signature, reactions: current.reactions, values: next };
     });
     if (!saved) {
       Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
