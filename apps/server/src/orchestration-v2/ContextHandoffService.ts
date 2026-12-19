@@ -157,19 +157,27 @@ type ForkHistoryStore = Pick<
 >;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
-/** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
+/**
+ * Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary.
+ * Without `fork` (a fork of the live head) every run that left the queue counts.
+ */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
     projectionStore: ForkHistoryStore,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
-    fork: OrchestrationV2AppThread,
+    fork: OrchestrationV2AppThread | null,
   ) {
-    const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const inheritedRunIds =
+      fork === null ? null : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
-      .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
+      .filter(
+        (run) =>
+          run.ordinal <= throughRun.ordinal &&
+          (inheritedRunIds?.has(run.id) ?? run.status !== "queued"),
+      )
       .map((run) =>
-        run.status === "rolled_back"
+        run.status === "rolled_back" && inheritedRunIds !== null
           ? {
               ...run,
               status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
@@ -221,7 +229,7 @@ export const readForkHistoryItems = Effect.fn(
   projectionStore: ForkHistoryStore,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal">,
-  fork: OrchestrationV2AppThread,
+  fork: OrchestrationV2AppThread | null,
 ) {
   const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
   if (own.cleared) return own.items;

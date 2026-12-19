@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -78,7 +78,10 @@ describe("Spec: Provider turn startup", () => {
   it.effect("carries side-chat context past a rejected prompt and delivers it once", () => {
     const parent = Thread.ref("parent");
     const side = Thread.ref("side");
-    return story(
+    return Story.make({
+      name: "side-chat-digest",
+      providers: { codex: { capabilities: { threads: { canForkRunningTurn: false } } } },
+    })(
       Story.runningTurn(parent, "Investigate the workspace"),
       Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
       Story.when(Thread.fork(parent, side, { sideChat: true })),
@@ -108,6 +111,147 @@ describe("Spec: Provider turn startup", () => {
 
       Story.when(Thread.send(side, "Follow-up without copied context")),
       Story.turnStarts(side, "Follow-up without copied context"),
+    );
+  });
+
+  it.effect.each([true, false])(
+    "[#55369] forks a side chat from the parent's running first turn (fork succeeds = %s)",
+    (forkSucceeds) => {
+      const parent = Thread.ref("first-turn-parent");
+      const side = Thread.ref("first-turn-side");
+      return story(
+        Story.runningTurn(parent, "Investigate the workspace"),
+        Story.emit(Provider.assistantMessage(parent, "EARLY_FINDING")),
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "What did the parent find?")),
+        forkSucceeds
+          ? [
+              Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinal: undefined }),
+              Story.succeed(Provider.forkThread),
+              ...Story.turnStarts(
+                side,
+                /^(?![\s\S]*EARLY_FINDING)[\s\S]*What did the parent find\?$/,
+              ),
+            ]
+          : [
+              ...Array.from({ length: 4 }, () => [
+                Story.call(Provider.forkThread, { threadId: side }),
+                Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+                Story.advance("1 second"),
+              ]).flat(),
+              Story.call(Provider.forkThread, { threadId: side }),
+              Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+              // Omitted parent items are read from the parent; the side chat inherits none.
+              ...Story.turnStarts(
+                side,
+                /^(?=[\s\S]*threadId:"thread:first-turn-parent")[\s\S]*EARLY_FINDING[\s\S]*What did the parent find\?$/,
+              ),
+            ],
+        Story.runs(parent, ["running"]),
+        Story.projection(side, ({ contextTransfers, turnItems }) => {
+          assert.equal(
+            contextTransfers[0]?.resolution?.strategy,
+            forkSucceeds ? "native_fork" : "portable_context",
+          );
+          assert.equal(
+            turnItems.some(
+              (item) =>
+                item.type === "system_notice" &&
+                item.message.includes("may be missing earlier tool results"),
+            ),
+            !forkSucceeds,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("[#55369] a failed head fork leaves out the parent's history before a clear", () => {
+    const parent = Thread.ref("cleared-head-parent");
+    const side = Thread.ref("cleared-head-side");
+    return story(
+      Story.when(Thread.create(parent), Thread.send(parent, "OLD_PROMPT")),
+      ...Story.turnStarts(parent, "OLD_PROMPT"),
+      Story.emit(
+        Provider.commandItem(parent, {
+          id: "cmd:old",
+          command: "cat OLD_MARKER.txt",
+          status: "completed",
+        }),
+      ),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
+      ...Story.turnStarts(parent, "NEW_PROMPT"),
+      Story.emit(Provider.assistantMessage(parent, "NEW_FINDING")),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What did the parent find?")),
+      ...Array.from({ length: 4 }, () => [
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+        Story.advance("1 second"),
+      ]).flat(),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+      ...Story.turnStarts(
+        side,
+        /^(?![\s\S]*OLD_MARKER)[\s\S]*NEW_FINDING[\s\S]*What did the parent find\?$/,
+      ),
+    );
+  });
+
+  it.effect("[#55369] does not fork a side chat from before a starting fresh-context run", () => {
+    const parent = Thread.ref("cleared-parent");
+    const side = Thread.ref("cleared-side");
+    const sideEnsure = Story.tag("side", Provider.ensureThread);
+    return Story.make({
+      name: "side-chat-cleared-head",
+      providers: { codex: { scriptEnsureThread: true } },
+    })(
+      Story.when(Thread.create(parent), Thread.send(parent, "OLD_PROMPT")),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.succeed(Provider.ensureThread),
+      ...Story.turnStarts(parent, "OLD_PROMPT"),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.runs(parent, ["interrupted", "starting"]),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What is the parent doing?")),
+      Story.call(sideEnsure, { threadId: side }),
+      Story.succeed(sideEnsure),
+      ...Story.turnStarts(side, /NEW_PROMPT[\s\S]*What is the parent doing\?$/),
+      Story.succeed(Provider.ensureThread),
+      ...Story.turnStarts(parent, "NEW_PROMPT"),
+    );
+  });
+
+  it.effect("[#55369] forks the parent's conversation, not a schedule's fresh session", () => {
+    const parent = Thread.ref("scheduled-head-parent");
+    const side = Thread.ref("scheduled-head-side");
+    let ordinaryProviderThreadId: string | null | undefined;
+    return story(
+      Story.when(Thread.create(parent), Thread.send(parent, "ORDINARY_PROMPT")),
+      ...Story.turnStarts(parent, "ORDINARY_PROMPT"),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(
+        Thread.send(parent, "SCHEDULED_PROMPT", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("schedule:fresh"),
+        }),
+      ),
+      ...Story.turnStarts(parent, /SCHEDULED_PROMPT/),
+      Story.projection(parent, ({ runs }) => {
+        ordinaryProviderThreadId = runs[0]?.providerThreadId;
+        assert.notEqual(runs[1]?.providerThreadId, ordinaryProviderThreadId);
+      }),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What did the parent find?")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
+      ...Story.turnStarts(side, /What did the parent find\?$/),
+      Story.projection(side, ({ providerThreads }) => {
+        assert.equal(providerThreads[0]?.forkedFrom?.providerThreadId, ordinaryProviderThreadId);
+      }),
     );
   });
 

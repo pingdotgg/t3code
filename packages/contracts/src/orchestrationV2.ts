@@ -373,6 +373,8 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canForkFromTurn: Schema.Boolean,
   // Fork from a completed turn while a later turn in the source is still running.
   canForkWhileSourceRunning: Schema.optional(Schema.Boolean),
+  // Fork the live head mid-turn, keeping the running turn's finished items.
+  canForkRunningTurn: Schema.optional(Schema.Boolean),
   canForkFromSubagentThread: Schema.Boolean,
   exposesNativeThreadId: Schema.Boolean,
 });
