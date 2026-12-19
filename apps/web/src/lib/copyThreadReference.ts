@@ -23,6 +23,7 @@ import { mSource, getMessages, msg, select } from "gt-react";
 import { changeRequestTermKind } from "../components/pullRequest/changeRequestTerm";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { DiffPanelSelection } from "../diffPanelStore";
+import { configuredHostedAppUrl } from "../hostedPairing";
 import { type ClipboardTarget, writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import type { MessageResolver } from "../i18n/messages";
 import { linkedThreadTitle } from "../linkedThreadSurface";
@@ -156,6 +157,17 @@ function threadCopyTarget(
     successTitle: target.successTitle,
     failureTitle: target.failureTitle,
   };
+}
+
+export function threadLinkCopyTarget(
+  threadRef: ScopedThreadRef,
+  title: string,
+  resolve: MessageResolver,
+): ActiveReferenceCopyTarget {
+  return threadCopyTarget(
+    threadChipCopyTarget(threadRef, title, configuredHostedAppUrl(), resolve),
+    resolve,
+  );
 }
 
 function filePathCopyTarget(
