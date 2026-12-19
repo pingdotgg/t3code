@@ -53,6 +53,10 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  gitMaintenanceEnv,
+  mergeProcessEnv,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -679,16 +683,22 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
     catch: (cause) => new CodexErrors.CodexAppServerSpawnError({ cause }),
   });
   const environment = yield* codexProcessEnvironment(input);
+  const platform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
+  const effectiveEnvironment = {
+    ...environment,
+    ...gitMaintenanceEnv(mergeProcessEnv(hostEnvironment, environment, platform), platform),
+  };
   const spawnCommand = yield* resolveSpawnCommand(
     input.binaryPath,
     yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
+    { env: effectiveEnvironment, extendEnv: true },
   );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
-        env: environment,
+        env: effectiveEnvironment,
         extendEnv: true,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,

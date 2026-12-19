@@ -1,6 +1,7 @@
 import {
   gitConfigEntriesEnv,
   GIT_MAINTENANCE_CONFIG,
+  mergeProcessEnv,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -273,6 +274,7 @@ export const make = Effect.gen(function* () {
     baseError: VcsProcessErrorContext,
   ) {
     let failedExit = false;
+    const effectiveEnv = mergeProcessEnv(process.env, input.env, hostPlatform);
     const execution = processRunner
       .run({
         command: input.command,
@@ -291,9 +293,9 @@ export const make = Effect.gen(function* () {
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...serverGitConfigEnv(effectiveEnv, hostPlatform),
           ...(input.command === "git" && Option.isSome(baseDir)
-            ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
+            ? ceilingDirectoriesEnv(effectiveEnv, baseDir.value, hostPlatform)
             : {}),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,

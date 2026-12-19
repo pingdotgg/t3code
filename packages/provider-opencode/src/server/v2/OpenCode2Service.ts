@@ -1,4 +1,8 @@
 import { Service } from "@opencode/client/effect/service";
+import {
+  gitMaintenanceEnv,
+  mergeProcessEnv,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -98,6 +102,12 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
     for (const [name, value] of Object.entries({ ...input.environment, ...configured })) {
       if (value !== undefined) env[name] = value;
     }
+    const hostPlatform = yield* HostProcess.Platform;
+    const hostEnvironment = yield* HostProcess.Environment;
+    Object.assign(
+      env,
+      gitMaintenanceEnv(mergeProcessEnv(hostEnvironment, env, hostPlatform), hostPlatform),
+    );
 
     if ((yield* Service.discover({ file, version })) !== undefined) return;
 
