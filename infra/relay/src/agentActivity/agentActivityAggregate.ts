@@ -35,6 +35,7 @@ export function statusForPhase(phase: RelayAgentActivityState["phase"]): string 
 function aggregateRowForState(state: RelayAgentActivityState) {
   return {
     environmentId: state.environmentId,
+    ...(state.projectId === undefined ? {} : { projectId: state.projectId }),
     threadId: state.threadId,
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,

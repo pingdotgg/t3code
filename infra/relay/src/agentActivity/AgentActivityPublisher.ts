@@ -79,6 +79,8 @@ const make = Effect.gen(function* () {
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
+    readonly environmentId: string;
+    readonly threadId: string;
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
   }) {
@@ -98,7 +100,12 @@ const make = Effect.gen(function* () {
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+          return yield* fcmDeliveries.enqueue({
+            target,
+            environmentId: input.environmentId,
+            threadId: input.threadId,
+            state: input.state,
+          });
         }
         return yield* apnsDeliveries.sendForTarget({
           target,
@@ -230,6 +237,8 @@ const make = Effect.gen(function* () {
           publishForDeliveryUser({
             deliveryUser,
             targets,
+            environmentId: input.environmentId,
+            threadId: input.threadId,
             state: input.state,
             nowMs: now.epochMilliseconds,
           }),

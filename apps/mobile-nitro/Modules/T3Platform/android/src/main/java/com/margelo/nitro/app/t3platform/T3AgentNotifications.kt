@@ -11,12 +11,17 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 
 class T3AgentActivityDismissReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -38,6 +43,31 @@ object T3AgentNotifications {
   private const val ACTIVITY_TAG = "t3-agent-activity"
   private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
+  private const val EXTRA_THREAD_GROUP = "t3_thread_group"
+  private const val EXTRA_THREAD_GROUPS = "t3_thread_groups"
+  private const val EXTRA_ALERT_PATH = "t3_alert_path"
+  private const val EXTRA_ALERT_PATHS = "t3_alert_paths"
+  private const val EXTRA_RETRACT_HANDLED = "t3_retract_handled"
+  private const val EXTRA_POST_ID = "t3_post_id"
+  private const val WORKSPACE_TIME_PREFIX = "ws:"
+  private const val DISMISSED_MEMBERS_PREFIX = "dismissedMembers:"
+  private const val MAX_TRACKED_ALERTS = 64
+  private const val PENDING_CONFLICT_RECHECK_MS = 250L
+
+  private data class TrackedAlert(
+    val tag: String,
+    val id: Int,
+    val postId: String,
+    val group: String,
+    val threadGroup: String?,
+    val members: List<String>,
+    val alertPath: String?,
+    val paths: List<String>,
+    val retractHandled: Boolean,
+  )
+
+  private val trackedAlerts = LinkedHashMap<Pair<String, Int>, TrackedAlert>()
+  private val pendingCancellations = LinkedHashMap<Pair<String, Int>, String>()
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
@@ -68,12 +98,15 @@ object T3AgentNotifications {
       .apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
     if (!ongoingEnabled) cancelActivity(context)
+    ensureResumeObserver(context)
     channels(context)
   }
 
   @Synchronized
   fun clear(context: Context) {
     cancelActivity(context)
+    trackedAlerts.clear()
+    pendingCancellations.clear()
     context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
@@ -84,9 +117,47 @@ object T3AgentNotifications {
   }
 
   @Volatile private var threadOnScreen: String? = null
+  @Volatile private var appContext: Context? = null
+  private val resumeObserverInstalled = AtomicBoolean(false)
 
-  fun setThreadOnScreen(path: String?) {
+  private fun ensureResumeObserver(context: Context) {
+    appContext = context.applicationContext
+    if (!resumeObserverInstalled.compareAndSet(false, true)) return
+    val attach = {
+      runCatching {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+          LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+              onAppResumed()
+            }
+          },
+        )
+      }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      attach()
+    } else {
+      Handler(Looper.getMainLooper()).post { attach() }
+    }
+  }
+
+  @Synchronized
+  private fun onAppResumed() {
+    val context = appContext ?: return
+    val path = threadOnScreen ?: return
+    cancelAlertsForPath(context, path)
+  }
+
+  @Synchronized
+  @JvmOverloads
+  fun setThreadOnScreen(path: String?, context: Context? = null) {
     threadOnScreen = path
+    if (context != null) {
+      ensureResumeObserver(context)
+      if (path != null) {
+        cancelAlertsForPath(context, path)
+      }
+    }
   }
 
   @Synchronized
@@ -139,6 +210,11 @@ object T3AgentNotifications {
       channels(context)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       val alerted = showAlert(context, prefs, scheme, data)
+      data["dismiss_thread_group"]?.takeIf { it.isNotBlank() }?.let { dismissGroup ->
+        if (advanceDismissal(prefs, dismissGroup, updatedAt)) {
+          cancelAlertsForThreadGroup(context, prefs, dismissGroup)
+        }
+      }
       updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
@@ -162,15 +238,39 @@ object T3AgentNotifications {
       }.getOrDefault(false)
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
-      val current = advanceThreadAlert(prefs, data)
-      if (!onScreen && current) {
-        postAlert(context, scheme, data, alertId)
+      val preHandledMembers = acceptAlert(prefs, data)
+      val members = data["alert_thread_groups"]?.lines()?.filter { it.isNotBlank() }.orEmpty()
+      val paths = data["alert_paths"]?.lines()?.filter { it.isNotBlank() }.orEmpty()
+      val visibleAggregateMember =
+        if (resumed && visibleThread != null && data["retract_handled"] == "true") {
+          val index = paths.indexOf(visibleThread)
+          if (index in members.indices) members[index] else null
+        } else {
+          null
+        }
+      val effectivePreHandled =
+        if (preHandledMembers != null && visibleAggregateMember != null) {
+          preHandledMembers + visibleAggregateMember
+        } else {
+          preHandledMembers
+        }
+      val allMembersHandled =
+        effectivePreHandled != null &&
+          members.isNotEmpty() &&
+          members.all { it in effectivePreHandled }
+      val posted = !onScreen && effectivePreHandled != null && !allMembersHandled
+      if (onScreen) {
+        if (data["retract_handled"] == "true") {
+          data["alert_path"]?.takeIf { it.isNotBlank() }?.let { cancelAlertsForPath(context, it) }
+        }
+      } else if (posted && effectivePreHandled != null) {
+        postAlert(context, prefs, scheme, data, alertId, effectivePreHandled)
       }
       prefs.edit().remove("seenAlerts").putString(
         "seenAlertsOrdered",
         (seen.takeLast(63) + alertId).joinToString("\n"),
       ).apply()
-      return !onScreen && current && (
+      return posted && (
         Build.VERSION.SDK_INT < 26 ||
           manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
           NotificationManager.IMPORTANCE_NONE
@@ -181,46 +281,127 @@ object T3AgentNotifications {
 
   private fun postAlert(
     context: Context,
+    prefs: SharedPreferences,
     scheme: String,
     data: Map<String, String>,
     alertId: String,
+    preHandledMembers: Set<String> = emptySet(),
   ) {
     val title = data["alert_title"].orEmpty().take(120)
     val body = data["alert_body"].orEmpty().take(608)
     val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
-    val id = if (threadGroup != null) 0 else alertId.hashCode()
-    val group = threadGroup ?: ALERT_TAG
+    val threadGroups = data["alert_thread_groups"]?.takeIf { it.isNotBlank() }
+    val workspaceGroup = data["alert_workspace_group"]?.takeIf { it.isNotBlank() }
+    val collapseKey = workspaceGroup ?: threadGroup
+    val tag = collapseKey?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
+    val id = if (collapseKey != null) 0 else alertId.hashCode()
+    val group = collapseKey ?: ALERT_TAG
+    val extras = Bundle().apply {
+      threadGroup?.let { putString(EXTRA_THREAD_GROUP, it) }
+      threadGroups?.let { putString(EXTRA_THREAD_GROUPS, it) }
+      data["alert_path"]?.takeIf { it.isNotBlank() }?.let { putString(EXTRA_ALERT_PATH, it) }
+      data["alert_paths"]?.takeIf { it.isNotBlank() }?.let { putString(EXTRA_ALERT_PATHS, it) }
+      putBoolean(EXTRA_RETRACT_HANDLED, data["retract_handled"] == "true")
+      putString(EXTRA_POST_ID, alertId)
+    }
     val notification = base(context, ALERT_CHANNEL)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
       .setGroup(group)
+      .addExtras(extras)
       .setContentIntent(
-        contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
+        contentIntent(context, scheme, data["alert_path"], (collapseKey ?: alertId).hashCode()),
       )
       .build()
+    if (preHandledMembers.isEmpty()) {
+      prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag:$id").apply()
+    } else {
+      prefs.edit().putStringSet("$DISMISSED_MEMBERS_PREFIX$tag:$id", preHandledMembers).apply()
+    }
+    pendingCancellations.remove(tag to id)
+    trackAlert(
+      TrackedAlert(
+        tag = tag,
+        id = id,
+        postId = alertId,
+        group = group,
+        threadGroup = threadGroup,
+        members = threadGroups?.lines()?.filter { it.isNotBlank() }.orEmpty(),
+        alertPath = data["alert_path"]?.takeIf { it.isNotBlank() },
+        paths = data["alert_paths"]?.lines()?.filter { it.isNotBlank() }.orEmpty(),
+        retractHandled = data["retract_handled"] == "true",
+      ),
+    )
     manager(context).notify(tag, id, notification)
+    if (workspaceGroup != null && threadGroup != null && workspaceGroup != threadGroup) {
+      val legacyTag = "$ALERT_THREAD_TAG$threadGroup"
+      trackedAlerts.remove(legacyTag to 0)
+      pendingCancellations.remove(legacyTag to 0)
+      manager(context).cancel(legacyTag, 0)
+    }
     postGroupSummary(context, scheme, group, data)
   }
 
-  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
-    val group = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val at = data["updated_at"]?.toLongOrNull()
-    if (group == null || at == null) return true
-    val times = prefs.getString("threadAlertTimes", null)?.lines().orEmpty()
+  private fun readAlertTimes(prefs: SharedPreferences): Map<String, Long> =
+    prefs.getString("threadAlertTimes", null)?.lines().orEmpty()
       .mapNotNull { line ->
         val parts = line.split('\t', limit = 2)
         parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
       }
       .toMap()
-    val late = at < (times[group] ?: Long.MIN_VALUE)
-    if (!late) {
-      val kept = (times - group).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
-      prefs.edit().putString("threadAlertTimes", (kept + "$at\t$group").joinToString("\n")).apply()
+
+  private fun writeAlertTimes(prefs: SharedPreferences, times: Map<String, Long>) {
+    val kept = times.entries.toList().takeLast(64).map { "${it.value}\t${it.key}" }
+    prefs.edit().putString("threadAlertTimes", kept.joinToString("\n")).apply()
+  }
+
+  private fun acceptAlert(prefs: SharedPreferences, data: Map<String, String>): Set<String>? {
+    val group = data["alert_group"]?.takeIf { it.isNotBlank() }
+    val members = data["alert_thread_groups"]?.lines()?.filter { it.isNotBlank() }.orEmpty()
+    val workspaceKey = data["alert_workspace_group"]?.takeIf { it.isNotBlank() }
+      ?.let { "$WORKSPACE_TIME_PREFIX$it" }
+    val at = data["updated_at"]?.toLongOrNull()
+    if ((group == null && members.isEmpty() && workspaceKey == null) || at == null) {
+      return emptySet()
     }
-    return !late
+    val times = readAlertTimes(prefs)
+    val lateThread = group != null && at < (times[group] ?: Long.MIN_VALUE)
+    val lateWorkspace = workspaceKey != null && at < (times[workspaceKey] ?: Long.MIN_VALUE)
+    if (lateThread || lateWorkspace) return null
+    val staleMembers = members.filter { at < (times[it] ?: Long.MIN_VALUE) }.toSet()
+    val freshMembers = members.filter { it !in staleMembers }
+    if (members.isNotEmpty() && freshMembers.isEmpty()) return null
+    val next = times.toMutableMap()
+    if (group != null) {
+      next.remove(group)
+      next[group] = at
+    }
+    for (member in freshMembers) {
+      next.remove(member)
+      next[member] = at
+    }
+    if (workspaceKey != null) {
+      next.remove(workspaceKey)
+      next[workspaceKey] = at
+    }
+    writeAlertTimes(prefs, next)
+    return staleMembers
+  }
+
+  private fun advanceDismissal(
+    prefs: SharedPreferences,
+    dismissGroup: String,
+    updatedAt: Long,
+  ): Boolean {
+    val times = readAlertTimes(prefs)
+    if (updatedAt < (times[dismissGroup] ?: Long.MIN_VALUE)) return false
+    val next = times.toMutableMap()
+    next.remove(dismissGroup)
+    next[dismissGroup] = updatedAt
+    writeAlertTimes(prefs, next)
+    return true
   }
 
   private fun postGroupSummary(
@@ -229,9 +410,7 @@ object T3AgentNotifications {
     group: String,
     data: Map<String, String>,
   ) {
-    val children = manager(context).activeNotifications.filter {
-      it.tag == ALERT_TAG && it.notification.group == group
-    }
+    val children = activeSummaryChildren(manager(context), group)
     if (children.size <= 1) return
     val style = NotificationCompat.InboxStyle()
     children.forEach {
@@ -358,6 +537,257 @@ object T3AgentNotifications {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))
       context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove("expiresAt").apply()
+    }
+  }
+
+  private data class AlertCandidate(
+    val alert: TrackedAlert,
+    val unconfirmedConflict: Boolean,
+  )
+
+  private fun trackAlert(alert: TrackedAlert) {
+    val key = alert.tag to alert.id
+    trackedAlerts.remove(key)
+    trackedAlerts[key] = alert
+    while (trackedAlerts.size > MAX_TRACKED_ALERTS) {
+      val oldest = trackedAlerts.entries.iterator().next().key
+      trackedAlerts.remove(oldest)
+    }
+  }
+
+  private fun recordPendingCancellation(key: Pair<String, Int>, postId: String) {
+    pendingCancellations.remove(key)
+    pendingCancellations[key] = postId
+    while (pendingCancellations.size > MAX_TRACKED_ALERTS) {
+      val oldest = pendingCancellations.entries.iterator().next().key
+      pendingCancellations.remove(oldest)
+    }
+  }
+
+  private fun prunePendingCancellations(manager: NotificationManager) {
+    if (pendingCancellations.isEmpty()) return
+    val activePostIds = manager.activeNotifications
+      .mapNotNull { sbn ->
+        val tag = sbn.tag ?: return@mapNotNull null
+        (tag to sbn.id) to (sbn.notification.extras.getString(EXTRA_POST_ID) ?: "")
+      }
+      .toMap()
+    val iterator = pendingCancellations.entries.iterator()
+    while (iterator.hasNext()) {
+      val (key, cancelledPostId) = iterator.next()
+      val activePostId = activePostIds[key]
+      if (activePostId == null || activePostId != cancelledPostId) {
+        iterator.remove()
+      }
+    }
+  }
+
+  private fun activeSummaryChildren(
+    manager: NotificationManager,
+    group: String,
+  ) = run {
+    prunePendingCancellations(manager)
+    manager.activeNotifications.filter { sbn ->
+      if (sbn.tag != ALERT_TAG || sbn.notification.group != group) return@filter false
+      val postId = sbn.notification.extras.getString(EXTRA_POST_ID) ?: ""
+      pendingCancellations[ALERT_TAG to sbn.id] != postId
+    }
+  }
+
+  private fun alertCandidates(manager: NotificationManager): List<AlertCandidate> {
+    prunePendingCancellations(manager)
+    val activeByKey = LinkedHashMap<Pair<String, Int>, TrackedAlert>()
+    manager.activeNotifications
+      .filter { it.tag == ALERT_TAG || it.tag?.startsWith(ALERT_THREAD_TAG) == true }
+      .forEach { sbn ->
+        val tag = sbn.tag ?: return@forEach
+        val extras = sbn.notification.extras
+        val postId = extras.getString(EXTRA_POST_ID) ?: ""
+        if (pendingCancellations[tag to sbn.id] == postId) return@forEach
+        activeByKey[tag to sbn.id] = TrackedAlert(
+          tag = tag,
+          id = sbn.id,
+          postId = postId,
+          group = sbn.notification.group ?: ALERT_TAG,
+          threadGroup = extras.getString(EXTRA_THREAD_GROUP),
+          members = extras.getString(EXTRA_THREAD_GROUPS)?.lines()?.filter { it.isNotBlank() }.orEmpty(),
+          alertPath = extras.getString(EXTRA_ALERT_PATH),
+          paths = extras.getString(EXTRA_ALERT_PATHS)?.lines()?.filter { it.isNotBlank() }.orEmpty(),
+          retractHandled = extras.getBoolean(EXTRA_RETRACT_HANDLED, false),
+        )
+      }
+    val results = mutableListOf<AlertCandidate>()
+    activeByKey.values.forEach { results.add(AlertCandidate(it, unconfirmedConflict = false)) }
+    val trackedIterator = trackedAlerts.entries.iterator()
+    while (trackedIterator.hasNext()) {
+      val (key, tracked) = trackedIterator.next()
+      val active = activeByKey[key]
+      if (active == null) {
+        if (pendingCancellations[key] != tracked.postId) {
+          results.add(AlertCandidate(tracked, unconfirmedConflict = false))
+        }
+      } else if (active.postId == tracked.postId) {
+        trackedIterator.remove()
+      } else {
+        // Active notification holds a different post; keep tracked as unconfirmed so retracting
+        // the pending replacement does not cancel the delivered alert in this slot.
+        results.add(AlertCandidate(tracked, unconfirmedConflict = true))
+      }
+    }
+    return results
+  }
+
+  private fun scheduleConflictCancelCheck(
+    context: Context,
+    tag: String,
+    id: Int,
+    expectedPostId: String,
+    group: String,
+  ) {
+    val appCtx = context.applicationContext
+    Handler(Looper.getMainLooper()).postDelayed(
+      { cancelIfPostConfirmed(appCtx, tag, id, expectedPostId, group) },
+      PENDING_CONFLICT_RECHECK_MS,
+    )
+  }
+
+  @Synchronized
+  private fun cancelIfPostConfirmed(
+    context: Context,
+    tag: String,
+    id: Int,
+    expectedPostId: String,
+    group: String,
+  ) {
+    val manager = manager(context)
+    val confirmed = manager.activeNotifications.any {
+      it.tag == tag &&
+        it.id == id &&
+        (it.notification.extras.getString(EXTRA_POST_ID) ?: "") == expectedPostId
+    }
+    if (!confirmed) return
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX$tag:$id").apply()
+    val key = tag to id
+    if (trackedAlerts[key]?.postId == expectedPostId) trackedAlerts.remove(key)
+    recordPendingCancellation(key, expectedPostId)
+    manager.cancel(tag, id)
+    reconcileGroupSummary(context, prefs, group)
+  }
+
+  private fun reconcileGroupSummary(
+    context: Context,
+    prefs: SharedPreferences,
+    group: String,
+  ) {
+    val manager = manager(context)
+    val summaryTag = "$ALERT_TAG-summary:$group"
+    val remaining = activeSummaryChildren(manager, group)
+    if (remaining.isEmpty()) {
+      manager.cancel(summaryTag, 0)
+      return
+    }
+    val hasSummary = manager.activeNotifications.any { it.tag == summaryTag && it.id == 0 }
+    if (remaining.size == 1 && !hasSummary) return
+    // Keep and refresh an active summary while any unhandled child remains, because canceling
+    // an active summary on Android 14 also cancels its remaining child notification.
+    val style = NotificationCompat.InboxStyle()
+    remaining.forEach {
+      style.addLine(it.notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+    }
+    val latest = remaining.last().notification.extras
+    val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
+    val summary = base(context, ALERT_CHANNEL)
+      .setContentTitle(latest.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(120))
+      .setContentText(latest.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().take(608))
+      .setStyle(style)
+      .setGroup(group)
+      .setGroupSummary(true)
+      .setSilent(true)
+      .setAutoCancel(true)
+      .setContentIntent(contentIntent(context, scheme, latest.getString(EXTRA_ALERT_PATH), 0))
+      .build()
+    manager.notify(summaryTag, 0, summary)
+  }
+
+  private fun cancelCandidate(
+    context: Context,
+    prefs: SharedPreferences,
+    manager: NotificationManager,
+    candidate: AlertCandidate,
+    cancelledGroups: MutableSet<String>,
+  ) {
+    val alert = candidate.alert
+    val key = alert.tag to alert.id
+    if (candidate.unconfirmedConflict) {
+      if (trackedAlerts[key]?.postId == alert.postId) trackedAlerts.remove(key)
+      scheduleConflictCancelCheck(context, alert.tag, alert.id, alert.postId, alert.group)
+      return
+    }
+    prefs.edit().remove("$DISMISSED_MEMBERS_PREFIX${alert.tag}:${alert.id}").apply()
+    if (trackedAlerts[key]?.postId == alert.postId) trackedAlerts.remove(key)
+    recordPendingCancellation(key, alert.postId)
+    manager.cancel(alert.tag, alert.id)
+    cancelledGroups.add(alert.group)
+  }
+
+  private fun cancelAlertsForThreadGroup(
+    context: Context,
+    prefs: SharedPreferences,
+    threadGroup: String,
+  ) {
+    val manager = manager(context)
+    val cancelledGroups = mutableSetOf<String>()
+    alertCandidates(manager).forEach { candidate ->
+      val alert = candidate.alert
+      val singleMatch =
+        alert.threadGroup == threadGroup ||
+          alert.tag == "$ALERT_THREAD_TAG$threadGroup"
+      if (singleMatch) {
+        cancelCandidate(context, prefs, manager, candidate, cancelledGroups)
+        return@forEach
+      }
+      if (threadGroup in alert.members) {
+        val prefKey = "$DISMISSED_MEMBERS_PREFIX${alert.tag}:${alert.id}"
+        val handled = prefs.getStringSet(prefKey, emptySet()).orEmpty() + threadGroup
+        if (alert.members.all { it in handled }) {
+          cancelCandidate(context, prefs, manager, candidate, cancelledGroups)
+        } else {
+          prefs.edit().putStringSet(prefKey, handled).apply()
+        }
+      }
+    }
+    cancelledGroups.forEach { group ->
+      reconcileGroupSummary(context, prefs, group)
+    }
+  }
+
+  private fun cancelAlertsForPath(context: Context, path: String) {
+    val manager = manager(context)
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val cancelledGroups = mutableSetOf<String>()
+    alertCandidates(manager)
+      .filter { it.alert.retractHandled }
+      .forEach { candidate ->
+        val alert = candidate.alert
+        if (alert.alertPath == path) {
+          cancelCandidate(context, prefs, manager, candidate, cancelledGroups)
+          return@forEach
+        }
+        val index = alert.paths.indexOf(path)
+        if (index in alert.members.indices) {
+          val member = alert.members[index]
+          val prefKey = "$DISMISSED_MEMBERS_PREFIX${alert.tag}:${alert.id}"
+          val handled = prefs.getStringSet(prefKey, emptySet()).orEmpty() + member
+          if (alert.members.all { it in handled }) {
+            cancelCandidate(context, prefs, manager, candidate, cancelledGroups)
+          } else {
+            prefs.edit().putStringSet(prefKey, handled).apply()
+          }
+        }
+      }
+    cancelledGroups.forEach { group ->
+      reconcileGroupSummary(context, prefs, group)
     }
   }
 

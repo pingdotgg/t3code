@@ -172,6 +172,262 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
+  fun workspaceAlertsCollapseToLatestAndRetractOnDismissOrOpen() {
+    val userHash = "60a4ea94a99303630c40fff23f4de5c06a8f978289a3889f31edfac3b89f85d7"
+    val now = System.currentTimeMillis()
+    val workspace = """["env","proj-1"]"""
+    val first = update("ws-1", false) + mapOf(
+      "updated_at" to (now - 2000).toString(),
+      "alert_group" to """["env","thread-1"]""",
+      "alert_workspace_group" to workspace,
+      "alert_title" to "Thread 1",
+      "alert_path" to "/threads/env/thread-1",
+      "retract_handled" to "true",
+    )
+    val second = update("ws-2", false) + mapOf(
+      "updated_at" to (now - 1000).toString(),
+      "alert_group" to """["env","thread-2"]""",
+      "alert_workspace_group" to workspace,
+      "alert_title" to "Thread 2",
+      "alert_path" to "/threads/env/thread-2",
+      "retract_handled" to "true",
+    )
+
+    AgentNotifications.receive(context, first)
+    AgentNotifications.receive(context, second)
+
+    // Delayed alert from thread-3 in the same workspace must not replace thread-2.
+    AgentNotifications.receive(
+      context,
+      update("ws-late", false) + mapOf(
+        "updated_at" to (now - 1500).toString(),
+        "alert_group" to """["env","thread-3"]""",
+        "alert_workspace_group" to workspace,
+        "alert_title" to "Late Thread 3",
+        "alert_path" to "/threads/env/thread-3",
+        "retract_handled" to "true",
+      ),
+    )
+
+    val active = manager.activeNotifications.single()
+    assertEquals("Thread 2", active.notification.extras.getString(Notification.EXTRA_TITLE))
+
+    // Stale dismissal for thread-2 must not retract the newer alert.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now - 1500).toString(),
+        "dismiss_thread_group" to """["env","thread-2"]""",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+
+    // Dismissing thread-1 must not retract thread-2's newer workspace alert.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to now.toString(),
+        "dismiss_thread_group" to """["env","thread-1"]""",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+
+    // Fresh dismissal for thread-2 retracts it.
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now + 100).toString(),
+        "dismiss_thread_group" to """["env","thread-2"]""",
+      ),
+    )
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    // Opening the thread on mobile retracts its alert when retract_handled is enabled.
+    AgentNotifications.receive(
+      context,
+      first + mapOf("alert_id" to "ws-1-again", "updated_at" to (now + 200).toString()),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.setThreadOnScreen("/threads/env/thread-1", context)
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    // Resuming the app retracts an alert posted while backgrounded on the open thread.
+    AgentNotifications.receive(
+      context,
+      first + mapOf("alert_id" to "ws-1-bg", "updated_at" to (now + 300).toString()),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    assertTrue(manager.activeNotifications.isEmpty())
+    lifecycle.currentState = Lifecycle.State.CREATED
+
+    // Out-of-order: dismissal A -> older aggregate {A, B} -> dismissal B cancels the aggregate.
+    val threadA = """["env","agg-a"]"""
+    val threadB = """["env","agg-b"]"""
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now + 500).toString(),
+        "dismiss_thread_group" to threadA,
+      ),
+    )
+    AgentNotifications.receive(
+      context,
+      update("agg-ab", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 400).toString(),
+        "alert_thread_groups" to "$threadA\n$threadB",
+        "alert_paths" to "/threads/env/agg-a\n/threads/env/agg-b",
+        "alert_title" to "2 agents finished",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.receive(
+      context,
+      mapOf(
+        "device_id" to "device",
+        "user_hash" to userHash,
+        "updated_at" to (now + 600).toString(),
+        "dismiss_thread_group" to threadB,
+      ),
+    )
+    assertTrue(manager.activeNotifications.isEmpty())
+
+    // Visible thread A when aggregate {A, B} arrives counts as pre-handled; opening B clears it.
+    val visA = """["env","vis-a"]"""
+    val visB = """["env","vis-b"]"""
+    AgentNotifications.setThreadOnScreen("/threads/env/vis-a", context)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(
+      context,
+      update("agg-vis", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 700).toString(),
+        "alert_thread_groups" to "$visA\n$visB",
+        "alert_paths" to "/threads/env/vis-a\n/threads/env/vis-b",
+        "alert_title" to "2 agents finished",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertEquals(1, manager.activeNotifications.size)
+    AgentNotifications.setThreadOnScreen("/threads/env/vis-b", context)
+    assertTrue(manager.activeNotifications.isEmpty())
+    lifecycle.currentState = Lifecycle.State.CREATED
+
+    // Reconciles summary across 3 children, preserves last child + summary, and cancels when empty.
+    val sumA = """["env","sum-a"]"""
+    val sumB = """["env","sum-b"]"""
+    val sumC = """["env","sum-c"]"""
+    val sumD = """["env","sum-d"]"""
+    val sumE = """["env","sum-e"]"""
+    val sumF = """["env","sum-f"]"""
+    AgentNotifications.receive(
+      context,
+      update("sum-ab", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 800).toString(),
+        "alert_thread_groups" to "$sumA\n$sumB",
+        "alert_paths" to "/threads/env/sum-a\n/threads/env/sum-b",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "A, B",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    AgentNotifications.receive(
+      context,
+      update("sum-cd", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 850).toString(),
+        "alert_thread_groups" to "$sumC\n$sumD",
+        "alert_paths" to "/threads/env/sum-c\n/threads/env/sum-d",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "C, D",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    AgentNotifications.receive(
+      context,
+      update("sum-ef", false) - "alert_group" + mapOf(
+        "updated_at" to (now + 870).toString(),
+        "alert_thread_groups" to "$sumE\n$sumF",
+        "alert_paths" to "/threads/env/sum-e\n/threads/env/sum-f",
+        "alert_title" to "2 agents finished",
+        "alert_body" to "E, F",
+        "alert_path" to "/",
+        "retract_handled" to "true",
+      ),
+    )
+    assertTrue(manager.activeNotifications.any { it.tag == "t3-agent-alert-summary:t3-agent-alert" })
+
+    // Dismissing A and B removes sum-ab and refreshes summary with only C, D and E, F.
+    for ((offset, group) in listOf(sumA, sumB).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 900 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    val summaryAfterFirst = manager.activeNotifications.single {
+      it.tag == "t3-agent-alert-summary:t3-agent-alert"
+    }
+    val linesAfterFirst =
+      summaryAfterFirst.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.map { it.toString() }
+        .orEmpty()
+    assertEquals(listOf("C, D", "E, F"), linesAfterFirst)
+    assertEquals(2, manager.activeNotifications.count { it.tag == "t3-agent-alert" })
+
+    // Dismissing C and D preserves sum-ef and refreshes summary so Android 14 keeps sum-ef alive.
+    for ((offset, group) in listOf(sumC, sumD).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 920 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    val summaryAfterSecond = manager.activeNotifications.single {
+      it.tag == "t3-agent-alert-summary:t3-agent-alert"
+    }
+    val linesAfterSecond =
+      summaryAfterSecond.notification.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.map { it.toString() }
+        .orEmpty()
+    assertEquals(listOf("E, F"), linesAfterSecond)
+    assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-alert" })
+
+    // Dismissing E and F clears both the final child and the group summary.
+    for ((offset, group) in listOf(sumE, sumF).withIndex()) {
+      AgentNotifications.receive(
+        context,
+        mapOf(
+          "device_id" to "device",
+          "user_hash" to userHash,
+          "updated_at" to (now + 940 + offset).toString(),
+          "dismiss_thread_group" to group,
+        ),
+      )
+    }
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
   fun groupedAlertDisplaysEveryThreadAndRetriesStaySilent() {
     val titles = (1..5).map { "Thread $it " + "x".repeat(111) }.joinToString(", ")
     // The relay omits alert_group when one alert covers several threads.

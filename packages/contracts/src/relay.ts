@@ -12,6 +12,7 @@ import {
   DpopFailureReason,
   EnvironmentId,
   PositiveInt,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -52,6 +53,8 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notifyOnInput: Schema.Boolean,
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
+  collapseNotificationsByWorkspace: Schema.optional(Schema.Boolean),
+  retractHandledNotifications: Schema.optional(Schema.Boolean),
 });
 export type RelayAgentAwarenessPreferences = typeof RelayAgentAwarenessPreferences.Type;
 
@@ -133,6 +136,7 @@ export type RelayDeviceUnregistrationParams = typeof RelayDeviceUnregistrationPa
 
 export const RelayAgentActivityState = Schema.Struct({
   environmentId: EnvironmentId,
+  projectId: Schema.optional(ProjectId),
   threadId: ThreadId,
   projectTitle: TrimmedNonEmptyString,
   threadTitle: TrimmedNonEmptyString,
@@ -147,6 +151,7 @@ export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
 
 export const RelayAgentActivityAggregateRow = Schema.Struct({
   environmentId: EnvironmentId,
+  projectId: Schema.optional(ProjectId),
   threadId: ThreadId,
   projectTitle: TrimmedNonEmptyString,
   threadTitle: TrimmedNonEmptyString,

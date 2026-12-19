@@ -117,6 +117,7 @@ export function notificationForActivity(
     title: activity.threadTitle,
     body: `${activity.status}: ${activity.projectTitle}`,
     environmentId: activity.environmentId,
+    ...(activity.projectId === undefined ? {} : { projectId: activity.projectId }),
     threadId: activity.threadId,
     deepLink: activity.deepLink,
     phase: activity.phase,
