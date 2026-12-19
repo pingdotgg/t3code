@@ -739,6 +739,8 @@ it("preserves Office Math group characters in Word and PowerPoint extracts", asy
     const mathRun = (value: string) => `<eq:r><eq:t>${value}</eq:t></eq:r>`;
     const group = (base: string, properties = "") =>
       `<eq:groupChr>${properties}<eq:e>${mathRun(base)}</eq:e></eq:groupChr>`;
+    const square = (base: string) =>
+      `<eq:sSup><eq:e>${mathRun(base)}</eq:e><eq:sup>${mathRun("2")}</eq:sup></eq:sSup>`;
     const annotated = `<eq:limUpp><eq:e>${group("x+y", '<eq:groupChrPr><eq:chr eq:val="⏞"/><eq:pos eq:val="top"/><eq:vertJc eq:val="bot"/></eq:groupChrPr>')}</eq:e><eq:lim>${mathRun("sum")}</eq:lim></eq:limUpp>`;
     const cases = [
       [annotated, "(overbrace(x+y))^sum"],
@@ -748,10 +750,9 @@ it("preserves Office Math group characters in Word and PowerPoint extracts", asy
         "above[→](A)",
       ],
       [group("q", "<eq:groupChrPr><eq:chr/></eq:groupChrPr>"), "q"],
-      [
-        "<eq:sSup><eq:e><eq:r><eq:t>y</eq:t></eq:r></eq:e><eq:sup><eq:r><eq:t>2</eq:t></eq:r></eq:sup></eq:sSup>",
-        "y^2",
-      ],
+      [square("y"), "y^2"],
+      [mathRun("(a+b") + square(")"), "(a+b)^2"],
+      [mathRun("|x") + square("|"), "|x|^2"],
     ] as const;
     for (const extension of [".docx", ".pptx"] as const) {
       const word = extension === ".docx";
