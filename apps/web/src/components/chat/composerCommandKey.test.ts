@@ -1,4 +1,4 @@
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId } from "../../composerDraftStore";
@@ -23,6 +23,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     phase: "ready",
     canSteer: true,
     followUpBehavior: "queue",
+    alwaysSteer: false,
     isSoftwareKeyboardOpen: false,
     hasSoftwareKeyboard: false,
     isLiteralPendingAnswer: false,
@@ -122,6 +123,31 @@ describe.each([false, true])("prompt suggestion keys (rich text: %s)", (richText
     }
     expect(applyPromptReplacement).not.toHaveBeenCalled();
   });
+});
+
+it("steers every send while the bot works, whatever the follow-up setting or the opposite-action shortcut", () => {
+  const { input } = setup("Use staging instead", true);
+  const enter = keyEvent("Enter", false);
+  const modEnter = { ...enter, [isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey"]: true };
+  for (const [alwaysSteer, plain, opposite] of [
+    [false, "queue", "steer"],
+    [true, "steer", "steer"],
+  ] as const) {
+    const submitComposer = vi.fn();
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      routeKind: "server",
+      phase: "running",
+      alwaysSteer,
+      submitComposer,
+    });
+    expect(onKey("Enter", enter)).toBe(true);
+    expect(onKey("Enter", modEnter)).toBe(true);
+    expect(submitComposer.mock.calls).toEqual([
+      [undefined, plain, "foreground"],
+      [undefined, opposite, "alternate"],
+    ]);
+  }
 });
 
 describe.each([false, true])("composer list keys (rich text: %s)", (richText) => {
