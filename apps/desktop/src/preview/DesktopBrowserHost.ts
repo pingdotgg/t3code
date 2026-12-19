@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
+  isDispatchingInput,
   type PointerRoute,
   routeKeysToFrame,
   routeMouseToFrame,
@@ -28,10 +29,7 @@ import {
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-/** The same commands as above, by method, for the relay's sends. */
-const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
+const AGENT_PAGE_METHODS = new Set(["Page.navigate", "Runtime.evaluate", "Runtime.callFunctionOn"]);
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
@@ -135,6 +133,12 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
+interface Navigation {
+  readonly url: string;
+  readonly human: boolean;
+  stopped: boolean;
+}
+
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -148,11 +152,20 @@ interface AttachedTab {
     held: boolean;
   }>;
   downloadDirectory: string | null;
-  pendingDownloadGuid: string | null;
+  pendingDownload: {
+    readonly guid: string;
+    readonly human: boolean;
+    readonly navigation: Navigation | undefined;
+  } | null;
+  /** Each frame's latest uncommitted navigation, with whether a person led the page as it started. */
+  readonly navigations: Map<string, Navigation>;
   readonly downloadCompletions: Map<string, (() => void) | null>;
-  agentInputAt: number;
-  /** When the agent last drove the page with no person's input through a viewer since. */
+  /** When the agent last drove the page, cleared by local presses or viewer input. */
   agentLedAt: number;
+  readonly onLocalInput: (
+    event: Electron.Event,
+    input: Electron.Input | Electron.MouseInputEvent,
+  ) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -200,8 +213,7 @@ interface AttachedTab {
    * again, `approved`, when that dialog is accepted.
    */
   leave: {
-    readonly method: string;
-    readonly params: Record<string, unknown>;
+    readonly retry: () => Promise<unknown>;
     state: "sent" | "blocked" | "approved";
   } | null;
   readonly onPreventUnload: (event: Electron.Event) => void;
@@ -224,13 +236,12 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
-    readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
-      copy?: DownloadCopy,
+      copy: DownloadCopy,
     ) => boolean;
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
@@ -581,6 +592,18 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const agentLed = (tab: AttachedTab) =>
+    performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+
+  const takePage = (tab: AttachedTab, agent: boolean) => {
+    // A download can be announced after its frame stops loading. Keep its owner until
+    // the next action, which can start a separate download of the very same URL.
+    for (const [frameId, navigation] of tab.navigations) {
+      if (navigation.stopped) tab.navigations.delete(frameId);
+    }
+    tab.agentLedAt = agent ? performance.now() : Number.NEGATIVE_INFINITY;
+  };
+
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -605,6 +628,7 @@ export const make = Effect.gen(function* () {
     const send = async (
       method: string,
       params: Record<string, unknown>,
+      agent: boolean,
       sessionId?: string,
       received?: () => void,
       owner?: string,
@@ -627,6 +651,29 @@ export const make = Effect.gen(function* () {
         }
       };
       checkInput();
+      const beforeDispatch = () => {
+        checkInput();
+        const input = method.startsWith("Input.");
+        // A local press may have taken the page while this waited on focus or a dialog.
+        if (
+          agent
+            ? input || AGENT_PAGE_METHODS.has(method)
+            : input && !POINTER_TRAVEL.has(params["type"])
+        ) {
+          takePage(tab, agent);
+        }
+      };
+      const dispatch = () =>
+        sendPageCommand(
+          webContents,
+          debuggee,
+          method,
+          params,
+          sessionId,
+          routeMouse,
+          beforeDispatch,
+          routeKeys,
+        );
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -635,31 +682,20 @@ export const make = Effect.gen(function* () {
           else tab.leave = null;
           tab.relay?.event("Page.javascriptDialogClosed", { result: accept, userInput: "" }, "");
           if (accept) {
-            void sendPageCommand(webContents, debuggee, blocked.method, blocked.params).catch(
-              () => {
-                if (tab.leave === blocked) tab.leave = null;
-              },
-            );
+            void blocked.retry().catch(() => {
+              if (tab.leave === blocked) tab.leave = null;
+            });
           }
           return {};
         }
-        if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
+        if (LEAVE_METHODS.has(method)) tab.leave = { retry: dispatch, state: "sent" };
       }
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
             return result;
           })
-        : sendPageCommand(
-            webContents,
-            debuggee,
-            method,
-            params,
-            sessionId,
-            routeMouse,
-            checkInput,
-            routeKeys,
-          ));
+        : dispatch());
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -685,14 +721,12 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
-          if (AGENT_INPUT_METHOD.test(method)) {
-            if (owner === undefined || !streamingOwners.has(owner)) {
-              tab.agentUsed = true;
-              tab.agentLedAt = performance.now();
-            } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
-              tab.agentLedAt = Number.NEGATIVE_INFINITY;
-            }
+          const agent = owner === undefined || !streamingOwners.has(owner);
+          // Hold focus as soon as the agent acts. Queued input takes ownership at dispatch.
+          const input = method.startsWith("Input.");
+          if (agent && (input || AGENT_PAGE_METHODS.has(method))) {
+            tab.agentUsed = true;
+            if (!input) tab.agentLedAt = performance.now();
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
           const forward = (current?: () => boolean) => {
@@ -701,7 +735,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId, received, owner);
+                : send(method, params, agent, sessionId, received, owner);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
@@ -804,16 +838,21 @@ export const make = Effect.gen(function* () {
   const placeDownload = (
     source: Electron.WebContents,
     item: Electron.DownloadItem,
-    copy?: DownloadCopy,
+    copy: DownloadCopy,
   ) => {
     const tab = [...tabs.values()].find(
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
-    const guid = tab?.pendingDownloadGuid;
-    if (!tab?.downloadDirectory || !guid) return false;
+    if (!tab?.downloadDirectory || !tab.pendingDownload) return false;
+    const { guid, navigation } = tab.pendingDownload;
+    // A frame's navigation that ended without a document (a 204, say) must not own its next download.
+    const human =
+      navigation && item.getURLChain()[0] === navigation.url
+        ? navigation.human
+        : tab.pendingDownload.human;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
-    tab.pendingDownloadGuid = null;
-    if (copy) {
+    tab.pendingDownload = null;
+    if (human) {
       tab.downloadCompletions.set(guid, null);
       const release = () => {
         const forward = tab.downloadCompletions.get(guid);
@@ -846,6 +885,8 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
@@ -872,10 +913,14 @@ export const make = Effect.gen(function* () {
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,
-      pendingDownloadGuid: null,
+      pendingDownload: null,
+      navigations: new Map(),
       downloadCompletions: new Map(),
-      agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
+      onLocalInput: (_event, input) => {
+        if (input.type !== "mouseDown" && input.type !== "keyDown") return;
+        if (!isDispatchingInput(debuggee.webContents)) takePage(tab, false);
+      },
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -892,9 +937,35 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
-        if (method === "Page.downloadWillBegin") {
+        const { frameId, frame, navigationType, url } = (params ?? {}) as {
+          frameId?: string;
+          frame?: { id?: string };
+          navigationType?: string;
+          url?: string;
+        };
+        // A download announced by a navigation belongs to whoever started that navigation, not
+        // to a press made while its response was in flight.
+        if (
+          method === "Page.frameStartedNavigating" &&
+          frameId &&
+          url &&
+          navigationType !== "sameDocument" &&
+          navigationType !== "historySameDocument"
+        ) {
+          tab.navigations.set(frameId, { url, human: !agentLed(tab), stopped: false });
+        } else if (method === "Page.frameStoppedLoading" && frameId) {
+          const navigation = tab.navigations.get(frameId);
+          if (navigation) navigation.stopped = true;
+        } else if (method === "Page.frameNavigated" && frame?.id) {
+          tab.navigations.delete(frame.id);
+        } else if (method === "Page.frameDetached" && frameId) {
+          tab.navigations.delete(frameId);
+        } else if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
-          tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
+          const navigation = frameId ? tab.navigations.get(frameId) : undefined;
+          if (frameId) tab.navigations.delete(frameId);
+          tab.pendingDownload =
+            typeof guid === "string" && guid ? { guid, human: !agentLed(tab), navigation } : null;
         }
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
           const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
@@ -955,6 +1026,8 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
@@ -1052,18 +1125,12 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
-  const humanStartedDownload = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
-  };
-
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+    return tab !== undefined && agentLed(tab);
   };
 
   const announceAll = Effect.suspend(() => {
@@ -1116,7 +1183,6 @@ export const make = Effect.gen(function* () {
     setShown,
     setCaptureDrawn,
     placeDownload,
-    humanStartedDownload,
     agentLedPage,
   });
 });

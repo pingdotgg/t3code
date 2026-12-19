@@ -88,6 +88,8 @@ const {
   createFromPath,
   fromId,
   getFocusedWebContents,
+  getPath,
+  downloadFinished,
   mkdir,
   previewSession,
   showItemInFolder,
@@ -108,6 +110,8 @@ const {
   getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
   previewSession: { on: vi.fn() },
+  getPath: vi.fn(),
+  downloadFinished: vi.fn(),
   showItemInFolder: vi.fn(),
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
@@ -115,7 +119,7 @@ const {
 }));
 
 vi.mock("electron", () => ({
-  app: { getPath: vi.fn() },
+  app: { getPath, dock: { downloadFinished } },
   BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
@@ -572,6 +576,8 @@ describe("PreviewManager", () => {
     getFocusedWebContents.mockReturnValue(null);
     mkdir.mockClear();
     previewSession.on.mockClear();
+    downloadFinished.mockClear();
+    getPath.mockReset();
     writeFile.mockClear();
     showItemInFolder.mockClear();
     showMessageBoxSync.mockClear();
@@ -580,6 +586,93 @@ describe("PreviewManager", () => {
     createFromPath.mockClear();
     webviewSend.mockClear();
   });
+
+  // regression: #53946 the Dock never received the final path of a completed human download
+  effectIt.effect(
+    "notifies the Dock with the final path when a person downloads after agent navigation",
+    () =>
+      Effect.gen(function* () {
+        using _now = vi.spyOn(performance, "now").mockReturnValue(100);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-download-" });
+        const existing = path.join(dir, "report.csv");
+        const target = path.join(dir, "report (1).csv");
+        yield* fs.writeFileString(existing, "existing");
+        getPath.mockReturnValue(dir);
+        yield* Effect.gen(function* () {
+          const manager = yield* PreviewManager.PreviewManager;
+          const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+          const key = { threadId: "thread", tabId: "tab" };
+          const wc = Object.assign(new NodeEvents.EventEmitter(), {
+            isLoadingMainFrame: () => false,
+            getURL: () => "https://example.com",
+            getTitle: () => "Report",
+          }) as unknown as Electron.WebContents;
+          const debuggee = Object.assign(new NodeEvents.EventEmitter(), {
+            sendCommand: async () => ({ targetInfo: { targetId: "guest" } }),
+          });
+          const events = yield* Queue.unbounded<string>();
+          yield* host.events.pipe(
+            Stream.runForEach((line) => {
+              const event = JSON.parse(new TextDecoder().decode(line));
+              if (event.type !== "cdp") return Effect.void;
+              const { id, method, params } = JSON.parse(event.message);
+              return id !== undefined || method === "Browser.downloadProgress"
+                ? Queue.offer(events, String(id ?? params.guid))
+                : Effect.void;
+            }),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          host.attach(key, { webContents: wc, debugger: debuggee as unknown as Electron.Debugger });
+          const command = (id: number, method: string, params: object, sessionId?: string) =>
+            host
+              .handleCommandLine(
+                JSON.stringify({
+                  type: "cdp",
+                  ...key,
+                  message: JSON.stringify({ id, method, params, sessionId }),
+                }),
+              )
+              .pipe(Effect.andThen(Queue.take(events)));
+          expect(yield* command(1, "Target.setAutoAttach", {})).toBe("1");
+          expect(
+            yield* command(2, "Browser.setDownloadBehavior", {
+              behavior: "allowAndName",
+              downloadPath: dir,
+              eventsEnabled: true,
+            }),
+          ).toBe("2");
+          expect(
+            yield* command(3, "Page.navigate", { url: "https://example.com" }, "t3-preview-page"),
+          ).toBe("3");
+          yield* manager.getBrowserSession();
+          const willDownload = previewSession.on.mock.calls.find(
+            ([name]) => name === "will-download",
+          )![1];
+          const guid = "human";
+          let savePath = "";
+          const item = Object.assign(new NodeEvents.EventEmitter(), {
+            setSavePath: (value: string) => {
+              savePath = value;
+            },
+            getSavePath: () => savePath,
+            getFilename: () => "report.csv",
+          });
+          expect(host.agentLedPage(wc)).toBe(true);
+          wc.emit("before-mouse-event", {}, { type: "mouseDown" });
+          debuggee.emit("message", {}, "Page.downloadWillBegin", { guid }, "");
+          willDownload({}, item, wc);
+          yield* fs.writeFileString(savePath, "human file");
+          debuggee.emit("message", {}, "Page.downloadProgress", { guid, state: "completed" }, "");
+          item.emit("done", {}, "completed");
+          expect(yield* Queue.take(events)).toBe(guid);
+          expect(yield* fs.readFileString(target)).toBe("human file");
+          expect(yield* fs.readFileString(existing)).toBe("existing");
+          expect(downloadFinished.mock.calls).toEqual([[target]]);
+        }).pipe(Effect.provide(managerLayer("darwin", { directory: dir, fileSystem: fs })));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
 
   effectIt.effect.each([
     ["linux", "ctrl+alt+[", "[", "BracketLeft", false],

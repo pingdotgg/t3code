@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -66,7 +67,11 @@ const makeDebuggee = (
     readonly capturesStall?: () => boolean;
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
-    readonly answer?: (method: string, sessionId: string | undefined) => unknown;
+    readonly answer?: (
+      method: string,
+      sessionId: string | undefined,
+      params?: { readonly type?: string },
+    ) => unknown;
   } = {},
 ) => {
   const emitter = new NodeEvents.EventEmitter();
@@ -81,7 +86,7 @@ const makeDebuggee = (
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
-      params?: { id?: number; enabled?: boolean },
+      params?: { id?: number; enabled?: boolean; type?: string },
       sessionId?: string,
     ) =>
       new Promise((resolve, reject) => {
@@ -99,7 +104,7 @@ const makeDebuggee = (
           else resolve({});
           return;
         }
-        const answer = options.answer?.(method, sessionId);
+        const answer = options.answer?.(method, sessionId, params);
         if (answer !== undefined) {
           resolve(answer);
           return;
@@ -907,11 +912,13 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const paths: Array<string> = [];
-      const item = {
+      const item = Object.assign(new NodeEvents.EventEmitter(), {
         setSavePath: (path: string) => void paths.push(path),
-      } as unknown as Electron.DownloadItem;
+      }) as unknown as Electron.DownloadItem;
+      const place = (source: Electron.WebContents) =>
+        host.placeDownload(source, item, () => Effect.void);
 
-      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+      expect(place(debuggee.tab.webContents)).toBe(false);
       const sent = debuggee.nextSend();
       yield* host.handleCommandLine(
         encodeJson({
@@ -928,10 +935,10 @@ describe("DesktopBrowserHost", () => {
       debuggee.release();
       expect(yield* Queue.take(replies)).toBe(1);
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1", suggestedFilename: "r.csv" });
-      expect(host.placeDownload(makeDebuggee().tab.webContents, item)).toBe(false);
-      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
+      expect(place(makeDebuggee().tab.webContents)).toBe(false);
+      expect(place(debuggee.tab.webContents)).toBe(true);
       expect(paths).toEqual(["/srv/downloads/guid-1"]);
-      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+      expect(place(debuggee.tab.webContents)).toBe(false);
     }),
   );
 
@@ -954,6 +961,7 @@ describe("DesktopBrowserHost", () => {
           },
           getSavePath: () => savePath,
           getFilename: () => "r.csv",
+          getURLChain: () => ["http://localhost/export"],
         });
         debuggee.emit("Page.downloadWillBegin", { guid: "human" });
         expect(
@@ -975,15 +983,34 @@ describe("DesktopBrowserHost", () => {
         if (first === "CDP") item.emit("done", {}, "completed");
 
         // Other downloads can complete even while this copy is waiting.
+        yield* command(host, 3, "Page.navigate");
+        expect(yield* Queue.take(replies)).toBe(3);
         const agent = { guid: "agent", state: "completed" };
-        debuggee.emit("Page.downloadWillBegin", { guid: "agent" });
+        const copy = vi.fn(() => Effect.void);
+        debuggee.emit("Page.frameStartedNavigating", {
+          frameId: "MAIN",
+          navigationType: "differentDocument",
+          url: "http://localhost/export",
+        });
+        // A press while the response is in flight did not start this download either.
+        debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
+        debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
+        debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
+        // A press after Chromium announces this download belongs to the next one.
+        debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
         expect(
-          host.placeDownload(debuggee.tab.webContents, item as unknown as Electron.DownloadItem),
+          host.placeDownload(
+            debuggee.tab.webContents,
+            item as unknown as Electron.DownloadItem,
+            copy,
+          ),
         ).toBe(true);
         debuggee.emit("Page.downloadProgress", agent);
+        item.emit("done", {}, "completed");
         const progress = (params: typeof completed) =>
           encodeJson({ method: "Browser.downloadProgress", params });
         yield* settle;
+        expect(copy).not.toHaveBeenCalled();
         expect(downloads).toEqual([progress(agent)]);
         yield* Deferred.succeed(copied, undefined);
         yield* settle;
@@ -993,32 +1020,139 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("tells a download the person clicked from one the agent's input started", () =>
+  it.effect.each([
+    { navigationType: "differentDocument", url: "http://localhost/other", stopped: false },
+    { navigationType: "differentDocument", url: "http://localhost/export", stopped: true },
+    { navigationType: "historySameDocument", url: "http://localhost/export", stopped: false },
+  ])("ignores unrelated $navigationType at $url", ({ navigationType, url, stopped }) =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
+      const debuggee = makeDebuggee({ answer: () => ({}) });
       host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      yield* enableDownloadEvents(host, replies);
+      const copy = vi.fn(() => Effect.void);
+      const item = Object.assign(new NodeEvents.EventEmitter(), {
+        setSavePath: () => {},
+        getSavePath: () => "/srv/downloads/agent",
+        getFilename: () => "hi.txt",
+        getURLChain: () => ["http://localhost/export"],
+      }) as unknown as Electron.DownloadItem;
 
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "DOM.getDocument", params: {} }),
-        }),
+      debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      debuggee.emit("Page.frameStartedNavigating", {
+        frameId: "MAIN",
+        navigationType,
+        url,
+      });
+      if (navigationType === "historySameDocument") {
+        debuggee.emit("Page.navigatedWithinDocument", { frameId: "MAIN", url });
+      } else if (stopped) {
+        debuggee.emit("Page.frameStoppedLoading", { frameId: "MAIN" });
+      }
+      yield* command(host, 3, "Runtime.evaluate");
+      expect(yield* Queue.take(replies)).toBe(3);
+      debuggee.emit("Page.downloadWillBegin", { guid: "agent", frameId: "MAIN" });
+
+      expect(host.placeDownload(debuggee.tab.webContents, item, copy)).toBe(true);
+      item.emit("done", {}, "completed");
+      yield* settle;
+      expect(copy).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("gives the page back to the agent when its command waited out a local press", () =>
+    Effect.gen(function* () {
+      using _now = vi.spyOn(performance, "now").mockReturnValue(100);
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ deferFocus: true });
+      const wc = debuggee.tab.webContents;
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      expect(debuggee.focusEmulation).toEqual([true]);
+      wc.emit("before-mouse-event", {}, { type: "mouseDown" });
+      expect(host.agentLedPage(wc)).toBe(false);
+
+      const sent = debuggee.nextSend();
+      debuggee.settleFocus();
+      yield* Effect.promise(() => sent);
+      expect(host.agentLedPage(wc)).toBe(true);
+    }),
+  );
+
+  // regression: #53946 local and streamed presses could lose their download to recent agent activity
+  it.effect("distinguishes local and streamed presses from the agent's input", () =>
+    Effect.gen(function* () {
+      using _now = vi.spyOn(performance, "now").mockReturnValue(100);
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({
+        answer: (method, _session, params) => {
+          if (method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") {
+            debuggee.tab.webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+            return undefined;
+          }
+          if (method === "Runtime.evaluate") {
+            return { result: { type: "object", subtype: "null", value: null } };
+          }
+          return {};
+        },
+      });
+      const wc = debuggee.tab.webContents;
+      const sendInputEvent = vi.fn(() => wc.emit("before-input-event", {}, { type: "keyDown" }));
+      Object.assign(wc, { sendInputEvent });
+      host.attach(key, debuggee.tab);
+      host.setShown(key, true);
+      const replies = yield* watchReplies(host);
+      let sequence = 0;
+      const page = "t3-preview-page";
+      const send = (method: string, params: object, sessionId?: string) =>
+        Effect.gen(function* () {
+          const id = ++sequence;
+          yield* host.handleCommandLine(
+            encodeJson({
+              type: "cdp",
+              ...key,
+              message: encodeJson({ id, method, params, sessionId }),
+            }),
+          );
+          expect(yield* Queue.take(replies)).toBe(id);
+        });
+
+      const pressed = debuggee.nextSend();
+      const click = yield* send(
+        "Input.dispatchMouseEvent",
+        { type: "mousePressed", x: 1, y: 1 },
+        page,
+      ).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => pressed);
+      expect(host.agentLedPage(wc)).toBe(true);
+      wc.emit("before-mouse-event", {}, { type: "mouseDown" });
+      expect(host.agentLedPage(wc)).toBe(false);
+      debuggee.release();
+      yield* Fiber.join(click);
+
+      yield* send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter" }, page);
+      expect(sendInputEvent).toHaveBeenCalledOnce();
+      wc.emit("before-mouse-event", {}, { type: "mouseMove" });
+      expect(host.agentLedPage(wc)).toBe(true);
+      wc.emit("before-input-event", {}, { type: "keyDown" });
+      expect(host.agentLedPage(wc)).toBe(false);
+
+      yield* send("Target.attachToTarget", { targetId: "GUEST" });
+      const viewer = "t3-preview-page-1";
+      yield* send("Page.startScreencast", {}, viewer);
+      yield* send("Runtime.evaluate", { expression: "1" }, page);
+      yield* send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }, viewer);
+      expect(host.agentLedPage(wc)).toBe(true);
+      yield* send(
+        "Input.dispatchTouchEvent",
+        { type: "touchStart", touchPoints: [{ x: 2, y: 2 }] },
+        viewer,
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 2,
-            method: "Input.dispatchMouseEvent",
-            params: { type: "mousePressed", x: 1, y: 1 },
-          }),
-        }),
-      );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      expect(host.agentLedPage(wc)).toBe(false);
     }),
   );
 
@@ -1085,6 +1219,7 @@ describe("DesktopBrowserHost", () => {
         finished.resolve();
         expect(yield* Queue.take(replies)).toBe(1);
         expect(dispatched).toEqual(delivered);
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(delivered.length > 0);
       }).pipe(Effect.scoped),
   );
 
@@ -1202,6 +1337,16 @@ describe("DesktopBrowserHost", () => {
         // An unload no server command asked for stays blocked, and its dialog closes as before.
         expect(debuggee.blockUnload()).toBe(false);
         expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
+
+        // An approved retry still belongs to the agent that asked to navigate.
+        yield* command(host, 30, "Page.navigate");
+        yield* settle;
+        expect(debuggee.blockUnload()).toBe(false);
+        debuggee.tab.webContents.emit("before-input-event", {}, { type: "keyDown" });
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(false);
+        yield* answer(31, true);
+        yield* settle;
+        expect(host.agentLedPage(debuggee.tab.webContents)).toBe(true);
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
       }).pipe(Effect.scoped),
   );
