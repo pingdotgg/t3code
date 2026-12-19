@@ -514,6 +514,8 @@ export interface ChatComposerProps {
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
+  /** Optional compact status strip rendered next to the attachment button in the composer footer. */
+  composerFooterStats?: React.ReactNode;
 
   phase: SessionPhase;
   canInterrupt: boolean;
@@ -743,6 +745,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     readPromptHistory,
     forceExpandedOnMobile,
     projectSelectionRequired,
+    composerFooterStats,
     phase,
     canInterrupt,
     isSendBusy,
@@ -5286,6 +5289,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {speechInput.state.phase === "idle" ? composerFooterStats : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

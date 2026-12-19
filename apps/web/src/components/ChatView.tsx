@@ -421,6 +421,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { ComposerSessionStats } from "./chat/ComposerSessionStats";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
@@ -4495,6 +4496,18 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
+                                composerFooterStats={
+                                  <ComposerSessionStats
+                                    environmentId={environmentId}
+                                    isServerThread={isServerThread}
+                                    hasMoreHistory={Boolean(serverThreadHistory.hasMoreHistory)}
+                                    runs={serverProjection?.runs ?? EMPTY_RUNS}
+                                    visibleTurnItems={serverVisibleTurnItems}
+                                    contextWindow={activeContextWindow}
+                                    providerInstanceId={activeProviderInstanceId}
+                                    model={activeUsageModel}
+                                  />
+                                }
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
