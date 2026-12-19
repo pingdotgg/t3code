@@ -19,6 +19,13 @@ import { toastManager } from "./components/ui/toast";
 
 type Messages = ReturnType<typeof useMessages>;
 type DraggedLink = { url: string; name: string; m: Messages };
+type MintedLink = {
+  name: string;
+  url: string;
+  at: number;
+  environmentId: EnvironmentId;
+  cwd: string;
+};
 
 // The server signs a link for an hour; one this old is not dragged.
 const LINK_FRESH_MS = 30 * 60_000;
@@ -134,28 +141,34 @@ export function useNativeFileDrag(
   );
   // Download drags are proven on macOS only so far.
   const downloadUrl = useFileDownloadUrl(onHost || !mac ? null : draggableEnvironmentId);
-  const remote = downloadUrl !== null && cwd != null && cwd !== "" ? { downloadUrl, cwd } : null;
+  const remote =
+    downloadUrl !== null && draggableEnvironmentId !== null && cwd != null && cwd !== ""
+      ? { downloadUrl, environmentId: draggableEnvironmentId, cwd }
+      : null;
   const enabled = draggableEnvironmentId !== null && (onHost ? canOperate : remote !== null);
-  const download = useRef<{ name: string; url: string; at: number } | { error: unknown } | null>(
-    null,
-  );
+  const download = useRef<MintedLink | { error: unknown } | null>(null);
+  // A chip can stay mounted, under a resting pointer, while its workspace changes.
+  const usable = (link: typeof download.current): link is MintedLink =>
+    link !== null &&
+    "url" in link &&
+    Date.now() - link.at < LINK_FRESH_MS &&
+    link.environmentId === draggableEnvironmentId &&
+    link.cwd === remote?.cwd;
   const mints = useRef(0);
   const mint = () => {
     if (!remote) return;
     // A link is signed for the file as it is on disk, and an agent may write the file again, so
     // every hover mints one. The last link covers a quick grab until then, unless it is a failure
-    // or too old to.
-    const link = download.current;
-    if (link !== null && ("error" in link || Date.now() - link.at >= LINK_FRESH_MS)) {
-      download.current = null;
-    }
+    // or no longer usable.
+    if (!usable(download.current)) download.current = null;
     // Two hovers can be minting at once, and the older answer may arrive last.
     const run = ++mints.current;
     void (async () => {
       const { path } = splitFilePathPosition(await resolvePath());
       // The format is `type:name:url`, so a colon would end the name early.
       const name = (path.split(/[\\/]/).at(-1) || path).replaceAll(":", "_");
-      return { name, url: await remote.downloadUrl(remote.cwd, path), at: Date.now() };
+      const url = await remote.downloadUrl(remote.cwd, path);
+      return { name, url, at: Date.now(), environmentId: remote.environmentId, cwd: remote.cwd };
     })().then(
       (minted) => {
         if (run === mints.current) download.current = minted;
@@ -180,7 +193,7 @@ export function useNativeFileDrag(
       event.stopPropagation();
       if (remote) {
         const link = download.current;
-        if (link === null || "error" in link || Date.now() - link.at >= LINK_FRESH_MS) {
+        if (!usable(link)) {
           event.preventDefault();
           // The press left a caret that the rest of this gesture would stretch into a selection,
           // and the next drag would then carry that text instead of the file.
