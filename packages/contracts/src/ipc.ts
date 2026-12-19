@@ -1240,6 +1240,11 @@ export interface DesktopBridge {
   /** Starts a move or an edge resize that follows the OS cursor; `null` ends it. */
   setFloatingBotGesture?: (gesture: FloatingBotGesture | null) => void;
   getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;
+  /**
+   * How far the panel's window reaches above its islands' box, in points. The page draws the box
+   * below it, so a top-edge resize changes only this and never the window.
+   */
+  onFloatingBotHeadroom?: (listener: (headroom: number) => void) => () => void;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
   /** The global bot shortcut fired. A focused app window gets its pane, anything else the panel. */
   onBotShortcut?: (listener: (target: BotShortcutTarget) => void) => () => void;
