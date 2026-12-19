@@ -171,7 +171,7 @@ export function FloatingBotFeed({
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
 
-  const bubbles = deriveFloatingBotBubbles({
+  const derivedBubbles = deriveFloatingBotBubbles({
     visibleTurnItems,
     optimisticMessages,
     unfinishedRunIds: new Set(
@@ -179,6 +179,9 @@ export function FloatingBotFeed({
     ),
     resolve: m,
   });
+  const bubbles = pane
+    ? derivedBubbles.filter((bubble) => bubble.kind !== "automation")
+    : derivedBubbles;
   const firstBubbleId = bubbles[0]?.id ?? null;
   const firstItemId = visibleTurnItems[0]?.item.id ?? null;
   const lastBubble = bubbles.at(-1);

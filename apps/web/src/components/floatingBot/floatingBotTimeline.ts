@@ -145,19 +145,16 @@ function unsentReplyItemIds(
 }
 
 /**
- * The row a new error or automation run joins: the nearest one that matches, looking back over
- * errors and automation rows only. A task that fails on every run thus stays two rows.
+ * The last bubble, looking past rows of the kind given. An error passes over automation rows and an
+ * automation run over errors, so a task that fails on every run stays two rows.
  */
-function mergeTargetIndex(
+function lastBubbleIndexPast(
   bubbles: ReadonlyArray<FloatingBotBubble>,
-  matches: (bubble: FloatingBotBubble) => boolean,
+  passed: FloatingBotBubble["kind"],
 ): number {
-  for (let index = bubbles.length - 1; index >= 0; index -= 1) {
-    const bubble = bubbles[index];
-    if (bubble === undefined || (bubble.kind !== "error" && bubble.kind !== "automation")) break;
-    if (matches(bubble)) return index;
-  }
-  return -1;
+  let index = bubbles.length - 1;
+  while (index >= 0 && bubbles[index]?.kind === passed) index -= 1;
+  return index;
 }
 
 /**
@@ -214,7 +211,7 @@ export function deriveFloatingBotBubbles(input: {
           summary: presentation.text.trim().split(/\r?\n/, 1)[0] ?? "",
           createdAt,
         };
-        const index = mergeTargetIndex(bubbles, (bubble) => bubble.kind === "automation");
+        const index = lastBubbleIndexPast(bubbles, "error");
         const previous = bubbles[index];
         if (previous?.kind === "automation") {
           bubbles[index] = { ...previous, runs: [...previous.runs, run] };
@@ -277,12 +274,9 @@ export function deriveFloatingBotBubbles(input: {
       });
     } else if (item.type === "error") {
       const message = item.failure.message || m(msg("Turn failed"));
-      const index = mergeTargetIndex(
-        bubbles,
-        (bubble) => bubble.kind === "error" && bubble.message === message,
-      );
+      const index = lastBubbleIndexPast(bubbles, "automation");
       const previous = bubbles[index];
-      if (previous?.kind === "error") {
+      if (previous?.kind === "error" && previous.message === message) {
         bubbles[index] = { ...previous, count: previous.count + 1 };
       } else {
         bubbles.push({ kind: "error", id: item.id, message, count: 1 });

@@ -235,8 +235,9 @@ describe("floatingBotTimeline", () => {
       agentPrompt("p2", 5),
       providerError(baseFields("e3", 6), rateLimit),
       providerError(baseFields("e4", 7), "Network unreachable."),
-      userMessage(baseFields("u2", 8), "다시 해줘"),
-      providerError(baseFields("e5", 9), rateLimit),
+      providerError(baseFields("e5", 8), rateLimit),
+      userMessage(baseFields("u2", 9), "다시 해줘"),
+      providerError(baseFields("e6", 10), rateLimit),
     ];
 
     expect(
@@ -249,8 +250,9 @@ describe("floatingBotTimeline", () => {
       { kind: "user", text: "상태 알려줘" },
       { kind: "error", id: "e1", message: rateLimit, count: 3 },
       { kind: "error", id: "e4", message: "Network unreachable.", count: 1 },
-      { kind: "user", text: "다시 해줘" },
       { kind: "error", id: "e5", message: rateLimit, count: 1 },
+      { kind: "user", text: "다시 해줘" },
+      { kind: "error", id: "e6", message: rateLimit, count: 1 },
     ]);
   });
 
