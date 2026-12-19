@@ -258,6 +258,8 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /** How long the last answered probe took on this socket. */
+  readonly probeRoundTripMs?: Effect.Effect<Option.Option<number>>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -980,13 +982,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         ),
       );
     };
+    let probeRoundTripMs: number | undefined;
     const probe = initialConfig.pipe(
       Effect.flatMap(() =>
         Effect.gen(function* () {
           const requestedAtMs = yield* Clock.currentTimeMillis;
+          const sentAt = yield* Clock.monotonicTimeNanos;
           const result = yield* protocolClient[WS_METHODS.serverProbe]({}).pipe(
             Effect.mapError(mapRpcError),
           );
+          probeRoundTripMs = Number((yield* Clock.monotonicTimeNanos) - sentAt) / 1_000_000;
           if (result.serverTime !== undefined) {
             recordServerClock(connection.environmentId, {
               serverTimeMs: Date.parse(result.serverTime),
@@ -1008,6 +1013,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      probeRoundTripMs: Effect.sync(() => Option.fromUndefinedOr(probeRoundTripMs)),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

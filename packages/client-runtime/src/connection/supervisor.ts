@@ -75,7 +75,23 @@ const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // waiting for its probe to time out costs seconds. A resume whose probe
 // is still unanswered this long connects a replacement beside the socket, and
 // whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
-const RESUME_REPLACEMENT_AFTER = "150 millis";
+const RESUME_REPLACEMENT_AFTER_MS = 150;
+// A healthy socket on a slow link answers later than that, and a replacement
+// on every resume costs it a second connection. Once a probe has measured the
+// link, the wait is twice that round trip, within these bounds.
+const RESUME_REPLACEMENT_AFTER_MAX_MS = 1_000;
+
+const resumeReplacementAfter = (probeRoundTripMs: Option.Option<number>) =>
+  Duration.millis(
+    Option.match(probeRoundTripMs, {
+      onNone: () => RESUME_REPLACEMENT_AFTER_MS,
+      onSome: (roundTripMs) =>
+        Math.min(
+          RESUME_REPLACEMENT_AFTER_MAX_MS,
+          Math.max(RESUME_REPLACEMENT_AFTER_MS, roundTripMs * 2),
+        ),
+    }),
+  );
 // Pooled HTTP connections usually died with the socket, and a request on one
 // stalls until it times out. Before a replacement connects, host checks start
 // this far apart, each taking one such connection. The first answer drops the
@@ -1363,7 +1379,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
         if (!isResume(signal)) return;
-        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        const probeRoundTripMs = yield* lease.session.probeRoundTripMs ?? Effect.succeedNone;
+        replacementDue = yield* Effect.forkChild(
+          Effect.sleep(resumeReplacementAfter(probeRoundTripMs)),
+        );
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>

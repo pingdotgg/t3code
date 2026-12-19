@@ -198,6 +198,35 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("a mobile resume on a slow link waits for its probe instead of reconnecting", () => {
+    const box = Story.Host.define("env-slow-resume", {
+      label: "Slow Link",
+      httpBaseUrl: "http://192.168.1.61:3773",
+    });
+
+    return Story.make({ name: "slow-link-resume-keeps-socket", hosts: [box] })(
+      Story.Client.registerBearer(box, { bearerToken: "slow-tok" }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      // A foreground probe measures the link without racing a replacement.
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "300 millis" }),
+      Story.Network.wakeup("application-active"),
+      Story.settle(),
+      Story.advance("1 second"),
+
+      Auth.rememberCounts(box),
+      Story.Network.wakeup("application-active-probe"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Auth.expectCounts(box, {
+        descriptorFetchesDelta: 0,
+        wsTicketFetchesDelta: 0,
+        socketsDelta: 0,
+      }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {
