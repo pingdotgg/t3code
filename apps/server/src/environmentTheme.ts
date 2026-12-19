@@ -74,6 +74,8 @@ interface PublishedThemes {
 const INVALID_ID =
   "is not a valid theme id. Use lowercase letters, digits, and hyphens, and not a built-in name.";
 const NOT_PUBLISHED = "could not be published. The themes directory may be full or not writable.";
+export const CSS_LOADS_FILES =
+  "has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.";
 
 /** A theme the service will not publish or select. `problem` ends the sentence naming it. */
 export class EnvironmentThemeRefusedError extends Schema.TaggedError<EnvironmentThemeRefusedError>()(
@@ -434,8 +436,7 @@ const make = Effect.gen(function* () {
     if (file.css !== undefined && themeCssLoadsRemoteFiles(file.css)) {
       return yield* new EnvironmentThemeRefusedError({
         themeId,
-        problem:
-          "has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.",
+        problem: CSS_LOADS_FILES,
       });
     }
     const contents = yield* encodeEnvironmentThemeFileJson(file).pipe(
