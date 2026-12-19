@@ -3328,9 +3328,9 @@ html[data-floating-bot-window="true"] body {
     }
   }
 
-  /* The air that moves the panel shows a hand; a press there holds it until the move ends. */
-  [data-floating-bot-surface][data-over-air],
-  [data-floating-bot-surface][data-over-air] * {
+  /* Where a press moves the panel shows a hand; a press there holds it until the move ends. */
+  [data-floating-bot-surface][data-press-moves],
+  [data-floating-bot-surface][data-press-moves] * {
     cursor: grab;
   }
 

@@ -6,6 +6,7 @@ import {
   computeFloatingBotFeedFade,
   computeFloatingBotOpenVisuals,
   floatingBotFeedMaskProperties,
+  floatingBotPressMovesPanel,
   NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
   type SpringState,
@@ -61,6 +62,27 @@ describe("floatingBotSpring", () => {
       scale: 1,
       opacity: 0.4,
     });
+  });
+
+  it("moves the panel from a message only for the press that brings it into focus", () => {
+    // The window's focus event comes about 1 ms before that press's pointerdown
+    const focusingPress = { focused: true, msSinceFocus: 1, pressedSinceFocus: false };
+    const longFocused = { focused: true, msSinceFocus: 60_000, pressedSinceFocus: true };
+    expect(floatingBotPressMovesPanel("message", focusingPress)).toBe(true);
+    // Out of focus, the pointer over a message shows the hand
+    expect(floatingBotPressMovesPanel("message", { ...longFocused, focused: false })).toBe(true);
+    // A double click's second press lands in the same window but selects, as every later press
+    expect(
+      floatingBotPressMovesPanel("message", {
+        ...focusingPress,
+        msSinceFocus: 150,
+        pressedSinceFocus: true,
+      }),
+    ).toBe(false);
+    expect(floatingBotPressMovesPanel("message", longFocused)).toBe(false);
+    // The air moves the panel in any state; controls, the dock and the scrollbar never do
+    expect(floatingBotPressMovesPanel("air", longFocused)).toBe(true);
+    expect(floatingBotPressMovesPanel("other", focusingPress)).toBe(false);
   });
 
   it("hands scrolling bubbles to the feed mask, cut only where it hides them, and takes the mouse in the whole box", () => {

@@ -48,11 +48,13 @@ import {
   buildFloatingBotGlassFrame,
   computeFloatingBotOpenVisuals,
   emptyFloatingBotGlassFrame,
+  floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
   NO_FLOATING_BOT_FEED_FADE,
   stepSpring,
   type FloatingBotFeedFade,
   type FloatingBotMeasuredElement,
+  type FloatingBotPressTarget,
   type SpringState,
 } from "../lib/floatingBotSpring";
 import { observeResize } from "../lib/observeResize";
@@ -74,6 +76,7 @@ import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { FloatingBotComposer } from "./floatingBot/FloatingBotComposer";
 import {
+  FLOATING_BOT_DOCK_SELECTOR,
   FloatingBotCloseButton,
   FloatingBotDockBar,
   FloatingBotMenu,
@@ -106,7 +109,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 
 const DOCK_CONTROL_SELECTOR =
   "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
-const NOT_AIR_SELECTOR = `[data-floating-glass-rect], [data-floating-bot-resize], ${DOCK_CONTROL_SELECTOR}`;
+const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], summary, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 // Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
 const BOX_OUTLINE_INSET_PX = 6;
@@ -163,6 +166,29 @@ function revokeOptimisticPreviews(messages: ReadonlyArray<FloatingBotOptimisticM
       }
     }
   }
+}
+
+function pressTargetAt(
+  target: Element,
+  stack: HTMLElement | null,
+  box: DOMRect | undefined,
+  clientX: number,
+  clientY: number,
+): FloatingBotPressTarget {
+  if (
+    box === undefined ||
+    stack?.contains(target) !== true ||
+    target.closest(PRESS_CONTROL_SELECTOR) !== null ||
+    clientX < box.left ||
+    clientX >= box.right ||
+    clientY < box.top ||
+    clientY > box.bottom
+  ) {
+    return "other";
+  }
+  const island = target.closest("[data-floating-glass-rect]");
+  if (island === null) return "air";
+  return island.matches(FLOATING_BOT_DOCK_SELECTOR) ? "other" : "message";
 }
 
 function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
@@ -360,18 +386,24 @@ function FloatingBotAirFloatShell({
   const shellRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
-  const isAirAt = useStableCallback((target: Element, clientX: number, clientY: number) => {
-    const box = boxRef.current?.getBoundingClientRect();
-    return (
-      box !== undefined &&
-      stackRef.current?.contains(target) === true &&
-      target.closest(NOT_AIR_SELECTOR) === null &&
-      clientX >= box.left &&
-      clientX < box.right &&
-      clientY >= box.top &&
-      clientY <= box.bottom
-    );
-  });
+  const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const pressedSinceFocusRef = useRef(false);
+  const pressMovesPanelAt = useStableCallback((target: Element, clientX: number, clientY: number) =>
+    floatingBotPressMovesPanel(
+      pressTargetAt(
+        target,
+        stackRef.current,
+        boxRef.current?.getBoundingClientRect(),
+        clientX,
+        clientY,
+      ),
+      {
+        focused: ownerWindow.document.hasFocus(),
+        msSinceFocus: performance.now() - focusGainedAtRef.current,
+        pressedSinceFocus: pressedSinceFocusRef.current,
+      },
+    ),
+  );
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
   const optimisticMessagesRef = useRef<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
 
@@ -434,7 +466,7 @@ function FloatingBotAirFloatShell({
 
   // Returns whether the box's attribute changed.
   const markPointerInside = useStableCallback((inside: boolean) => {
-    if (!inside) stackRef.current?.removeAttribute("data-over-air");
+    if (!inside) stackRef.current?.removeAttribute("data-press-moves");
     const boxElement = boxRef.current;
     if (boxElement === null || boxElement.hasAttribute("data-pointer-inside") === inside) {
       return false;
@@ -521,8 +553,8 @@ function FloatingBotAirFloatShell({
       );
       const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
       stack.toggleAttribute(
-        "data-over-air",
-        target !== null && isAirAt(target, pointer.x, pointer.y),
+        "data-press-moves",
+        target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
       );
     }
     const frame = buildFloatingBotGlassFrame({
@@ -809,8 +841,9 @@ function FloatingBotAirFloatShell({
       // Settled on hover only: a press keeps the cursor it started with until the move begins.
       if (!held && event.buttons === 0) {
         stackRef.current?.toggleAttribute(
-          "data-over-air",
-          isElementOfAnyWindow(event.target) && isAirAt(event.target, event.clientX, event.clientY),
+          "data-press-moves",
+          isElementOfAnyWindow(event.target) &&
+            pressMovesPanelAt(event.target, event.clientX, event.clientY),
         );
       }
       if (held || event.buttons !== 0) {
@@ -843,6 +876,8 @@ function FloatingBotAirFloatShell({
       setPointerInside(false);
     };
     const onWindowFocus = () => {
+      focusGainedAtRef.current = performance.now();
+      pressedSinceFocusRef.current = false;
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
       const active = doc.activeElement;
       if (active === null || active === doc.body || active === doc.documentElement) {
@@ -887,7 +922,7 @@ function FloatingBotAirFloatShell({
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
       }
     };
-  }, [ownerWindow, popupContainer, desktopPanel, endGesture, setPointerInside, isAirAt]);
+  }, [ownerWindow, popupContainer, desktopPanel, endGesture, setPointerInside, pressMovesPanelAt]);
 
   // A menu opened from the dock is its child in React, so its events arrive here, but it is not
   // inside the dock's element. Capturing the pointer for it would swallow the click on its item.
@@ -902,12 +937,13 @@ function FloatingBotAirFloatShell({
     );
   };
 
-  // The air inside the box moves the panel like a dock's bare surface. An island keeps its own
-  // clicks and selection, and the feed its scrollbar, which lies outside the box.
-  const isAir = (event: ReactPointerEvent<HTMLDivElement>) =>
+  // The air inside the box moves the panel like a dock's bare surface, and so does a message for
+  // the press that brings the panel into focus. Controls keep their clicks, a focused panel's
+  // messages their selection, and the feed its scrollbar, which lies outside the box.
+  const pressMovesPanel = (event: ReactPointerEvent<HTMLDivElement>) =>
     isElementOfAnyWindow(event.target) &&
     event.currentTarget.contains(event.target) &&
-    isAirAt(event.target, event.clientX, event.clientY);
+    pressMovesPanelAt(event.target, event.clientX, event.clientY);
 
   const startPanelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -928,8 +964,12 @@ function FloatingBotAirFloatShell({
     if (event.button === 0 && isDockSurface(event)) startPanelDrag(event);
   };
 
-  const handleAirPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !isAir(event)) return;
+  const handleStackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const moves = pressMovesPanel(event);
+    pressedSinceFocusRef.current = true;
+    // A hand set before the focus can still show over the text this press selects.
+    if (!moves) stackRef.current?.removeAttribute("data-press-moves");
+    if (event.button !== 0 || !moves) return;
     startPanelDrag(event);
     // The cancelled press keeps the composer's focus, so it would also keep a bubble's selection.
     const selection = ownerWindow.getSelection();
@@ -1111,7 +1151,7 @@ function FloatingBotAirFloatShell({
         data-floating-bot-surface=""
         data-expanded={expanded ? "true" : "false"}
         data-native-glass={nativeGlassKind}
-        onPointerDown={handleAirPointerDown}
+        onPointerDown={handleStackPointerDown}
         onPointerMove={handlePanelDragMove}
         onPointerUp={finishPanelDrag}
         onPointerCancel={finishPanelDrag}
