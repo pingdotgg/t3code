@@ -1138,9 +1138,6 @@ importers:
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
-      '@mattbusel/throng-review':
-        specifier: git+https://github.com/Mattbusel/throng.git#fd6da3d9f99a845a6fd16a3b29255f2c13b6d314
-        version: https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
@@ -5590,12 +5587,6 @@ packages:
 
   '@material/material-color-utilities@0.3.0':
     resolution: {integrity: sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g==}
-
-  '@mattbusel/throng-review@https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314':
-    resolution: {gitHosted: true, integrity: sha512-Kf3T/js5rueLVwK8UoZ9RgPJNRARn7NUNgAeiBvgbiCUmKpzXdN9GvCC/FjCYrv74I96r1bO4qiHOfP7JLxpEA==, tarball: https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314}
-    version: 0.2.0
-    engines: {node: '>=20'}
-    hasBin: true
 
   '@mermaid-js/parser@2.0.1':
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
@@ -18181,8 +18172,6 @@ snapshots:
       - supports-color
 
   '@material/material-color-utilities@0.3.0': {}
-
-  '@mattbusel/throng-review@https://codeload.github.com/Mattbusel/throng/tar.gz/fd6da3d9f99a845a6fd16a3b29255f2c13b6d314': {}
 
   '@mermaid-js/parser@2.0.1':
     dependencies:
