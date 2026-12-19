@@ -159,6 +159,29 @@ describe("orderDiffFilesForReview", () => {
     ]);
   });
 
+  it("ignores imports on comment lines", () => {
+    for (const line of [
+      '// import { a } from "./a";',
+      ' * import { a } from "./a";',
+      " * export * from './a';",
+      '/* import { a } from "./a";',
+    ]) {
+      const importer = file("src/a.ts", ['import { z } from "./z";']);
+      expect(order([importer, file("src/z.ts", [line])])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
+  it("keeps imports on code lines that look like comment lines", () => {
+    for (const lines of [
+      ['/* eslint-disable */ import { z } from "./z";'],
+      ["import", '  * as z from "./z";'],
+      ["class A {", '  * import /* lazy */ () { yield import("./z"); }', "}"],
+      ["class A {", '  * export<T>(): Generator<T> { yield import("./z"); }', "}"],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
   it("recognizes module paths after inline block comments", () => {
     for (const line of [
       'import { z } from /* local */ "./z";',

@@ -51,7 +51,7 @@ export const readFeedbackReports = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("FeedbackList.readFeedbackReports"));
 
-/** List reports only while agent feedback is enabled. */
+/** The reports, or the Labs line while agent feedback is off. */
 export const listFeedbackReports = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const { agentFeedback } = yield* settings.getSettings.pipe(
