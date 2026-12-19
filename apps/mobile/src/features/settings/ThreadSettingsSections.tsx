@@ -314,6 +314,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const waitingShelfEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.waitingShelfEnabled !== false;
 
   return (
     <View className="gap-3">
@@ -326,12 +328,27 @@ export function WorkingSectionSettings() {
             void savePreferences({ workingShelfEnabled: value });
           }}
         />
+        <SettingsSwitchRow
+          icon="clock"
+          label={gt`Waiting section`}
+          value={workingShelfEnabled && waitingShelfEnabled}
+          disabled={!workingShelfEnabled}
+          onValueChange={(value) => {
+            void savePreferences({ waitingShelfEnabled: value });
+          }}
+        />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Fold working and monitoring threads into a Working section. They return to the top of the
           list when they need you. While this is on, active threads are ordered by time and cannot
           be moved.
+        </T>
+      </Text>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          List threads that only wait on outside progress, such as a pull request watch, in a
+          Waiting section below Working. Off keeps them in Working.
         </T>
       </Text>
     </View>

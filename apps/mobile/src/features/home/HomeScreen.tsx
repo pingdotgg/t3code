@@ -92,6 +92,7 @@ import {
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
+  ThreadListWaitingShelfHeader,
   ThreadListWorkingShelfHeader,
 } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
@@ -480,6 +481,7 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     snoozedShelfExpanded,
     workingShelfEnabled,
+    waitingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
@@ -552,6 +554,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pendingOrder,
     shelfPreferencesLoaded,
     workingShelfEnabled,
+    waitingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
@@ -740,6 +743,17 @@ export function HomeScreen(props: HomeScreenProps) {
     if (item.type === "list-working-shelf") {
       return (
         <ThreadListWorkingShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleWorkingShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
+    }
+    if (item.type === "list-waiting-shelf") {
+      return (
+        <ThreadListWaitingShelfHeader
           count={item.count}
           disabled={item.disabled}
           expanded={item.expanded}

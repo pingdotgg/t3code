@@ -1,9 +1,22 @@
 {
   "50b334d6f70f8d11": "Raw audio",
+  "d38fe33366bb028a": "Waiting section",
+  "b95ae71225991ac7": "List threads that only wait on outside progress, such as a pull request watch, in a Waiting section below Working. Off keeps them in Working.",
+  "6b03149b75e8fe1b": "List threads that only wait on outside progress, such as a pull request watch, in a Waiting section below Working. Off keeps them in Working.",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
   "20bcb51b72f81d18": "Load anyway",
+  "0668127573310264": "Waiting",
+  "f060f97f8a45de7d": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " waiting thread"], "other": [["count"], " waiting threads"] }
+    ]
+  ],
+  "4d08aaf8bd897ff4": "Collapses the waiting threads.",
+  "d5b7c7300bde3c23": "Expands the waiting threads.",
   "ff043b6f11a3c75e": "This file is too large to preview.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull requests",

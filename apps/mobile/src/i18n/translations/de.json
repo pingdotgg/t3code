@@ -1,9 +1,22 @@
 {
   "50b334d6f70f8d11": "Originalaudio",
+  "d38fe33366bb028a": "Bereich „Wartet“",
+  "b95ae71225991ac7": "Zeigt Threads, die nur auf externen Fortschritt warten, etwa auf eine Pull-Request-Überwachung, in einem Bereich „Wartet“ unter „In Arbeit“. Ist die Option aus, bleiben sie unter „In Arbeit“.",
+  "6b03149b75e8fe1b": "Zeigt Threads, die nur auf externen Fortschritt warten, etwa auf eine Pull-Request-Überwachung, in einem Bereich „Wartet“ unter „In Arbeit“. Ist die Option aus, bleiben sie unter „In Arbeit“.",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "20bcb51b72f81d18": "Trotzdem laden",
+  "0668127573310264": "Wartend",
+  "f060f97f8a45de7d": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " wartender Thread"], "other": [["count"], " wartende Threads"] }
+    ]
+  ],
+  "4d08aaf8bd897ff4": "Klappt die wartenden Threads zu.",
+  "d5b7c7300bde3c23": "Klappt die wartenden Threads auf.",
   "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull Requests",

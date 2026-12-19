@@ -561,6 +561,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "waiting-shelf",
+    title: msg("Waiting section"),
+    to: "/settings/general",
+    searchTerms: [msg("fold merge pull request watch idle threads inbox sidebar shelf")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
