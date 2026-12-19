@@ -486,6 +486,76 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("accepts an occupied destination only when it is a checkout of the same repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-existing-" });
+    const checkout = path.join(parent, "t3code");
+    yield* fs.makeDirectory(path.join(checkout, ".git"), { recursive: true });
+    let topLevel = checkout;
+    let remote = "";
+    const git = {
+      execute: (input: GitVcsDriver.ExecuteGitInput) =>
+        Effect.sync(() => ({
+          ...processOutput(),
+          stdout:
+            input.args[0] === "rev-parse"
+              ? `${topLevel}\n`
+              : `fork\tgit@github.com:other/t3code.git (fetch)\norigin\t${remote} (fetch)\norigin\t${remote} (push)\n`,
+        })),
+    };
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const accept = { acceptExistingCheckout: true };
+      const prepare = (remoteUrl: string, checkoutRemote: string, options = accept) =>
+        Effect.suspend(() => {
+          remote = checkoutRemote;
+          return service.prepareClone({ remoteUrl, destinationPath: checkout }, options);
+        }).pipe(
+          Effect.map((prepared) => prepared.existingCheckout),
+          Effect.catchTags({
+            SourceControlRepositoryError: (error) => Effect.succeed(error.detail),
+          }),
+        );
+      const refused = "Destination path already exists and is not empty.";
+      const selfHosted = "git@git.example.org:org/repo.git";
+
+      assert.deepStrictEqual(
+        yield* Effect.all([
+          prepare(CLONE_URLS.sshUrl, "https://github.com/OctoCat/t3code"),
+          prepare(CLONE_URLS.sshUrl, "https://github.com/OctoCat/t3code", {
+            acceptExistingCheckout: false,
+          }),
+          prepare(CLONE_URLS.sshUrl, "git@github.com:octocat/other.git"),
+          prepare(
+            "https://dev.azure.com/octo/project/_git/t3code",
+            "git@ssh.dev.azure.com:v3/octo/project/t3code",
+          ),
+          // One host can serve another repository of the same name on a second SSH port.
+          prepare(selfHosted, "ssh://git@git.example.org:2222/org/repo.git"),
+          prepare(selfHosted, "ssh://git@git.example.org:22/org/repo.git"),
+          prepare(selfHosted, "https://git.example.org:8443/org/repo.git"),
+          prepare("https://git.example.org/org/repo", "https://git.example.org:8443/org/repo"),
+        ]),
+        [true, refused, refused, true, refused, true, true, refused],
+      );
+
+      topLevel = parent;
+      assert.strictEqual(yield* prepare(CLONE_URLS.sshUrl, CLONE_URLS.url), refused);
+
+      const empty = path.join(parent, "empty");
+      yield* fs.makeDirectory(empty);
+      const fresh = yield* service.prepareClone(
+        { remoteUrl: CLONE_URLS.sshUrl, destinationPath: empty },
+        accept,
+      );
+      assert.strictEqual(fresh.existingCheckout, false);
+    }).pipe(Effect.provide(layer({ git })));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("discards only a directory git wrote to", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

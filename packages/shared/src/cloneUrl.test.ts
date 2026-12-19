@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  remoteUrlEndpoint,
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
   withoutRemoteUrlCredentials,
@@ -41,6 +42,25 @@ describe("withoutRemoteUrlCredentials", () => {
     ],
   ])("cleans %s", (remote, expected) => {
     expect(withoutRemoteUrlCredentials(remote)).toBe(expected);
+  });
+});
+
+describe("remoteUrlEndpoint", () => {
+  it.each([
+    ["git@git.example.org:org/repo.git", { transport: "ssh", port: 22 }],
+    ["ssh://git@git.example.org/org/repo.git", { transport: "ssh", port: 22 }],
+    ["ssh://git@git.example.org:2222/org/repo.git", { transport: "ssh", port: 2222 }],
+    ["git+ssh://git@[::1]:2222/org/repo.git", { transport: "ssh", port: 2222 }],
+    ["[git.example.org:2222]:org/repo.git", { transport: "ssh", port: 2222 }],
+    ["git@[2001:db8::1]:org/repo.git", { transport: "ssh", port: 22 }],
+    ["https://user:pa:ss@git.example.org:8443/org/repo", { transport: "https", port: 8443 }],
+    ["http://git.example.org/org/repo", { transport: "http", port: 80 }],
+    ["/srv/git/repo.git", null],
+    ["C:\\git\\repo", null],
+    ["ext::ssh git.example.org org/repo", null],
+    ["file:///srv/git/repo.git", null],
+  ])("reads the transport and port of %s", (url, endpoint) => {
+    expect(remoteUrlEndpoint(url)).toEqual(endpoint);
   });
 });
 

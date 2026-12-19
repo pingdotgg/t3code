@@ -20,8 +20,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -31,12 +33,13 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import type { ProjectConflictError } from "./ProjectService.ts";
+import { clonedProjectRoot, type ProjectConflictError } from "./ProjectService.ts";
 import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
   {
+    /** With `adoptExistingCheckout`, a checkout of the same repository at the destination is opened instead of cloned. */
     readonly start: (
       input: ProjectCloneStartInput,
       hooks: ProjectCloneHooks,
@@ -82,6 +85,13 @@ function clampText(text: string, maxLength: number): string {
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
+const alreadyInProgress = (input: Pick<ProjectCloneStartInput, "provider">) =>
+  new SourceControlRepositoryError({
+    operation: "cloneRepository",
+    provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+    detail: "A clone into this destination is already in progress.",
+  });
+
 interface TrackedClone {
   readonly snapshot: ProjectCloneSnapshot;
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
@@ -99,6 +109,8 @@ interface TrackedClone {
 /** @public */
 export const make = Effect.gen(function* () {
   const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const clones = yield* Ref.make(new Map<ProjectId, TrackedClone>());
   const changes = yield* PubSub.unbounded<ReadonlyArray<ProjectCloneSnapshot>>();
   const retentionFibers = new Map<ProjectId, Fiber.Fiber<unknown, never>>();
@@ -290,9 +302,102 @@ export const make = Effect.gen(function* () {
       return [true, next] as const;
     });
 
+  /**
+   * The folder already holds the repository, so git has nothing to do. The project is created
+   * where a clone would have settled it, and the snapshot starts out done, which is what a
+   * waiting client looks for.
+   */
+  const adopt = Effect.fn("ProjectCloneTracker.adopt")(function* (
+    input: ProjectCloneStartInput,
+    hooks: ProjectCloneHooks,
+    prepared: SourceControlRepositoryService.SourceControlPreparedClone,
+  ) {
+    // An unfinished clone can leave a checkout git never completed, and its project still waits on it.
+    const refuseUnfinished = Effect.fnUntraced(function* (
+      matches: (tracked: TrackedClone) => boolean,
+    ) {
+      const unfinished = Array.from((yield* Ref.get(clones)).values()).find(
+        (tracked) => tracked.snapshot.phase !== "done" && matches(tracked),
+      );
+      if (unfinished === undefined) return;
+      return yield* unfinished.snapshot.phase === "running"
+        ? alreadyInProgress(input)
+        : SourceControlRepositoryService.destinationNotEmpty();
+    });
+    yield* refuseUnfinished(
+      (tracked) => tracked.input.destinationPath === prepared.destinationPath,
+    );
+    const workspaceRoot = yield* clonedProjectRoot(
+      prepared.destinationPath,
+      input.subdirectory ?? null,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const projectId = yield* hooks
+      .createProject({
+        projectId: input.projectId,
+        title: input.title,
+        workspaceRoot,
+        createdAt: input.createdAt,
+      })
+      .pipe(
+        Effect.as(input.projectId),
+        // A project that already owns the folder is the one to open, and it stays where it is.
+        Effect.catchTags({
+          ProjectConflictError: (conflict) =>
+            refuseUnfinished(
+              (tracked) => tracked.snapshot.projectId === conflict.conflictingProjectId,
+            ).pipe(Effect.as(conflict.conflictingProjectId)),
+        }),
+      );
+    const now = yield* nowIso;
+    yield* Ref.update(clones, (current) => {
+      const next = new Map(current);
+      next.set(projectId, {
+        snapshot: {
+          projectId,
+          remoteUrl: prepared.remoteUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          phase: "done",
+          stage: "checkout",
+          percent: 100,
+          detail: null,
+          stalled: false,
+          error: null,
+          startedAt: now,
+          endedAt: now,
+          sequence: ++sequence,
+        },
+        fiber: null,
+        hooks,
+        input: {
+          cloneUrl: prepared.cloneUrl,
+          destinationPath: prepared.destinationPath,
+          repository: prepared.repository,
+          protocol: input.protocol ?? "auto",
+          subdirectory: input.subdirectory ?? null,
+        },
+      });
+      return next;
+    });
+    yield* publish;
+    yield* scheduleRemoval(projectId);
+    return {
+      projectId,
+      cwd: prepared.destinationPath,
+      remoteUrl: prepared.remoteUrl,
+      repository: prepared.repository,
+    };
+  }, Effect.uninterruptible);
+
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
-      const prepared = yield* repositories.prepareClone(input);
+      const prepared = yield* repositories.prepareClone(input, {
+        acceptExistingCheckout: input.adoptExistingCheckout === true,
+      });
+      if (prepared.existingCheckout) return yield* adopt(input, hooks, prepared);
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,
@@ -336,12 +441,7 @@ export const make = Effect.gen(function* () {
         });
         return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;
       });
-      const alreadyInProgress = new SourceControlRepositoryError({
-        operation: "cloneRepository",
-        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
-        detail: "A clone into this destination is already in progress.",
-      });
-      if (claim === null) return yield* alreadyInProgress;
+      if (claim === null) return yield* alreadyInProgress(input);
       // A superseded done entry's pending removal would otherwise delete the new claim.
       yield* Effect.forEach(claim, clearRetention, { discard: true });
       // Finish or release the claim despite disconnects; a claim without a fiber cannot be cancelled or retried.
@@ -364,7 +464,9 @@ export const make = Effect.gen(function* () {
                 ProjectConflictError: (conflict) =>
                   moveClaim(input.projectId, conflict.conflictingProjectId).pipe(
                     Effect.flatMap((moved) =>
-                      moved ? Effect.succeed(conflict.conflictingProjectId) : alreadyInProgress,
+                      moved
+                        ? Effect.succeed(conflict.conflictingProjectId)
+                        : alreadyInProgress(input),
                     ),
                   ),
               }),

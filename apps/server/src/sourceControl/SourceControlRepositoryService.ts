@@ -39,7 +39,8 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import { cloneUrlForProtocol, cloneUrlProtocol, remoteUrlEndpoint } from "@t3tools/shared/cloneUrl";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -50,8 +51,10 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly lookupRepository: (
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
+    /** `acceptExistingCheckout` lets a destination that already holds this repository pass. */
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
+      options?: { readonly acceptExistingCheckout?: boolean },
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
     readonly cloneRepository: (
       input: SourceControlCloneRepositoryInput,
@@ -74,6 +77,8 @@ export interface SourceControlPreparedClone {
   readonly remoteUrl: string;
   readonly cloneUrl: string;
   readonly repository: SourceControlRepositoryInfo | null;
+  /** The destination already is a checkout of this repository, so there is nothing to clone. */
+  readonly existingCheckout: boolean;
 }
 
 export interface SourceControlCloneOptions {
@@ -260,6 +265,36 @@ function selectRemoteUrl(
   }
 }
 
+export const destinationNotEmpty = () =>
+  new SourceControlRepositoryError({
+    operation: "cloneRepository",
+    provider: SourceControlProviderKind.make("unknown"),
+    detail: "Destination path already exists and is not empty.",
+  });
+
+/**
+ * Repository keys drop the port, but one host can serve different repositories on two ports, so
+ * remotes on one transport must also share a port. Across transports the ports always differ and
+ * the key decides. A remote that names no host, such as a local path, never matches.
+ */
+function isSameRepositoryRemote(left: string, right: string): boolean {
+  if (parseGitRemoteRepository(left) === null || parseGitRemoteRepository(right) === null) {
+    return false;
+  }
+  if (
+    sourceControlDefinitions.repositoryKeyFromRemote(left) !==
+    sourceControlDefinitions.repositoryKeyFromRemote(right)
+  ) {
+    return false;
+  }
+  const leftEndpoint = remoteUrlEndpoint(left);
+  const rightEndpoint = remoteUrlEndpoint(right);
+  if (leftEndpoint === null || rightEndpoint === null) return false;
+  return (
+    leftEndpoint.transport !== rightEndpoint.transport || leftEndpoint.port === rightEndpoint.port
+  );
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -321,6 +356,7 @@ export const make = Effect.gen(function* () {
   const prepareDestination = Effect.fn("SourceControlRepositoryService.prepareDestination")(
     function* (destinationPath: string) {
       const normalizedDestination = yield* normalizeDestinationPath(destinationPath);
+      let occupied = false;
       if (yield* fileSystem.exists(normalizedDestination)) {
         const entries = yield* fileSystem
           .readDirectory(normalizedDestination, { recursive: false })
@@ -335,13 +371,7 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-        if (entries.length > 0) {
-          return yield* new SourceControlRepositoryError({
-            operation: "cloneRepository",
-            provider: SourceControlProviderKind.make("unknown"),
-            detail: "Destination path already exists and is not empty.",
-          });
-        }
+        occupied = entries.length > 0;
       } else {
         // Skip existing parents: recursive mkdir on a Windows drive root fails with EPERM.
         const parentPath = path.dirname(normalizedDestination);
@@ -354,14 +384,49 @@ export const make = Effect.gen(function* () {
         destinationPath: normalizedDestination,
         parentPath: path.dirname(normalizedDestination),
         directoryName: path.basename(normalizedDestination),
+        occupied,
       };
     },
   );
 
+  const isCheckoutOf = Effect.fn("SourceControlRepositoryService.isCheckoutOf")(
+    function* (destinationPath: string, remoteUrl: string) {
+      const run = (args: ReadonlyArray<string>) =>
+        git.execute({
+          operation: "SourceControlRepositoryService.isCheckoutOf",
+          cwd: destinationPath,
+          args,
+          allowNonZeroExit: true,
+          timeoutMs: 10_000,
+        });
+      const topLevel = yield* run(["rev-parse", "--show-toplevel"]);
+      if (topLevel.exitCode !== 0) return false;
+      // A folder below another checkout's root is not that checkout.
+      const [root, destination] = yield* Effect.all([
+        fileSystem.realPath(topLevel.stdout.trim()),
+        fileSystem.realPath(destinationPath),
+      ]);
+      if (root !== destination) return false;
+      // The URLs git fetches from, after any `insteadOf` rewrite.
+      const remotes = yield* run(["remote", "-v"]);
+      if (remotes.exitCode !== 0) return false;
+      return remotes.stdout.split(/\r?\n/).some((line) => {
+        // Partial clones append the promisor filter after the direction.
+        const fetchUrl = /^[^\t]+\t(.+) \(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line)?.[1];
+        return fetchUrl !== undefined && isSameRepositoryRemote(fetchUrl, remoteUrl);
+      });
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const prepareClone = Effect.fn("SourceControlRepositoryService.prepareClone")(function* (
     input: SourceControlCloneRepositoryInput,
+    options?: { readonly acceptExistingCheckout?: boolean },
   ) {
     const preparedDestination = yield* prepareDestination(input.destinationPath);
+    if (preparedDestination.occupied && options?.acceptExistingCheckout !== true) {
+      return yield* destinationNotEmpty();
+    }
     let repository: SourceControlRepositoryInfo | null = null;
     let remoteUrl = input.remoteUrl?.trim() ?? null;
     let provider: SourceControlProviderKind =
@@ -385,11 +450,19 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    if (
+      preparedDestination.occupied &&
+      !(yield* isCheckoutOf(preparedDestination.destinationPath, remoteUrl))
+    ) {
+      return yield* destinationNotEmpty();
+    }
+
     return {
       destinationPath: preparedDestination.destinationPath,
       remoteUrl: redactRemoteUrl(remoteUrl),
       cloneUrl: remoteUrl,
       repository,
+      existingCheckout: preparedDestination.occupied,
     } satisfies SourceControlPreparedClone;
   });
 
@@ -698,8 +771,8 @@ export const make = Effect.gen(function* () {
         mapRepositoryError("lookupRepository", input.provider),
       );
     }),
-    prepareClone: Effect.fnUntraced(function* (input) {
-      return yield* prepareClone(input).pipe(
+    prepareClone: Effect.fnUntraced(function* (input, options) {
+      return yield* prepareClone(input, options).pipe(
         mapRepositoryError(
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),

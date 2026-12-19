@@ -1,5 +1,7 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -27,7 +29,9 @@ vi.mock("../state/projectClones", async () => {
   return { environmentProjectClonesAtom: () => clonesAtom.current };
 });
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
-vi.mock("../state/projects", () => ({ projectEnvironment: {} }));
+vi.mock("../state/projects", () => ({
+  projectEnvironment: { readFile: () => "readFile", writeFile: "writeFile" },
+}));
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
 }));
@@ -88,5 +92,71 @@ describe("addProjectToMachine", () => {
     appAtomRegistry.set(atom, [snapshot("done", "2026-12-09T10:05:00.000Z", 9)]);
 
     await expect(added).resolves.toBe(reusedId);
+  });
+
+  it.each([
+    ["at its subdirectory", false, [{ cwd: "/work/repo/apps/web", relativePath: ".env" }]],
+    [
+      "from the repository root when the target lacks the subdirectory",
+      true,
+      [
+        { cwd: "/work/repo/apps/web", relativePath: ".env" },
+        { cwd: "/work/repo", relativePath: "apps/web/.env" },
+      ],
+    ],
+  ])("copies a nested project's files without overwriting, %s", async (_name, missing, writes) => {
+    const nestedId = ProjectId.make("project-nested");
+    startReply.projectId = nestedId;
+    appAtomRegistry.set(clonesAtom.current!, []);
+    vi.mocked(runAtomCommand).mockClear();
+    if (missing) {
+      vi.mocked(runAtomCommand)
+        .mockImplementationOnce(async () =>
+          AsyncResult.success({ projectId: nestedId, cwd: "/work/repo" }),
+        )
+        .mockImplementationOnce(async () =>
+          AsyncResult.failure(Cause.fail(new Error("Unknown workspace"))),
+        );
+    }
+    vi.mocked(executeAtomQuery).mockResolvedValueOnce(
+      AsyncResult.success({ contents: "TOKEN=1\n", byteLength: 8, truncated: false }) as never,
+    );
+    const added = addProjectToMachine(
+      {
+        source: { environmentId: EnvironmentId.make("source"), cwd: "/src/repo/apps/web" },
+        subdirectory: "apps/web",
+        target: { environmentId: EnvironmentId.make("target"), label: "Target" },
+        projectId: nestedId,
+        title: "web",
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        files: [".env"],
+      },
+      { waitUntilReady: true },
+    );
+    await vi.waitFor(() => expect(vi.mocked(runAtomCommand)).toHaveBeenCalled());
+    appAtomRegistry.set(clonesAtom.current!, [
+      {
+        projectId: nestedId,
+        remoteUrl: "https://github.com/acme/repo.git",
+        destinationPath: "/work/repo",
+        repository: null,
+        phase: "done",
+        stage: "checkout",
+        percent: 100,
+        detail: null,
+        error: null,
+        startedAt: "2026-12-09T11:00:00.000Z",
+        endedAt: "2026-12-09T11:00:00.000Z",
+        sequence: 1,
+      },
+    ]);
+    await added;
+
+    const [start, ...writeCalls] = vi.mocked(runAtomCommand).mock.calls;
+    expect(start?.[2]).toMatchObject({ input: { adoptExistingCheckout: true } });
+    expect(writeCalls.map((call) => call[2])).toMatchObject(
+      writes.map((write) => ({ input: { ...write, overwrite: false } })),
+    );
   });
 });
