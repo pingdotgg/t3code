@@ -1701,10 +1701,20 @@ function replaySavedLine(
           }
         } else if (command === "P" && col < length) {
           plainParts = undefined;
+          let removed = Math.min(length - col, distance);
+          while (index < line.length) {
+            SAVED_CSI.lastIndex = index;
+            const next = SAVED_CSI.exec(line);
+            if (!next || next[2] || next[3] !== "P") break;
+            const nextParams = next[1]!.replaceAll("\0", "");
+            if (!/^[\d;]*$/u.test(nextParams)) break;
+            const [nextFirst] = nextParams.split(";", 2).map(Number);
+            removed = Math.min(length - col, removed + (nextFirst || 1));
+            index = SAVED_CSI.lastIndex;
+          }
           eraseBudget -= length - col + prefixes.size + suffixes.size;
           if (eraseBudget < 0) return undefined;
-          const delEnd = Math.min(length, col + distance);
-          const removed = delEnd - col;
+          const delEnd = col + removed;
           const splitStart = columns[col] === 1;
           clearBoundary(col);
           clearBoundary(delEnd);
