@@ -923,7 +923,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("keeps the CLI sign-in message and allows a manual refresh after signing back in", () =>
+  it.effect("invalidates stale session metadata on quota sign-out and allows a fresh read", () =>
     Effect.gen(function* () {
       let email: string | undefined = "first@example.com";
       let cached: string | undefined;
@@ -938,7 +938,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
                   cliEmail: email,
                   windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 10 }],
                 }
-              : { windows: [], unavailable: { reason: "unsupported", message: "Sign in" } }),
+              : {
+                  signInRequired: true,
+                  windows: [],
+                  unavailable: { reason: "unsupported", message: "Sign in" },
+                }),
           };
         }),
       });
@@ -946,10 +950,18 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.initialize;
       yield* initial;
       const refresh = harness.provider.snapshot.refreshUsage!;
-      const signedOut = yield* harness.nextPublish((s) => !s.auth.email);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const signedOut = yield* harness.nextPublish((s) => !!s.usageLimits?.unavailable);
       email = undefined;
       yield* refresh({ fresh: true });
-      expect((yield* signedOut)?.usageLimits?.unavailable?.message).toBe("Sign in");
+      expect(yield* signedOut).toMatchObject({
+        auth: { status: "unauthenticated" },
+        status: "warning",
+        models: [],
+        workspaceSnapshots: [],
+        supportsTextGeneration: false,
+        usageLimits: { unavailable: { message: "Sign in" } },
+      });
       email = "second@example.com";
       const back = yield* harness.nextPublish(
         (s) => s.auth.email === email && !!s.usageLimits?.windows.length,

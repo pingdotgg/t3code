@@ -185,6 +185,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     })
     .pipe(Effect.ignore);
 
+  const signInRequired = (checkedAt: string) => ({
+    ...makeUnavailableUsageLimits({ checkedAt, reason: "unsupported", message: SIGN_IN_MESSAGE }),
+    // Only personal Google sessions force the same file storage as the quota probe.
+    signInRequired: input.authMethod === "oauth-personal",
+  });
+
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
@@ -197,11 +203,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     // through to the host Keychain or a terminal login.
     if (!token || (token === unified && !(yield* fs.exists(path.join(profile, token))))) {
       lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      return signInRequired(checkedAt);
     }
     const executable = yield* input.executable;
     if (
@@ -270,11 +272,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      return signInRequired(checkedAt);
     }
     // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {

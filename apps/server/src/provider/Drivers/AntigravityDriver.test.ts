@@ -1487,6 +1487,26 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     return next;
   });
 
+  it.effect.skipIf(windowsHost)(
+    "treats a missing profile token as sign-out only for file-backed sessions",
+    () =>
+      Effect.gen(function* () {
+        for (const authMethod of ["oauth-personal", "oauth-business"] as const) {
+          const h = yield* makeHarness({
+            config: { authMethod, gcpProject: "test", gcpLocation: "us-central1" },
+            usageAccess: Effect.succeed(true),
+            usageVersion: "1.6.0",
+          });
+          const snapshot = yield* usageLimitsMatching(h);
+          expect(snapshot.usageLimits?.unavailable?.message).toContain("Sign in");
+          expect(snapshot.auth.status).toBe(
+            authMethod === "oauth-personal" ? "unauthenticated" : "unknown",
+          );
+          yield* h.assertClosed;
+        }
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("does not run agy usage when usage access is denied", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({

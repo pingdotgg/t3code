@@ -245,6 +245,7 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 type AntigravityUsageResult = ServerProviderUsageLimits & {
   /** Present on successful quota reads, even when agy could not identify the account. */
   readonly cliEmail?: string | undefined;
+  readonly signInRequired?: boolean;
 };
 
 interface AntigravityProviderOptions {
@@ -386,6 +387,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
     ),
   );
+  // Enrichment cannot change published limits. A health check publishes them.
+  const publishUsage = Deferred.await(republish).pipe(
+    Effect.flatten,
+    Effect.provideService(PublishingUsage, true),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkIn(scope),
+  );
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
@@ -406,18 +414,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.flatMap((result: AntigravityUsageResult) =>
-          SubscriptionRef.update(metadata, (state) => {
-            const { cliEmail, ...probed } = result;
+        Effect.flatMap((result: AntigravityUsageResult) => {
+          const { cliEmail, signInRequired, ...probed } = result;
+          if (signInRequired) return clearAccountMetadata(probed);
+          return SubscriptionRef.update(metadata, (state) => {
             const { draft } = state;
-            const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
+            const recovering = draft.auth.status === "unauthenticated";
+            const cliRead =
+              "cliEmail" in result && (!recovering || !!draft.usageLimits?.unavailable);
             return {
               ...state,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
               draft: {
                 ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                auth: cliRead
+                  ? { ...(recovering ? initialDraft.auth : draft.auth), email: cliEmail }
+                  : draft.auth,
                 usageLimits: cliRead
                   ? probed
                   : resolveUsageLimitsAfterProbe({
@@ -426,17 +439,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                     }),
               },
             };
-          }),
-        ),
-        // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
-          Deferred.await(republish).pipe(
-            Effect.flatten,
-            Effect.provideService(PublishingUsage, true),
-            Effect.ignoreCause({ log: true }),
-            Effect.forkIn(scope),
-          ),
-        ),
+          });
+        }),
+        Effect.andThen(publishUsage),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
       { onlyIfMissing: true, startImmediately: false },
@@ -771,8 +776,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
-    yield* resetUsage;
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    usageLimits?: ServerProviderUsageLimits,
+  ) {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
@@ -795,23 +801,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           workspaceSnapshots: [],
           supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
           supportsTextGeneration: false,
-          usageLimits: undefined,
+          usageLimits,
         },
       } satisfies AntigravityProviderState,
     ]);
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
-    // Enrichment keeps published limits, so only a health check removes the old account's.
-    yield* Deferred.await(republish).pipe(
-      Effect.flatten,
-      Effect.provideService(PublishingUsage, true),
-      Effect.ignoreCause({ log: true }),
-      Effect.forkIn(scope),
-    );
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
   });
+
+  const signedOut = resetUsage.pipe(
+    Effect.andThen(clearAccountMetadata()),
+    Effect.andThen(publishUsage),
+  );
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
     cwd: string,
@@ -861,7 +865,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (
+          draft.installed &&
+          (draft.auth.status !== "unauthenticated" || draft.usageLimits?.unavailable)
+        )
+          yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
@@ -884,8 +892,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
-    onSignedOut: clearAccountMetadata(),
-    onAuthRequired: clearAccountMetadata(),
+    onSignedOut: signedOut,
+    onAuthRequired: signedOut,
     snapshotForCwd,
   };
 });
