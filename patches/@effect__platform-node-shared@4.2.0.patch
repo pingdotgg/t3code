@@ -32,11 +32,17 @@ index 8d4fbd9ac654d24110de00a3a50ed6b8668f8cb1..cebce918b00077ee7c7505bd80aead6f
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53570e7ed8 100644
+index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..873cc2ed68afa92d1b5190fff024a3411ccfe13b 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
-@@ -103,14 +103,30 @@ const isProcessAlive = (command, childProcess) => {
-     return isUnsignallableProcessGroup(error);
+@@ -100,17 +100,35 @@ const isProcessAlive = (command, childProcess) => {
+     globalThis.process.kill(-childProcess.pid, 0);
+     return true;
+   } catch (error) {
+-    return isUnsignallableProcessGroup(error);
++    // Linux signals zombies, so EPERM there means group signals are denied (a
++    // sandbox) or the member is not ours, and waiting cannot change either.
++    return globalThis.process.platform !== "linux" && isUnsignallableProcessGroup(error);
    }
  };
 -const taskkill = (childProcess, onExit = () => {}) => {
@@ -69,7 +75,7 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
  };
  const spawnDirect = (command, args, options, halfOpen) => {
    const childProcess = NodeChildProcess.spawn(command, args, options);
-@@ -123,7 +139,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
+@@ -123,7 +141,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
  // Returns the function that launches a command. The proxy process layer waits
  // here, interruptibly, for a proxy process that is ready, since the launch
  // itself cannot be interrupted.
@@ -78,7 +84,7 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
    const resolveWorkingDirectory = Effect.fnUntraced(function* (options) {
-@@ -418,7 +434,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+@@ -418,7 +436,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
    const killProcessGroup = (command, childProcess, signal) => {
      if (globalThis.process.platform === "win32") {
        return Effect.callback(resume => {
@@ -87,7 +93,7 @@ index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
-@@ -854,6 +870,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
+@@ -854,6 +872,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
   */
