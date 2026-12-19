@@ -21,6 +21,8 @@ import type { AdfNode } from "./adf.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
+const ATLASSIAN_API_ORIGIN = "https://api.atlassian.com";
+const MAX_GATEWAY_ROUTES = 16;
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
@@ -112,6 +114,8 @@ const ErrorBody = Schema.fromJsonString(
   }),
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
+
+const TenantInfo = Schema.Struct({ cloudId: Schema.String });
 
 interface JiraSite {
   readonly origin: string;
@@ -248,6 +252,30 @@ export class JiraApi extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const host = yield* IssueTrackerHost.IssueTrackerHost;
+  /** Gateway base per site and credential that has answered through it. */
+  const gatewayRoutes = new Map<string, string>();
+
+  /**
+   * Scoped API tokens are refused on the site origin and only work through
+   * api.atlassian.com/ex/jira/<cloudId>. The site's tenant info is public, so no credential goes
+   * with the lookup.
+   */
+  const gatewayBase = Effect.fn("JiraApi.gatewayBase")(function* (origin: string) {
+    const tenant = yield* httpClient
+      .execute(
+        HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
+      )
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(TenantInfo)),
+        Effect.option,
+      );
+    return tenant.pipe(
+      Option.map(({ cloudId }) => cloudId.trim()),
+      Option.filter((cloudId) => /^[a-z0-9-]+$/i.test(cloudId)),
+      Option.map((cloudId) => `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`),
+    );
+  });
 
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
@@ -309,22 +337,39 @@ export const make = Effect.gen(function* () {
       request.credential === undefined
         ? yield* storedSite(operation)
         : yield* toSite(operation, request.credential);
-    const base = HttpClientRequest.make(request.method)(`${site.origin}${request.path}`, {
-      urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
-        value === undefined ? [] : [[key, String(value)] as const],
-      ),
-    }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
     const unreachable = (cause: unknown) =>
       fail(operation, "failed", "Jira could not be reached.", { cause });
-    // The deadline covers the body too: a site can send its headers and then stall.
-    return yield* Effect.gen(function* () {
-      const response = yield* httpClient
+    const executeRequest = (baseUrl: string) => {
+      const base = HttpClientRequest.make(request.method)(`${baseUrl}${request.path}`, {
+        urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
+          value === undefined ? [] : [[key, String(value)] as const],
+        ),
+      }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
+      return httpClient
         .execute(
           request.body === undefined
             ? base
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
         .pipe(Effect.mapError(unreachable));
+    };
+    // The deadline covers the body too: a site can send its headers and then stall.
+    return yield* Effect.gen(function* () {
+      const routeKey = `${site.origin}\n${site.email}\n${site.token}`;
+      const cachedBase = gatewayRoutes.get(routeKey);
+      let response = yield* executeRequest(cachedBase ?? site.origin);
+      if (response.status === 401 && cachedBase !== undefined) {
+        gatewayRoutes.delete(routeKey);
+      } else if (response.status === 401) {
+        const gateway = yield* gatewayBase(site.origin);
+        if (Option.isSome(gateway)) {
+          response = yield* executeRequest(gateway.value);
+          if (response.status >= 200 && response.status < 300) {
+            if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
+            gatewayRoutes.set(routeKey, gateway.value);
+          }
+        }
+      }
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
