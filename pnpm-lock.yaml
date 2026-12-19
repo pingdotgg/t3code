@@ -510,6 +510,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@1password/sdk':
+        specifier: 0.6.0
+        version: 0.6.0
       '@clerk/electron':
         specifier: 0.1.28
         version: 0.1.28(@clerk/electron-passkeys@0.0.3)(electron-store@8.2.0)(electron@44.12.2(supports-color@8.1.1))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -3060,6 +3063,12 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  '@1password/sdk-core@0.6.0':
+    resolution: {integrity: sha512-2I+0iM+J3vbYeFMWnErO6nNImDt5lf+4vzpSIzmvYNb6zMgW+PcKUoUgqy5aDkM905aHgDKEp0DWG3kSBnGJ6g==}
+
+  '@1password/sdk@0.6.0':
+    resolution: {integrity: sha512-DepkV5h/qW0WtZIDrLJkBvbHnu+Fow80k0Ap3OJil+8C72EF7nRtHDmTgv8+HtQgohUf81k7D6MTw7mx9bR8qA==}
 
   '@ai-sdk/gateway@4.0.160':
     resolution: {integrity: sha512-CE5n2rOyNNcxX3Ao2NndCDXGnb7jhikeM581XPkzlIh1U6iOayZAibbcTDNRPdI5cWa5Ei4QNjN4ZuJWmt+IGA==}
@@ -15307,6 +15316,12 @@ snapshots:
   2g@1.0.1(typescript@6.0.3):
     optionalDependencies:
       typescript: 6.0.3
+
+  '@1password/sdk-core@0.6.0': {}
+
+  '@1password/sdk@0.6.0':
+    dependencies:
+      '@1password/sdk-core': 0.6.0
 
   '@ai-sdk/gateway@4.0.160(zod@4.6.7)':
     dependencies:

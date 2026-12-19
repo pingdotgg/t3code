@@ -196,7 +196,29 @@ function makeEnvironmentSessionAtoms<R, E>(
     ).pipe(Atom.withLabel(`environment-session-state-value:${environmentId}`)),
   );
 
+  const localPasswordConnectionAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const auth = get(sessionStateAtom(environmentId));
+      const transport = get(transportSessionAtom(environmentId));
+      const prepared = get(preparedConnectionValueAtom(environmentId));
+      if (
+        auth._tag !== "Success" ||
+        auth.waiting ||
+        transport._tag !== "Success" ||
+        Option.isNone(transport.value) ||
+        Option.isNone(prepared)
+      )
+        return null;
+      return {
+        connection: prepared.value,
+        session: auth.value,
+        generation: transportGeneration(transport.value.value),
+      };
+    }),
+  );
+
   return {
+    localPasswordConnectionAtom,
     initialConfigAtom,
     initialConfigValueAtom,
     preparedConnectionAtom,
@@ -217,4 +239,15 @@ export function createEnvironmentSessionAtoms<R, E>(
   const atoms = makeEnvironmentSessionAtoms(runtime);
   sessionAtomsByRuntime.set(runtime, atoms);
   return atoms;
+}
+
+// A reconnect can reuse an auth session id. Never put the RPC client itself on an answer.
+const generations = new WeakMap<RpcSession, number>();
+let lastGeneration = 0;
+export function transportGeneration(session: RpcSession): number {
+  const existing = generations.get(session);
+  if (existing !== undefined) return existing;
+  const generation = ++lastGeneration;
+  generations.set(session, generation);
+  return generation;
 }

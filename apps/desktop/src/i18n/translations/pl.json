@@ -228,9 +228,17 @@
   "65f3b974446a77d7": "Kopiuj link",
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
+  "447823e7df8a9365": ["wysłać ", ["label"], " do ", ["host"], " (", ["environmentId"], ")"],
   "a99041bf11de0677": "Konfiguracja pulpitu",
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "9836bb67559ddebc": "Otwórz stronę pobierania"
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
+  "9b8f5620896fd67f": "Zalogowano do 1Password CLI na tym Macu.",
+  "4fca9330502054fb": "Nie znaleziono podpisanej wersji 1Password CLI na tym Macu.",
+  "d4c6dc8db29b5b03": "Nie ukończono logowania do 1Password.",
+  "1af25e485cb2566b": "Nie odczytano żadnego elementu sejfu. Aktywna sesja może pominąć Touch ID.",
+  "34ca291a3cbf1026": "Sprawdź aplikację 1Password i integrację CLI w ustawieniach programisty.",
+  "b4e753779cb04982": "Sprawdź 1Password na tym Macu",
+  "e5b0bbe384894d08": "Sprawdź 1Password przy żądaniach poufnych danych"
 }

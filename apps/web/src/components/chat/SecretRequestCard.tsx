@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import {
+  localPasswordPending,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -26,7 +27,7 @@ import {
   type SecretProviderId,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -39,9 +40,19 @@ import {
   MinusIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { flushSync } from "react-dom";
 
+import { environmentThreadStateAtom } from "../../state/threads";
+import { LocalPassword } from "./LocalPassword";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -80,7 +91,13 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingSecretRequestForm
+      key={JSON.stringify([props.environmentId, item.threadId, item.runId, item.id])}
+      environmentId={props.environmentId}
+      item={item}
+    />
+  );
 }
 
 type FillSecret = (value: string) => boolean;
@@ -144,6 +161,51 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
     : NO_SOURCES;
 }
 
+// The same live request can be open on the host Mac and on a paired Mac.
+// Queue the start so React's setup/cleanup probe cannot consume a real prompt.
+export function MacRequestCheck({
+  request,
+  notify,
+}: {
+  readonly request: string;
+  readonly notify: NonNullable<import("@t3tools/contracts").DesktopBridge["passwordCheck"]>;
+}) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tie native sign-in lifetime to this specific pending card.
+  useEffect(() => {
+    let closed = false;
+    let started = false;
+    queueMicrotask(() => {
+      if (closed) return;
+      started = true;
+      void notify({ request, pending: true }).catch(() => {});
+    });
+    return () => {
+      closed = true;
+      if (started) void notify({ request, pending: false }).catch(() => {});
+    };
+  }, [request, notify]);
+  return null;
+}
+
+function LiveMacRequest({
+  environmentId,
+  item,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly item: SecretRequestItem;
+}) {
+  const pending = useAtomValue(environmentThreadStateAtom(environmentId, item.threadId), (result) =>
+    localPasswordPending(item, result),
+  );
+  const notify = window.desktopBridge?.passwordCheck;
+  return pending && notify && item.runId ? (
+    <MacRequestCheck
+      notify={notify}
+      request={JSON.stringify([environmentId, item.threadId, item.runId, item.id])}
+    />
+  ) : null;
+}
+
 function PendingSecretRequestForm(props: {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
@@ -153,6 +215,7 @@ function PendingSecretRequestForm(props: {
   const formId = useId();
   const errorId = useId();
   const privacyId = useId();
+  const registry = useContext(RegistryContext);
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
@@ -206,7 +269,7 @@ function PendingSecretRequestForm(props: {
     };
   }, [requestKey]);
 
-  const send = async (reply: SecretRequestReply) => {
+  const send = async (reply: SecretRequestReply, localGeneration?: number) => {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
@@ -216,16 +279,20 @@ function PendingSecretRequestForm(props: {
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
     setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
-      inFlight.current = false;
-      setSubmitting(false);
-    });
+    const submission = localGeneration === undefined ? input : { ...input, localGeneration };
+    const result = await answer({ environmentId: props.environmentId, input: submission }).finally(
+      () => {
+        inFlight.current = false;
+        setSubmitting(false);
+      },
+    );
     if (result._tag === "Success") {
       setReference("");
       return;
     }
-    setValues(typed);
-    if (!isAtomCommandInterrupted(result)) {
+    if (localGeneration === undefined) setValues(typed);
+    else registry.refresh(environmentThreadStateAtom(props.environmentId, item.threadId));
+    if (localGeneration !== undefined || !isAtomCommandInterrupted(result)) {
       pipe(
         squashAtomCommandFailure(result),
         (failure) => secretRequestFailureMessage(failure, messages),
@@ -390,6 +457,29 @@ function PendingSecretRequestForm(props: {
             </Button>
           </div>
         </div>
+        {import.meta.env.DEV &&
+        window.desktopBridge?.passwordCheck &&
+        !multiple &&
+        !item.delivery ? (
+          <LiveMacRequest environmentId={props.environmentId} item={item} />
+        ) : null}
+        {import.meta.env.DEV &&
+        window.desktopBridge?.localPassword &&
+        !multiple &&
+        !item.delivery &&
+        !submitting &&
+        !source &&
+        !values[""] ? (
+          <LocalPassword
+            environmentId={props.environmentId}
+            item={item}
+            invoke={window.desktopBridge.localPassword}
+            onInterrupted={() => setError(secretRequestFailureMessage(undefined, messages))}
+            onSend={(password, generation) =>
+              void send({ type: "save", values: { "": password } }, generation)
+            }
+          />
+        ) : null}
         {error !== null ? (
           <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
             {error}

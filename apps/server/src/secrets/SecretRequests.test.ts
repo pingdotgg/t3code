@@ -513,6 +513,37 @@ it.effect("a ref only works in the project it was entered for", () =>
   ),
 );
 
+it.effect(
+  "simultaneous answers from two Macs and a phone settle once and preserve only the winning value",
+  () =>
+    withService(({ service, storedValues, dispatched }) =>
+      Effect.gen(function* () {
+        const replies = yield* Effect.forEach(
+          ["fixture-office", "fixture-travel", "fixture-phone"],
+          (secret) =>
+            service.answer({ threadId, turnItemId, answer: { type: "save", secret } }).pipe(
+              Effect.match({
+                onSuccess: () => ({ winner: secret }),
+                onFailure: (error) => ({ rejected: error.reason }),
+              }),
+            ),
+          { concurrency: 3 },
+        );
+        const wins = replies.flatMap((reply) => ("winner" in reply ? [reply.winner] : []));
+        assert.lengthOf(wins, 1);
+        assert.deepEqual(
+          replies.filter((reply) => "rejected" in reply),
+          [{ rejected: "already_answered" }, { rejected: "already_answered" }],
+        );
+        assert.lengthOf(dispatched, 1);
+        assert.notInclude(JSON.stringify(dispatched), "fixture-");
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), wins[0]);
+        assert.deepEqual(yield* storedValues, []);
+      }),
+    ),
+);
+
 it.effect("declining stores nothing, and a request is answered once", () =>
   withService(({ service, storedValues, dispatched }) =>
     Effect.gen(function* () {

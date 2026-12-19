@@ -1,3 +1,5 @@
+export const PASSWORD_CHECK_CHANNEL = "desktop:password-check";
+export const LOCAL_PASSWORD_CHANNEL = "desktop:local-password";
 export const PICK_FOLDER_CHANNEL = "desktop:pick-folder";
 export const TO_LOCAL_BACKEND_PATH_CHANNEL = "desktop:to-local-backend-path";
 export const SET_NOTIFICATION_BADGE_CHANNEL = "desktop:set-notification-badge";

@@ -231,9 +231,17 @@
   "65f3b974446a77d7": "Copiar link",
   "699e785bd8e7ccee": "Copiar endereço de e-mail",
   "7b82ecc522028dbb": "Copiar imagem",
+  "447823e7df8a9365": ["enviar ", ["label"], " para ", ["host"], " (", ["environmentId"], ")"],
   "a99041bf11de0677": "Configuração do desktop",
   "4188ef53a7b02ef1": "Imagens",
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Abrir página de downloads"
+  "9836bb67559ddebc": "Abrir página de downloads",
+  "9b8f5620896fd67f": "A sessão do 1Password CLI está ativa neste Mac.",
+  "4fca9330502054fb": "Não foi encontrada uma versão assinada do 1Password CLI neste Mac.",
+  "d4c6dc8db29b5b03": "O login no 1Password não foi concluído.",
+  "1af25e485cb2566b": "Nenhum item do cofre foi lido. Uma sessão ativa pode dispensar o Touch ID.",
+  "34ca291a3cbf1026": "Confira o app 1Password e a integração da CLI nos ajustes de desenvolvedor.",
+  "b4e753779cb04982": "Verificar o 1Password neste Mac",
+  "e5b0bbe384894d08": "Verificar 1Password ao receber solicitações de segredos"
 }

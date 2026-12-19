@@ -232,9 +232,17 @@
   "65f3b974446a77d7": "Link kopieren",
   "699e785bd8e7ccee": "E-Mail-Adresse kopieren",
   "7b82ecc522028dbb": "Bild kopieren",
+  "447823e7df8a9365": [["label"], " an ", ["host"], " (", ["environmentId"], ") senden"],
   "a99041bf11de0677": "Desktop-Konfiguration",
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
-  "9836bb67559ddebc": "Downloads öffnen"
+  "9836bb67559ddebc": "Downloads öffnen",
+  "9b8f5620896fd67f": "Die 1Password CLI ist auf diesem Mac angemeldet.",
+  "4fca9330502054fb": "Auf diesem Mac wurde keine signierte 1Password CLI gefunden.",
+  "d4c6dc8db29b5b03": "Die Anmeldung bei 1Password wurde nicht abgeschlossen.",
+  "1af25e485cb2566b": "Kein Tresoreintrag wurde gelesen. Bei aktiver Sitzung kann Touch ID entfallen.",
+  "34ca291a3cbf1026": "Prüfe die 1Password-App und die CLI-Integration in den Entwicklereinstellungen.",
+  "b4e753779cb04982": "1Password auf diesem Mac prüfen",
+  "e5b0bbe384894d08": "1Password bei eingehenden Geheimnisanfragen prüfen"
 }

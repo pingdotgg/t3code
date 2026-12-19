@@ -26,6 +26,22 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
+### Answer a remote request from this device
+
+This preview is limited to development builds on Mac and iPhone. It works on a new private, single-value request in the original thread over HTTPS or T3 Connect. File requests and requests with multiple fields use the existing form.
+
+Check the host, environment ID and thread before sending. The host receives the password and may store it. “Send once” applies to this answer. For example, an MCP server can keep using the credential after it consumes the one-use reference. A link in the agent’s explanation doesn’t restrict where the password can be used.
+
+- On a Mac with Touch ID, enable desktop app integration in 1Password. Choose “Link 1Password on this Mac” and enter a label and the account, vault and login item IDs. T3 keeps those identifiers in this Mac’s Keychain for the destination and project. Use “Change login” or “Forget” on a pending card to replace or remove the link. Choose “Send once with Touch ID” to confirm the linked login. T3 asks for Touch ID each time. 1Password may also ask for authorization, which can temporarily cover the whole account. T3 reads only the linked password field.
+- On iPhone, tap “Open 1Password”, copy the password and switch back to T3. Tap Paste, check the destination and tap “Send once”. The password stays on the clipboard until overwritten or cleared. T3 never pastes automatically.
+- To use the iOS password picker instead, enable [1Password AutoFill](https://support.1password.com/ios-autofill/). Tap “Use Password AutoFill” to focus the password field. Tap the key above the keyboard, choose 1Password and select the login. Use Face ID if prompted. Review the masked result and destination before tapping “Send once”. Cancel to return to manual entry. Leaving the thread or backgrounding T3 clears the selection.
+
+AutoFill and the linked Mac login avoid the clipboard. Passwords with leading or trailing whitespace are unsupported. If you lose the connection, check the card’s recorded status before trying again. A saved answer confirms receipt only.
+
+In the Mac development app, enable View > Check 1Password on Incoming Secret Requests on each participating Mac. While the same live request is open on both Macs, each can start its own CLI sign-in check. The check reads no vault item and never submits an answer. A warm session may skip Touch ID. When the host accepts a reply, including one from iPhone, the other cards close and T3 stops its pending checks. 1Password controls dismissal of its own windows. The setting resets on app restart.
+
+For compatible remote tasks, ask the agent to use `request_secret`. Running `op` directly or choosing a server-side reference can still open a prompt on the host. A local answer cannot approve or dismiss that prompt.
+
 ## When you paste API keys
 
 On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older servers paste everything as text.

@@ -1,3 +1,4 @@
+import { transportGeneration } from "./session.ts";
 import {
   errorI18nMessage,
   type MarkedText,
@@ -2161,6 +2162,18 @@ export function createServerEnvironmentAtoms<R, E>(
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secrets:answer-request",
       tag: WS_METHODS.secretsAnswerRequest,
+      execute: Effect.fn("server.answerSecretRequest")(function* (
+        input: EnvironmentRpcInput<typeof WS_METHODS.secretsAnswerRequest> & {
+          readonly localGeneration?: number;
+        },
+      ) {
+        const { localGeneration, ...payload } = input;
+        const session = yield* currentSession();
+        if (localGeneration !== undefined && localGeneration !== transportGeneration(session)) {
+          return yield* Effect.interrupt;
+        }
+        return yield* requestInSession(session, WS_METHODS.secretsAnswerRequest, payload);
+      }),
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>

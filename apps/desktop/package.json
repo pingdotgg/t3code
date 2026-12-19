@@ -11,6 +11,7 @@
     "i18n:generate": "gt generate"
   },
   "dependencies": {
+    "@1password/sdk": "0.6.0",
     "@clerk/electron": "catalog:",
     "@clerk/electron-passkeys": "catalog:",
     "@crowecawcaw/xa11y": "0.15.4",

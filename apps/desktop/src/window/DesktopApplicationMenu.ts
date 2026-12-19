@@ -22,6 +22,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { pickCustomFrontend } from "./DesktopFrontendPicker.ts";
+import { checkOnePassword, requestChecks } from "./OnePasswordCheck.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
@@ -212,6 +213,37 @@ export const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
   const runSync = Effect.runSyncWith(context);
 
+  let checking = false;
+  const checkLocalCli = Effect.gen(function* () {
+    if (checking || frontend.current() !== undefined) return;
+    checking = true;
+    yield* Effect.gen(function* () {
+      const dialog = yield* ElectronDialog.ElectronDialog;
+      const result = yield* Effect.promise(() => checkOnePassword());
+      yield* dialog.showMessageBox({
+        type: result === "connected" ? "info" : "warning",
+        title: "1Password CLI",
+        message:
+          result === "connected"
+            ? m(msg("1Password CLI is signed in on this Mac."))
+            : result === "missing"
+              ? m(msg("Couldn’t find a signed 1Password CLI on this Mac."))
+              : m(msg("1Password sign-in didn’t finish.")),
+        detail:
+          result === "connected"
+            ? m(msg("No vault item was read. An existing session can skip Touch ID."))
+            : m(msg("Check the 1Password app and its CLI integration in Developer settings.")),
+        buttons: [m(msg("OK"))],
+      });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          checking = false;
+        }),
+      ),
+    );
+  });
+
   const runMenuEffect = <E>(
     action: string,
     effect: Effect.Effect<void, E, DesktopApplicationMenuRuntimeServices>,
@@ -367,6 +399,20 @@ export const make = Effect.gen(function* () {
       {
         label: m(msg({ context: "menu bar title" })`View`),
         submenu: [
+          ...(environment.platform === "darwin" && environment.isDevelopment && !active
+            ? [
+                {
+                  label: m(msg("Check 1Password on This Mac")),
+                  click: () => runMenuEffect("check-local-1password", checkLocalCli),
+                },
+                {
+                  label: m(msg("Check 1Password on Incoming Secret Requests")),
+                  type: "checkbox" as const,
+                  checked: requestChecks.enabled,
+                  click: (item: Electron.MenuItem) => requestChecks.enable(item.checked),
+                },
+              ]
+            : []),
           /* Native reload/DevTools/zoom roles target focused guests; these commands must target the app. */
           {
             label: m(msg("Reload")),

@@ -1128,7 +1128,42 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+const localId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9]{26}$/));
+export const DesktopLogin = Schema.Struct({
+  label: Schema.String.check(Schema.isPattern(/^[\p{L}\p{N} ._@-]{1,48}$/u)),
+  account: localId,
+  vault: localId,
+  item: localId,
+});
+export const DesktopPasswordAction = Schema.Struct({
+  scope: Schema.Struct({
+    host: Schema.String.check(Schema.isPattern(/^[a-z0-9.:[\]-]{1,260}$/i)),
+    route: Schema.Literals(["HTTPS", "T3 Connect"]),
+    environmentId: TrimmedNonEmptyString,
+    projectId: TrimmedNonEmptyString,
+  }),
+  action: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("status") }),
+    Schema.Struct({ type: Schema.Literal("link"), login: DesktopLogin }),
+    Schema.Struct({ type: Schema.Literal("forget") }),
+    Schema.Struct({ type: Schema.Literal("send"), revision: Schema.String }),
+  ]),
+});
+export type DesktopPasswordAction = typeof DesktopPasswordAction.Type;
+export const DesktopPasswordResult = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("linked"), label: Schema.String, revision: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("filled"), value: Schema.String }),
+  Schema.Struct({ type: Schema.Literals(["empty", "cancelled", "unavailable"]) }),
+]);
+export type DesktopPasswordResult = typeof DesktopPasswordResult.Type;
+
+export const DesktopPasswordCheck = Schema.Struct({
+  request: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)),
+  pending: Schema.Boolean,
+});
 export interface DesktopBridge {
+  passwordCheck?: (input: typeof DesktopPasswordCheck.Type) => Promise<void>;
+  localPassword?: (input: DesktopPasswordAction) => Promise<DesktopPasswordResult>;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;
