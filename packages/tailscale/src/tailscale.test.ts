@@ -394,13 +394,18 @@ describe("tailscale", () => {
     readonly serveStatusDelay?: Duration.Input;
     readonly stallOnShutdown?: "status" | "off";
   }) => {
-    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const state = {
+      currentRoot: null as string | null,
+      statusJson: tailscaleStatusJson,
+      serveStatusCalls: 0,
+      serveBgCalls: 0,
+    };
     const layer = Layer.mergeAll(
       layerSpawner(
         ChildProcessSpawner.make((command) => {
           const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
           if (args[0] === "status") {
-            return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+            return Effect.succeed(mockHandle({ stdout: state.statusJson }));
           }
           if (args[1] === "status") {
             state.serveStatusCalls += 1;
@@ -496,6 +501,31 @@ describe("tailscale", () => {
       yield* Scope.close(scope, Exit.void);
       assert.isNull(state.currentRoot);
     }),
+  );
+
+  it.effect(
+    "backs off while tailnet HTTPS is disabled and resumes normal repairs once enabled",
+    () =>
+      Effect.gen(function* () {
+        const { state, layer } = layerEmptyServePort({});
+        state.statusJson = '{"BackendState":"Running","Self":{"CapMap":{"funnel":null}}}';
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Effect.provide(layer),
+        );
+        assert.isFalse(published);
+        yield* TestClock.adjust("19 minutes");
+        assert.equal(state.serveStatusCalls, 2);
+        assert.equal(state.serveBgCalls, 0);
+
+        state.statusJson = '{"BackendState":"Starting","Self":{"CapMap":{"funnel":null}}}';
+        yield* TestClock.adjust("1 minute");
+        state.statusJson = '{"BackendState":"Running","Self":{"CapMap":{"https":null}}}';
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+        state.currentRoot = null;
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      }),
   );
 
   it.effect("manageTailscaleServe retries after a transient startup configure failure", () =>
