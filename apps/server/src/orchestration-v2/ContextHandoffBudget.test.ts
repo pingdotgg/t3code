@@ -329,6 +329,23 @@ describe("handoff budget", () => {
     });
   });
 
+  it("keeps the latest reply ahead of the first instruction when both cannot fit", () => {
+    const selected = selectHistory({
+      coverage: handoff.history!.coverage,
+      budget: 64_000,
+      messages: [
+        message("item:brief", "user", "b".repeat(35_000)),
+        message("item:ack", "assistant", "Understood."),
+        message("item:ask", "user", "compare the two options"),
+        message("item:comparison", "assistant", "c".repeat(35_000)),
+      ],
+    });
+    assert.deepEqual(
+      selected.messages.map((item) => item.itemId),
+      ["item:ack", "item:ask", "item:comparison"].map((id) => TurnItemId.make(id)),
+    );
+  });
+
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
@@ -830,6 +847,14 @@ describe("handoff delivery", () => {
             ...handoff,
             history: {
               ...handoff.history!,
+              coverage: handoffCoverage({
+                threadId,
+                coveredRunOrdinals: { from: 1, to: 2 },
+                items: [{ id: "item:ask" }, { id: "item:reply" }],
+                activeBackgroundTasks: [
+                  { taskId: "mon-1", kind: "monitor", description: "watch /compact output" },
+                ],
+              }),
               messages: [
                 message("item:ask", "user", `Reply with exactly: ${line}`),
                 message("item:reply", "assistant", line),
@@ -843,7 +868,97 @@ describe("handoff delivery", () => {
         persist: () => Effect.void,
       });
       assert.include(result.context, "Agent teams");
-      assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
+      assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork|compact)\b/u);
     }),
+  );
+
+  // regression: #59116 active background commands must not be evicted by budget pressure or coverage compaction.
+  it.effect(
+    "pins active command items under budget pressure and keeps active tasks across coverage compaction",
+    () =>
+      Effect.gen(function* () {
+        const filler = "x".repeat(1_800);
+        const selected = selectHistory({
+          coverage: handoff.history!.coverage,
+          budget: 3_000,
+          messages: [
+            message("item:u1", "user", "Start server"),
+            {
+              ...message("item:bg-server", "assistant", "Command: python3 -m http.server 18765"),
+              status: "running",
+              kind: "command_execution",
+            },
+            {
+              ...message("item:git-status", "assistant", "Command: git status\nExit code: 0\n"),
+              status: "completed",
+              kind: "command_execution",
+            },
+            message("item:u3", "user", "Continue"),
+            message("item:a3", "assistant", filler),
+          ],
+        });
+        assert.include(
+          selected.messages.map((item) => item.itemId),
+          TurnItemId.make("item:bg-server"),
+        );
+        assert.notInclude(selected.omittedItemIds, TurnItemId.make("item:bg-server"));
+
+        const tasks = Array.from({ length: 10 }, (_, index) => ({
+          taskId: `bg-${index}`,
+          kind: "monitor" as const,
+          description: `watch build ${index}`,
+        }));
+        const coverage = handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 5 },
+          items: [{ id: "item:u1" }, { id: "item:bg-server" }],
+          activeBackgroundTasks: tasks,
+        });
+        const compacted = yield* deliverContextHandoffs({
+          handoffs: [
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-1"),
+              history: { ...handoff.history!, coverage: `${coverage}\n${"r".repeat(1_500)}` },
+            },
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-2"),
+              history: { ...handoff.history!, coverage },
+            },
+          ],
+          providerThread,
+          budget: 4_096,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.include(compacted.context, "detailed coverage references omitted");
+        assert.include(compacted.context, "Active background tasks still running");
+        assert.include(compacted.context, "task=bg-0");
+
+        const singleMonitor = handoffCoverage({
+          threadId,
+          coveredRunOrdinals: { from: 1, to: 5 },
+          items: [{ id: "item:u1" }],
+          activeBackgroundTasks: [
+            { taskId: "bg-monitor", kind: "monitor", description: "watch build logs" },
+          ],
+        });
+        const tight = yield* deliverContextHandoffs({
+          handoffs: [
+            {
+              ...handoff,
+              id: ContextHandoffId.make("handoff:bg-tight"),
+              history: { ...handoff.history!, coverage: `${"r".repeat(1_500)}\n${singleMonitor}` },
+            },
+          ],
+          providerThread,
+          budget: 1_600,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.include(tight.context, "detailed coverage references omitted");
+        assert.include(tight.context, "task=bg-monitor");
+      }),
   );
 });

@@ -2209,6 +2209,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getProviderSwitchHistory(threadId, runIds)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  const readActiveBackgroundTasksForHandoff = Effect.fn(
+    "Orchestrator.readActiveBackgroundTasksForHandoff",
+  )(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "providerThreads">,
+    latestRun: OrchestrationV2Run | undefined,
+  ) {
+    const turnItems = yield* projectionStore
+      .getActiveBackgroundTurnItems(projection.thread.id)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+        ),
+      );
+    // Restart handoffs run while the replaced run is still marked "running". Its own items are
+    // foreground work the interrupt ends, so only earlier runs' work and provider-reported tasks
+    // are listed, and the run counts as interrupted to pass the settled-run gate.
+    const replacing = latestRun?.status === "running";
+    return derivePendingBackgroundWork({
+      latestRun:
+        latestRun === undefined
+          ? null
+          : replacing
+            ? { ...latestRun, status: "interrupted" as const }
+            : latestRun,
+      providerThreads: projection.providerThreads,
+      turnItems: replacing ? turnItems.filter((item) => item.runId !== latestRun.id) : turnItems,
+      activeProviderThreadId: null,
+      hasActiveRun: false,
+      runs: projection.runs,
+      pullRequests: projection.thread.pullRequests,
+    });
+  });
+
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
       .getHandoffItems(threadId, runIds)
@@ -3393,6 +3426,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         coveredRuns.map((run) => run.id),
                       )),
                 ],
+                activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(
+                  projection,
+                  latestHandoffRun,
+                ),
                 createdAt: now,
               })
               .pipe(
@@ -8017,6 +8054,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
+          activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(
+            input.projection,
+            targetRun,
+          ),
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -10666,6 +10707,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
+              activeBackgroundTasks: yield* readActiveBackgroundTasksForHandoff(
+                projection,
+                latestHandoffRun,
+              ),
               createdAt: now,
             })
             .pipe(
