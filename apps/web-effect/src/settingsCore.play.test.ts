@@ -804,6 +804,24 @@ it.effect("General's Language row switches the app's language live", () =>
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings/general" }))),
 );
 
+it.effect(
+  "settings says Loading, not Reconnect, while the scope's machine connects, as apps/web (#59909)",
+  () =>
+    Effect.gen(function* () {
+      const other = EnvironmentId.make("env-other");
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("beta"),
+        scope: other,
+        environments: [
+          { environmentId: T3ServerFixtures.memoryEnvironmentId, label: "Local", primary: true },
+          { environmentId: other, label: "Other", primary: false, offline: true, connecting: true },
+        ],
+      });
+      yield* play.expect(Locator.text("Loading…")).toExist();
+      yield* play.expect(Locator.text("Reconnect Other to change its settings.")).toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("a server setting saves on the machine the scope picker chose", () => {
   const other = EnvironmentId.make("env-other");
   const environments = [
