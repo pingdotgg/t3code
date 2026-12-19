@@ -759,12 +759,11 @@ class Terminal {
       case "G":
       case "`":
         return this.moveTo(this.row, count - 1);
+      case "I":
+        return this.moveTo(this.row, nextTabStop(this.col, count));
       case "Z":
         // Backtab from an exact stop moves to the preceding stop.
-        return this.moveTo(
-          this.row,
-          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
-        );
+        return this.moveTo(this.row, (Math.ceil(this.col / TAB_WIDTH) - count) * TAB_WIDTH);
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":
@@ -1456,7 +1455,11 @@ export function terminalOutputCollapseRedraws(text: string): string {
 const SAVED_CSI = /(?:\u001b\0*\[|\u009b)([0-?\0]*)([ -/][ -/\0]*)?([@-~])/uy;
 const SAVED_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
-const SAVED_TAB_WIDTH = 8;
+const TAB_WIDTH = 8;
+
+function nextTabStop(col: number, count: number): number {
+  return (Math.floor(col / TAB_WIDTH) + count) * TAB_WIDTH;
+}
 
 function savedStringTerminator(text: string, start: number, osc: boolean) {
   const end = osc ? SAVED_OSC_END : SAVED_STRING_END;
@@ -1512,7 +1515,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
 
 function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undefined {
   const replayEdits = mode === "edits";
-  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
+  const columnLimit = line.length + (line.split("\t").length - 1) * (TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1530,7 +1533,8 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
   // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
-  let repeatBudget = Math.max(256, 4 * line.length);
+  const expansionLimit = Math.max(256, 4 * line.length);
+  let repeatBudget = expansionLimit;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1689,9 +1693,18 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if (command === "Z") {
+        else if (command === "I") {
+          // Like other saved cursor moves, reach existing cells but bound padding on short lines.
+          plainParts = undefined;
+          moveTo(
+            Math.min(
+              nextTabStop(col, distance),
+              Math.max(length, col, columnLimit, expansionLimit),
+            ),
+          );
+        } else if (command === "Z") {
           // Backtab from an exact stop moves to the preceding stop.
-          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          const next = Math.max(0, (Math.ceil(col / TAB_WIDTH) - distance) * TAB_WIDTH);
           if (next !== col) {
             plainParts = undefined;
             moveTo(next);
@@ -1741,7 +1754,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
     }
     index += point > 0xffff ? 2 : 1;
     if (point === 0x09) {
-      moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
+      moveTo(nextTabStop(col, 1));
       continue;
     }
     if (point < 0x20) {

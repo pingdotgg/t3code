@@ -20,6 +20,8 @@ it.each([
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
+  ["lint:   FAIL\r\u001b[IPASS", "lint:   PASS"],
+  ["\u001b[10IX", " ".repeat(80) + "X"],
   ["task: ready\r\u001b[6C\u001b[2@✓ ", "task: ✓ ready"],
   ["ready\r\u001b[2@✓ ", "✓ ready"],
   ["\u001b[1mbold\u001b(B\u001b[m text\n", "bold text\n"],
@@ -56,4 +58,10 @@ it("bounds cursor padding across many short notebook lines", () => {
       .split("\n")
       .map((line) => line.trimStart()),
   ).toEqual(Array.from({ length: 200 }, () => ["b", "c"]).flat());
+});
+
+it("bounds padding from a large forward tab count in a saved notebook", () => {
+  const output = notebookStreamText("\u001b[999999Iend");
+  expect(output.trimStart()).toBe("end");
+  expect(output.length).toBeLessThan(300);
 });

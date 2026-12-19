@@ -429,13 +429,40 @@ describe("DocumentText", () => {
         JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
       );
       const previous = path + "-v4.txt";
-      const current = path + "-v5.txt";
+      const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
       const expected =
         "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(attachmentStoragePaths(path)).toContain(previous);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refreshes notebook text whose ANSI tab overwrote the status label", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "status.ipynb");
+      const outputs = [
+        { output_type: "stream", name: "stdout", text: "lint:   FAIL\r\u001b[IPASS" },
+      ];
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({ cells: [{ cell_type: "code", source: "", outputs }] }),
+      );
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(
+        "Output:\nlint:   PASS",
+      );
+      const previous = path + "-v5.txt";
+      NodeFS.writeFileSync(previous, "Output:\nPASS:   FAIL");
+      const current = yield* documents.ensure(path);
+      expect(current).toBe(extractedTextPath(path));
+      expect(current).not.toBe(previous);
+      expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toContain(
+        "Output:\nlint:   PASS",
+      );
       expect(attachmentStoragePaths(path)).toContain(previous);
     }).pipe(Effect.provide(layer)),
   );

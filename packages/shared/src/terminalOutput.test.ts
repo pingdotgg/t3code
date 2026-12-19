@@ -41,6 +41,20 @@ describe("appendTerminalOutput", () => {
     expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
   });
 
+  it("redraws at the forward tab stop without overwriting the label", () => {
+    // `tput -T ansi ht` emits CSI I, not a literal tab.
+    const first = "lint:   FAIL\r\u001b[";
+    expect(feed([first, "IPASS"]).text).toBe("lint:   PASS");
+    for (const [line, expected] of [
+      ["0123456789abcdefghij\r\u001b[2IX", "0123456789abcdefXhij"],
+      ["12345678\u001b[0IX", "12345678        X"],
+      ["A\u009bIX", "A       X"],
+    ] as const) {
+      expect(feed([line]).text).toBe(expected);
+      expect(terminalOutputReplayLineEdits(line)).toBe(expected);
+    }
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
