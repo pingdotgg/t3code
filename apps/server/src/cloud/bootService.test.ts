@@ -1199,7 +1199,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
   // regression: #60378
   it.effect("stops a Windows launcher that outlived its task by ending its console host", () =>
     Effect.gen(function* () {
-      const { service, invocations, control } = yield* makeHarness("win32");
+      const { service, invocations, control, fs } = yield* makeHarness("win32");
       const plan = yield* service.install();
       const action = /<Command>([^<]*)<\/Command>\s*<Arguments>([^<]*)<\/Arguments>/.exec(
         control.task?.xml ?? "",
@@ -1208,6 +1208,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
       const consoleHost = `"${unescape(action?.[1] ?? "")}" ${unescape(action?.[2] ?? "")}`;
       const home = `"${plan.baseDir}"`;
+      const linkedBaseDir = `${plan.baseDir}-link`;
+      yield* fs.symlink(plan.baseDir, linkedBaseDir);
       expect(consoleHost).toContain(`"__service-launcher" "--base-dir" ${home}`);
       const orphan = () => {
         const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
@@ -1232,7 +1234,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         {
           pid: 4200,
           startTicks: "639333013382429690",
-          commandLine: consoleHost.replace(home, `"${plan.baseDir}2"`),
+          commandLine: consoleHost.replaceAll(plan.baseDir, `${plan.baseDir}2`),
         },
         {
           pid: 4300,
@@ -1244,17 +1246,29 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           startTicks: "639333013382429710",
           commandLine: consoleHost.replace(/--headless "[^"]*"/, '--headless "C:\\tools\\log.exe"'),
         },
+        // Started through a link to the home the unit names, such as a junction.
+        {
+          pid: 4500,
+          startTicks: "639333013382429720",
+          commandLine: consoleHost.replaceAll(plan.baseDir, linkedBaseDir),
+        },
       ];
 
       orphan();
       yield* service.install();
-      expect(ended()).toEqual([[4100, "639333013382429680"]]);
+      expect(ended()).toEqual([
+        [4100, "639333013382429680"],
+        [4500, "639333013382429720"],
+      ]);
       expect(control.task).toMatchObject({ enabled: true });
 
       // A repair stops the orphan, then registers the deleted task again to start it.
       orphan();
       expect(yield* service.withStopped(Effect.succeed("repaired"))).toBe("repaired");
-      expect(ended()).toEqual([[4100, "639333013382429680"]]);
+      expect(ended()).toEqual([
+        [4100, "639333013382429680"],
+        [4500, "639333013382429720"],
+      ]);
       expect(control.task).toMatchObject({ enabled: true });
       expect(invocations.at(-1)?.args).toEqual(["/Run", "/TN", "t3code-PC-theo"]);
 

@@ -100,27 +100,22 @@ const LIST_CONSOLE_HOSTS =
 
 type ListedProcess = readonly [pid: string, startTicks: string];
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/**
- * The console hosts in a `LIST_CONSOLE_HOSTS` listing that a task started to run a pinned runtime
- * from `versionsDir` as the launcher for `baseDir`.
- */
-function launcherConsoleHosts(
-  listing: string,
-  home: { readonly baseDir: string; readonly versionsDir: string },
-): ReadonlyArray<ListedProcess> {
-  // Windows paths ignore case, and a unit rewritten while its launcher runs may spell them anew.
-  const launcher = new RegExp(
-    `--headless "${escapeRegExp(home.versionsDir)}[\\\\/][^"\\\\/]+[\\\\/]t3\\.exe" "__service-launcher" "--base-dir" ${escapeRegExp(quoteWindowsArgument(home.baseDir))}( |$)`,
-    "i",
-  );
-  return listing.split(/\r?\n/).flatMap((line): ReadonlyArray<ListedProcess> => {
-    const host = /^(\d+) (\d+) (.*)$/.exec(line);
-    return host?.[1] !== undefined && host[2] !== undefined && launcher.test(host[3] ?? "")
-      ? [[host[1], host[2]]]
-      : [];
-  });
+/** A `LIST_CONSOLE_HOSTS` line for a console host a task started to run a launcher, as rendered. */
+function parseLauncherConsoleHost(line: string) {
+  const [, pid, startTicks, program, baseDir] =
+    /^(\d+) (\d+) .*--headless "([^"]+)" "__service-launcher" "--base-dir" "([^"]+)"(?: |$)/.exec(
+      line,
+    ) ?? [];
+  return pid === undefined ||
+    startTicks === undefined ||
+    program === undefined ||
+    baseDir === undefined
+    ? undefined
+    : {
+        process: [pid, startTicks] as const satisfies ListedProcess,
+        program,
+        baseDir: baseDir.replace(/(\\+)$/, (slashes) => slashes.slice(slashes.length / 2)),
+      };
 }
 
 /** Ends each process unless its PID now names a newer one, holding a handle from check to kill. */
@@ -1093,6 +1088,38 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       args: ["-NoProfile", "-NonInteractive", "-Command", script],
       timeout: Duration.seconds(10),
     });
+  /** Whether `program` is a pinned runtime of `baseDir`, as the task runs its launcher. */
+  const runsPinnedRuntime = (program: string, baseDir: string) => {
+    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir).toLowerCase();
+    const lowerProgram = program.toLowerCase();
+    return (
+      lowerProgram.startsWith(versionsDir) &&
+      /^[\\/][^\\/]+[\\/]t3\.exe$/.test(lowerProgram.slice(versionsDir.length))
+    );
+  };
+  /**
+   * The console hosts in a `LIST_CONSOLE_HOSTS` listing that run `baseDir`'s launcher. Windows paths
+   * ignore case, and the launcher may have started through another spelling of the home, such as a
+   * junction, than the unit now names.
+   */
+  const launcherConsoleHosts = Effect.fn("cloud.boot_service.launcher_console_hosts")(function* (
+    listing: string,
+    baseDir: string,
+  ) {
+    const home = (yield* canonicalPath(baseDir)).toLowerCase();
+    const hosts: Array<ListedProcess> = [];
+    for (const line of listing.split(/\r?\n/)) {
+      const host = parseLauncherConsoleHost(line);
+      if (host === undefined || !runsPinnedRuntime(host.program, host.baseDir)) continue;
+      if (
+        host.baseDir.toLowerCase() === baseDir.toLowerCase() ||
+        (yield* canonicalPath(host.baseDir)).toLowerCase() === home
+      ) {
+        hosts.push(host.process);
+      }
+    }
+    return hosts;
+  });
   /**
    * A task deleted while its launcher ran no longer reaches that launcher, so `/End` leaves it
    * holding the lock. Ending its console host is what `/End` would have done.
@@ -1101,10 +1128,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     function* (baseDir: string) {
       const listed = yield* runPowerShell(LIST_CONSOLE_HOSTS);
       if (listed.code !== 0) return;
-      const hosts = launcherConsoleHosts(listed.stdout, {
-        baseDir,
-        versionsDir: pinnedRuntimeVersionsDir(path, baseDir),
-      });
+      const hosts = yield* launcherConsoleHosts(listed.stdout, baseDir);
       if (hosts.length > 0) yield* runPowerShell(endListedProcesses(hosts));
     },
     Effect.ignore(),
