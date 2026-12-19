@@ -1522,6 +1522,7 @@ describe("ThreadContinuityService", () => {
           ...DEFAULT_THREAD_CONTINUITY_CONFIG,
           mode: "pilot",
           maxCostUsdPerObjective: 10,
+          allowIsolatedWorktreeEdits: true,
         },
       });
       return Effect.gen(function* () {
