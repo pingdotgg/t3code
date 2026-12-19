@@ -691,6 +691,23 @@ function processIdentityKey(process: AcpPosixProcessIdentity): string {
   return `${process.pid}:${process.startTime}`;
 }
 
+function processDepthUncached(
+  process: AcpPosixProcessIdentity,
+  ledgerByPid: ReadonlyMap<number, AcpOwnedPosixProcess>,
+): number {
+  let depth = 0;
+  let current = process;
+  const seen = new Set<number>();
+  while (!seen.has(current.pid)) {
+    seen.add(current.pid);
+    const parent = ledgerByPid.get(current.ppid);
+    if (parent === undefined) break;
+    depth += 1;
+    current = parent;
+  }
+  return depth;
+}
+
 function processDepth(
   process: AcpPosixProcessIdentity,
   ledgerByPid: ReadonlyMap<number, AcpOwnedPosixProcess>,
@@ -889,12 +906,19 @@ export function terminatePosixOwnedProcessTree(input: {
     );
     const depthByPid = new Map<number, number>();
     const sortPending = () => {
+      let staleDepths: Map<AcpOwnedPosixProcess, number> | undefined;
       for (const candidate of pending) {
-        processDepth(candidate, ledgerByPid, depthByPid);
+        const canonical = ledgerByPid.get(candidate.pid);
+        if (canonical !== undefined && canonical.ppid !== candidate.ppid) {
+          staleDepths ??= new Map();
+          staleDepths.set(candidate, processDepthUncached(candidate, ledgerByPid));
+        } else {
+          processDepth(candidate, ledgerByPid, depthByPid);
+        }
       }
-      pending.sort(
-        (left, right) => (depthByPid.get(left.pid) ?? 0) - (depthByPid.get(right.pid) ?? 0),
-      );
+      const depthOf = (candidate: AcpOwnedPosixProcess) =>
+        staleDepths?.get(candidate) ?? depthByPid.get(candidate.pid) ?? 0;
+      pending.sort((left, right) => depthOf(left) - depthOf(right));
     };
     let pending = [...ledger.values()].filter(
       (candidate) =>
