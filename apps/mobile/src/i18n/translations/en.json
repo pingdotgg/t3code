@@ -14311,5 +14311,18 @@
   "1200e62a6d540c14": [["hop"], " · Not checked"],
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
-  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
+  "ea79a9bdaf3f211e": "Time windows are not available here",
+  "29ecaa2baf37cf85": [
+    "This environment runs an older ",
+    ["product"],
+    ". Update it to limit an interval to set hours."
+  ],
+  "aed61c41843cc2e8": "Only between set hours",
+  "90104df04a305917": "Only between set hours",
+  "2ee6dd1a3367c86d": "From",
+  "2f6ae2fcafd5cf8f": "To",
+  "dc7d7686181f8cee": "End must be after start.",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "2544586934d398e4": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

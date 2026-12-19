@@ -14593,5 +14593,18 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "ea79a9bdaf3f211e": "Les plages horaires ne sont pas disponibles ici",
+  "29ecaa2baf37cf85": [
+    "Cet environnement exécute une ancienne version de ",
+    ["product"],
+    ". Mettez-le à jour pour limiter un intervalle à certaines heures."
+  ],
+  "aed61c41843cc2e8": "Seulement à certaines heures",
+  "90104df04a305917": "Seulement à certaines heures",
+  "2ee6dd1a3367c86d": "De",
+  "2f6ae2fcafd5cf8f": "À",
+  "dc7d7686181f8cee": "La fin doit être après le début.",
+  "e07b6233a5cd85ce": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "2544586934d398e4": [["interval"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

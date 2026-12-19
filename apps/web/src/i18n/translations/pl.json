@@ -25459,5 +25459,19 @@
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
-  "8077d6efcae6cf94": "Wczytywanie zgłoszeń"
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "ea79a9bdaf3f211e": "Okna czasowe nie są tutaj dostępne",
+  "350d45b2f5665f4a": "To środowisko uruchamia starszy T3 Code. Zaktualizuj go, aby ograniczyć interwał do wybranych godzin.",
+  "e08770fb8b445af3": "Okno czasowe",
+  "b469e026959b797f": "Uruchamiaj tylko między tymi godzinami w wybrane dni.",
+  "c5aa4f2f520896b3": "Od",
+  "2948deb38f27a614": "do",
+  "9cb25f85b72e8dcf": "codziennie",
+  "3a38300b49708382": "w dni robocze",
+  "a059de8e68c36ebb": "Nieprawidłowe okno czasowe",
+  "a2f7b8d400f9345e": "Wpisz godzinę rozpoczęcia i zakończenia.",
+  "6658b7af9942d482": "Koniec musi być po początku.",
+  "3837bda636c984a9": "Wybierz co najmniej jeden dzień.",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]]
 }

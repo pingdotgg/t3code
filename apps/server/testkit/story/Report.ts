@@ -60,6 +60,8 @@ export const describeStep = (step: Step): string => {
       return "resumeQueuedRuns";
     case "Advance":
       return `+${typeof step.by === "string" ? step.by : String(step.by)}`;
+    case "ScheduledTask":
+      return `scheduled task ${step.taskId}`;
     case "Reconcile":
       return step.abortInFlightCalls ? `${step.trigger} (abort in-flight calls)` : step.trigger;
   }

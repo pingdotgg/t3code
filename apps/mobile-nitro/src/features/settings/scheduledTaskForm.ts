@@ -28,6 +28,10 @@ export type ScheduleDraft = WebhookDedupeDraft & {
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
+  /** A saved time window. This editor cannot change one, so a save keeps it. */
+  readonly intervalWindow?: NonNullable<
+    Extract<ScheduledTask["schedule"], { type: "interval" }>["window"]
+  >;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
@@ -67,6 +71,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         ...DEFAULT_SCHEDULE,
         mode: "interval",
         intervalMinutes: String(Math.max(1, task.schedule.everyMs / 60_000)),
+        ...(task.schedule.window === undefined ? {} : { intervalWindow: task.schedule.window }),
       };
     case "webhook":
       return {
@@ -145,7 +150,10 @@ export function scheduleFromDraft(
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
-    return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
+    if (!(minutes >= 1 && Number.isSafeInteger(everyMs))) return null;
+    return draft.intervalWindow === undefined
+      ? { type: "interval", everyMs }
+      : { type: "interval", everyMs, window: draft.intervalWindow };
   }
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (
