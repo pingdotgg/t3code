@@ -1101,6 +1101,24 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
+it.effect("refuses a review edit on a host that cannot make one, or to an empty body", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const edit = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const unsupported = yield* Effect.flip(
+      service.updateReview({ ...edit, reviewId: "PRR_1", body: "Fixed." }),
+    );
+    assert.include(unsupported.message, "cannot edit a submitted review");
+    const blank = yield* Effect.flip(
+      service.updateReview({ ...edit, reviewId: "PRR_1", body: " \n" }),
+    );
+    assert.include(blank.message, "cannot be empty");
+  }),
+);
+
 it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
   Effect.gen(function* () {
     const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";

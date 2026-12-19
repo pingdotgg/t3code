@@ -943,6 +943,14 @@ export const PullRequestCommentUpdateInput = Schema.Struct({
 });
 export type PullRequestCommentUpdateInput = typeof PullRequestCommentUpdateInput.Type;
 
+/** Rewrites a submitted review's summary; its verdict and line comments stay as they are. */
+export const PullRequestReviewUpdateInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  reviewId: TrimmedNonEmptyString,
+  body: CommentBody,
+});
+export type PullRequestReviewUpdateInput = typeof PullRequestReviewUpdateInput.Type;
+
 export const PullRequestReviewPosition = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("added"),

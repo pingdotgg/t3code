@@ -1673,6 +1673,24 @@ const make = Effect.gen(function* () {
         return identityOf(target);
       }),
     ),
+    pull_request_review_update: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const { target, ref } = yield* locate(input);
+        const review = yield* pullRequests
+          .updateReview({ ...ref, reviewId: input.reviewId, body: input.body })
+          .pipe(Effect.mapError(forgeFailure));
+        return {
+          ...identityOf(target),
+          review: {
+            id: review.id,
+            url: review.url,
+            author: review.author?.login ?? null,
+            reviewState: review.reviewState,
+            body: review.body,
+          },
+        };
+      }),
+    ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);

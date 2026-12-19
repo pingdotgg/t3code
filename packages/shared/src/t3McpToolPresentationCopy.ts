@@ -21,6 +21,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update a pull request", msg("Update a pull request")],
   ["Respond on a pull request", msg("Respond on a pull request")],
   ["Review a pull request", msg("Review a pull request")],
+  ["Edit a pull request review", msg("Edit a pull request review")],
   ["Merge a pull request", msg("Merge a pull request")],
   ["Read CI logs", msg("Read CI logs")],
   ["Re-run CI", msg("Re-run CI")],

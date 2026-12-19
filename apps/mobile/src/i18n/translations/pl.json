@@ -7868,6 +7868,30 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Edytowano ", ["count"], " recenzje pull requestów"],
+        "many": ["Edytowano ", ["count"], " recenzji pull requestów"],
+        "one": ["Edytowano ", ["count"], " recenzję pull requesta"],
+        "other": ["Edytowano ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano edytować ", ["count"], " recenzje pull requestów"],
+        "many": ["Próbowano edytować ", ["count"], " recenzji pull requestów"],
+        "one": ["Próbowano edytować ", ["count"], " recenzję pull requesta"],
+        "other": ["Próbowano edytować ", ["count"], " recenzji pull requestów"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monogram",
   "e6923dd37872e51a": "Szary",
   "f49d6ba6c406a5f7": "Czerwony",
@@ -9438,6 +9462,34 @@
         "inProgress": ["Obserwowanie ", ["changeRequest"], " #", ["number"]],
         "other": ["Obserwowanie ", ["changeRequest"], " #", ["number"]],
         "stopped": ["Zatrzymano obserwowanie ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Edytowano recenzję pull requesta",
+        "declined": "Odrzucono edycję recenzji pull requesta",
+        "failed": "Nie udało się edytować recenzji pull requesta",
+        "inProgress": "Edytowanie recenzji pull requesta",
+        "other": "Edytowanie recenzji pull requesta",
+        "stopped": "Zatrzymano edycję recenzji pull requesta"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Edytowano recenzję w ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Odrzucono edycję recenzji w ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Nie udało się edytować recenzji w ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Edytowanie recenzji w ", ["changeRequest"], " #", ["number"]],
+        "other": ["Edytowanie recenzji w ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Zatrzymano edycję recenzji w ", ["changeRequest"], " #", ["number"]]
       }
     ]
   ],
@@ -11082,6 +11134,7 @@
   "dc360738243c759c": "Zaktualizuj pull requesta",
   "1650099f658e2d29": "Odpowiedz w pull requeście",
   "39521aab44a1af98": "Przejrzyj pull requesta",
+  "240cd95479c682b2": "Edytuj recenzję pull requesta",
   "38fde2d59c82c5f1": "Scal pull requesta",
   "22f467e9b33118ac": "Przeczytaj logi CI",
   "19a158e0e79f75a5": "Uruchom CI ponownie",

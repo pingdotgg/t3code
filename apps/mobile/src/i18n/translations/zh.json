@@ -6521,6 +6521,8 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [["count", "plural", { "other": ["已编辑 ", ["count"], " 个 PR 审查"] }]],
+  "96567bacf7612e9e": [["count", "plural", { "other": ["尝试编辑 ", ["count"], " 个 PR 审查"] }]],
   "9f218771174cc38d": "字母图标",
   "e6923dd37872e51a": "灰色",
   "f49d6ba6c406a5f7": "红色",
@@ -7859,6 +7861,34 @@
         "inProgress": ["正在关注 ", ["changeRequest"], " #", ["number"]],
         "other": ["正在关注 ", ["changeRequest"], " #", ["number"]],
         "stopped": ["已停止关注 ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已编辑 PR 审查",
+        "declined": "已拒绝编辑 PR 审查",
+        "failed": "编辑 PR 审查失败",
+        "inProgress": "正在编辑 PR 审查",
+        "other": "正在编辑 PR 审查",
+        "stopped": "已停止编辑 PR 审查"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["已编辑 ", ["changeRequest"], " #", ["number"], " 的审查"],
+        "declined": ["已拒绝编辑 ", ["changeRequest"], " #", ["number"], " 的审查"],
+        "failed": ["编辑 ", ["changeRequest"], " #", ["number"], " 的审查失败"],
+        "inProgress": ["正在编辑 ", ["changeRequest"], " #", ["number"], " 的审查"],
+        "other": ["正在编辑 ", ["changeRequest"], " #", ["number"], " 的审查"],
+        "stopped": ["已停止编辑 ", ["changeRequest"], " #", ["number"], " 的审查"]
       }
     ]
   ],
@@ -9499,6 +9529,7 @@
   "dc360738243c759c": "更新 PR",
   "1650099f658e2d29": "在 PR 上回复",
   "39521aab44a1af98": "审查 PR",
+  "240cd95479c682b2": "编辑 PR 审查",
   "38fde2d59c82c5f1": "合并 PR",
   "22f467e9b33118ac": "读取 CI 日志",
   "19a158e0e79f75a5": "重新运行 CI",

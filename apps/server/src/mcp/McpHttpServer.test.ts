@@ -1553,6 +1553,7 @@ it.effect(
           expect.arrayContaining([
             "pull_request_read",
             "pull_request_review",
+            "pull_request_review_update",
             "pull_request_merge",
             "ci_logs",
             "ci_rerun",

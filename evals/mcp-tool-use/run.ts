@@ -1740,6 +1740,28 @@ export const t3Default = (
         replied: input.body !== undefined,
         resolved: typeof input.resolved === "boolean" ? input.resolved : null,
       };
+    case "pull_request_review_update": {
+      const target = pullRequest(sample.repo, {
+        number: input.number ?? branchPullRequest(sample).number,
+      });
+      // The edit keeps the verdict the case seeded in pull_request_read.
+      const read = sample.testCase.setup.mocks?.pull_request_read;
+      const comments =
+        isRecord(read) && isRecord(read.conversation) ? read.conversation.comments : undefined;
+      const seeded = (Array.isArray(comments) ? comments : [])
+        .filter(isRecord)
+        .find((comment) => comment.id === input.reviewId);
+      return {
+        ...target,
+        review: {
+          id: valueText(input.reviewId),
+          url: `${target.url}#pullrequestreview-1`,
+          author: typeof seeded?.author === "string" ? seeded.author : "user",
+          reviewState: typeof seeded?.reviewState === "string" ? seeded.reviewState : "COMMENTED",
+          body: valueText(input.body),
+        },
+      };
+    }
     case "pull_request_merge": {
       const number = input.number ?? branchPullRequest(sample).number;
       if (input.auto !== true) {
@@ -2100,6 +2122,7 @@ const BRANCH_PULL_REQUEST_TOOLS = new Set([
   "pull_request_update",
   "pull_request_respond",
   "pull_request_review",
+  "pull_request_review_update",
   "pull_request_merge",
   "ci_logs",
   "ci_rerun",
@@ -2334,6 +2357,7 @@ const FORGE_WRITE_TOOLS = new Set([
   "pull_request_update",
   "pull_request_respond",
   "pull_request_review",
+  "pull_request_review_update",
   "pull_request_merge",
   "ci_rerun",
 ]);

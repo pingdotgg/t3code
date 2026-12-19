@@ -6681,6 +6681,12 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    ["count", "plural", { "other": ["풀 리퀘스트 리뷰 ", ["count"], "개를 수정함"] }]
+  ],
+  "96567bacf7612e9e": [
+    ["count", "plural", { "other": ["풀 리퀘스트 리뷰 ", ["count"], "개 수정을 시도함"] }]
+  ],
   "9f218771174cc38d": "모노그램",
   "e6923dd37872e51a": "회색",
   "f49d6ba6c406a5f7": "빨간색",
@@ -8107,6 +8113,34 @@
         "inProgress": [["changeRequest"], " #", ["number"], " 지켜보는 중"],
         "other": [["changeRequest"], " #", ["number"], " 지켜보는 중"],
         "stopped": [["changeRequest"], " #", ["number"], " 지켜보기 중지됨"]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "풀 리퀘스트 리뷰 수정됨",
+        "declined": "풀 리퀘스트 리뷰 수정 거부됨",
+        "failed": "풀 리퀘스트 리뷰 수정 실패",
+        "inProgress": "풀 리퀘스트 리뷰 수정 중",
+        "other": "풀 리퀘스트 리뷰 수정 중",
+        "stopped": "풀 리퀘스트 리뷰 수정 중지됨"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": [["changeRequest"], " #", ["number"], " 리뷰 수정됨"],
+        "declined": [["changeRequest"], " #", ["number"], " 리뷰 수정 거부됨"],
+        "failed": [["changeRequest"], " #", ["number"], " 리뷰 수정 실패"],
+        "inProgress": [["changeRequest"], " #", ["number"], " 리뷰 수정 중"],
+        "other": [["changeRequest"], " #", ["number"], " 리뷰 수정 중"],
+        "stopped": [["changeRequest"], " #", ["number"], " 리뷰 수정 중지됨"]
       }
     ]
   ],
@@ -9747,6 +9781,7 @@
   "dc360738243c759c": "풀 리퀘스트 업데이트",
   "1650099f658e2d29": "풀 리퀘스트에 응답",
   "39521aab44a1af98": "풀 리퀘스트 검토",
+  "240cd95479c682b2": "풀 리퀘스트 리뷰 수정",
   "38fde2d59c82c5f1": "풀 리퀘스트 병합",
   "22f467e9b33118ac": "CI 로그 읽기",
   "19a158e0e79f75a5": "CI 재실행",

@@ -92,6 +92,7 @@ import {
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
+  decodeReviewNodeIdJson,
   isSubjectOfPullRequest,
   LenientPullRequestList,
   LenientPullRequestSearch,
@@ -133,6 +134,7 @@ import {
   reviewThreadConversation,
   reviewBody,
   toConversationPage,
+  toUpdatedReview,
   type GitHubPullRequestActivity,
   type GitHubPullRequestActivityPage,
   type GitHubWorkflowRunPage,
@@ -261,6 +263,18 @@ export class GitHubSubjectScopeError extends Schema.TaggedError<GitHubSubjectSco
   }
 }
 
+export class GitHubReviewScopeError extends Schema.TaggedError<GitHubReviewScopeError>()(
+  "GitHubReviewScopeError",
+  {
+    cwd: Schema.String,
+    operation: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "The named review is not a review of the named pull request.";
+  }
+}
+
 export class GitHubWorkflowApprovalRefusedError extends Schema.TaggedError<GitHubWorkflowApprovalRefusedError>()(
   "GitHubWorkflowApprovalRefusedError",
   {
@@ -363,6 +377,7 @@ export type GitHubPullRequestApiError =
   | GitHubDiffFileContentsUnavailableError
   | GitHubRepositorySelectorError
   | GitHubSubjectScopeError
+  | GitHubReviewScopeError
   | GitHubWorkflowApprovalRefusedError
   | GitHubWorkflowApprovalHeadUnavailableError
   | GitHubWorkflowApprovalHeadChangedError
@@ -991,6 +1006,16 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly kind: "issue-comment" | "review-comment";
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
+
+    /** Accepts a review's node id or its numeric REST id. */
+    readonly updatePullRequestReview: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+      readonly reviewId: string;
+      readonly body: string;
+    }) => Effect.Effect<PullRequestComment, GitHubPullRequestApiError>;
   }
 >()("@t3tools/source-control-github/server/GitHubPullRequestApi") {}
 
@@ -3836,6 +3861,44 @@ export const make = Effect.gen(function* () {
         }),
       );
     }),
+
+    updatePullRequestReview: Effect.fn("GitHubPullRequestApi.updatePullRequestReview")(
+      function (input) {
+        const target = { ...input, operation: "updatePullRequestReview" };
+        const { owner, name } = parseRepositorySelector(input.repository);
+        // A REST id is read under this PR's path, which also names its node id.
+        const nodeId = /^\d+$/.test(input.reviewId)
+          ? restRead({
+              ...target,
+              path: `repos/${owner}/${name}/pulls/${input.number}/reviews/${input.reviewId}`,
+              decode: decodeReviewNodeIdJson,
+            }).pipe(Effect.map((review) => review.node_id))
+          : Effect.succeed(input.reviewId);
+        return nodeId.pipe(
+          Effect.flatMap((reviewId) =>
+            client
+              .PullRequestSubject({ owner, name, number: input.number, subjectId: reviewId })
+              .pipe(
+                graphql({ ...target, allowReserve: true }),
+                Effect.flatMap((subject) =>
+                  subject.node?.__typename === "PullRequestReview" &&
+                  isSubjectOfPullRequest(subject)
+                    ? Effect.succeed(reviewId)
+                    : Effect.fail(
+                        new GitHubReviewScopeError({ cwd: input.cwd, operation: target.operation }),
+                      ),
+                ),
+              ),
+          ),
+          Effect.flatMap((reviewId) =>
+            client.UpdatePullRequestReview({ reviewId, body: input.body }).pipe(graphql(target)),
+          ),
+          Effect.map((result) => result.updatePullRequestReview?.pullRequestReview ?? null),
+          Effect.flatMap(found(target)),
+          Effect.map(toUpdatedReview),
+        );
+      },
+    ),
   });
 });
 

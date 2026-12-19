@@ -17,6 +17,7 @@ import {
   type PullRequestListInput,
   type PullRequestRef,
   type PullRequestReviewGuideResult,
+  type PullRequestReviewUpdateInput,
   type PullRequestSubmitReviewInput,
   type PullRequestSummary,
   type PullRequestThreadComment,
@@ -2012,6 +2013,49 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         yield* harness.call("pull_request_review", { verdict: "comment", body: "A question." });
         expect(reviews).toHaveLength(2);
         expect(reviews[1]).not.toHaveProperty("expectedHeadSha");
+      }),
+    );
+
+    it.effect("edits a submitted review on the branch's PR and reports it back", () =>
+      Effect.gen(function* () {
+        const edits: Array<PullRequestReviewUpdateInput> = [];
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          // submitReview and comment are left unmocked: an edit must not post anything new.
+          pullRequests: {
+            updateReview: (input) =>
+              Effect.sync(() => {
+                edits.push(input);
+                return {
+                  id: input.reviewId,
+                  kind: "review" as const,
+                  author: { login: "octo", name: null, avatarUrl: null },
+                  body: input.body,
+                  createdAt: "2026-07-01T00:00:00.000Z",
+                  editedAt: "2026-07-02T00:00:00.000Z",
+                  url: "https://github.com/acme/web/pull/42#pullrequestreview-1",
+                  path: null,
+                  reviewState: "APPROVED",
+                };
+              }),
+          },
+        });
+        const body = "LGTM after all.\n\n- [x] `port` → 3000\n";
+        const result = yield* harness.call("pull_request_review_update", {
+          reviewId: "PRR_kwDOA1",
+          body,
+        });
+        expect(edits).toMatchObject([{ number: 42, reviewId: "PRR_kwDOA1", body }]);
+        expect(result).toMatchObject({
+          number: 42,
+          review: {
+            id: "PRR_kwDOA1",
+            url: "https://github.com/acme/web/pull/42#pullrequestreview-1",
+            author: "octo",
+            reviewState: "APPROVED",
+            body,
+          },
+        });
       }),
     );
 

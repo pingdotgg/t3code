@@ -564,6 +564,34 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
   },
 });
 
+const reviewTarget = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+const reviewScope = (subjectId: string, pullRequestId: string) => ({
+  data: {
+    repository: { pullRequest: { id: "PR_thisOne" } },
+    node: {
+      __typename: "PullRequestReview",
+      id: subjectId,
+      reviewPullRequest: { id: pullRequestId },
+    },
+  },
+});
+const updatedReview = (id: string, body: string) => ({
+  data: {
+    updatePullRequestReview: {
+      pullRequestReview: {
+        id,
+        author: { __typename: "User", login: "octo" },
+        body,
+        state: "CHANGES_REQUESTED",
+        submittedAt: "2026-07-01T00:00:00Z",
+        createdAt: "2026-07-01T00:00:00Z",
+        lastEditedAt: "2026-07-02T00:00:00Z",
+        url: "https://github.com/acme/web/pull/7#pullrequestreview-42",
+      },
+    },
+  },
+});
+
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
   name: "",
@@ -3077,6 +3105,104 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       expect(variablesOf(write.mutation)).toEqual([]);
+    }),
+  );
+
+  it.effect("rewrites only the body of a review of this pull request, verdict kept", () =>
+    Effect.gen(function* () {
+      const body =
+        "## Still blocking\n\n- `port` défaut → **3000** 🚢\n\n```ts\nconst port = 3000;\n```\n";
+      route(
+        [SUBJECT_SCOPE_QUERY, reviewScope("PRR_kwDOA1", "PR_thisOne")],
+        ["UpdatePullRequestReview", updatedReview("PRR_kwDOA1", body)],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const review = yield* cli.updatePullRequestReview({
+        ...reviewTarget,
+        reviewId: "PRR_kwDOA1",
+        body,
+      });
+
+      expect(variablesOf("UpdatePullRequestReview")).toEqual([{ reviewId: "PRR_kwDOA1", body }]);
+      expect(review).toMatchObject({
+        id: "PRR_kwDOA1",
+        kind: "review",
+        author: { login: "octo" },
+        body,
+        reviewState: "CHANGES_REQUESTED",
+        url: "https://github.com/acme/web/pull/7#pullrequestreview-42",
+      });
+      // The scope check and the edit; no new review or comment is posted.
+      assert.strictEqual(mockedExecute.mock.calls.length, 2);
+    }),
+  );
+
+  it.effect("passes on GitHub's refusal to edit someone else's review", () =>
+    Effect.gen(function* () {
+      const refusal = "octo does not have permission to update this review.";
+      route(
+        [SUBJECT_SCOPE_QUERY, reviewScope("PRR_kwDOA1", "PR_thisOne")],
+        [
+          "UpdatePullRequestReview",
+          {
+            data: { updatePullRequestReview: null },
+            errors: [{ type: "FORBIDDEN", message: refusal, path: ["updatePullRequestReview"] }],
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.updatePullRequestReview({ ...reviewTarget, reviewId: "PRR_kwDOA1", body: "Fixed." }),
+      );
+
+      assert.strictEqual(error._tag, "GitHubApiResponseError");
+      assert.include(error.message, refusal);
+    }),
+  );
+
+  it.effect("finds a numeric REST review id under this pull request's path", () =>
+    Effect.gen(function* () {
+      route(
+        ["pulls/7/reviews/42", { node_id: "PRR_kwDOA1" }],
+        [SUBJECT_SCOPE_QUERY, reviewScope("PRR_kwDOA1", "PR_thisOne")],
+        ["UpdatePullRequestReview", updatedReview("PRR_kwDOA1", "Fixed.")],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      yield* cli.updatePullRequestReview({ ...reviewTarget, reviewId: "42", body: "Fixed." });
+
+      expect(restCallsTo("reviews").map((call) => [call.method, call.path])).toEqual([
+        [undefined, "repos/acme/web/pulls/7/reviews/42"],
+      ]);
+      expect(variablesOf("UpdatePullRequestReview")).toEqual([
+        { reviewId: "PRR_kwDOA1", body: "Fixed." },
+      ]);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a review of another pull request", subject: reviewScope("PRR_other", "PR_other") },
+    {
+      name: "a comment that is not a review",
+      subject: subjectScope("PRR_other", "PR_thisOne"),
+    },
+    {
+      name: "an id GitHub has no node for",
+      subject: { data: { repository: { pullRequest: { id: "PR_thisOne" } }, node: null } },
+    },
+  ])("refuses $name before editing anything", ({ subject }) =>
+    Effect.gen(function* () {
+      route([SUBJECT_SCOPE_QUERY, subject]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const error = yield* Effect.flip(
+        cli.updatePullRequestReview({ ...reviewTarget, reviewId: "PRR_other", body: "Fixed." }),
+      );
+
+      assert.strictEqual(error._tag, "GitHubReviewScopeError");
+      expect(variablesOf("UpdatePullRequestReview")).toEqual([]);
     }),
   );
 

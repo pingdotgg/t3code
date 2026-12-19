@@ -7143,6 +7143,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Editó ", ["count"], " revisión de pull request"],
+        "other": ["Editó ", ["count"], " revisiones de pull request"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó editar ", ["count"], " revisión de pull request"],
+        "other": ["Intentó editar ", ["count"], " revisiones de pull request"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monograma",
   "e6923dd37872e51a": "Gris",
   "f49d6ba6c406a5f7": "Rojo",
@@ -8658,6 +8678,34 @@
         "inProgress": ["Siguiendo ", ["changeRequest"], " #", ["number"]],
         "other": ["Siguiendo ", ["changeRequest"], " #", ["number"]],
         "stopped": ["Se dejó de seguir ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se editó una revisión de pull request",
+        "declined": "Se rechazó editar una revisión de pull request",
+        "failed": "No se pudo editar una revisión de pull request",
+        "inProgress": "Editando una revisión de pull request",
+        "other": "Editando una revisión de pull request",
+        "stopped": "Se dejó de editar una revisión de pull request"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Se editó una revisión en ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Se rechazó editar una revisión en ", ["changeRequest"], " #", ["number"]],
+        "failed": ["No se pudo editar una revisión en ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Editando una revisión en ", ["changeRequest"], " #", ["number"]],
+        "other": ["Editando una revisión en ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Se dejó de editar una revisión en ", ["changeRequest"], " #", ["number"]]
       }
     ]
   ],
@@ -10302,6 +10350,7 @@
   "dc360738243c759c": "Actualizar una pull request",
   "1650099f658e2d29": "Responder en una pull request",
   "39521aab44a1af98": "Revisar una pull request",
+  "240cd95479c682b2": "Editar una revisión de pull request",
   "38fde2d59c82c5f1": "Fusionar una pull request",
   "22f467e9b33118ac": "Leer registros de CI",
   "19a158e0e79f75a5": "Volver a ejecutar CI",

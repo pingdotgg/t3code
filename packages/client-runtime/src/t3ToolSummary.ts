@@ -2716,6 +2716,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "update-pr-review": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Edited ${{ count }} pull request review`,
+                other: part`Edited ${{ count }} pull request reviews`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to edit ${{ count }} pull request review`,
+                other: part`Tried to edit ${{ count }} pull request reviews`,
+              },
+            )}`,
+          );
+      break;
+    }
   }
   return { label, failedCount };
 }

@@ -7170,6 +7170,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " revue de pull request modifiée"],
+        "other": [["count"], " revues de pull request modifiées"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de modification de ", ["count"], " revue de pull request"],
+        "other": ["Tentative de modification de ", ["count"], " revues de pull request"]
+      }
+    ]
+  ],
   "9f218771174cc38d": "Monogramme",
   "e6923dd37872e51a": "Gris",
   "f49d6ba6c406a5f7": "Rouge",
@@ -8705,6 +8725,39 @@
         "inProgress": ["Suivi de la ", ["changeRequest"], " #", ["number"]],
         "other": ["Suivi de la ", ["changeRequest"], " #", ["number"]],
         "stopped": ["Arrêt du suivi de la ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Revue de pull request modifiée",
+        "declined": "Refus de modifier une revue de pull request",
+        "failed": "Impossible de modifier une revue de pull request",
+        "inProgress": "Modification d’une revue de pull request",
+        "other": "Modification d’une revue de pull request",
+        "stopped": "Arrêt de la modification d’une revue de pull request"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Revue modifiée sur la ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Refus de modifier une revue sur la ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Impossible de modifier une revue sur la ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Modification d’une revue sur la ", ["changeRequest"], " #", ["number"]],
+        "other": ["Modification d’une revue sur la ", ["changeRequest"], " #", ["number"]],
+        "stopped": [
+          "Arrêt de la modification d’une revue sur la ",
+          ["changeRequest"],
+          " #",
+          ["number"]
+        ]
       }
     ]
   ],
@@ -10349,6 +10402,7 @@
   "dc360738243c759c": "Mettre à jour une pull request",
   "1650099f658e2d29": "Répondre sur une pull request",
   "39521aab44a1af98": "Relire une pull request",
+  "240cd95479c682b2": "Modifier une revue de pull request",
   "38fde2d59c82c5f1": "Fusionner une pull request",
   "22f467e9b33118ac": "Lire les journaux CI",
   "19a158e0e79f75a5": "Relancer la CI",

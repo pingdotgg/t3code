@@ -2615,6 +2615,26 @@
       }
     ]
   ],
+  "bccb60d44f9702d7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Edited ", ["count"], " pull request review"],
+        "other": ["Edited ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
+  "96567bacf7612e9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to edit ", ["count"], " pull request review"],
+        "other": ["Tried to edit ", ["count"], " pull request reviews"]
+      }
+    ]
+  ],
   "5887433c45d03e78": "Thread copied",
   "f8dd92a3549f906f": "Failed to copy thread",
   "86dc00963b0c0848": "PR link copied",
@@ -4078,6 +4098,34 @@
         "inProgress": ["Watching ", ["changeRequest"], " #", ["number"]],
         "other": ["Watching ", ["changeRequest"], " #", ["number"]],
         "stopped": ["Stopped watching ", ["changeRequest"], " #", ["number"]]
+      }
+    ]
+  ],
+  "024a22e86203860c": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Edited a pull request review",
+        "declined": "Declined to edit a pull request review",
+        "failed": "Failed to edit a pull request review",
+        "inProgress": "Editing a pull request review",
+        "other": "Editing a pull request review",
+        "stopped": "Stopped editing a pull request review"
+      }
+    ]
+  ],
+  "ce0f36ff0183fe91": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Edited a review on ", ["changeRequest"], " #", ["number"]],
+        "declined": ["Declined to edit a review on ", ["changeRequest"], " #", ["number"]],
+        "failed": ["Failed to edit a review on ", ["changeRequest"], " #", ["number"]],
+        "inProgress": ["Editing a review on ", ["changeRequest"], " #", ["number"]],
+        "other": ["Editing a review on ", ["changeRequest"], " #", ["number"]],
+        "stopped": ["Stopped editing a review on ", ["changeRequest"], " #", ["number"]]
       }
     ]
   ],
@@ -5699,6 +5747,7 @@
   "dc360738243c759c": "Update a pull request",
   "1650099f658e2d29": "Respond on a pull request",
   "39521aab44a1af98": "Review a pull request",
+  "240cd95479c682b2": "Edit a pull request review",
   "38fde2d59c82c5f1": "Merge a pull request",
   "22f467e9b33118ac": "Read CI logs",
   "19a158e0e79f75a5": "Re-run CI",
