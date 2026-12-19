@@ -136,6 +136,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
+  ...(clientPlatform === "darwin" && {
+    onMacCommandReset: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on(IpcChannels.MAC_COMMAND_RESET_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.MAC_COMMAND_RESET_CHANNEL, handler);
+    },
+  }),
   onSystemResume: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
