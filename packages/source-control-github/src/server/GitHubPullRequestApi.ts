@@ -88,7 +88,7 @@ import {
   decodeCommitFilesJson,
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
-  decodeUnfinishedWorkflowRunsJson,
+  decodeWorkflowRunChecksJson,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -136,6 +136,7 @@ import {
   type GitHubPullRequestActivity,
   type GitHubPullRequestActivityPage,
   type GitHubWorkflowRunPage,
+  type GitHubWorkflowRunCheck,
   type GitHubPullRequestListItem,
   type GitHubPullRequestSearchItem,
   type GitHubPullRequestStack,
@@ -710,13 +711,14 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** The head's workflow runs that have not finished, the latest 100. */
-    readonly listUnfinishedWorkflowRuns: (input: {
+    /** Supplement the head rollup from the latest 100 workflow runs. */
+    readonly listWorkflowRunChecks: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+      readonly localHeadBranch: string | null;
+    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunCheck>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -2505,16 +2507,16 @@ export const make = Effect.gen(function* () {
       },
     ),
     listWorkflowRunsRequiringApproval,
-    listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
+    listWorkflowRunChecks: Effect.fn("GitHubPullRequestApi.listWorkflowRunChecks")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         // Read with every pull request detail, so revalidate it.
         return revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
+          operation: "listWorkflowRunChecks",
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-          decode: decodeUnfinishedWorkflowRunsJson,
+          decode: (raw) => decodeWorkflowRunChecksJson(raw, input.localHeadBranch),
         });
       },
     ),
