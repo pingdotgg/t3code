@@ -97,7 +97,6 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
-    freshDescriptor = false,
   ) {
     const bearerToken = yield* auth.bearerToken;
     if (Option.isNone(bearerToken)) {
@@ -117,8 +116,6 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       wsBaseUrl: target.wsBaseUrl,
       bearerToken: bearerToken.value,
       connectionMethod: "direct",
-      allowSavedDescriptor: !freshDescriptor,
-      allowPersistedCache: !freshDescriptor,
     });
     return {
       ...authorized,
@@ -133,7 +130,6 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
-    freshDescriptor = false,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -153,14 +149,10 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
-    const allowSavedDescriptor = !freshDescriptor;
-    const allowPersistedCache = !freshDescriptor && profile.learned !== true;
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
-        allowSavedDescriptor,
-        allowPersistedCache,
       });
       return { ...authorized, target } satisfies PreparedConnection;
     }
@@ -179,8 +171,6 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
-            allowSavedDescriptor,
-            allowPersistedCache,
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
@@ -188,8 +178,6 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             wsBaseUrl: profile.wsBaseUrl,
             bearerToken: credential.token,
             connectionMethod: "direct",
-            allowSavedDescriptor,
-            allowPersistedCache,
           });
     return {
       ...authorized,
@@ -206,7 +194,6 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         allowSavedDescriptor: !freshDescriptor,
-        allowPersistedCache: !freshDescriptor,
       });
       return {
         ...authorized,
@@ -311,9 +298,9 @@ export const make = Effect.gen(function* () {
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target, freshDescriptor);
+          return primary(target);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target }, freshDescriptor);
+          return bearer({ ...entry, target });
         case "RelayConnectionTarget":
           return relay(target, freshDescriptor);
         case "SshConnectionTarget":
@@ -327,7 +314,6 @@ export const make = Effect.gen(function* () {
       const saved = yield* remote.readSavedDescriptor({
         expectedEnvironmentId: target.environmentId,
         httpBaseUrl: prepared.httpBaseUrl,
-        allowPersistedCache: true,
       });
       if (Option.isSome(saved)) {
         descriptor = saved.value;

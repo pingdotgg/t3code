@@ -29,7 +29,6 @@ const ROUTING_CEILINGS = {
   "mobile-long-resume-dead-socket-ms": 1_500,
   "mobile-long-resume-open-sockets": 1,
   "mobile-short-resume-slow-link-replacements": 0,
-  "reconnect-https-descriptor-fetches": 0,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
   "disposal-open-sockets-after-disable": 0,
@@ -458,9 +457,7 @@ const measureMobileLongResumeDeadSocket = Effect.fn("routingBenchmark.mobileLong
   },
 );
 
-const measureSlowLinkResumeAndHttpsReconnect = Effect.fn(
-  "routingBenchmark.slowLinkResumeAndHttpsReconnect",
-)(function* () {
+const measureSlowLinkResume = Effect.fn("routingBenchmark.slowLinkResume")(function* () {
   const httpsOrigin = "https://slow-mobile-box.example.test";
   const box = Story.Host.define("bench-slow-resume", {
     label: "Slow Mobile Box",
@@ -468,53 +465,34 @@ const measureSlowLinkResumeAndHttpsReconnect = Effect.fn(
   });
 
   let slowResumeReplacements = 0;
-  let reconnectDescriptorFetches = 0;
 
-  yield* Story.make({ name: "bench-slow-resume-and-https-reconnect", hosts: [box] })(
+  yield* Story.make({ name: "bench-slow-resume", hosts: [box] })(
     Story.Client.registerBearer(box, { httpBaseUrl: httpsOrigin }),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
-    Story.do(
-      "measure slow-link short resume replacements and HTTPS reconnect descriptor fetches",
-      (state) =>
-        Effect.gen(function* () {
-          const host = state.host(box);
-          const replacementAttempts = () =>
-            host.sockets.length +
-            host.httpRequests.filter((r) => r.pathname.startsWith("/api/auth/websocket-ticket"))
-              .length;
-          // The first resume on a 300ms link teaches the session its RTT.
-          host.setProbeBehavior({ mode: "ok", delay: "300 millis" });
-          yield* state.platform.emitWakeup("application-active-probe");
-          yield* TestClock.adjust("2 seconds");
-          expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
+    Story.do("measure slow-link short resume replacements", (state) =>
+      Effect.gen(function* () {
+        const host = state.host(box);
+        const replacementAttempts = () =>
+          host.sockets.length +
+          host.httpRequests.filter((r) => r.pathname.startsWith("/api/auth/websocket-ticket"))
+            .length;
+        // The first resume on a 300ms link teaches the session its RTT.
+        host.setProbeBehavior({ mode: "ok", delay: "300 millis" });
+        yield* state.platform.emitWakeup("application-active-probe");
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
 
-          // The next short resume waits out that RTT instead of racing a replacement at 150ms.
-          const attemptsBeforeResume = replacementAttempts();
-          yield* state.platform.emitWakeup("application-active-probe");
-          yield* TestClock.adjust("400 millis");
-          slowResumeReplacements = replacementAttempts() - attemptsBeforeResume;
-          expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
-
-          // Reconnect on the verified HTTPS origin must reuse the saved descriptor (0 descriptor GETs).
-          host.setProbeBehavior({ mode: "ok" });
-          const descriptorBefore = host.httpRequests.filter(
-            (r) => new URL(r.url).pathname === "/.well-known/t3/environment",
-          ).length;
-          host.dropSockets({ code: 1012, reason: "network-change" });
-          yield* TestClock.adjust("1 second");
-          yield* state.awaitState(
-            box.environmentId,
-            (s) => s.phase === "connected" && s.generation >= 2,
-          );
-          const descriptorAfter = host.httpRequests.filter(
-            (r) => new URL(r.url).pathname === "/.well-known/t3/environment",
-          ).length;
-          reconnectDescriptorFetches = descriptorAfter - descriptorBefore;
-        }),
+        // The next short resume waits out that RTT instead of racing a replacement at 150ms.
+        const attemptsBeforeResume = replacementAttempts();
+        yield* state.platform.emitWakeup("application-active-probe");
+        yield* TestClock.adjust("400 millis");
+        slowResumeReplacements = replacementAttempts() - attemptsBeforeResume;
+        expect((yield* state.currentState(box.environmentId))?.generation).toBe(1);
+      }),
     ),
   );
 
-  return { slowResumeReplacements, reconnectDescriptorFetches };
+  return { slowResumeReplacements };
 });
 
 const measureDisposalHygiene = Effect.fn("routingBenchmark.disposalHygiene")(function* () {
@@ -703,7 +681,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
       const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
       const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
       const mobileResume = yield* measureMobileLongResumeDeadSocket();
-      const slowResumeAndReconnect = yield* measureSlowLinkResumeAndHttpsReconnect();
+      const slowResume = yield* measureSlowLinkResume();
       const coldStart = yield* measureColdStartRouteMemory();
       const disposal = yield* measureDisposalHygiene();
 
@@ -782,15 +760,8 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           id: "mobile-short-resume-slow-link-replacements",
           label: "Replacement connects started on a healthy 300ms-RTT short resume",
           unit: "count",
-          observed: slowResumeAndReconnect.slowResumeReplacements,
+          observed: slowResume.slowResumeReplacements,
           ceiling: ROUTING_CEILINGS["mobile-short-resume-slow-link-replacements"],
-        },
-        {
-          id: "reconnect-https-descriptor-fetches",
-          label: "Descriptor GETs on verified HTTPS reconnect",
-          unit: "count",
-          observed: slowResumeAndReconnect.reconnectDescriptorFetches,
-          ceiling: ROUTING_CEILINGS["reconnect-https-descriptor-fetches"],
         },
         {
           id: "cold-start-remembered-route-ms",

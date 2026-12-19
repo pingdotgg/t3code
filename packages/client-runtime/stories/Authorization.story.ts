@@ -1,4 +1,3 @@
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -495,67 +494,51 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect(
-    "reuses saved HTTPS descriptors across reconnect and relaunch and diagnoses mismatch or protocol change on failure",
-    () => {
-      const box = Story.Host.define("env-saved-desc-https", {
-        label: "HTTPS Box",
-        httpBaseUrl: "https://saved-desc.example.test",
-        dpopEnabled: true,
-      });
+  it.effect("a direct HTTPS route answers as its environment before every credential send", () => {
+    const box = Story.Host.define("env-direct-https-swap", {
+      label: "HTTPS Box",
+      httpBaseUrl: "https://direct-swap.example.test",
+    });
 
-      return Story.make({ name: "saved-https-descriptor-reuse-and-diagnosis", hosts: [box] })(
-        Story.Client.registerBearer(box, { bearerToken: "tok-saved" }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    return Story.make({ name: "direct-https-swap-sends-no-credentials", hosts: [box] })(
+      Story.Client.registerBearer(box, { bearerToken: "tok-direct" }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
-        // Reconnect in the same process reuses the in-memory HTTPS descriptor (0 descriptor fetches).
-        Auth.rememberCounts(box),
-        Story.Host.dropSockets(box, { code: 1012 }),
-        Story.advance("1 second"),
-        Story.Client.awaitConnected(box, { minGeneration: 2 }),
-        Auth.expectCounts(box, { descriptorFetchesDelta: 0 }),
+      // The hostname now fronts another environment while the old credential stays valid.
+      Auth.rememberCounts(box),
+      Auth.setIdentity(box, "other-env-behind-proxy"),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("1 second"),
+      Story.Client.awaitPhase(box, "blocked"),
+      Connection.expectState(box, {
+        phase: "blocked",
+        failure: { tag: "ConnectionBlockedError", reason: "configuration" },
+      }),
+      Auth.expectCounts(box, { wsTicketFetchesDelta: 0, tokenExchangesDelta: 0, socketsDelta: 0 }),
+    );
+  });
 
-        // Relaunch with cached server config reuses the persisted HTTPS descriptor (0 descriptor fetches).
-        Connection.seedServerConfigCache(box),
-        Auth.rememberCounts(box),
-        Story.Client.restart(),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Auth.expectCounts(box, { descriptorFetchesDelta: 0 }),
+  it.effect("a cached relay token reuses the saved HTTPS descriptor on reconnect", () => {
+    const box = Story.Host.define("env-relay-saved-desc", {
+      label: "Relay Box",
+      httpBaseUrl: "https://relay-saved-desc.example.test",
+      dpopEnabled: true,
+    });
 
-        // If the server at that HTTPS origin becomes protocol-incompatible (426 WS rejection),
-        // cached-descriptor diagnosis re-fetches the descriptor and blocks with unsupported.
-        Story.Host.configure(box, "upgrade server to incompatible protocol", (h) => {
-          h.descriptor = {
-            ...h.descriptor,
-            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
-          };
-        }),
-        Connection.setEndpoint(box, { failSocketOpen: true }),
-        Story.Host.dropSockets(box, { code: 1012 }),
-        Story.advance("1 second"),
-        Story.Client.awaitPhase(box, "available"),
-        Connection.expectEntry(box, { unsupported: true }),
+    return Story.make({
+      name: "relay-saved-descriptor-reuse",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: "https://relay-saved-desc.example.test" }),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
-        // Restore compatible protocol and verify a re-paired (different environmentId) host
-        // refusing credentials diagnoses to configuration (environmentMismatch) via fresh descriptor.
-        Connection.upgradeProtocol(box),
-        Connection.setEndpoint(box, { failSocketOpen: false }),
-        Story.Client.setEnabled(box, true),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Auth.setIdentity(box, "repaired-other-env"),
-        Auth.setHostFault(box, {
-          wsTicket: { status: 401, credentialFailureReason: "session_revoked" },
-        }),
-        Story.Host.dropSockets(box, { code: 1012 }),
-        Story.advance("1 second"),
-        Story.Client.awaitPhase(box, "blocked"),
-        Connection.expectState(box, {
-          phase: "blocked",
-          failure: { tag: "ConnectionBlockedError", reason: "configuration" },
-        }),
-        Auth.setIdentity(box, null),
-        Auth.setHostFault(box, { wsTicket: null }),
-      );
-    },
-  );
+      Auth.rememberCounts(box),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Auth.expectCounts(box, { descriptorFetchesDelta: 0 }),
+    );
+  });
 });
