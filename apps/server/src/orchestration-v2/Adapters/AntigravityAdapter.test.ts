@@ -3763,6 +3763,51 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   );
 });
 
+describe("AntigravityAdapter silent ADC drop recovery", () => {
+  it.effect("fails a silent USER_INPUT-only turn and restarts the runtime on the next send", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-adc-drop-");
+      const promptRuntimes: Array<number> = [];
+      const resumes: Array<string> = [];
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: (index) => ({
+          onResumeSession: (id) =>
+            Effect.sync(() => void resumes.push(id)).pipe(Effect.as(agyStartResult(id))),
+          onPrompt: Effect.fn("adcDrop.onPrompt")(function* (_p, _o, ctrl) {
+            promptRuntimes.push(index);
+            const prompt = promptRuntimes.length;
+            yield* profile.appendStep(14, 3, `Prompt ${prompt}`);
+            const emit = (text: string) =>
+              ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update: u.msg(text) })
+                  .update,
+              );
+            // A local slash reply records only USER_INPUT but streams text, so it still completes.
+            if (prompt === 1) {
+              yield* emit("Local reply");
+              return END_TURN;
+            }
+            // agy's expired ADC token: only USER_INPUT is recorded and the prompt ends silently.
+            if (prompt === 2) return END_TURN;
+            yield* emit("Recovered reply");
+            yield* profile.appendStep(15, 3, "Recovered reply");
+            return END_TURN;
+          }),
+        }),
+      });
+
+      assert.equal((yield* agy.thread.turn("Hello 1")).terminal.status, "completed");
+      const dropped = (yield* agy.thread.turn("Hello 2")).terminal;
+      assert.equal(dropped.status, "failed");
+      assert.equal(dropped.failure?.retryable, true);
+      assert.equal((yield* agy.thread.turn("Hello 3")).terminal.status, "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+      assert.deepEqual(resumes, [SESSION_ID]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter forwarded child tool calls", () => {
   it.effect(
     "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
