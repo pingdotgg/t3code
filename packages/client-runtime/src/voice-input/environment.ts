@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import type {
   CloudSpeechModelId,
+  CloudSpeechKeyProvider,
   CloudSpeechProvider,
   EnvironmentSpeechModelDownload,
   SettingsSecretValue,
@@ -122,7 +123,13 @@ export const requireCloudSpeechKey = (
         : Effect.fail(
             new VoiceTranscriptionError({
               code: "unavailable",
-              message: new CloudSpeechError({ provider, reason: "missing-key" }).message,
+              message: new CloudSpeechError({
+                provider,
+                reason:
+                  provider === "codex" && keys.codexProfileUnreadable
+                    ? "unreadable-key"
+                    : "missing-key",
+              }).message,
             }),
           ),
     ),
@@ -130,7 +137,7 @@ export const requireCloudSpeechKey = (
 
 export const setCloudSpeechKey = (
   prepared: PreparedConnection,
-  provider: CloudSpeechProvider,
+  provider: CloudSpeechKeyProvider,
   key: SettingsSecretValue | null,
 ) =>
   request({

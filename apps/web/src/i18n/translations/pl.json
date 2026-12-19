@@ -17781,6 +17781,14 @@
     },
     " aby korzystać z dyktowania OpenRouter."
   ],
+  "de9f80d992c1ed91": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła nagranie do ChatGPT przez sesję Codex. Ta eksperymentalna integracja używa wewnętrznego punktu końcowego OpenAI."
+  ],
+  "ac4ec45fad3d2d01": "Wybierz Wyłączone, aby zakończyć udostępnianie.",
+  "02c6931dd6573cde": "Na serwerze ustaw T3_CODEX_DICTATION_HOME na katalog Codex z aktywną sesją ChatGPT.",
+  "d17ec05b02778723": "Sprawdzanie logowania do Codex…",
   "d7acad5dde4c1d1b": "Sprawdzanie klucza API…",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [
