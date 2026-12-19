@@ -112,6 +112,8 @@ function AuthorAvatar({ login }: { login: string }) {
     const author = suggestions.authors.find((value) => value.toLowerCase() === key);
     if (author && /^[a-z0-9][a-z0-9-]{0,38}$/iu.test(author)) {
       avatarUrl = `https://github.com/${author}.png?size=80`;
+    } else if (author && /^[a-z0-9][a-z0-9-]{0,38}\[bot\]$/iu.test(author)) {
+      avatarUrl = `https://github.com/apps/${author.slice(0, -5)}.png?size=80`;
     }
   }
   return <PullRequestActorAvatar actor={{ login, name: null, avatarUrl }} className="size-3.5" />;
@@ -171,7 +173,13 @@ function SuggestedValues({
             ...viewers,
             ...accessible.map((repository) => splitRepository(repository).owner),
           ])
-        : suggestions.authors;
+        : // The signed-in accounts come first, then everyone else alphabetically.
+          [
+            ...unique(viewers),
+            ...unique(suggestions.authors).filter(
+              (login) => !viewers.some((viewer) => viewer.toLowerCase() === login.toLowerCase()),
+            ),
+          ];
   const split = text.lastIndexOf(",") + 1;
   const prefix = text.slice(0, split);
   const query = text.slice(split).trim().replace(/^@/, "").toLowerCase();
@@ -193,7 +201,7 @@ function SuggestedValues({
       {matches.length > 0 && (
         <AutocompleteList scrollAreaClassName="max-h-40">
           <AutocompleteListHeading>
-            {kind === "repo" ? gt`Repositories` : kind === "org" ? gt`Organizations` : gt`People`}
+            {kind === "repo" ? gt`Repositories` : kind === "org" ? gt`Organizations` : gt`Authors`}
           </AutocompleteListHeading>
           {matches.map((value) => (
             <AutocompleteItem
