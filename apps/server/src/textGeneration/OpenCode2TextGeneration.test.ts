@@ -195,4 +195,109 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       assert.match(failure.detail, /usage limit/i);
     }),
   );
+
+  it.effect.each(["discovered", "still missing", "already started", "before prompt"] as const)(
+    "retries a missing model once, before any step, after a catalog update (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const early = scenario === "before prompt";
+        const updated = {
+          type: "emit_inbound",
+          frame: {
+            type: "sdk.event",
+            event: {
+              id: "evt_0f137a9ce001qLIAQz6psEXDM5",
+              created: 1790753352143,
+              type: "model.updated",
+              location: { directory: process.cwd() },
+              data: {},
+            },
+          },
+        } as const;
+        const failedAttempt = (afterStep: boolean) => {
+          const label = afterStep ? "session.step.started" : "session.execution.started";
+          const started = OPENCODE2_TITLE_GENERATION.findIndex(
+            (entry) => "label" in entry && entry.label === label,
+          );
+          const sessionID = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+          // Replay discovery while session.create is still in flight.
+          return [
+            ...OPENCODE2_TITLE_GENERATION.slice(0, 3),
+            ...(early ? [updated] : []),
+            ...OPENCODE2_TITLE_GENERATION.slice(3, started + 1),
+            {
+              type: "emit_inbound",
+              frame: {
+                type: "sdk.event",
+                event: {
+                  id: "evt_0f137a9ce001qLIAQz6psEXDM4",
+                  created: 1790753352142,
+                  type: "session.execution.failed",
+                  data: {
+                    sessionID,
+                    error: {
+                      type: "provider.no-route",
+                      message: "Model unavailable: opencode/big-pickle",
+                    },
+                  },
+                  durable: { aggregateID: sessionID, seq: afterStep ? 6 : 3, version: 1 },
+                },
+              },
+            },
+            ...(early ? [] : [updated]),
+            ...OPENCODE2_TITLE_GENERATION.slice(-2),
+          ] as const;
+        };
+        const retry =
+          scenario === "discovered"
+            ? OPENCODE2_TITLE_GENERATION
+            : scenario === "still missing"
+              ? failedAttempt(false)
+              : [];
+        const prompted = yield* Deferred.make<void>();
+        const server = yield* OpenCode2AdapterV2Testkit.replayServer(
+          {
+            provider: "opencode",
+            protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+            version: "2.0.18",
+            scenario: "opencode2_title_generation_model_unavailable",
+            entries: [
+              ...failedAttempt(scenario === "already started"),
+              ...retry,
+              { type: "runtime_exit", status: "success" },
+            ],
+          },
+          {
+            beforeResponse: (path) =>
+              early && path === "/api/session" ? TestClock.adjust("4 seconds") : Effect.void,
+            onPrompt: () => Deferred.doneUnsafe(prompted, Effect.void),
+          },
+        );
+        const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+          Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+        );
+        const generation = textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "fix the login redirect loop after oauth",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("opencode"),
+            model: "opencode/big-pickle",
+          },
+        });
+        if (scenario === "discovered") {
+          assert.equal((yield* generation).title, "Fix OAuth Login Redirect Loop");
+        } else {
+          const failed = yield* generation.pipe(Effect.flip, Effect.forkScoped);
+          if (early) {
+            yield* Deferred.await(prompted);
+            yield* TestClock.adjust("3 seconds");
+          }
+          const failure = yield* Fiber.join(failed);
+          assert.equal(
+            failure.detail,
+            "The selected model is not available in OpenCode yet. Try again or choose another model.",
+          );
+        }
+      }),
+  );
 });
