@@ -58,6 +58,7 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
+import { readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
@@ -294,9 +295,20 @@ export function useComposerStash(input: {
         verifyStashedAttachmentUpload({ environmentId, attachmentId: file.attachmentId }),
       ),
     );
+    const missingFiles = filesToVerify.filter(
+      (_, index) => verifications[index]?.status === "missing",
+    );
+    // A voice recording outlives its pending upload; it restores as bytes that upload again.
+    const recoveredRecordings = await Promise.all(missingFiles.map(readVoiceRecording));
+    const recoveredFiles = new Map(
+      missingFiles.flatMap((file, index) => {
+        const recording = recoveredRecordings[index];
+        return recording ? [[file.attachmentId, recording] as const] : [];
+      }),
+    );
     const expiredAttachmentIds = new Set(
-      filesToVerify
-        .filter((_, index) => verifications[index]?.status === "missing")
+      missingFiles
+        .filter((file) => !recoveredFiles.has(file.attachmentId))
         .map((file) => file.attachmentId),
     );
 
@@ -396,9 +408,9 @@ export function useComposerStash(input: {
           name: file.name,
           mimeType: file.mimeType,
           sizeBytes: file.sizeBytes,
-          file: null,
+          file: recoveredFiles.get(file.attachmentId) ?? null,
           ...(file.source ? { source: file.source } : {}),
-          ...(expired
+          ...(expired || recoveredFiles.has(file.attachmentId)
             ? {}
             : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
         };
