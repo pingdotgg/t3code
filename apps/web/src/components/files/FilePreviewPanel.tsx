@@ -2063,7 +2063,7 @@ function FilePreviewPanelContent({
         <div
           className={cn(
             "relative isolate min-w-0 flex-1 flex-col overflow-hidden",
-            previewPath ? "flex" : "hidden",
+            previewPath || !active ? "flex" : "hidden",
           )}
         >
           {mayOpenEditor ? (
@@ -2080,7 +2080,8 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder ? null : relativePath && attachment ? (
+          {/* Behind another tab only cached Office previews stay; media must stop as on unmount. */}
+          {isFolder || !active ? null : relativePath && attachment ? (
             <AttachmentFilePreview
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}

@@ -442,4 +442,6 @@ it("keeps the workspace file panel behind other tabs while an Office tab is open
   await screen.rerender(renderSurface(notes, [notes, DIFF_SURFACE]));
   await screen.rerender(renderSurface(DIFF_SURFACE, [notes, DIFF_SURFACE]));
   expect(filePanelProbe.unmounts).toBe(1);
+  // No wrapper of its own, so workspace focus still sees an empty container while a lazy tab loads.
+  expect(screen.getByTestId("mock-diff-panel").element().parentElement?.style.width).toBe("480px");
 });

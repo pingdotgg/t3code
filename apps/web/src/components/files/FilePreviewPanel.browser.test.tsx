@@ -6,7 +6,7 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
+import { cloneElement, StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -790,6 +790,15 @@ describe("workspace document previews", () => {
       byteLength: 8,
       truncated: false,
     };
+    await screen.rerender(filePreview("notes.md", "mutation-1", null, threadRef, open));
+    await expect.element(screen.getByText("Notes")).toBeVisible();
+    // Behind another tab the file body unmounts, stopping any media, while the document stays.
+    await screen.rerender(
+      cloneElement(filePreview("notes.md", "mutation-1", null, threadRef, open), { active: false }),
+    );
+    await expect.element(screen.getByText("Notes")).not.toBeInTheDocument();
+    expect(screen.container.contains(loaded), "the hidden document was unmounted").toBe(true);
+
     await screen.rerender(filePreview("notes.md", "mutation-1", null, threadRef, new Set()));
     expect(screen.container.contains(loaded), "a closed tab stayed mounted").toBe(false);
   });

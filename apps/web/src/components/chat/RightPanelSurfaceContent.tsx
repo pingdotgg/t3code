@@ -403,6 +403,9 @@ export function RightPanelSurfaceContent(props: {
     }
   })();
 
+  // Wrap only while the workspace panel is mounted: workspace focus waits on an empty surface
+  // container while a lazy panel's Suspense fallback is showing.
+  if (workspaceSurface === null) return activeContent;
   return (
     <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden">
       {activeContent}
