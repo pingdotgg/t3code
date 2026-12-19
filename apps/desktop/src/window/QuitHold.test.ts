@@ -12,6 +12,7 @@ function makeInput(overrides: Partial<QuitHoldKeyInput>): QuitHoldKeyInput {
   return {
     type: "keyDown",
     key: "q",
+    code: "KeyQ",
     meta: true,
     control: false,
     alt: false,
@@ -63,6 +64,22 @@ describe("makeQuitShortcutHandler", () => {
     vi.useRealTimers();
   });
 
+  it("does not count unrelated presses as a double press after a clock correction", async () => {
+    const harness = makeHarness({ mode: "double-click" });
+    vi.setSystemTime(120_000);
+    await harness.send(makeInput({}));
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS + 100);
+    vi.setSystemTime(60_000);
+    await harness.send(makeInput({}));
+    expect(harness.quit).not.toHaveBeenCalled();
+
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(100);
+    await harness.send(makeInput({}));
+    expect(harness.quit).toHaveBeenCalledTimes(1);
+  });
+
   it("honors direct mode when the key is released before its mode read settles", async () => {
     let resolveMode: ((mode: QuitConfirmationMode) => void) | undefined;
     const harness = makeHarness({
@@ -101,8 +118,33 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.notifications).toEqual([]);
   });
 
-  it.each(["direct"] as const)(
-    "quits on a quick second press without waiting for a pending %s mode read",
+  it("does not quit on a quick second press in hold mode", async () => {
+    const harness = makeHarness({ mode: "hold" });
+    await harness.send(makeInput({}));
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
+    await harness.send(makeInput({}));
+    await harness.send(makeInput({ type: "keyUp" }));
+
+    expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it("quits immediately on a quick second press in double-click mode", async () => {
+    const harness = makeHarness({ mode: "double-click" });
+    await harness.send(makeInput({}));
+    await harness.send(makeInput({ type: "keyUp" }));
+    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
+    await harness.send(makeInput({}));
+
+    expect(harness.quit).toHaveBeenCalledTimes(1);
+    expect(harness.notifications).toEqual([
+      { state: "down", mode: "double-click" },
+      { state: "up" },
+    ]);
+  });
+
+  it.each(["direct", "double-click"] as const)(
+    "quits on a quick second press once a pending %s mode read resolves",
     async (mode) => {
       const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
       const harness = makeHarness({
@@ -112,13 +154,16 @@ describe("makeQuitShortcutHandler", () => {
       await harness.send(makeInput({ type: "keyUp" }));
       vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
       await harness.send(makeInput({}));
-
-      expect(harness.quit).toHaveBeenCalledTimes(1);
-      expect(harness.notifications).toEqual([]);
-
       await harness.send(makeInput({ type: "keyUp" }));
 
+      expect(harness.quit).not.toHaveBeenCalled();
+
       resolvers[0]?.(mode);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(harness.quit).not.toHaveBeenCalled();
+
+      resolvers[1]?.(mode);
       await Promise.resolve();
       await Promise.resolve();
 
@@ -148,6 +193,22 @@ describe("makeQuitShortcutHandler", () => {
     await harness.send(makeInput({ type: "keyUp" }));
     expect(harness.quit).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["й", "KeyQ", true],
+    ["q", "KeyA", true],
+    ["a", "KeyQ", false],
+    ["'", "KeyQ", false],
+  ] as const)(
+    "holds Ctrl+%s (%s) by its layout letter, then its physical key",
+    async (key, code, holds) => {
+      const harness = makeHarness({ platform: "linux" });
+      await harness.send(makeInput({ key, code, meta: false, control: true }));
+
+      expect(harness.preventDefault).toHaveBeenCalledTimes(holds ? 1 : 0);
+      expect(harness.notifications).toEqual(holds ? [{ state: "down", mode: "hold" }] : []);
+    },
+  );
 
   it.each(["darwin", "linux"] as const)(
     "ignores %s quit chords when the other primary modifier is held",

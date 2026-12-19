@@ -21,7 +21,7 @@ export async function attachVoiceRecording(input: {
   readonly uri: string;
   readonly signal: AbortSignal;
   readonly maxBytes: number;
-  readonly existingCount: number;
+  readonly readExistingCount: () => number | null;
 }) {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
@@ -50,12 +50,13 @@ export async function attachVoiceRecording(input: {
       mimeType: "audio/wav",
       maxBytes,
     });
-    if (cancelled()) {
+    const existingCount = input.readExistingCount();
+    if (cancelled() || existingCount === null) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       return "cancelled" as const;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
-      maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount,
+      maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existingCount,
     });
     if (rejected) {
       throw new VoiceTranscriptionError({

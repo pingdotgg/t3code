@@ -22,6 +22,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -30,6 +31,7 @@ import {
   makeFakeClaudeQueryRunner,
   type FakeClaudeQueryOptions,
 } from "./ClaudeQueryFake.ts";
+import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexTransportError,
@@ -207,17 +209,17 @@ const makeTestCodexAdapter = (clientOptions: FakeCodexClientOptions = {}) =>
   Effect.gen(function* () {
     const fake = yield* makeFakeCodexClient(clientOptions);
     const adapter = yield* CodexAdapter.createCodexAdapter({
-      instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+      instanceId: CODEX_DEFAULT_INSTANCE_ID,
       displayName: undefined,
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.provide(fake.factoryLayer));
+    }).pipe(Effect.provide(Layer.merge(fake.factoryLayer, ServerSettings.layerTest())));
     return { adapter, controller: fake.controller };
   });
 
 AdapterContract.suite("CodexAdapter", {
-  driver: CodexAdapter.CODEX_DRIVER_KIND,
+  driver: CODEX_DRIVER_KIND,
   defaultModel: "gpt-5.4",
   layer: codexExtraLayer,
   idle: () => makeTestCodexAdapter(),
