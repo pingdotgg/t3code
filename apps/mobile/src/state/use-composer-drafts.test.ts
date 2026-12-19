@@ -1715,6 +1715,34 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(draftKey).attachments).toHaveLength(1);
   });
 
+  it("keeps two shared documents whose metadata match", async () => {
+    const draftKey = "new-task:environment-1:project-1";
+    const sharedReport = (shareId: string) => ({
+      id: `${shareId}-file-0`,
+      type: "file" as const,
+      name: "report.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${shareId}-report.txt`,
+    });
+
+    const first = mergeComposerDraftContentState({}, draftKey, {
+      text: "",
+      attachments: [sharedReport("share-1")],
+      sourceShareId: "share-1",
+    });
+    const second = mergeComposerDraftContentState(first, draftKey, {
+      text: "",
+      attachments: [sharedReport("share-2")],
+      sourceShareId: "share-2",
+    });
+
+    expect(second[draftKey]?.attachments.map((attachment) => attachment.id)).toEqual([
+      "share-1-file-0",
+      "share-2-file-0",
+    ]);
+  });
+
   it("lets a shared file through the send check", async () => {
     const { attachments } = await buildIncomingShareDraft({
       id: "share-1",

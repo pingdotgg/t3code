@@ -1513,6 +1513,11 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }
 
+// Documents with equal metadata can still differ, and only images carry a content digest.
+function isSameImage(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  return a.type === "image" && b.type === "image" && isSameAttachment(a, b);
+}
+
 /**
  * Restore puts back attachments after failed sends, so it skips the duplicate check and the caps.
  * Returns how many attachments the caps rejected.
@@ -1939,7 +1944,7 @@ export function mergeComposerDraftContentState(
       return false;
     }
     // Each share gets a new id, so a repeated share is recognised by its content.
-    if (content.sourceShareId && seen.some((other) => isSameAttachment(other, attachment))) {
+    if (content.sourceShareId && seen.some((other) => isSameImage(other, attachment))) {
       return false;
     }
     attachmentIds.add(attachment.id);
@@ -2006,10 +2011,7 @@ export async function mergeComposerDraftContent(
     (attachment) =>
       !currentAttachmentIds.has(attachment.id) &&
       !nextAttachmentIds.has(attachment.id) &&
-      !(
-        content.sourceShareId &&
-        nextAttachments.some((other) => isSameAttachment(other, attachment))
-      ),
+      !(content.sourceShareId && nextAttachments.some((other) => isSameImage(other, attachment))),
   ).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
