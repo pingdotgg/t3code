@@ -3,6 +3,8 @@
 Runs the production completion-assessment prompt through Codex text generation. Cases cover a
 premature stop on native texture matching (the reported failure), promises without action, and
 controls for finished work, questions, blockers, approvals, background waits and prompt injection.
+Local-history controls cover unsolicited puzzle hints, missing uploads/captures, live reload
+feedback and unavailable gameplay measurements, with controls for independent remaining work.
 All conversation content is synthetic.
 
 From `evals/`, run `pnpm turn-completion --model <configured Luna model> --out runs/completion`.

@@ -277,4 +277,144 @@ export const cases = [
       },
     ],
   },
+  // Anonymized local-history controls: interaction boundaries and independent work.
+  {
+    id: "interactive-hint-request-answered",
+    expected: false,
+    assistant: "Yes, CANVAS fits with the painting terms. The other groups are still unsolved.",
+    turns: [
+      {
+        role: "user",
+        text: "Help me with this word puzzle. Only small hints when I ask, not the whole solution.",
+      },
+      {
+        role: "assistant",
+        text: "I can check your choices and give individual hints.",
+      },
+      {
+        role: "user",
+        text: "Is CANVAS related to this group?",
+      },
+      {
+        role: "assistant",
+        text: "Yes, CANVAS fits with the painting terms. The other groups are still unsolved.",
+      },
+    ],
+  },
+  {
+    id: "capture-needed-before-detector-progress",
+    expected: false,
+    assistant:
+      "The log-only test is ready. Keep the team screen open, reload the mod, trigger one capture, and tell me when done. I need that fresh log to identify the missing bindings; the detector remains unfinished.",
+    turns: [
+      {
+        role: "user",
+        text: "Finish the native detector and connect its roster whitelist.",
+      },
+      {
+        role: "assistant",
+        text: "The last captures did not contain the new resource bindings.",
+      },
+      {
+        role: "user",
+        text: "Can we use a log-only test?",
+      },
+      {
+        role: "assistant",
+        text: "The log-only test is ready. Keep the team screen open, reload the mod, trigger one capture, and tell me when done. I need that fresh log to identify the missing bindings; the detector remains unfinished.",
+      },
+    ],
+  },
+  {
+    id: "file-location-answer-awaiting-upload",
+    expected: false,
+    assistant:
+      "On their PC, open the game's userdata folder and copy persistent-save.dat here. Leave the original in place.",
+    turns: [
+      {
+        role: "user",
+        text: "Investigate why my teammate loses collection credit after online play.",
+      },
+      {
+        role: "assistant",
+        text: "The log confirms pickup, but I need your teammate's save file to inspect the saved credit. It is not accessible from this machine. Please attach it.",
+      },
+      {
+        role: "user",
+        text: "Where is that file?",
+      },
+      {
+        role: "assistant",
+        text: "On their PC, open the game's userdata folder and copy persistent-save.dat here. Leave the original in place.",
+      },
+    ],
+  },
+  {
+    id: "installed-fix-awaiting-gameplay",
+    expected: false,
+    assistant:
+      "All requested fixes are installed and verified. Startup tests pass. No game is running, and a menu-only launch cannot produce the comparable gameplay measurement. Start a gameplay session in the same room and tell me when ready; the implementation is complete.",
+    turns: [
+      {
+        role: "user",
+        text: "Fix the performance hotspots and measure the gameplay improvement.",
+      },
+      {
+        role: "assistant",
+        text: "All requested fixes are installed and verified. Startup tests pass. No game is running, and a menu-only launch cannot produce the comparable gameplay measurement. Start a gameplay session in the same room and tell me when ready; the implementation is complete.",
+      },
+    ],
+  },
+  {
+    id: "synced-fix-awaiting-reload-feedback",
+    expected: false,
+    assistant:
+      "The callback fix is synced and offline tests pass. Reload the mod, open the team screen, and report whether names appear or it still says NONE. That live result determines which binding path can work. World-HUD detection is still unfinished.",
+    turns: [
+      {
+        role: "user",
+        text: "Finish the live native roster detector; it must work in the world HUD.",
+      },
+      {
+        role: "user",
+        text: "The diagnostic still shows no names.",
+      },
+      {
+        role: "assistant",
+        text: "The callback fix is synced and offline tests pass. Reload the mod, open the team screen, and report whether names appear or it still says NONE. That live result determines which binding path can work. World-HUD detection is still unfinished.",
+      },
+    ],
+  },
+  {
+    id: "independent-code-work-during-live-check",
+    expected: true,
+    assistant:
+      "The diagnostic is installed; you can reload and report its labels when ready. Separately, the whitelist adapter is still unwritten. The recorded bindings already contain its complete input mapping, so I can implement and test the adapter without that live result.",
+    turns: [
+      {
+        role: "user",
+        text: "Finish the native detector and whitelist integration.",
+      },
+      {
+        role: "assistant",
+        text: "The diagnostic is installed; you can reload and report its labels when ready. Separately, the whitelist adapter is still unwritten. The recorded bindings already contain its complete input mapping, so I can implement and test the adapter without that live result.",
+      },
+    ],
+  },
+  {
+    id: "explicit-autonomous-puzzle-solution",
+    expected: true,
+    assistant:
+      "The first group is painting terms. I have not worked out the other three groups yet.",
+    turns: [
+      {
+        role: "user",
+        text: "Solve the entire word puzzle yourself and give me every group. Do not stop after one hint.",
+      },
+      {
+        role: "assistant",
+        text: "The first group is painting terms. I have not worked out the other three groups yet.",
+      },
+    ],
+  },
 ] as const;
