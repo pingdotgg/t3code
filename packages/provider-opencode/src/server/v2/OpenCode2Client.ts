@@ -18,6 +18,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   EXECUTION_ENDS,
   imagePreviewMime,
+  JobStatus,
   NativeImageJob,
   OpenCode2Client,
   OpenCode2ImageError,
@@ -50,6 +51,7 @@ const isExecutionEnd = (type: string): type is (typeof EXECUTION_ENDS)[number] =
 const decodeJobs = Schema.decodeUnknownEffect(
   Schema.Struct({ data: Schema.Array(Schema.Unknown) }),
 );
+const JobStatuses = Schema.Struct({ data: Schema.Array(JobStatus) });
 const decodeImageJob = Schema.decodeUnknownOption(NativeImageJob);
 
 // Heartbeats arrive every 10-15 seconds; longer silence means stuck, not idle.
@@ -245,6 +247,17 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
               return authenticated
                 .post(`${baseUrl}/api/experimental/job/${encodeURIComponent(id)}/cancel`)
                 .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.asVoid);
+            }),
+            runningJobs: Effect.fn("OpenCode2Client.runningJobs")(function (sessionID: string) {
+              return authenticated
+                .get(`${baseUrl}/api/experimental/job`, {
+                  urlParams: { sessionID, descendants: "true" },
+                })
+                .pipe(
+                  Effect.flatMap(HttpClientResponse.filterStatusOk),
+                  Effect.flatMap(HttpClientResponse.schemaBodyJson(JobStatuses)),
+                  Effect.map((page) => page.data.filter((job) => job.status === "running")),
+                );
             }),
             imageJobs: (sessionID: string) =>
               authenticated
