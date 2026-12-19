@@ -1,6 +1,54 @@
 import { deviceToolMaintenanceScript } from "./deviceToolMaintenance.ts";
 import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const SSH_START_FAILURE_MARKER = "t3-device-start-failure ";
+
+const SshStartFailure = Schema.fromJsonString(
+  Schema.Struct({
+    reason: Schema.Literals([
+      "symlink",
+      "not_directory",
+      "foreign_owner",
+      "shared_writable",
+      "permissions",
+      "daemon_not_ready",
+    ]),
+    path: Schema.String,
+    status: Schema.NullOr(Schema.Int),
+  }),
+);
+const decodeSshStartFailure = Schema.decodeUnknownOption(SshStartFailure);
+
+/** Maps the structured failure line `remoteDeviceScript` prints on start to a fixed message; other output is never shown. */
+export const sshStartFailureMessage = (stderr: string): string | undefined => {
+  const line = stderr.split(/\r?\n/u).find((entry) => entry.startsWith(SSH_START_FAILURE_MARKER));
+  if (line === undefined) return undefined;
+  const failure = Option.getOrUndefined(
+    decodeSshStartFailure(line.slice(SSH_START_FAILURE_MARKER.length)),
+  );
+  if (!failure || failure.path.length > 1024 || /\p{Cc}/u.test(failure.path)) return undefined;
+  const prefix = "Cannot prepare the device state directory: ";
+  switch (failure.reason) {
+    case "symlink":
+      return `${prefix}${failure.path} is a symbolic link.`;
+    case "not_directory":
+      return `${prefix}${failure.path} is not a directory.`;
+    case "foreign_owner":
+      return `${prefix}${failure.path} is owned by another user.`;
+    case "shared_writable":
+      return `${prefix}${failure.path} is writable by group or others and is not owned by you.`;
+    case "permissions":
+      return `${prefix}could not create ${failure.path} or update its permissions.`;
+    case "daemon_not_ready":
+      return `The agent-device daemon did not become ready in ${failure.path}${
+        failure.status === null ? "" : ` (exit status ${failure.status})`
+      }.`;
+  }
+};
+
 export const quoteRemoteArg = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
 
 export const remoteDeviceEnvironment = `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -28,6 +76,7 @@ const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
+const startFailureMarker = ${JSON.stringify(SSH_START_FAILURE_MARKER)};
 ` +
   deviceToolMaintenanceScript +
   String.raw`
@@ -36,11 +85,82 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
-const root = path.join(os.homedir(), '.t3', 'device');
+const t3Dir = path.join(os.homedir(), '.t3');
+const root = path.join(t3Dir, 'device');
 const state = path.join(root, 'hosts', owner);
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
+// The server shows only this structured line from a failed start, never other output.
+const startFailure = (reason, dir, status = null) => { throw Error(startFailureMarker + JSON.stringify({ reason, path: dir, status })); };
+// agent-device checks every ancestor and requires private state directories; mkdir mode leaves existing directories unchanged.
+// Only strip group/other write on ~/.t3 (shared with non-device T3 data); never touch above ~/.t3 or unowned directories.
+// A symlinked directory is accepted only when its target already passes, so no mode is ever changed through a link.
+const ensureStateDir = () => {
+  if (process.platform === 'win32') {
+    fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+    return;
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const dirFlags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
+  const openDir = (dir) => {
+    try { return { fd: fs.openSync(dir, dirFlags), linked: false }; }
+    catch (error) {
+      if (error.code === 'ENOENT') return null;
+      if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
+        let isLink = false;
+        try { isLink = Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()); } catch {}
+        if (!isLink) startFailure('not_directory', dir);
+        try { return { fd: fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY), linked: true }; }
+        catch { startFailure('symlink', dir); }
+      }
+      startFailure('permissions', dir);
+    }
+  };
+  const ensureDir = (dir, policy) => {
+    let opened = openDir(dir);
+    if (opened === null) {
+      try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+      catch { startFailure('permissions', dir); }
+      opened = openDir(dir);
+      if (opened === null) startFailure('permissions', dir);
+    }
+    const { fd, linked } = opened;
+    const chmod = (nextMode) => {
+      if (linked) startFailure('symlink', dir);
+      try { fs.fchmodSync(fd, nextMode); }
+      catch { startFailure('permissions', dir); }
+    };
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isDirectory()) startFailure('not_directory', dir);
+      const owned = uid === undefined || info.uid === uid;
+      if (policy === 'strip-write') {
+        if ((info.mode & 0o022) !== 0) {
+          if (!owned) startFailure('shared_writable', dir);
+          chmod((info.mode & 0o7777) & ~0o022);
+        } else if (!owned && info.uid !== 0) {
+          startFailure('foreign_owner', dir);
+        }
+        return;
+      }
+      if (!owned) {
+        if (dir === state || info.uid !== 0) startFailure('foreign_owner', dir);
+        if ((info.mode & 0o022) !== 0) startFailure('shared_writable', dir);
+        return;
+      }
+      if ((info.mode & 0o777) !== 0o700) chmod(0o700);
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  ensureDir(t3Dir, 'strip-write');
+  let current = t3Dir;
+  for (const part of ['device', 'hosts', owner]) {
+    current = path.join(current, part);
+    ensureDir(current, 'private');
+  }
+};
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
   const prefix = name + '@';
@@ -169,7 +289,9 @@ async function install(name, version, entry) {
     if (run('npm', ['--version']).status !== 0) throw Error('npm is missing from the non-interactive SSH PATH.');
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+  // agent-device refuses unsafe state directories on stop too, so repair before any command reaches it.
+  if (mode === 'agent-start' || (mode === 'start' && fs.existsSync(path.join(state, 'daemon.json')))) ensureStateDir();
+  else fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
@@ -201,7 +323,6 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
   }
   if (!ios && !android) throw Error(platforms.map(p => p.reason).join(' '));
-  fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   const hubEntry = await install('expo-device-hub', hubVersion, 'dist/server/cli.mjs');
   // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
   const hubPlatform = process.platform === 'darwin' ? undefined : 'android';
@@ -259,14 +380,15 @@ async function install(name, version, entry) {
     fs.rmSync(daemonFile, { force: true });
     daemon = null;
   }
+  let startResult;
   if (!daemon) {
     fs.rmSync(daemonFile, { force: true });
     const env = { ...process.env, AGENT_DEVICE_STATE_DIR: state, AGENT_DEVICE_DAEMON_SERVER_MODE: 'http', AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0', AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' };
     delete env.AGENT_DEVICE_DAEMON_BASE_URL; delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN; delete env.AGENT_DEVICE_CONFIG;
-    run(process.execPath, [agentEntry, 'devices', '--json'], { env });
+    startResult = run(process.execPath, [agentEntry, 'devices', '--json'], { env });
     daemon = read(daemonFile);
   }
-  if (!daemon || !await healthy(daemon.httpPort, '/health')) throw Error('agent-device daemon did not become ready in ' + state);
+  if (!daemon || !await healthy(daemon.httpPort, '/health')) startFailure('daemon_not_ready', state, startResult?.status ?? null);
   write(agentFile, { entryPath: agentEntry });
   agentResult = { daemonPort: daemon.httpPort, token: daemon.token, entryPath: agentEntry };
   }
