@@ -170,6 +170,15 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
     writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
 
+  override fun readCompressedCacheFile(path: String): Promise<String?> =
+    Promise.async {
+      val file = cacheFile(path)
+      if (!file.isFile) null else T3CacheCompression.decompressUtf8(file.readBytes())
+    }
+
+  override fun writeCompressedCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { it.writeBytes(T3CacheCompression.compressUtf8(contents)) }
+
   override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
     val bytes = contents.toByteArray()
     return writeCacheData(path) { it.writeBytes(bytes) }

@@ -20,6 +20,8 @@ export const ClientCacheKind = Schema.Literals([
 ]);
 export type ClientCacheKind = typeof ClientCacheKind.Type;
 
+export type ClientCachePayload = string | Uint8Array;
+
 export interface ClientCacheSummaryRow {
   readonly environmentId: EnvironmentId;
   readonly kind: ClientCacheKind;
@@ -82,6 +84,11 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
+    readonly loadCachePayload: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+      cacheKey: string,
+    ) => Effect.Effect<Option.Option<ClientCachePayload>, MobileDatabaseError>;
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
@@ -90,7 +97,7 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
       schemaVersion: number,
-      payload: string,
+      payload: ClientCachePayload,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -219,7 +226,7 @@ const makeLazy = Effect.gen(function* () {
       loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
         const now = yield* Clock.currentTimeMillis;
         const row = yield* withDatabase("load-cache", (database) =>
-          database.getFirstAsync<{ readonly payload: string }>(
+          database.getFirstAsync<{ readonly payload: ClientCachePayload }>(
             `SELECT payload
                    FROM client_cache
                    WHERE environment_id = ? AND kind = ? AND cache_key = ?
@@ -230,8 +237,26 @@ const makeLazy = Effect.gen(function* () {
             now - 30 * 24 * 60 * 60_000,
           ),
         );
-        return Option.fromNullishOr(row?.payload);
+        return typeof row?.payload === "string" ? Option.some(row.payload) : Option.none();
       }),
+      loadCachePayload: Effect.fn("MobileDatabase.loadCachePayload")(
+        function* (environmentId, kind, cacheKey) {
+          const now = yield* Clock.currentTimeMillis;
+          const row = yield* withDatabase("load-cache", (database) =>
+            database.getFirstAsync<{ readonly payload: ClientCachePayload }>(
+              `SELECT payload
+                     FROM client_cache
+                     WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                       AND (kind != 'pull-request' OR updated_at >= ?)`,
+              environmentId,
+              kind,
+              cacheKey,
+              now - 30 * 24 * 60 * 60_000,
+            ),
+          );
+          return Option.fromNullishOr(row?.payload);
+        },
+      ),
       listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
         withDatabase("list-cache", (database) =>
           database.getAllAsync<{ readonly payload: string }>(
@@ -244,11 +269,11 @@ const makeLazy = Effect.gen(function* () {
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
           withDatabase("save-cache", async (database) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
-            if (
-              kind === "pull-request" &&
-              new TextEncoder().encode(payload).length > 4 * 1024 * 1024
-            )
-              return;
+            const payloadByteLength =
+              typeof payload === "string"
+                ? new TextEncoder().encode(payload).length
+                : payload.byteLength;
+            if (kind === "pull-request" && payloadByteLength > 4 * 1024 * 1024) return;
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache

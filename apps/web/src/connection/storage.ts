@@ -49,6 +49,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
+import { compressThreadCachePayload, decompressThreadCachePayload } from "./threadCacheCompression";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
@@ -1003,29 +1004,33 @@ export const layer = Layer.effectContext(
       ),
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
-          return readDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
-          ).pipe(
+          const key = threadCacheKey(environmentId, threadId);
+          return readDatabaseValue(database, THREAD_STORE_NAME, key).pipe(
             Effect.flatMap((raw) => {
-              if (typeof raw !== "string") {
+              if (typeof raw !== "string" && !(raw instanceof Uint8Array)) {
                 return Effect.succeedNone;
               }
+              const decodeRaw =
+                typeof raw === "string"
+                  ? decodeStoredThreadSnapshot(raw)
+                  : Effect.tryPromise({
+                      try: () => decompressThreadCachePayload(raw),
+                      catch: (cause) => persistenceError("load-thread", cause),
+                    }).pipe(Effect.flatMap(decodeStoredThreadSnapshot));
               return decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
-                  Effect.mapError((cause) => persistenceError("load-thread", cause)),
+                decodeRaw.pipe(
+                  Effect.mapError((cause) =>
+                    cause._tag === "ConnectionPersistenceError"
+                      ? cause
+                      : persistenceError("load-thread", cause),
+                  ),
                   Effect.map((stored) =>
                     stored.environmentId === environmentId && stored.threadId === threadId
                       ? Option.some(stored.snapshot)
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(
-                  database,
-                  THREAD_STORE_NAME,
-                  threadCacheKey(environmentId, threadId),
-                ),
+                removeDatabaseValue(database, THREAD_STORE_NAME, key),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
@@ -1045,10 +1050,16 @@ export const layer = Layer.effectContext(
               }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
               if (!isLatest()) return;
               // An older copy of a thread now too large to keep would paint stale on reopen.
-              yield* Option.match(encoded, {
-                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+              if (Option.isNone(encoded)) {
+                yield* removeDatabaseValue(database, THREAD_STORE_NAME, key);
+                return;
+              }
+              const stored = yield* Effect.tryPromise({
+                try: () => compressThreadCachePayload(encoded.value),
+                catch: (cause) => persistenceError("save-thread", cause),
               });
+              if (!isLatest()) return;
+              yield* writeDatabaseValue(database, THREAD_STORE_NAME, key, stored);
             }),
           );
         },
