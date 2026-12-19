@@ -776,6 +776,21 @@ describe("evaluatePullRequestWatch", () => {
     assert.include(text, `: "${quoted}" `);
   });
 
+  it("quotes a deeply nested remark without recursing over it", () => {
+    const body = `Please fix the failing test.\n\n${"> ".repeat(6000)}<!-- \`internal\` -->`;
+    const report = evaluatePullRequestWatch(watch(), detail(), [
+      remark("reviewer", "2026-10-02T12:06:00Z", body),
+    ]);
+    const { text } = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: null,
+      report,
+    });
+    assert.include(text, ': "Please fix the failing test. > > ');
+  });
+
   it("reports a conflict once, until the branch is clean again", () => {
     const conflicting = detail({ mergeability: "conflicting" });
     const first = evaluatePullRequestWatch(watch(), conflicting, noRemarks);

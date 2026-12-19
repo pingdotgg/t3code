@@ -5,7 +5,6 @@ import type {
   PullRequestDetail,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
-import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import * as DateTime from "effect/DateTime";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -321,10 +320,12 @@ export function evaluatePullRequestWatch(
 // Lowercase only: `Promise<T>` is a type argument.
 const TAG_NAMES =
   "a|abbr|b|blockquote|br|caption|cite|code|dd|del|details|div|dl|dt|em|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var";
-// A code span comes first so its tags stay literal; it cannot cross a blank line. A tag stops at
-// the next `<`, which keeps unclosed openers from rescanning the rest of the body.
+// A code span comes first so its tags and comments stay literal; it cannot cross a blank line. A
+// tag stops at the next `<` and a comment at the next `<!--`, which keeps unclosed openers from
+// rescanning the rest of the body.
 const PROSE_MARKUP = new RegExp(
   "(?<!`)(?<ticks>`+)(?!`)(?:(?!\\n[ \\t\\r]*\\n)[\\s\\S])*?(?<!`)\\k<ticks>(?!`)" +
+    "|(?<comment><!--(?:(?!<!--)[\\s\\S])*?-->)" +
     `|<(?<closing>/?)(?<name>${TAG_NAMES})(?=[\\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>`,
   "g",
 );
@@ -336,28 +337,31 @@ function withoutTags(prose: string): string {
   let from = 0;
   for (const match of prose.matchAll(PROSE_MARKUP)) {
     const name = match.groups?.name;
-    if (name === undefined) continue;
-    const held = kept.get(name) ?? 0;
-    if (match.groups?.closing === "/") {
-      if (held > 0) {
-        kept.set(name, held - 1);
+    if (name !== undefined) {
+      const held = kept.get(name) ?? 0;
+      if (match.groups?.closing === "/") {
+        if (held > 0) {
+          kept.set(name, held - 1);
+          continue;
+        }
+      } else if (/\w/.test(prose.charAt(match.index - 1))) {
+        kept.set(name, held + 1);
         continue;
       }
-    } else if (/\w/.test(prose.charAt(match.index - 1))) {
-      kept.set(name, held + 1);
-      continue;
-    }
+    } else if (match.groups?.comment === undefined) continue;
     text += `${prose.slice(from, match.index)} `;
     from = match.index + match[0].length;
   }
   return text + prose.slice(from);
 }
 
-// Drops HTML tags from Markdown prose. Fenced and indented code blocks pass through untouched.
+// Drops HTML tags and comments from Markdown prose. Fenced and indented code blocks pass through
+// untouched; a comment that starts a line is an HTML block, so a fence inside it stays hidden.
 function withoutMarkup(body: string): string {
   const parts: Array<string> = [];
   let prose: Array<string> = [];
   let fence: string | undefined;
+  let comment = false;
   let afterText = false;
   const code = (line: string) => {
     if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
@@ -365,7 +369,16 @@ function withoutMarkup(body: string): string {
     parts.push(line);
     afterText = false;
   };
+  const prosePush = (line: string) => {
+    prose.push(line);
+    afterText = line.trim() !== "";
+  };
   for (const line of body.split("\n")) {
+    if (comment) {
+      comment = !line.includes("-->");
+      prosePush(line);
+      continue;
+    }
     if (fence !== undefined) {
       const closer = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line)?.[1];
       if (
@@ -382,47 +395,22 @@ function withoutMarkup(body: string): string {
     if (opener?.[1] !== undefined && !(opener[1].startsWith("`") && opener[2]?.includes("`"))) {
       fence = opener[1];
       code(line);
+    } else if (/^ {0,3}<!--/.test(line)) {
+      comment = !line.slice(line.indexOf("<!--") + 4).includes("-->");
+      prosePush(line);
     } else if (!afterText && /^(?: {4}| {0,3}\t)\s*\S/.test(line)) {
       // Indented code needs a blank line before it; after text the indent is a continuation.
       code(line);
     } else {
-      prose.push(line);
-      afterText = line.trim() !== "";
+      prosePush(line);
     }
   }
   if (prose.length > 0) parts.push(withoutTags(prose.join("\n")));
   return parts.join("\n");
 }
 
-// The notifier quotes Markdown source: a comment used as a code example is visible to the reviewer.
-function withoutHiddenComments(body: string): string {
-  if (!body.includes("<!--") || !body.includes("-->")) return body;
-  const comment = /<!--[\s\S]*?-->/g;
-  // Most bookkeeping has no Markdown code or escapes to distinguish from HTML.
-  if (!/[`~\\\t]| {4}/.test(body)) return body.replaceAll(comment, " ");
-
-  const tree = parseMarkdownWithMath(body);
-  const offset = body.startsWith("\uFEFF") ? 1 : 0;
-  let text = "";
-  let from = 0;
-  const visit = (node: (typeof tree)["children"][number]): void => {
-    if (node.type === "html" && node.value.includes("<!--") && node.position) {
-      const { start, end } = node.position;
-      if (start.offset === undefined || end.offset === undefined) return;
-      const at = start.offset + offset;
-      const until = end.offset + offset;
-      text += body.slice(from, at) + body.slice(at, until).replaceAll(comment, " ");
-      from = until;
-    } else if ("children" in node) {
-      node.children.forEach(visit);
-    }
-  };
-  tree.children.forEach(visit);
-  return text + body.slice(from);
-}
-
 function snippet(body: string): string {
-  const text = withoutMarkup(withoutHiddenComments(body)).replaceAll(/\s+/g, " ").trim();
+  const text = withoutMarkup(body).replaceAll(/\s+/g, " ").trim();
   if (text.length <= SNIPPET_LENGTH) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(SNIPPET_LENGTH - 4);
