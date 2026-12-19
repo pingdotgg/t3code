@@ -18,6 +18,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
 
+import { compactWireEnabled, waitForSavedCompactWire } from "../src/rpc/compactWire.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Rpc } = Story;
@@ -134,6 +135,34 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         ),
         Rpc.expectSession(wireHost, "preserves multi-byte emoji cwd", ({ initialConfig }) => {
           expect(initialConfig.cwd).toContain("🚀");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "opens no socket until the saved Compact sync switch is read, and connects when the read fails",
+    () => {
+      const wireHost = Rpc.box("rpc-compact-sync-host");
+      let failRead = () => {};
+
+      return Story.make({ name: "rpc-compact-sync-saved-switch", hosts: [wireHost] })(
+        Story.do("the app is still reading its preferences", () => {
+          waitForSavedCompactWire(
+            new Promise((_, reject) => {
+              failRead = () => reject(new Error("preferences unreadable"));
+            }),
+          );
+        }),
+        Story.Client.registerBearer(wireHost, { bearerToken: "wire-token" }),
+        Story.settle(),
+        Story.do("expect: no socket while the read is pending", (state) => {
+          expect(state.host(wireHost).sockets).toHaveLength(0);
+        }),
+        Story.do("the read fails", () => failRead()),
+        Story.Client.awaitConnected(wireHost, { minGeneration: 1 }),
+        Story.do("expect: the switch stays off", () => {
+          expect(compactWireEnabled()).toBe(false);
         }),
       );
     },
