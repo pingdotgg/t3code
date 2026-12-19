@@ -58,7 +58,7 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { readVoiceRecording } from "../../lib/voiceRecordingStore";
+import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
@@ -487,6 +487,7 @@ export function useComposerStash(input: {
           });
         }
         for (const file of skippedFiles) {
+          forgetVoiceRecording(file.name);
           if (file.uploadedAttachmentId) {
             releasePersistedAttachmentUpload({
               id: file.id,
@@ -621,6 +622,7 @@ export function useComposerStash(input: {
     }
     if (durable && removed) {
       for (const file of removed.files ?? []) {
+        forgetVoiceRecording(file.name);
         releasePersistedAttachmentUpload({
           id: file.id,
           environmentId: file.environmentId,
