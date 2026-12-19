@@ -255,6 +255,8 @@ function SidebarProvider({
           className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
           data-sidebar-state={state}
           data-slot="sidebar-wrapper"
+          // Chrome is pinned with physical left/right; GT sets html dir from the locale.
+          dir="ltr"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH,

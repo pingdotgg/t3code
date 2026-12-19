@@ -10,6 +10,7 @@ import { ptBR } from "./pt-BR";
 import { ru } from "./ru";
 import { sv } from "./sv";
 import { zh } from "./zh";
+import { ar } from "./ar";
 
 const MESSAGES: Record<Locale, Messages> = {
   en,
@@ -23,6 +24,7 @@ const MESSAGES: Record<Locale, Messages> = {
   pl,
   ru,
   sv,
+  ar,
 };
 
 export const messagesFor = (locale: Locale): Messages => MESSAGES[locale];
