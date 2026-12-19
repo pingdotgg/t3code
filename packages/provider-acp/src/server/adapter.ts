@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Notification,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
@@ -1034,12 +1035,21 @@ export type AcpSubagentTranscriptEntry = (
       readonly kind: "assistant_message";
       readonly itemId: string;
       readonly text: string;
+      /** The child ended its turn on this reply, so later work must not fold it away. */
+      readonly finalAnswer?: boolean | undefined;
       readonly createdAt?: DateTime.Utc | undefined;
     }
   | {
       readonly kind: "user_message";
       readonly itemId: string;
       readonly text: string;
+      readonly createdAt?: DateTime.Utc | undefined;
+    }
+  | {
+      /** The agent's own runtime told the child something; no thread sent it. */
+      readonly kind: "notification";
+      readonly itemId: string;
+      readonly notification: OrchestrationV2Notification;
       readonly createdAt?: DateTime.Utc | undefined;
     }
   | {
@@ -2408,8 +2418,11 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
     case "reasoning":
       return JSON.stringify([entry.kind, entry.status, entry.title ?? null, entry.text]);
     case "assistant_message":
+      return JSON.stringify([entry.kind, entry.text, entry.finalAnswer === true]);
     case "user_message":
       return JSON.stringify([entry.kind, entry.text]);
+    case "notification":
+      return JSON.stringify([entry.kind, entry.notification]);
     case "error":
       return JSON.stringify([entry.kind, entry.message]);
     case "tool":
@@ -5191,6 +5204,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
                 role: "assistant",
                 text: entry.text,
+                finalAnswer: entry.finalAnswer,
                 ordinal,
                 now: entry.createdAt ?? now,
               });
@@ -5232,6 +5246,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 type: "turn_item.updated",
                 driver,
                 turnItem: artifacts.turnItem,
+              });
+              return true;
+            }
+            case "notification": {
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(nativeItemId),
+                  threadId: subagent.childThreadId,
+                  runId: null,
+                  nodeId: subagent.childRootNodeId,
+                  providerThreadId: subagent.task.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef,
+                  parentItemId: null,
+                  ordinal,
+                  status: "completed",
+                  title: null,
+                  startedAt,
+                  completedAt: startedAt,
+                  updatedAt: now,
+                  type: "notification",
+                  ...entry.notification,
+                },
               });
               return true;
             }

@@ -8,12 +8,17 @@ import * as NodeURL from "node:url";
 import type {
   OrchestrationV2NativeChildStep,
   OrchestrationV2NativeChildWork,
+  OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import type {
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  backgroundWorkNotification,
+  reportLabel,
+} from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -442,8 +447,10 @@ function deliveredSystemMessageBody(content: string): string | undefined {
   return undefined;
 }
 
-/** Extracts the delivered body from an inter-agent `<SYSTEM_MESSAGE>[Message] ... content=...</SYSTEM_MESSAGE>`. */
-function extractDeliveredSystemMessage(content: string | undefined): string | undefined {
+/** Reads the sender and body of a delivered `<SYSTEM_MESSAGE>[Message] sender=... content=...</SYSTEM_MESSAGE>`. */
+function extractDeliveredSystemMessage(
+  content: string | undefined,
+): { readonly sender: string | undefined; readonly text: string } | undefined {
   if (content === undefined) return undefined;
   const inner =
     deliveredSystemMessageBody(content) ??
@@ -453,7 +460,51 @@ function extractDeliveredSystemMessage(content: string | undefined): string | un
   const contentIndex = inner.indexOf(contentMarker);
   if (contentIndex === -1) return undefined;
   const text = inner.slice(contentIndex + contentMarker.length).trim();
-  return text.length > 0 ? text : undefined;
+  if (text.length === 0) return undefined;
+  return { sender: / sender=(\S+)/u.exec(inner.slice(0, contentIndex))?.[1], text };
+}
+
+/**
+ * agy delivers its own notices in the envelope other agents' messages use. Only the sender tells
+ * them apart: `system`, or the child's background task as `<conversation>/task-<step>`.
+ */
+function runtimeNotification(
+  { sender, text }: { readonly sender: string | undefined; readonly text: string },
+  backgroundCommands: ReadonlyMap<string, string>,
+): OrchestrationV2Notification | undefined {
+  const detail = capText(text, ASSISTANT_TEXT_CAP);
+  if (sender === "system") {
+    return {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: reportLabel(text) ?? text,
+      detail,
+    };
+  }
+  if (sender === undefined || !/\/task-\d+$/u.test(sender)) return undefined;
+  const command = backgroundCommands.get(sender);
+  const finished = BACKGROUND_TASK_FINISHED.test(text);
+  // The runtime writes the exit line above the command's output, so the first match is its own.
+  const exitLine = finished ? /^Command exited with code (-?\d+)\.$/mu.exec(text) : null;
+  const exitCode = exitLine === null ? undefined : Number(exitLine[1]);
+  const cancelled = /^Task id "[^"]+" was canceled with result:/u.test(text);
+  const outcome = cancelled
+    ? "cancelled"
+    : !finished
+      ? "updated"
+      : exitCode === undefined
+        ? "unknown"
+        : exitCode === 0
+          ? "completed"
+          : "failed";
+  return {
+    ...backgroundWorkNotification([
+      command === undefined
+        ? { kind: "background_task", outcome }
+        : { kind: "command", label: command, outcome, exitCode },
+    ]),
+    detail,
+  };
 }
 
 /** Strips Antigravity's repeated `Created At:` / `Completed At:` header lines from `GENERIC` outputs. */
@@ -765,6 +816,7 @@ export function transcriptToSubagentEntries(
   const entries: Array<AcpSubagentTranscriptEntry> = [];
   let headCutOff = options.truncated === true;
   const openingEnd = openingEnvelopeEnd(steps, launchPrompt);
+  const backgroundCommands = new Map<string, string>();
 
   for (let index = openingEnd + 1; index < steps.length; index += 1) {
     const step = steps[index]!;
@@ -779,14 +831,23 @@ export function transcriptToSubagentEntries(
 
     if (step.type === "SYSTEM_MESSAGE") {
       const delivered = extractDeliveredSystemMessage(step.content);
-      if (delivered !== undefined) {
-        entries.push({
-          kind: "user_message",
-          itemId: `${prefix}step:${step.step_index}:user`,
-          text: capText(delivered, ASSISTANT_TEXT_CAP),
-          createdAt,
-        });
-      }
+      if (delivered === undefined) continue;
+      const notification = runtimeNotification(delivered, backgroundCommands);
+      entries.push(
+        notification === undefined
+          ? {
+              kind: "user_message",
+              itemId: `${prefix}step:${step.step_index}:user`,
+              text: capText(delivered.text, ASSISTANT_TEXT_CAP),
+              createdAt,
+            }
+          : {
+              kind: "notification",
+              itemId: `${prefix}step:${step.step_index}:notification`,
+              notification,
+              createdAt,
+            },
+      );
       continue;
     }
 
@@ -833,6 +894,7 @@ export function transcriptToSubagentEntries(
         });
       }
 
+      const calls = step.tool_calls ?? [];
       const content = step.content?.trim();
       if (content) {
         const capped = capText(content, ASSISTANT_TEXT_CAP);
@@ -840,11 +902,11 @@ export function transcriptToSubagentEntries(
           kind: "assistant_message",
           itemId: `${prefix}step:${step.step_index}:assistant`,
           text: label ? `**${label}**\n\n${capped}` : capped,
+          finalAnswer: calls.length === 0,
           createdAt,
         });
       }
 
-      const calls = step.tool_calls ?? [];
       if (calls.length > 0) {
         // Pair each tool call 1-to-1 with the following tool-result steps until the next turn boundary.
         const resultSteps: Array<TranscriptStep> = [];
@@ -871,6 +933,13 @@ export function transcriptToSubagentEntries(
             resultStep,
             finalize,
           });
+          const taskId =
+            resultStep !== undefined && isRunningStep(resultStep)
+              ? BACKGROUND_TASK_STARTED.exec(resultStep.content ?? "")?.[1]
+              : undefined;
+          if (taskId !== undefined && toolCall.command !== undefined) {
+            backgroundCommands.set(taskId, toolCall.command);
+          }
           entries.push({
             kind: "tool",
             itemId,
