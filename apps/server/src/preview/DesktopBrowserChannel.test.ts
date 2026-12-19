@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
@@ -42,4 +43,33 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       ),
     );
   }),
+);
+
+class SocketClosed extends Schema.TaggedError<SocketClosed>()("SocketClosed", {}) {}
+
+it.live("closes the relay when a command write fails", () =>
+  Effect.gen(function* () {
+    const input = yield* Queue.unbounded<Uint8Array>();
+    const channel = yield* DesktopBrowserChannel.makeFromInput(Stream.fromQueue(input), () =>
+      Effect.fail(new SocketClosed()),
+    );
+    const key = { threadId: "thread-1", tabId: "tab-1" };
+    yield* Queue.offer(
+      input,
+      new TextEncoder().encode(`${JSON.stringify({ type: "attached", ...key })}\n`),
+    );
+    yield* channel.awaitAttached(key, "5 seconds");
+    const socket = new WebSocket(yield* channel.endpoint(key));
+    yield* Effect.addFinalizer(() => Effect.sync(() => socket.close()));
+    const closed = new Promise<void>((resolve) =>
+      socket.addEventListener("close", () => resolve()),
+    );
+    yield* Effect.promise(
+      () => new Promise<void>((resolve) => socket.addEventListener("open", () => resolve())),
+    );
+
+    // Playwright waits on this socket for the reply; a lost command must disconnect it.
+    socket.send(JSON.stringify({ id: 1, method: "Page.getFrameTree" }));
+    yield* Effect.promise(() => closed).pipe(Effect.timeout("2 seconds"));
+  }).pipe(Effect.scoped),
 );

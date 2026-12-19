@@ -11,6 +11,7 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -24,10 +25,21 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 
 import * as ServerConfig from "../config.ts";
-import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
+
+class DesktopBrowserControlError extends Schema.TaggedError<DesktopBrowserControlError>()(
+  "DesktopBrowserControlError",
+  {
+    operation: Schema.Literals(["open", "write"]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Desktop browser control ${this.operation} failed.`;
+  }
+}
 
 export interface DesktopTabKey {
   readonly threadId: string;
@@ -78,15 +90,17 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
 
-  const command = (message: DesktopBrowserCommandType) =>
-    writeLock.withPermits(1)(
-      encodeCommand(message).pipe(
-        Effect.flatMap((line) => writeLine(`${line}\n`)),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("desktop browser command failed", { cause }),
-        ),
-      ),
-    );
+  const command = Effect.fnUntraced(
+    function* (message: DesktopBrowserCommandType) {
+      const line = yield* encodeCommand(message);
+      yield* writeLine(`${line}\n`);
+    },
+    writeLock.withPermits(1),
+    Effect.tapError((cause) => Effect.logWarning("desktop browser command failed", { cause })),
+  );
+
+  const notify = (message: Exclude<DesktopBrowserCommandType, { type: "cdp" }>) =>
+    command(message).pipe(Effect.ignore);
 
   yield* input.pipe(
     Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
@@ -154,7 +168,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       Effect.gen(function* () {
         if (inbound.get(id) === queue) inbound.delete(id);
         yield* Queue.shutdown(queue);
-        yield* command({ type: "release", ...key });
+        yield* notify({ type: "release", ...key });
       }),
     );
     // The relay serves one Playwright connection; a second would see the first's sessions.
@@ -246,13 +260,13 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
-      return command({ type: "turn", threadId, active });
+      return notify({ type: "turn", threadId, active });
     }),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
-      return command({ type: "pointer", ...key, ...pointer });
+      return notify({ type: "pointer", ...key, ...pointer });
     }),
     viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function (key, size) {
-      return command({ type: "viewerSize", ...key, size });
+      return notify({ type: "viewerSize", ...key, size });
     }),
   });
 });
@@ -293,6 +307,35 @@ const make = Effect.gen(function* () {
     });
   }
 
+  // A blocking write on a draining macOS socket can deliver a prefix and then fail with EBADF.
+  // A nonblocking socket waits for writable space before continuing the same NDJSON record.
+  const control = yield* Effect.acquireRelease(
+    Effect.try({
+      // Node reports write errors to the callback and then emits the same error.
+      try: () =>
+        new NodeNet.Socket({ fd: controlFd, readable: false, writable: true }).on(
+          "error",
+          constVoid,
+        ),
+      catch: (cause) => new DesktopBrowserControlError({ operation: "open", cause }),
+    }),
+    (socket) => Effect.sync(() => socket.destroy()),
+  ).pipe(Effect.result);
+  const writeLine = (line: string) =>
+    Effect.fromResult(control).pipe(
+      Effect.flatMap((socket) =>
+        Effect.callback<void, DesktopBrowserControlError>((resume) => {
+          socket.write(line, (cause) =>
+            resume(
+              cause
+                ? Effect.fail(new DesktopBrowserControlError({ operation: "write", cause }))
+                : Effect.void,
+            ),
+          );
+        }),
+      ),
+    );
+
   // Use cancellable socket reads; filesystem pipe reads keep Node alive after scope shutdown.
   const readable = yield* Effect.acquireRelease(
     Effect.sync(() => new NodeNet.Socket({ fd: inputFd, readable: true, writable: false })),
@@ -304,7 +347,7 @@ const make = Effect.gen(function* () {
       closeOnDone: true,
       onError: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
     }),
-    (line) => writeAllToFileDescriptor(controlFd, Buffer.from(line)),
+    writeLine,
   );
 });
 
