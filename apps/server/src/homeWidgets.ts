@@ -54,6 +54,7 @@ const Row = Schema.Struct({
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+const decodeSavedRow = Schema.decodeUnknownEffect(Schema.Tuple([Row]));
 const encodeElements = Schema.encodeEffect(
   Schema.fromJsonString(HomeWidgetContent.fields.elements),
 );
@@ -123,11 +124,12 @@ const make = Effect.gen(function* () {
   // Every change re-emits the whole list, so slow subscribers need only the newest signal.
   const changes = yield* PubSub.sliding<void>(1);
   const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
+  const columns = sql`widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
+    created_at AS "createdAt", updated_at AS "updatedAt"`;
 
   const list = Effect.fn("HomeWidgetService.list")(function* () {
     const rows = yield* sql`
-      SELECT widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
-        created_at AS "createdAt", updated_at AS "updatedAt"
+      SELECT ${columns}
       FROM home_widgets
       ORDER BY updated_at DESC
     `.pipe(
@@ -162,8 +164,6 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => fail("Widget content is invalid.", { cause })),
     );
     const needsThread = hasPromptButton(content.elements);
-    const columns = sql`widget_id AS "id", title, elements_json AS "elements", thread_id AS "threadId",
-      created_at AS "createdAt", updated_at AS "updatedAt"`;
     const write = Effect.gen(function* () {
       if (needsThread && threadId === undefined) {
         const existing =
@@ -213,22 +213,17 @@ const make = Effect.gen(function* () {
           RETURNING ${columns}
         `;
     });
+    // Decoding only the saved row keeps an unreadable neighbour from failing this save.
     // Uninterruptible so a cancelled request cannot commit without telling subscribers.
-    return yield* sql
-      .withTransaction(
-        write.pipe(
-          Effect.flatMap(decodeRows),
-          Effect.map(([saved]) => toWidget(saved!)),
-        ),
-      )
-      .pipe(
-        Effect.catchIf(
-          (error) => error._tag !== "HomeWidgetError",
-          (cause) => Effect.fail(fail("Could not save the Home Screen widget.", { cause })),
-        ),
-        Effect.tap(() => notifyChanged),
-        Effect.uninterruptible,
-      );
+    return yield* sql.withTransaction(write.pipe(Effect.flatMap(decodeSavedRow))).pipe(
+      Effect.map(([saved]) => toWidget(saved)),
+      Effect.catchIf(
+        (error) => error._tag !== "HomeWidgetError",
+        (cause) => Effect.fail(fail("Could not save the Home Screen widget.", { cause })),
+      ),
+      Effect.tap(() => notifyChanged),
+      Effect.uninterruptible,
+    );
   });
 
   const remove: HomeWidgetService["Service"]["delete"] = Effect.fn("HomeWidgetService.delete")(
