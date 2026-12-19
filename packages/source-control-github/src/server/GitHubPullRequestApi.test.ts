@@ -452,6 +452,11 @@ const diffRefused = new GitHubRequestPolicy.GitHubApiResponseError({
   status: 406,
 });
 
+const diffNotFound = new GitHubRequestPolicy.GitHubApiNotFoundError({
+  host: "github.com",
+  operation: "getPullRequestDiff",
+});
+
 function callAt(index: number): ApiCall {
   const call = mockedExecute.mock.calls[index];
   assert.isDefined(call);
@@ -2722,28 +2727,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("reads one files page when GitHub refuses the diff, and says it is the last", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(2, 1))));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  it.effect.each([
+    { name: "too large", refusal: diffRefused },
+    // On private repositories GitHub answers the diff media type with 404 to write (non-admin) access.
+    { name: "hidden", refusal: diffNotFound },
+  ])(
+    "reads one files page when GitHub refuses the diff as $name, and says it is the last",
+    ({ refusal }) =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(Effect.fail(refusal));
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(2, 1))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const diff = yield* cli.getPullRequestDiff({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.acme.dev",
-        number: 7,
-      });
+        const diff = yield* cli.getPullRequestDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.acme.dev",
+          number: 7,
+        });
 
-      assert.isFalse(diff.truncated);
-      assert.isNull(diff.nextCursor);
-      // The refusal covers one file's read too.
-      assert.isUndefined(diff.withheldFilesReadable);
-      expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
-      expect(diff.patch).toContain("diff --git a/src/file2.ts b/src/file2.ts");
-      assert.strictEqual(callAt(1).host, "github.acme.dev");
-      assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
-    }),
+        assert.isFalse(diff.truncated);
+        assert.isNull(diff.nextCursor);
+        // The refusal covers one file's read too.
+        assert.isUndefined(diff.withheldFilesReadable);
+        expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+        expect(diff.patch).toContain("diff --git a/src/file2.ts b/src/file2.ts");
+        assert.strictEqual(callAt(1).host, "github.acme.dev");
+        assert.strictEqual(pathAt(1), "repos/acme/web/pulls/7/files?per_page=30&page=1");
+      }),
   );
 
   it.effect("cuts one withheld file out of GitHub's whole diff", () =>
@@ -3461,6 +3472,46 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(slice.patch).not.toContain("diff --git a/a b/a");
       assert.isTrue(slice.withheldFilesReadable);
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
+
+      // A failed files page after a truncated diff is read once more.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output("diff --git a/a b/a\n@@ -1 +1 @@", true)),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiResponseError({
+            host: "github.com",
+            operation: "getPullRequestDiff",
+            status: 502,
+          }),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(1, 1))));
+      const retried = yield* cli.getPullRequestDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+      expect(retried.patch).toContain("src/file1.ts");
+      assert.strictEqual(mockedExecute.mock.calls.length, 5);
+
+      // Only a refused whole diff falls back; a refused files page is not read twice.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output("diff --git a/a b/a\n@@ -1 +1 @@", true)),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffNotFound));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(1, 1))));
+      const error = yield* Effect.flip(
+        cli.getPullRequestDiff({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 7,
+        }),
+      );
+      assert.strictEqual(error._tag, "GitHubApiNotFoundError");
+      assert.strictEqual(mockedExecute.mock.calls.length, 7);
     }),
   );
 
