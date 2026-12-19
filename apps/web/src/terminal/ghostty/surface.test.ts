@@ -89,12 +89,18 @@ describe("GhosttyTerminalSurface visibility", () => {
       width = 300;
       height = 150;
       value = "";
+      selectionStart = 0;
+      selectionEnd = 0;
       textContent = "";
       className = "";
       children: TerminalTestElement[] = [];
       private readonly captures = new Set<number>();
 
       setAttribute() {}
+      setSelectionRange(start: number, end: number) {
+        this.selectionStart = start;
+        this.selectionEnd = end;
+      }
       append(...children: TerminalTestElement[]) {
         for (const child of children) child.parentElement = this;
       }
@@ -306,26 +312,42 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(output?.textContent).toBe(wrapped);
   });
 
-  it("describes the input with the cursor line and announces lines recalled by Up/Down", async () => {
+  it("mirrors the cursor line into the input and announces lines recalled by Up/Down", async () => {
     const harness = createHarness();
     const surface = await harness.create({ beforeKey: () => true });
-    const [, line, announcement] = harness.mount.children.filter(
-      (child) => child.className === "sr-only",
-    );
-    surface.write("out\r\n$ echo typing-now");
+    const input = surface.input as unknown as {
+      value: string;
+      selectionStart: number;
+      selectionEnd: number;
+    };
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.write("out\r\n$ ");
     harness.flushFrame();
-    expect(line?.textContent).toBe("$ echo typing-now");
+    expect(input.value).toBe("$ ");
+    surface.write("echo typing-now\x1b[4D");
+    harness.flushFrame();
+    expect(input.value).toBe("$ echo typing-now");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([13, 13]);
     expect(announcement?.textContent).toBe("");
+
+    // Text the browser inserts natively reaches the PTY without the mirrored line.
+    input.value = "$ echo typingé-now";
+    surface.input.dispatchEvent(
+      Object.assign(new Event("input"), { inputType: "insertText", data: "é" }),
+    );
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["é"]);
+    expect(input.value).toBe("$ echo typing-now");
 
     key(surface, "ArrowUp", "ArrowUp");
     surface.write("\r\x1b[K$ echo second");
     harness.flushFrame();
     expect(announcement?.textContent).toBe("$ echo second");
+    expect(input.value).toBe("$ echo second");
 
     key(surface, "x", "KeyX");
     surface.write("x");
     harness.flushFrame();
-    expect(line?.textContent).toBe("$ echo secondx");
+    expect(input.value).toBe("$ echo secondx");
     expect(announcement?.textContent).toBe("$ echo second");
   });
 

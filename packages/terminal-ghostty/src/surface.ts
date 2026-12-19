@@ -239,22 +239,35 @@ function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
   return line;
 }
 
-/** Text of the logical line under the cursor, joining soft-wrapped rows. */
-function accessibleCursorLine(snapshot: GhosttySnapshot): string {
+/** The logical line under the cursor (soft-wrapped rows joined) and the caret offset in it. */
+function accessibleCursorLine(snapshot: GhosttySnapshot): { text: string; caret: number } {
   const rows = snapshot.rowData;
-  if (snapshot.cursorY < 0 || snapshot.cursorY >= rows.length) return "";
+  if (rows[snapshot.cursorY] === undefined) return { text: "", caret: 0 };
   let start = snapshot.cursorY;
   while (start > 0 && rows[start - 1]!.wrapsToNext) start -= 1;
   let end = snapshot.cursorY;
   while (end < rows.length - 1 && rows[end]!.wrapsToNext) end += 1;
-  return rows
-    .slice(start, end + 1)
-    .map(accessibleRowText)
-    .join("")
-    .trim();
+  const cells = rows.slice(start, end + 1).flatMap((row) => row.cells);
+  const cellText = (cell: (typeof cells)[number]) =>
+    cell.invisible ? " " : terminalCellText(cell);
+  const cursorCell =
+    rows.slice(start, snapshot.cursorY).reduce((count, row) => count + row.cells.length, 0) +
+    snapshot.cursorX;
+  const caret = cells.slice(0, cursorCell).map(cellText).join("").length;
+  const line = cells.map(cellText).join("");
+  // Keep spaces the caret sits after, such as the one ending a prompt.
+  return { text: line.slice(0, Math.max(caret, line.trimEnd().length)), caret };
 }
 
-let accessibleLineIds = 0;
+/** Text the browser inserted into the mirrored line at the caret; "" for anything else. */
+function insertedTerminalText(mirror: string, caret: number, value: string): string {
+  const before = mirror.slice(0, caret);
+  const after = mirror.slice(caret);
+  if (value.length < mirror.length || !value.startsWith(before) || !value.endsWith(after)) {
+    return "";
+  }
+  return value.slice(caret, value.length - after.length);
+}
 
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
   const text = row.cells.map(terminalCellText).join("");
@@ -676,6 +689,10 @@ export class GhosttyTerminalSurface {
   private cursorTimer: number | null = null;
   private compositionInputToSuppress: string | null = null;
   private announceLineChange = false;
+  // The textarea mirrors the PTY's cursor line for screen readers; outbound text is what the
+  // browser inserts beyond it. Empty while an IME composes or a copy is primed.
+  private cursorLine = { text: "", caret: 0 };
+  private inputMirror = { text: "", caret: 0 };
   private compositionSuppressionTimer: number | null = null;
   private cursorOn = true;
   private renderedCursorY: number | null = null;
@@ -767,7 +784,6 @@ export class GhosttyTerminalSurface {
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
     private readonly accessibleOutput: HTMLPreElement,
-    private readonly accessibleLine: HTMLSpanElement,
     private readonly lineAnnouncement: HTMLSpanElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
@@ -843,23 +859,11 @@ export class GhosttyTerminalSurface {
     // Keep output available in browse mode without announcing every streaming write.
     const accessibleOutput = document.createElement("pre");
     accessibleOutput.className = "sr-only";
-    // The textarea is emptied after every keystroke, so it describes itself with the
-    // line under the cursor and announces lines recalled by Up/Down (shell history).
-    const accessibleLine = document.createElement("span");
-    accessibleLine.className = "sr-only";
-    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
-    input.setAttribute("aria-describedby", accessibleLine.id);
+    // Announces lines recalled by Up/Down (shell history); typing is echoed by the reader itself.
     const lineAnnouncement = document.createElement("span");
     lineAnnouncement.className = "sr-only";
     lineAnnouncement.setAttribute("aria-live", "polite");
-    mount.replaceChildren(
-      canvas,
-      accessibleOutput,
-      accessibleLine,
-      lineAnnouncement,
-      input,
-      scrollbar,
-    );
+    mount.replaceChildren(canvas, accessibleOutput, lineAnnouncement, input, scrollbar);
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -899,7 +903,6 @@ export class GhosttyTerminalSurface {
         canvas,
         input,
         accessibleOutput,
-        accessibleLine,
         lineAnnouncement,
         scrollbar,
         scrollbarThumb,
@@ -1355,7 +1358,6 @@ export class GhosttyTerminalSurface {
     ) {
       this.canvas.remove();
       this.accessibleOutput.remove();
-      this.accessibleLine.remove();
       this.lineAnnouncement.remove();
       this.input.remove();
       this.scrollbar.remove();
@@ -1369,6 +1371,8 @@ export class GhosttyTerminalSurface {
     // IME candidates belong to the textarea, even if the key also resembles
     // a local shortcut. Safari signals the initial composition with code 229.
     if (isTerminalCompositionKey(event, this.composing)) {
+      // The preedit is drawn by the textarea, so it must not contain the mirrored line.
+      this.clearInputMirror();
       return;
     }
     const mac = isMacPlatform(navigator.platform);
@@ -1505,7 +1509,6 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
-    // Typed text is echoed by the screen reader itself; a recalled line is not.
     this.announceLineChange = event.key === "ArrowUp" || event.key === "ArrowDown";
     if (this.announceLineChange) this.lineAnnouncement.textContent = "";
     this.options.onData(data);
@@ -1581,16 +1584,36 @@ export class GhosttyTerminalSurface {
 
   private primeCopy(selection: string): void {
     this.primedCopySelection = selection;
+    this.inputMirror = { text: "", caret: 0 };
     primeTerminalCopyInput(this.input, selection);
   }
 
   private clearPrimedCopy(): void {
     clearPrimedTerminalCopyInput(this.input, this.primedCopySelection);
     this.primedCopySelection = "";
+    this.syncInputMirror();
+  }
+
+  private syncInputMirror(): void {
+    if (this.composing || this.primedCopySelection.length > 0) return;
+    const { text, caret } = this.cursorLine;
+    this.inputMirror = this.cursorLine;
+    if (this.input.value !== text) this.input.value = text;
+    if (this.input.selectionStart !== caret || this.input.selectionEnd !== caret) {
+      this.input.setSelectionRange(caret, caret);
+    }
+  }
+
+  private clearInputMirror(): void {
+    if (this.inputMirror.text.length === 0) return;
+    this.inputMirror = { text: "", caret: 0 };
+    this.input.value = "";
   }
 
   private readonly onCopyEvent = (event: ClipboardEvent) => {
-    const selection = this.getSelection() || this.input.value;
+    const selection =
+      this.getSelection() ||
+      this.input.value.slice(this.input.selectionStart, this.input.selectionEnd);
     // Menu Copy skips keydown; prime the textarea even without clipboardData for the native action.
     this.primeCopy(selection);
     const result = applyTerminalCopyEvent(selection, event.clipboardData);
@@ -1627,9 +1650,10 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onCompositionStart = () => {
-    this.clearPrimedCopy();
-    this.clearCompositionInputSuppression();
     this.composing = true;
+    this.clearPrimedCopy();
+    this.clearInputMirror();
+    this.clearCompositionInputSuppression();
     // The PTY only receives committed text. Let the native textarea draw the
     // preedit and its selection at the cursor until the IME commits or cancels.
     this.sizeComposition();
@@ -1665,6 +1689,7 @@ export class GhosttyTerminalSurface {
     this.compositionSuppressionTimer = window.setTimeout(() => {
       this.compositionInputToSuppress = null;
       this.compositionSuppressionTimer = null;
+      this.syncInputMirror();
     }, 100);
   };
 
@@ -1675,15 +1700,18 @@ export class GhosttyTerminalSurface {
       return;
     }
     if (inputEvent.isComposing) return;
-    const data = this.input.value || inputEvent.data || "";
+    const { text, caret } = this.inputMirror;
+    const data = insertedTerminalText(text, caret, this.input.value) || inputEvent.data || "";
     if (data === this.compositionInputToSuppress && isTerminalCompositionCommitInput(inputEvent)) {
       this.clearCompositionInputSuppression();
       this.input.value = "";
+      this.syncInputMirror();
       return;
     }
     this.clearCompositionInputSuppression();
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
+    this.syncInputMirror();
   };
 
   private clearCompositionInputSuppression(): void {
@@ -2448,13 +2476,12 @@ export class GhosttyTerminalSurface {
     const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
     if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     const line = accessibleCursorLine(this.snapshot);
-    if (this.accessibleLine.textContent !== line) {
-      if (this.announceLineChange) {
-        this.announceLineChange = false;
-        this.lineAnnouncement.textContent = line;
-      }
-      this.accessibleLine.textContent = line;
+    if (line.text !== this.cursorLine.text && this.announceLineChange) {
+      this.announceLineChange = false;
+      this.lineAnnouncement.textContent = line.text;
     }
+    this.cursorLine = line;
+    this.syncInputMirror();
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
