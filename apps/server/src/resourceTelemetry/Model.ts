@@ -209,7 +209,7 @@ function syntheticNativeSample(
       ? Math.max(0, Math.round(metric.cumulativeCpuSeconds * 1_000))
       : previous
         ? previous.process.cpuTimeMs +
-          Math.max(0, ((sampledAtMs - previous.sampledAtMs) * metric.cpuPercent) / 100)
+          Math.max(0, Math.round(((sampledAtMs - previous.sampledAtMs) * metric.cpuPercent) / 100))
         : 0;
   return {
     pid: metric.pid,
