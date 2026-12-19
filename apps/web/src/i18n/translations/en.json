@@ -18122,6 +18122,10 @@
   "4e2a2bf842db5e74": "Executable override",
   "5a12444804ce2cf4": "Authentication method",
   "a1ec7bc698dcd42b": "Server URL",
+  "f97ed5fc17cadf2f": "Model catalog URL",
+  "a188bdbadc40ecd0": "Model catalog API key variable",
+  "ff50bcc8776ba7bc": "Optional OpenAI-compatible models URL. Refreshes display names without changing model IDs or allowed models.",
+  "18893c84218dfdd0": "Optional environment variable that holds the bearer token for this catalog. T3 reads no credential files.",
   "2f6d5cdc3188d0ea": "Server password",
   "68ef4fc97532f710": "Access token",
   "2d451f6a5f3aa80f": "Atlassian account email",
@@ -24009,11 +24013,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",

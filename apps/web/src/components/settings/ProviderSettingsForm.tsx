@@ -121,6 +121,20 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Executable override", msg("Executable override")],
   ["Authentication method", msg("Authentication method")],
   ["Server URL", msg("Server URL")],
+  ["Model catalog URL", msg("Model catalog URL")],
+  ["Model catalog API key variable", msg("Model catalog API key variable")],
+  [
+    "Optional OpenAI-compatible models URL. Refreshes display names without changing model IDs or allowed models.",
+    msg(
+      "Optional OpenAI-compatible models URL. Refreshes display names without changing model IDs or allowed models.",
+    ),
+  ],
+  [
+    "Optional environment variable that holds the bearer token for this catalog. T3 reads no credential files.",
+    msg(
+      "Optional environment variable that holds the bearer token for this catalog. T3 reads no credential files.",
+    ),
+  ],
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
   ["Atlassian account email", msg("Atlassian account email")],

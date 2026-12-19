@@ -18423,6 +18423,10 @@
   "4e2a2bf842db5e74": "Ausführbare Datei überschreiben",
   "5a12444804ce2cf4": "Authentifizierungsmethode",
   "a1ec7bc698dcd42b": "Server-URL",
+  "f97ed5fc17cadf2f": "URL des Modellkatalogs",
+  "a188bdbadc40ecd0": "Umgebungsvariable für den API-Schlüssel des Modellkatalogs",
+  "ff50bcc8776ba7bc": "Optionale URL einer OpenAI-kompatiblen Modellliste. Aktualisiert Anzeigenamen, ohne Modell-IDs oder zugelassene Modelle zu ändern.",
+  "18893c84218dfdd0": "Optionale Umgebungsvariable mit dem Bearer-Token für diesen Katalog. T3 liest keine Anmeldedatendateien.",
   "2f6d5cdc3188d0ea": "Server-Passwort",
   "68ef4fc97532f710": "Zugriffstoken",
   "2d451f6a5f3aa80f": "E-Mail des Atlassian-Kontos",
@@ -24381,11 +24385,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

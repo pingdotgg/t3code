@@ -19803,6 +19803,10 @@
   "4e2a2bf842db5e74": "Nadpisanie pliku wykonywalnego",
   "5a12444804ce2cf4": "Metoda uwierzytelniania",
   "a1ec7bc698dcd42b": "Adres URL serwera",
+  "f97ed5fc17cadf2f": "Adres URL katalogu modeli",
+  "a188bdbadc40ecd0": "Zmienna klucza API katalogu modeli",
+  "ff50bcc8776ba7bc": "Opcjonalny adres URL modeli zgodny z OpenAI. Odświeża wyświetlane nazwy bez zmiany identyfikatorów modeli ani dozwolonych modeli.",
+  "18893c84218dfdd0": "Opcjonalna zmienna środowiskowa zawierająca token Bearer dla tego katalogu. T3 nie odczytuje plików poświadczeń.",
   "2f6d5cdc3188d0ea": "Hasło serwera",
   "68ef4fc97532f710": "Token dostępu",
   "2d451f6a5f3aa80f": "Adres e-mail konta Atlassian",
@@ -26030,11 +26034,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

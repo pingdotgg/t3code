@@ -18434,6 +18434,10 @@
   "4e2a2bf842db5e74": "Remplacement de l’exécutable",
   "5a12444804ce2cf4": "Méthode d’authentification",
   "a1ec7bc698dcd42b": "URL du serveur",
+  "f97ed5fc17cadf2f": "URL du catalogue de modèles",
+  "a188bdbadc40ecd0": "Variable de clé API du catalogue de modèles",
+  "ff50bcc8776ba7bc": "URL facultative de modèles compatible avec OpenAI. Actualise les noms affichés sans modifier les identifiants des modèles ni les modèles autorisés.",
+  "18893c84218dfdd0": "Variable d’environnement facultative contenant le jeton Bearer de ce catalogue. T3 ne lit aucun fichier d’identifiants.",
   "2f6d5cdc3188d0ea": "Mot de passe du serveur",
   "68ef4fc97532f710": "Jeton d’accès",
   "2d451f6a5f3aa80f": "E-mail du compte Atlassian",
@@ -24427,11 +24431,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",

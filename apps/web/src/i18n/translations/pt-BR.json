@@ -18378,6 +18378,10 @@
   "4e2a2bf842db5e74": "Substituição do executável",
   "5a12444804ce2cf4": "Método de autenticação",
   "a1ec7bc698dcd42b": "URL do servidor",
+  "f97ed5fc17cadf2f": "URL do catálogo de modelos",
+  "a188bdbadc40ecd0": "Variável da chave de API do catálogo de modelos",
+  "ff50bcc8776ba7bc": "URL opcional de modelos compatível com OpenAI. Atualiza os nomes exibidos sem alterar os IDs dos modelos nem os modelos permitidos.",
+  "18893c84218dfdd0": "Variável de ambiente opcional que contém o token Bearer deste catálogo. O T3 não lê arquivos de credenciais.",
   "2f6d5cdc3188d0ea": "Senha do servidor",
   "68ef4fc97532f710": "Token de acesso",
   "2d451f6a5f3aa80f": "E-mail da conta Atlassian",
@@ -24328,11 +24332,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",
