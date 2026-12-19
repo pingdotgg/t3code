@@ -117,6 +117,8 @@ export const AppModel = Schema.Struct({
   sidebarCollapsePreview: Schema.Boolean,
   /** The sidebar's project filter, by apps/web's group keys; thread notifications follow it. */
   projectScopeKeys: Schema.Array(Schema.String),
+  /** apps/web's sidebar environment filter: the machines whose projects and threads it hides. */
+  excludedEnvironmentIds: Schema.Array(EnvironmentId),
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,
@@ -321,6 +323,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedVoiceOwnerThread: { thread: Schema.NullOr(ScopedThreadRef) },
   PreviewedSidebarCollapse: { collapsing: Schema.Boolean },
   ChangedSidebarProjectScope: { keys: Schema.Array(Schema.String) },
+  ChangedSidebarEnvironmentFilter: { excluded: Schema.Array(EnvironmentId) },
   RequestedToggleDiffPanel: {},
   RequestedToggleTerminal: {},
   RequestedOpenTerminal: {},

@@ -4,7 +4,7 @@ import { vi } from "vite-plus/test";
 
 import { lastMergeMethodStore } from "../components/pullRequest/PullRequestDetailHeader.ts";
 import { defaultEndpointKey } from "../components/settings/connections/pairingShare.ts";
-import { reorderedProjectOrder } from "./appsWebUiState.ts";
+import { parseUiState, reorderedProjectOrder } from "./appsWebUiState.ts";
 
 /** Runs `body` with `entries` in localStorage, as apps/web left them on this origin. */
 const withStorage = (entries: ReadonlyArray<readonly [string, string]>) => {
@@ -27,6 +27,7 @@ const uiState = {
   defaultAdvertisedEndpointKey: "tailscale:magicdns:https",
   sidebarProjectScopeKeys: ["env:/repo"],
   sidebarProjectScopeKey: "env:/repo",
+  sidebarExcludedEnvironmentIds: ["studio"],
   pullRequestMergeMethod: "squash",
 };
 
@@ -56,6 +57,18 @@ describe("apps/web's UI state, shared", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("reads the hidden machines, dropping blank and repeated ids, as apps/web", () => {
+    const parsed = parseUiState(
+      JSON.stringify({
+        sidebarExcludedEnvironmentIds: ["studio", "", " ", "offline-host", "studio"],
+      }),
+    );
+    assert.deepStrictEqual<ReadonlyArray<string>>(parsed.sidebarExcludedEnvironmentIds, [
+      "studio",
+      "offline-host",
+    ]);
   });
 
   it.effect("saves as apps/web does: the whole file in its key, every other field kept", () =>

@@ -33,17 +33,23 @@ export interface TreeRow {
 export const draftRowId = (key: string) => `draft:${key}`;
 export const folderRowId = (project: ScopedProjectRef) => `folder:${projectKey(project)}`;
 
-/** New-thread drafts the list shows above the threads: those in the project filter. */
+/**
+ * New-thread drafts the list shows above the threads: those in the project filter, on a machine
+ * the environment filter shows.
+ */
 export const listedDrafts = (
   model: Pick<SidebarModel, "drafts" | "projectScope">,
   projectKeyOf: (draft: UnsentDraft) => string | undefined,
+  excludedEnvironments: ReadonlyArray<string> = [],
 ) =>
   model.drafts.filter((draft) => {
     const ofProject = projectKeyOf(draft);
     return (
       (draft.key.startsWith("new:") || draft.key.startsWith("draft:")) &&
       (model.projectScope.length === 0 ||
-        model.projectScope.some((ref) => projectKey(ref) === ofProject))
+        model.projectScope.some((ref) => projectKey(ref) === ofProject)) &&
+      (ofProject === undefined ||
+        !excludedEnvironments.some((id) => ofProject.startsWith(`${id}\u0000`)))
     );
   });
 

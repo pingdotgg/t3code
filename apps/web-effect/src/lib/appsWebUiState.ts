@@ -1,5 +1,5 @@
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
-import { PullRequestMergeMethod } from "@t3tools/contracts";
+import { EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
 import { Command, Component } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,6 +34,8 @@ export interface UiState {
   readonly projectExpandedById: Readonly<Record<string, boolean>>;
   readonly projectOrder: ReadonlyArray<string>;
   readonly sidebarProjectScopeKeys: ReadonlyArray<string>;
+  /** The machines whose projects and threads the sidebar hides. */
+  readonly sidebarExcludedEnvironmentIds: ReadonlyArray<EnvironmentId>;
   readonly threadLastVisitedAtById: Readonly<Record<string, string>>;
   readonly defaultAdvertisedEndpointKey: string | null;
   readonly pullRequestMergeMethod: PullRequestMergeMethod;
@@ -43,6 +45,7 @@ const INITIAL_UI_STATE: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarExcludedEnvironmentIds: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -52,6 +55,7 @@ const decodeFile = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
 const isMergeMethod = Schema.is(PullRequestMergeMethod);
+const isEnvironmentId = Schema.is(EnvironmentId);
 
 const stringsOf = (value: unknown): Array<string> =>
   Array.isArray(value)
@@ -105,6 +109,9 @@ export const parseUiState = (raw: string): UiState =>
         sidebarProjectScopeKeys: stringsOf(
           parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
         ),
+        sidebarExcludedEnvironmentIds: stringsOf(parsed.sidebarExcludedEnvironmentIds).filter(
+          isEnvironmentId,
+        ),
         pullRequestMergeMethod: isMergeMethod(parsed.pullRequestMergeMethod)
           ? parsed.pullRequestMergeMethod
           : INITIAL_UI_STATE.pullRequestMergeMethod,
@@ -139,6 +146,7 @@ const serializeUiState = (state: UiState) =>
     threadLastVisitedAtById: state.threadLastVisitedAtById,
     defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
     sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
+    sidebarExcludedEnvironmentIds: state.sidebarExcludedEnvironmentIds,
     // Older clients read only this field.
     sidebarProjectScopeKey:
       state.sidebarProjectScopeKeys.length === 1
@@ -153,6 +161,11 @@ export const UiStateChange = Schema.Union([
   Schema.TaggedStruct("SetMergeMethod", { method: PullRequestMergeMethod }),
   Schema.TaggedStruct("SetProjectExpanded", { ids: Strings, expanded: Schema.Boolean }),
   Schema.TaggedStruct("SetProjectScopeKeys", { keys: Strings }),
+  /** apps/web's environment filter change: the hidden machines and the filter it leaves. */
+  Schema.TaggedStruct("SetEnvironmentFilter", {
+    excluded: Schema.Array(EnvironmentId),
+    keys: Strings,
+  }),
   Schema.TaggedStruct("SetProjectOrder", { order: Strings }),
 ]);
 export type UiStateChange = typeof UiStateChange.Type;
@@ -189,6 +202,14 @@ function applyUiStateChange(state: UiState, change: UiStateChange): UiState {
       return sameStrings(keys, state.sidebarProjectScopeKeys)
         ? state
         : { ...state, sidebarProjectScopeKeys: keys };
+    }
+    case "SetEnvironmentFilter": {
+      const keys = stringsOf(change.keys);
+      const excluded = stringsOf(change.excluded).filter(isEnvironmentId);
+      return sameStrings(keys, state.sidebarProjectScopeKeys) &&
+        sameStrings(excluded, state.sidebarExcludedEnvironmentIds)
+        ? state
+        : { ...state, sidebarProjectScopeKeys: keys, sidebarExcludedEnvironmentIds: excluded };
     }
   }
 }

@@ -94,7 +94,12 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { reorderedProjectOrder, UpdateUiState } from "../../lib/appsWebUiState.ts";
-import { folderExpanded, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
+import {
+  environmentScopeKeys,
+  folderExpanded,
+  scopeKeysOf,
+  scopeRefsOf,
+} from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
 import {
@@ -674,10 +679,13 @@ const canMarkUnread = (thread: SidebarThread) =>
  * Filters the list to `scope` and saves it. The settled tail starts over, as apps/web's does,
  * because its count and the older pages were for the last filter.
  */
-export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
+export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>, toggled?: ScopedProjectRef) =>
   SidebarDef.update(($) => {
     const current = $.model.projectScope;
-    const keys = scopeKeysOf(scope, $.props.projects);
+    const keys =
+      toggled === undefined
+        ? scopeKeysOf(scope, $.props.projects)
+        : toggledScopeKeys($.model.projectScopeKeys, toggled, $.props.projects);
     if (
       scope.length === current.length &&
       scope.every((ref) => includesProject(current, ref)) &&
@@ -692,6 +700,50 @@ export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
       olderSettled: { ...EMPTY_OLDER_SETTLED, generation: $.model.olderSettled.generation + 1 },
     })
       .run(UpdateUiState.make({ change: { _tag: "SetProjectScopeKeys", keys } }))
+      .emit(SidebarEvents.ChangedProjectScope({ keys }));
+  });
+
+/**
+ * apps/web's toggle of one project in the filter: the saved keys with its key added or taken out,
+ * so the keys of projects that are hidden or not loaded yet stay.
+ */
+const toggledScopeKeys = (
+  keys: ReadonlyArray<string>,
+  toggled: ScopedProjectRef,
+  projects: ReadonlyArray<SidebarProject>,
+): ReadonlyArray<string> => {
+  const key = projects.find((project) => sameProjectRef(project.ref, toggled))?.layoutKeys?.project;
+  if (key === undefined) return keys;
+  return keys.includes(key) ? keys.filter((candidate) => candidate !== key) : [...keys, key];
+};
+
+/**
+ * apps/web's environment filter change: the project filter drops the projects it hides, the
+ * selection and search highlight clear, and both are saved together.
+ */
+export const environmentFilterChanged = (excluded: ReadonlyArray<EnvironmentId>) =>
+  SidebarDef.update(($) => {
+    const keys = environmentScopeKeys({
+      keys: $.model.projectScopeKeys,
+      projects: $.props.projects,
+      environmentIds: ($.props.environmentFilter?.environments ?? []).map(
+        (environment) => environment.environmentId,
+      ),
+      excluded: new Set(excluded),
+    });
+    return $.evolve({
+      projectScopeKeys: keys,
+      projectScope: scopeRefsOf(keys, $.props.projects).filter(
+        (ref) => !excluded.includes(ref.environmentId),
+      ),
+      selection: [],
+      selectionAnchor: null,
+      searchHighlight: null,
+      settledVisibleCount: SETTLED_INITIAL_COUNT,
+      olderSettled: { ...EMPTY_OLDER_SETTLED, generation: $.model.olderSettled.generation + 1 },
+    })
+      .run(UpdateUiState.make({ change: { _tag: "SetEnvironmentFilter", excluded, keys } }))
+      .emit(SidebarEvents.ChangedEnvironmentFilter({ excluded }))
       .emit(SidebarEvents.ChangedProjectScope({ keys }));
   });
 
@@ -2601,7 +2653,7 @@ const treeRowsOf = (ctx: Ctx, expanded: Inputs["reads"]) =>
   sidebarTreeRows({
     derived: ctx.derived,
     model: ctx.model,
-    drafts: listedDrafts(ctx.model, unsentDraftProjectKey),
+    drafts: listedDrafts(ctx.model, unsentDraftProjectKey, ctx.props.environmentFilter?.excluded),
     expanded,
   });
 

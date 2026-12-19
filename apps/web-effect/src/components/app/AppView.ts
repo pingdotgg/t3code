@@ -47,7 +47,7 @@ import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
-import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
+import { type AppState, groupedShells, shellArgs, sidebarShells } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
@@ -458,6 +458,9 @@ export function AppView(
     });
   // Sidebar and palette show one row per project group, so a repository on two machines is one.
   const { rows } = groupedShells(model.shells, model.projectGrouping, primaryId);
+  // apps/web's environment filter hides its machines' projects and threads from the sidebar only.
+  const sidebarShown = sidebarShells(model.shells, model.excludedEnvironmentIds);
+  const sidebarRows = groupedShells(sidebarShown, model.projectGrouping, primaryId).rows;
   const modelOptionsFor = (environmentId: EnvironmentId) =>
     environmentId === primaryId
       ? model.modelOptions
@@ -800,11 +803,18 @@ export function AppView(
           .children(
             Sidebar(h, {
               props: {
-                projects: rows.projects,
-                threads: rows.threads,
-                archivedThreads: rows.archivedThreads,
+                projects: sidebarRows.projects,
+                threads: sidebarRows.threads,
+                archivedThreads: sidebarRows.archivedThreads,
+                environmentFilter: {
+                  environments: catalogOrdered(model.environments).map((env) => ({
+                    environmentId: env.environmentId,
+                    label: env.label,
+                  })),
+                  excluded: model.excludedEnvironmentIds,
+                },
                 olderSettled: model.olderSettled,
-                olderSettledCuts: model.olderSettledCuts,
+                olderSettledCuts: sidebarShown.olderSettledCuts,
                 primaryEnvironmentId: primaryId,
                 homeEnvironmentId: page.homeId,
                 activeDraftKey:
@@ -908,6 +918,8 @@ export function AppView(
                     return AppMessage.PreviewedSidebarCollapse({ collapsing: event.collapsing });
                   case "ChangedProjectScope":
                     return AppMessage.ChangedSidebarProjectScope({ keys: event.keys });
+                  case "ChangedEnvironmentFilter":
+                    return AppMessage.ChangedSidebarEnvironmentFilter({ excluded: event.excluded });
                   case "RequestedOpenCommandPalette":
                     return AppMessage.RequestedOpenCommandPalette();
                   case "RequestedOpenSettings":

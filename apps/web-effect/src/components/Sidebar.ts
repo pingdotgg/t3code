@@ -27,7 +27,7 @@ import {
   ArrowRight,
   ChartNoAxesColumn,
   CircleDot,
-  Folder,
+  ListFilter,
   GitPullRequestArrow,
   ArrowUpLeft,
   Search,
@@ -123,6 +123,7 @@ import {
   ThreadPreviewCard,
   ErrorNotice,
   ProjectScopePopover,
+  environmentFilterOf,
   SidebarContextMenu,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
@@ -262,6 +263,7 @@ import {
   leftProjectFolder,
   listedGroups,
   unsentDraftProjectKey,
+  environmentFilterChanged,
   messageSearchFailed,
   messageSearchOf,
   messageSearchWaiting,
@@ -969,6 +971,7 @@ export const SidebarNoDeps = SidebarDef.make({
       projectFilterOpen: false,
       projectQuery: "",
       projectActive: null,
+      environmentFilterExpanded: false,
       ...initialProjectLayout(),
       addProjectPath: null,
       foldersShowingAll: [],
@@ -1077,7 +1080,12 @@ export const SidebarNoDeps = SidebarDef.make({
         projectQuery: "",
         projectActive: null,
         addProjectPath: null,
+        // apps/web opens the environment list while it hides a machine.
+        environmentFilterExpanded: ($.props.environmentFilter?.excluded.length ?? 0) > 0,
       }),
+    ToggledEnvironmentFilterList: ($) =>
+      $.evolve({ environmentFilterExpanded: (expanded) => !expanded }),
+    ChangedEnvironmentFilter: ($, { excluded }) => $.combine(environmentFilterChanged(excluded)),
     ClosedProjectFilter: ($) =>
       $.model.projectFilterOpen
         ? $.evolve({
@@ -1096,7 +1104,7 @@ export const SidebarNoDeps = SidebarDef.make({
         projectQuery: "",
       }),
     ToggledProjectInFilter: ($, { project }) =>
-      $.combine(scopedTo(toggledProject($.model.projectScope, project))),
+      $.combine(scopedTo(toggledProject($.model.projectScope, project), project)),
     PressedProjectQueryKey: ($, { key, shift }) => {
       if (key === "Escape") {
         return $.evolve({ projectFilterOpen: false, projectQuery: "", projectActive: null });
@@ -1125,7 +1133,7 @@ export const SidebarNoDeps = SidebarDef.make({
         );
       if (!picked) return $.model;
       return shift
-        ? $.combine(scopedTo(toggledProject($.model.projectScope, picked.ref)))
+        ? $.combine(scopedTo(toggledProject($.model.projectScope, picked.ref), picked.ref))
         : $.combine(scopedTo([picked.ref])).evolve({
             projectFilterOpen: false,
             projectQuery: "",
@@ -1929,6 +1937,9 @@ export const SidebarNoDeps = SidebarDef.make({
     const jumpIndex = new Map(derived.visibleThreads.map((ref, index) => [ref, index]));
     const jumpOf = (ref: ScopedThreadRef) => jumpIndex.get(ref) ?? -1;
     const scoped = derived.scopedProjects;
+    const environmentFilter = environmentFilterOf(m, h.props.environmentFilter);
+    // apps/web: hidden machines still leave the filter, so the projects can come back.
+    const hasProjects = h.props.projects.length > 0 || environmentFilter.excluded.length > 0;
     const nothingActive =
       partition.pinned.length +
         partition.active.length +
@@ -2089,11 +2100,17 @@ export const SidebarNoDeps = SidebarDef.make({
               : null,
           ]
         : [
-            ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m, {
-              layout: rowLayoutOf(model.settings.rowLayout),
-              activeKey: h.props.activeDraftKey ?? null,
-              fileDragOver: model.draftFileDrop ?? null,
-            }),
+            ...DraftBlock(
+              h,
+              listedDrafts(model, unsentDraftProjectKey, h.props.environmentFilter?.excluded),
+              derived.projectByKey,
+              m,
+              {
+                layout: rowLayoutOf(model.settings.rowLayout),
+                activeKey: h.props.activeDraftKey ?? null,
+                fileDragOver: model.draftFileDrop ?? null,
+              },
+            ),
             derived.folders === null &&
             nothingActive &&
             !model.drafts.some(
@@ -2106,7 +2123,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     "flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60",
                   )
                   .children(
-                    h.props.projects.length === 0
+                    !hasProjects
                       ? [
                           h.span.key("t").children(m(msg("No projects yet"))),
                           PlainButton(h, { onPress: SidebarMessage.PressedAddProject() })
@@ -2455,7 +2472,7 @@ export const SidebarNoDeps = SidebarDef.make({
                       .children(LucideIcon(h, X, { size: 12 })),
                 ),
               h.div.class("relative flex shrink-0 items-center").children(
-                h.props.projects.length > 0 &&
+                hasProjects &&
                   Popover.Root(h, {
                     key: "project-scope",
                     props: {
@@ -2471,12 +2488,17 @@ export const SidebarNoDeps = SidebarDef.make({
                       onClose: () => SidebarMessage.ClosedProjectFilter(),
                     }),
                     view: (popover) => {
-                      const projectScopeLabel =
+                      const projectsLabel =
                         scoped.length > 0
                           ? m(
                               msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
                             )
                           : m(msg("Projects"));
+                      const projectScopeLabel = environmentFilter.filtered
+                        ? m(
+                            msg`${{ projects: projectsLabel }} · ${{ environments: environmentFilter.label }}`,
+                          )
+                        : projectsLabel;
                       return h.div.class("contents").children(
                         sidebarTip(h, {
                           id: "project-scope",
@@ -2500,7 +2522,13 @@ export const SidebarNoDeps = SidebarDef.make({
                                   )
                               : scoped[0]
                                 ? ProjectBadge(h, scoped[0])
-                                : LucideIcon(h, Folder, { size: 16 }),
+                                : LucideIcon(h, ListFilter, { size: 16 }),
+                            environmentFilter.filtered &&
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class(
+                                  "absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-sidebar",
+                                ),
                           ),
                         }),
                         popover.mounted &&
@@ -2511,6 +2539,9 @@ export const SidebarNoDeps = SidebarDef.make({
                             derived.orderedProjects,
                             popover,
                             keybindings,
+                            environmentFilter,
+                            h.props.environmentMachines ?? {},
+                            h.props.primaryEnvironmentId,
                           ),
                       );
                     },
@@ -2526,7 +2557,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     label: m(msg("New thread")),
                     onPress: SidebarMessage.PressedNavigate({ target: "new" }),
                     // apps/web: a new thread needs a project to start in.
-                    disabled: h.props.projects.length === 0,
+                    disabled: !hasProjects,
                     size: 7,
                   }).children(LucideIcon(h, SquarePen, { size: 16 })),
                 }),
