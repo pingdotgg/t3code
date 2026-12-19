@@ -182,6 +182,7 @@ function seedThreadWithCompletedRun(
   options?: {
     readonly runtimeMode?: RuntimeMode;
     readonly omitAssistantMessage?: boolean;
+    readonly worktreePath?: string;
   },
 ) {
   const threadId = ThreadId.make(id);
@@ -194,7 +195,7 @@ function seedThreadWithCompletedRun(
       providerInstanceId: ProviderInstanceId.make("codex"),
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: options?.runtimeMode ?? "approval-required",
-      worktreePath: `/work/${id}` as never,
+      worktreePath: (options?.worktreePath ?? `/work/${id}`) as never,
       branch: "feat/search" as never,
     });
     const run = makeRun(threadId, runId, EPOCH, {
@@ -1404,12 +1405,50 @@ describe("ThreadContinuityService", () => {
         const baseHeadSha = base!.headSha!;
         const baseDigest = base!.statusDigest!;
 
-        // 1. Gitignored .env changes digest and appears in ignoredSnapshot.
+        // 1. Gitignored .env changes digest and same-size/same-ms overwrites are detected by content hash.
+        const fixedTime = new Date("2026-01-01T00:00:00.000Z");
         NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=1\n");
+        NodeFS.utimesSync(NodePath.join(dir, ".env"), fixedTime, fixedTime);
         const withEnv = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
         expect(withEnv?.ignoredSnapshot.has(".env")).toBe(true);
         expect(withEnv?.statusDigest).not.toBe(baseDigest);
+        NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=2\n");
+        NodeFS.utimesSync(NodePath.join(dir, ".env"), fixedTime, fixedTime);
+        const withEnvOverwrite = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
+        expect(withEnvOverwrite?.ignoredSnapshot.get(".env")).not.toBe(
+          withEnv?.ignoredSnapshot.get(".env"),
+        );
+        expect(withEnvOverwrite?.statusDigest).not.toBe(withEnv?.statusDigest);
         NodeFS.unlinkSync(NodePath.join(dir, ".env"));
+
+        // 1b. Nested edit inside a small ignored directory is detected recursively.
+        NodeFS.appendFileSync(NodePath.join(dir, ".gitignore"), "ignored_dir/\n");
+        git(["add", ".gitignore"]);
+        git(["commit", "-m", "ignore dir"]);
+        const nestedBaseHead = git(["rev-parse", "HEAD"]).trim();
+        NodeFS.mkdirSync(NodePath.join(dir, "ignored_dir", "sub"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(dir, "ignored_dir", "sub", "cfg.txt"), "val-a");
+        NodeFS.utimesSync(
+          NodePath.join(dir, "ignored_dir", "sub", "cfg.txt"),
+          fixedTime,
+          fixedTime,
+        );
+        const withIgnoredDir1 = yield* isolation.inspectWorkingTreePaths(dir, {
+          baseHeadSha: nestedBaseHead,
+        });
+        NodeFS.writeFileSync(NodePath.join(dir, "ignored_dir", "sub", "cfg.txt"), "val-b");
+        NodeFS.utimesSync(
+          NodePath.join(dir, "ignored_dir", "sub", "cfg.txt"),
+          fixedTime,
+          fixedTime,
+        );
+        const withIgnoredDir2 = yield* isolation.inspectWorkingTreePaths(dir, {
+          baseHeadSha: nestedBaseHead,
+        });
+        expect(withIgnoredDir2?.ignoredSnapshot.get("ignored_dir/")).not.toBe(
+          withIgnoredDir1?.ignoredSnapshot.get("ignored_dir/"),
+        );
+        NodeFS.rmSync(NodePath.join(dir, "ignored_dir"), { recursive: true, force: true });
 
         // 2. .git/info/exclude file appears in ignoredSnapshot.
         NodeFS.writeFileSync(NodePath.join(dir, ".git", "info", "exclude"), "hidden.tmp\n");
@@ -1450,6 +1489,20 @@ describe("ThreadContinuityService", () => {
         const withCommitted = yield* isolation.inspectWorkingTreePaths(dir, { baseHeadSha });
         expect(withCommitted?.dirtyPaths).toContain("committed-outside.ts");
 
+        // 6b. Pre-existing committed escaping symlink (mode 120000) is flagged even when clean.
+        NodeFS.symlinkSync(
+          NodePath.join(outsideDir, "secret.txt"),
+          NodePath.join(dir, "committed-escape"),
+        );
+        git(["add", "committed-escape"]);
+        git(["commit", "-m", "add escaping symlink"]);
+        const committedSymlinkHead = git(["rev-parse", "HEAD"]).trim();
+        const withCommittedSymlink = yield* isolation.inspectWorkingTreePaths(dir, {
+          baseHeadSha: committedSymlinkHead,
+        });
+        expect(withCommittedSymlink?.hasEscapingSymlink).toBe(true);
+        git(["reset", "--hard", "HEAD~1"]);
+
         // 7. > 256 dirty files triggers capped fail-closed state.
         for (let i = 0; i < 260; i += 1) {
           NodeFS.writeFileSync(NodePath.join(dir, `f-${i}.txt`), "x");
@@ -1458,5 +1511,66 @@ describe("ThreadContinuityService", () => {
         expect(capped?.capped).toBe(true);
         expect(capped?.statusDigest).toBeNull();
       }).pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, Path.layer))),
+  );
+
+  it.scoped(
+    "pauses contract when a pilot run deletes a gitignored file outside allowedPaths",
+    () => {
+      const harness = makeHarness({
+        name: "continuity-r4-deleted-ignored",
+        config: {
+          ...DEFAULT_THREAD_CONTINUITY_CONFIG,
+          mode: "pilot",
+          maxCostUsdPerObjective: 10,
+        },
+      });
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-continuity-r4-del-" });
+        const git = (args: ReadonlyArray<string>) =>
+          NodeChildProcess.execFileSync("git", [...args], {
+            cwd: dir,
+            encoding: "utf8",
+          });
+        git(["init"]);
+        git(["config", "user.email", "test@example.com"]);
+        git(["config", "user.name", "Test"]);
+        NodeFS.mkdirSync(NodePath.join(dir, "src"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(dir, ".gitignore"), ".env\n");
+        NodeFS.writeFileSync(NodePath.join(dir, "src", "ok.ts"), "export const x = 1;\n");
+        git(["add", ".gitignore", "src/ok.ts"]);
+        git(["commit", "-m", "init"]);
+        NodeFS.writeFileSync(NodePath.join(dir, ".env"), "SECRET=1\n");
+
+        yield* seedThreadWithCompletedRun("t-r4-del", {
+          runtimeMode: "auto-accept-edits",
+          worktreePath: dir,
+        });
+        const continuity = yield* ThreadContinuityService.ThreadContinuityService;
+        yield* continuity.upsertContract({
+          threadId: ThreadId.make("t-r4-del"),
+          objective: "Edit src",
+          exitCriteria: "Done",
+          nextStep: "Update src/ok.ts",
+          allowedAction: "edit_and_verify",
+          allowedPaths: ["src"],
+        });
+        const admitted = yield* continuity.admitOnce({
+          threadId: ThreadId.make("t-r4-del"),
+          expectedRunId: RunId.make("run-t-r4-del-1"),
+          dryRun: false,
+        });
+        expect(admitted.accepted).toBe(true);
+        NodeFS.unlinkSync(NodePath.join(dir, ".env"));
+        yield* continuity.handleRunTerminal(
+          ThreadId.make("t-r4-del"),
+          admitted.admittedRunId!,
+          "completed",
+        );
+        const snap = yield* continuity.getSnapshot({ threadId: ThreadId.make("t-r4-del") });
+        expect(snap.items[0]?.contract?.status).toBe("paused");
+        expect(snap.items[0]?.lastDecisionOutcome).toBe("pilot_budget_exceeded");
+      }).pipe(Effect.provide(harness.layer));
+    },
   );
 });

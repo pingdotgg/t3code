@@ -31,6 +31,18 @@ function isLinkedWorktreeHeadPath(headPath: string | null): boolean {
 
 const MAX_DIGEST_FILE_BYTES = 512 * 1_024;
 const MAX_DIGEST_FILES = 256;
+const MAX_IGNORED_DIR_DEPTH = 4;
+const IGNORED_DIR_SKIP_NAMES = new Set([
+  "node_modules",
+  ".git",
+  ".next",
+  "dist",
+  "build",
+  "target",
+  ".turbo",
+  ".cache",
+  "out",
+]);
 
 function hashBytes(bytes: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -42,6 +54,37 @@ function hashText(text: string): string {
 
 function formatStatFallback(info: FileSystem.File.Info): string {
   return `stat:${String(info.size)}:${String(info.mtime)}`;
+}
+
+async function hashRegularFileBoundedRaw(fullPath: string): Promise<string> {
+  const openFlags =
+    NodeFS.constants.O_RDONLY |
+    (NodeFS.constants.O_NOFOLLOW ?? 0) |
+    (NodeFS.constants.O_NONBLOCK ?? 0);
+  const handle = await NodeFSP.open(fullPath, openFlags);
+  try {
+    const openStat = await handle.stat();
+    if (!openStat.isFile()) {
+      return "type:non-regular";
+    }
+    if (openStat.size > MAX_DIGEST_FILE_BYTES) {
+      return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
+    }
+    // Cap reads at MAX_DIGEST_FILE_BYTES + 1 so growing/special files cannot exhaust RAM.
+    const buffer = new Uint8Array(MAX_DIGEST_FILE_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_DIGEST_FILE_BYTES) {
+      return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
+    }
+    return hashBytes(buffer.subarray(0, offset));
+  } finally {
+    await handle.close();
+  }
 }
 
 class ContinuityGitReadError extends Schema.TaggedError<ContinuityGitReadError>()(
@@ -97,22 +140,26 @@ async function resolveDeepestRealPath(targetPath: string): Promise<string> {
 }
 
 async function checkEscapingSymlink(canonicalRoot: string, fullPath: string): Promise<boolean> {
+  const realRoot = await resolveDeepestRealPath(canonicalRoot);
   let stat: NodeFS.Stats;
   try {
     stat = await NodeFSP.lstat(fullPath);
   } catch {
-    return false;
+    const realTarget = await resolveDeepestRealPath(fullPath);
+    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
   }
-  if (!stat.isSymbolicLink()) return false;
-  let linkTarget: string;
-  try {
-    linkTarget = await NodeFSP.readlink(fullPath);
-  } catch {
-    return true;
+  if (stat.isSymbolicLink()) {
+    let linkTarget: string;
+    try {
+      linkTarget = await NodeFSP.readlink(fullPath);
+    } catch {
+      return true;
+    }
+    const resolvedTarget = NodePath.resolve(NodePath.dirname(fullPath), linkTarget);
+    const realTarget = await resolveDeepestRealPath(resolvedTarget);
+    return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
   }
-  const realRoot = await resolveDeepestRealPath(canonicalRoot);
-  const resolvedTarget = NodePath.resolve(NodePath.dirname(fullPath), linkTarget);
-  const realTarget = await resolveDeepestRealPath(resolvedTarget);
+  const realTarget = await resolveDeepestRealPath(fullPath);
   return !(realTarget === realRoot || realTarget.startsWith(`${realRoot}${NodePath.sep}`));
 }
 
@@ -144,6 +191,58 @@ function parsePorcelainStatusZ(output: string): {
   return { dirtyPaths, ignoredEntries };
 }
 
+async function collectIgnoredDirTags(
+  dirPath: string,
+  depth: number,
+  budget: { filesVisited: number },
+  parts: Array<string>,
+): Promise<void> {
+  const entries = await NodeFSP.readdir(dirPath, { withFileTypes: true }).catch(() => null);
+  if (entries === null) {
+    parts.push("unreadable");
+    return;
+  }
+  const sorted = entries.toSorted((a, b) => a.name.localeCompare(b.name));
+  for (const entry of sorted) {
+    if (budget.filesVisited >= MAX_DIGEST_FILES) {
+      parts.push("truncated");
+      return;
+    }
+    const childPath = NodePath.join(dirPath, entry.name);
+    const childStat = await NodeFSP.lstat(childPath).catch(() => null);
+    if (childStat === null) {
+      parts.push(`${entry.name}:missing`);
+      continue;
+    }
+    if (childStat.isSymbolicLink()) {
+      const target = await NodeFSP.readlink(childPath).catch(() => "unreadable");
+      budget.filesVisited += 1;
+      parts.push(`${entry.name}:symlink:${hashText(target)}`);
+      continue;
+    }
+    if (childStat.isDirectory()) {
+      if (IGNORED_DIR_SKIP_NAMES.has(entry.name) || depth >= MAX_IGNORED_DIR_DEPTH) {
+        parts.push(`${entry.name}:dir:${String(Math.trunc(childStat.mtimeMs))}`);
+        if (depth >= MAX_IGNORED_DIR_DEPTH && !IGNORED_DIR_SKIP_NAMES.has(entry.name)) {
+          parts.push("truncated");
+        }
+        continue;
+      }
+      const subParts: Array<string> = [];
+      await collectIgnoredDirTags(childPath, depth + 1, budget, subParts);
+      parts.push(`${entry.name}:dir:${hashText(subParts.join("|"))}`);
+      continue;
+    }
+    budget.filesVisited += 1;
+    if (!childStat.isFile()) {
+      parts.push(`${entry.name}:type:non-regular`);
+      continue;
+    }
+    const fileHash = await hashRegularFileBoundedRaw(childPath).catch(() => "unreadable");
+    parts.push(`${entry.name}:file:${fileHash}`);
+  }
+}
+
 async function tagIgnoredEntry(fullPath: string, isDir: boolean): Promise<string> {
   try {
     const stat = await NodeFSP.lstat(fullPath);
@@ -153,26 +252,15 @@ async function tagIgnoredEntry(fullPath: string, isDir: boolean): Promise<string
     }
     if (isDir || stat.isDirectory()) {
       const base = NodePath.basename(fullPath);
-      if (base === "node_modules" || base === ".git") {
+      if (IGNORED_DIR_SKIP_NAMES.has(base)) {
         return `dir:${String(Math.trunc(stat.mtimeMs))}`;
       }
-      const entries = await NodeFSP.readdir(fullPath, { withFileTypes: true }).catch(() => []);
-      const sorted = entries.toSorted((a, b) => a.name.localeCompare(b.name));
-      const parts: Array<string> = [`dir:${String(Math.trunc(stat.mtimeMs))}:${sorted.length}`];
-      const limit = Math.min(sorted.length, MAX_DIGEST_FILES);
-      for (let i = 0; i < limit; i += 1) {
-        const entry = sorted[i]!;
-        const childStat = await NodeFSP.lstat(NodePath.join(fullPath, entry.name)).catch(
-          () => null,
-        );
-        parts.push(
-          `${entry.name}:${childStat === null ? "missing" : `${childStat.size}:${Math.trunc(childStat.mtimeMs)}`}`,
-        );
-      }
+      const parts: Array<string> = [`dir:${String(Math.trunc(stat.mtimeMs))}`];
+      await collectIgnoredDirTags(fullPath, 0, { filesVisited: 0 }, parts);
       return `dir:${hashText(parts.join("|"))}`;
     }
     if (!stat.isFile()) return "type:non-regular";
-    return `file:${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+    return `file:${await hashRegularFileBoundedRaw(fullPath)}`;
   } catch {
     return "unreadable";
   }
@@ -203,36 +291,7 @@ export const make = Effect.gen(function* () {
 
   const hashRegularFileBounded = (fullPath: string) =>
     Effect.tryPromise({
-      try: async () => {
-        const openFlags =
-          NodeFS.constants.O_RDONLY |
-          (NodeFS.constants.O_NOFOLLOW ?? 0) |
-          (NodeFS.constants.O_NONBLOCK ?? 0);
-        const handle = await NodeFSP.open(fullPath, openFlags);
-        try {
-          const openStat = await handle.stat();
-          if (!openStat.isFile()) {
-            return "type:non-regular";
-          }
-          if (openStat.size > MAX_DIGEST_FILE_BYTES) {
-            return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
-          }
-          // Cap reads at MAX_DIGEST_FILE_BYTES + 1 so growing/special files cannot exhaust RAM.
-          const buffer = new Uint8Array(MAX_DIGEST_FILE_BYTES + 1);
-          let offset = 0;
-          while (offset < buffer.length) {
-            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
-          }
-          if (offset > MAX_DIGEST_FILE_BYTES) {
-            return `stat:${String(openStat.size)}:${String(Math.trunc(openStat.mtimeMs))}`;
-          }
-          return hashBytes(buffer.subarray(0, offset));
-        } finally {
-          await handle.close();
-        }
-      },
+      try: () => hashRegularFileBoundedRaw(fullPath),
       catch: () => "unreadable",
     });
 
@@ -325,6 +384,19 @@ export const make = Effect.gen(function* () {
     );
     if (lsFilesRes._tag === "Failure") return null;
 
+    const lsStageRes = yield* runGitReadOnly(canonicalRoot, ["ls-files", "-s", "-z"]).pipe(
+      Effect.result,
+    );
+    if (lsStageRes._tag === "Failure") return null;
+    const trackedSymlinkPaths: Array<string> = [];
+    for (const token of lsStageRes.success.split("\0")) {
+      if (!token.startsWith("120000 ")) continue;
+      const tabIndex = token.indexOf("\t");
+      if (tabIndex === -1) continue;
+      const symlinkPath = token.slice(tabIndex + 1);
+      if (symlinkPath.length > 0) trackedSymlinkPaths.push(symlinkPath);
+    }
+
     const dirtySet = new Set<string>(parsed.dirtyPaths);
     const extraTags: Array<string> = [];
     for (const token of lsFilesRes.success.split("\0")) {
@@ -398,6 +470,18 @@ export const make = Effect.gen(function* () {
       if (escapes) {
         hasEscapingSymlink = true;
         break;
+      }
+    }
+    if (!hasEscapingSymlink) {
+      for (const symlinkPath of trackedSymlinkPaths) {
+        const escapes = yield* Effect.tryPromise({
+          try: () => checkEscapingSymlink(canonicalRoot, NodePath.join(canonicalRoot, symlinkPath)),
+          catch: () => true,
+        }).pipe(Effect.orElseSucceed(() => true));
+        if (escapes) {
+          hasEscapingSymlink = true;
+          break;
+        }
       }
     }
     if (!hasEscapingSymlink) {

@@ -689,7 +689,10 @@ const make = Effect.gen(function* () {
             SELECT thread_id
             FROM orchestration_v2_projection_threads
             WHERE json_valid(payload_json)
-              AND json_extract(payload_json, '$.lineage.rootThreadId') = ${rootThreadId}
+              AND (
+                json_extract(payload_json, '$.lineage.rootThreadId') = ${rootThreadId}
+                OR json_extract(payload_json, '$.lineage.parentThreadId') = ${threadId}
+              )
           )
         )
         AND (
@@ -2520,6 +2523,13 @@ const make = Effect.gen(function* () {
           const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
           if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
             return "Continuity pilot run modified gitignored files outside contract allowedPaths.";
+          }
+        }
+        for (const ignoredPath of baseline.keys()) {
+          if (wt.ignoredSnapshot.has(ignoredPath)) continue;
+          const cleanIgnored = ignoredPath.endsWith("/") ? ignoredPath.slice(0, -1) : ignoredPath;
+          if (!isGitPathWithinAllowedPaths(cleanIgnored, contract.allowedPaths)) {
+            return "Continuity pilot run deleted gitignored files outside contract allowedPaths.";
           }
         }
       } else {
