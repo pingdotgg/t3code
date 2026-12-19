@@ -16,13 +16,21 @@ import {
   type ServerLifecycleStreamReadyEvent,
   ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
+  compareWrappedModelUsage,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
+  UsageDay,
   UsageSummary,
+  WRAPPED_CONTRACT_VERSION,
   type UsageSummaryInput,
+  type WrappedDailyUsage,
+  type WrappedModelUsage,
+  type WrappedProviderUsage,
+  WrappedSummary,
+  type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
@@ -32,6 +40,7 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -245,6 +254,206 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
+}
+
+/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
+function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message =
+      typeof defect === "object" && defect !== null && "message" in defect
+        ? defect.message
+        : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
+}
+
+function wrappedSummaryFromUsageFallback(
+  summary: UsageSummary,
+  input: WrappedSummaryInput,
+): WrappedSummary {
+  const totals = {
+    uncachedInputTokens: 0,
+    cachedInputTokens: 0,
+    cacheCreationTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+  };
+  let costUsd = 0;
+  let cacheSavingsUsd = 0;
+  let speedPremiumUsd = 0;
+  let records = 0;
+  let unpricedRecords = 0;
+  const providerMap = new Map<
+    WrappedProviderUsage["provider"],
+    {
+      tokens: number;
+      reasoningTokens: number;
+      costUsd: number;
+      cacheSavingsUsd: number;
+      sessions: number;
+      records: number;
+    }
+  >();
+  const modelMap = new Map<
+    string,
+    {
+      provider: WrappedModelUsage["provider"];
+      model: string;
+      tokens: number;
+      costUsd: number;
+      records: number;
+    }
+  >();
+  const dailyMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
+
+  for (const bucket of summary.buckets) {
+    const tokens =
+      bucket.totals.uncachedInputTokens +
+      bucket.totals.cachedInputTokens +
+      bucket.totals.cacheCreationTokens +
+      bucket.totals.outputTokens;
+    totals.uncachedInputTokens += bucket.totals.uncachedInputTokens;
+    totals.cachedInputTokens += bucket.totals.cachedInputTokens;
+    totals.cacheCreationTokens += bucket.totals.cacheCreationTokens;
+    totals.outputTokens += bucket.totals.outputTokens;
+    totals.reasoningTokens += bucket.totals.reasoningTokens;
+    costUsd += bucket.costUsd;
+    cacheSavingsUsd += bucket.cacheSavingsUsd;
+    speedPremiumUsd += bucket.speedPremiumUsd ?? 0;
+    records += bucket.records;
+    unpricedRecords += bucket.unpricedRecords;
+
+    const p = providerMap.get(bucket.provider) ?? {
+      tokens: 0,
+      reasoningTokens: 0,
+      costUsd: 0,
+      cacheSavingsUsd: 0,
+      sessions: 0,
+      records: 0,
+    };
+    p.tokens += tokens;
+    p.reasoningTokens += bucket.totals.reasoningTokens;
+    p.costUsd += bucket.costUsd;
+    p.cacheSavingsUsd += bucket.cacheSavingsUsd;
+    p.records += bucket.records;
+    providerMap.set(bucket.provider, p);
+
+    const mk = `${bucket.provider}\0${bucket.model}`;
+    const m = modelMap.get(mk) ?? {
+      provider: bucket.provider,
+      model: bucket.model,
+      tokens: 0,
+      costUsd: 0,
+      records: 0,
+    };
+    m.tokens += tokens;
+    m.costUsd += bucket.costUsd;
+    m.records += bucket.records;
+    modelMap.set(mk, m);
+
+    const dEntry = dailyMap.get(bucket.day) ?? { tokens: 0, costUsd: 0, records: 0 };
+    dEntry.tokens += tokens;
+    dEntry.costUsd += bucket.costUsd;
+    dEntry.records += bucket.records;
+    dailyMap.set(bucket.day, dEntry);
+  }
+
+  let distinctSessions = 0;
+  for (const source of summary.sources) {
+    distinctSessions += source.distinctSessions;
+    const p = providerMap.get(source.fingerprint.provider);
+    if (p) p.sessions += source.distinctSessions;
+  }
+
+  const providers: WrappedProviderUsage[] = Array.from(providerMap.entries())
+    .map(([provider, s]) => ({ provider, ...s }))
+    .sort((a, b) => b.tokens - a.tokens || b.costUsd - a.costUsd);
+  const models: WrappedModelUsage[] = Array.from(modelMap.values())
+    .sort(compareWrappedModelUsage)
+    .slice(0, 12);
+  const dailyUsage: WrappedDailyUsage[] = Array.from(dailyMap.entries())
+    .map(([day, s]) => ({ day, ...s }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+
+  return {
+    contractVersion: WRAPPED_CONTRACT_VERSION,
+    year: input.year,
+    timeZone: input.timeZone,
+    generatedAt: summary.readAt,
+    orchestration: {
+      userThreads: 0,
+      subagentThreads: 0,
+      forkThreads: 0,
+      worktreeThreads: 0,
+      sharedThreads: 0,
+      totalRuns: 0,
+      completedRuns: 0,
+      interruptedRuns: 0,
+      userMessages: 0,
+      activeAgentSeconds: 0,
+      longestTurnSeconds: 0,
+      peakConcurrentAgents: 0,
+      peakConcurrentThreads: 0,
+      peakConcurrentSubagents: 0,
+      peakConcurrentAt: null,
+      medianPromptMinute: null,
+      firstThreadAt: null,
+      lastActivityAt: null,
+      deepestThread: null,
+      tools: {
+        commandExecutions: 0,
+        dynamicTools: 0,
+        fileChanges: 0,
+        webSearches: 0,
+        fileSearches: 0,
+        subagentsSpawned: 0,
+        compactions: 0,
+        providerHandoffs: 0,
+        plans: 0,
+        approvalsResolved: 0,
+        questionsAnswered: 0,
+        checkpoints: 0,
+        secretRequests: 0,
+      },
+      shipping: {
+        linkedPullRequests: 0,
+        threadsWithPullRequests: 0,
+        workflowRuns: 0,
+        scheduledTaskRuns: 0,
+      },
+      modes: {
+        fullAccessThreads: 0,
+        approvalRequiredThreads: 0,
+        autoThreads: 0,
+        planModeThreads: 0,
+      },
+      topProjects: [],
+      dailyActivity: [],
+      hourlyRuns: Array.from({ length: 24 }, () => 0),
+    },
+    usage: {
+      status:
+        summary.buckets.length === 0 && (summary.accessRequests?.length ?? 0) > 0
+          ? "needs_access"
+          : "ok",
+      totals,
+      costUsd,
+      cacheSavingsUsd,
+      speedPremiumUsd,
+      distinctSessions,
+      records,
+      unpricedRecords,
+      providers,
+      models,
+      dailyUsage,
+      sources: summary.sources,
+      accessRequests: summary.accessRequests ?? [],
+      pricingStatus: summary.pricing.status,
+    },
+    timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 },
+  };
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -979,6 +1188,22 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
     value.sources.some((source) => source.refreshing === true)
       ? Effect.void
       : baseUsageSummaryPersistence.save(environmentId, key, value),
+};
+
+const baseWrappedSummaryPersistence = persistQuery(WrappedSummary);
+const wrappedSummaryPersistence: QueryPersistence<WrappedSummary> = {
+  load: (environmentId, key) =>
+    baseWrappedSummaryPersistence
+      .load(environmentId, key)
+      .pipe(
+        Effect.map(
+          Option.filter((summary) => summary.contractVersion === WRAPPED_CONTRACT_VERSION),
+        ),
+      ),
+  save: (environmentId, key, value) =>
+    value.usage.status === "provisional"
+      ? Effect.void
+      : baseWrappedSummaryPersistence.save(environmentId, key, value),
 };
 
 const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
@@ -1802,6 +2027,99 @@ export function createServerEnvironmentAtoms<R, E>(
             ),
           ),
         );
+      }),
+    }),
+    wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped-summary",
+      tag: WS_METHODS.serverGetWrappedSummary,
+      persistence: wrappedSummaryPersistence,
+      staleTimeMs: 5 * 60_000,
+      idleTtlMs: 30 * 60_000,
+      execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
+        input: WrappedSummaryInput,
+        emit: (value: WrappedSummary) => Effect.Effect<void>,
+        _previous: Option.Option<WrappedSummary>,
+      ) {
+        const startedAtMs = yield* Clock.currentTimeMillis;
+        const withElapsed = (summary: WrappedSummary, nowMs: number): WrappedSummary => ({
+          ...summary,
+          timingsMs: {
+            ...summary.timingsMs,
+            totalMs: Math.max(1, nowMs - startedAtMs),
+          },
+        });
+        const maxStaleMs = input.maxStaleMs ?? 10 * 60_000;
+        if (input.includeUsage === false) {
+          const res = yield* request(WS_METHODS.serverGetWrappedSummary, {
+            ...input,
+            maxStaleMs,
+          });
+          return withElapsed(res, yield* Clock.currentTimeMillis);
+        }
+        // Provisional-first lookup across every connected environment (local + remote + T3 Connect)
+        // so /wrapped opens near-instantly using cached usage while refreshing in the background
+        // only when usage is still provisional. Older servers without server.getWrappedSummary
+        // fall back to provisional-first server.getUsageSummary.
+        const first = yield* Effect.exit(
+          request(WS_METHODS.serverGetWrappedSummary, {
+            ...input,
+            provisional: true,
+            awaitRefresh: false,
+            maxStaleMs,
+          }),
+        );
+        if (Exit.isSuccess(first)) {
+          const firstTimed = withElapsed(first.value, yield* Clock.currentTimeMillis);
+          if (firstTimed.usage.status !== "provisional") {
+            return firstTimed;
+          }
+          yield* emit(firstTimed);
+          const refreshed = yield* Effect.exit(
+            request(WS_METHODS.serverGetWrappedSummary, {
+              ...input,
+              provisional: false,
+              awaitRefresh: true,
+              maxStaleMs,
+            }),
+          );
+          return Exit.isSuccess(refreshed)
+            ? withElapsed(refreshed.value, yield* Clock.currentTimeMillis)
+            : firstTimed;
+        }
+        const wrappedCause = first.cause;
+        if (!isUnknownRequestTag(wrappedCause)) {
+          return yield* Effect.failCause(wrappedCause);
+        }
+        const fallbackBase = {
+          sinceDay: UsageDay.make(`${input.year}-01-01`),
+          untilDay: UsageDay.make(`${input.year}-12-31`),
+          timeZone: input.timeZone,
+          resolution: "day" as const,
+          maxStaleMs,
+        };
+        const provisionalRaw = yield* request(WS_METHODS.serverGetUsageSummary, {
+          ...fallbackBase,
+          provisional: true,
+          awaitRefresh: false,
+        }).pipe(
+          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
+          Effect.catchTags({ UsageReadError: () => Effect.failCause(wrappedCause) }),
+        );
+        const provisionalUsage = withElapsed(provisionalRaw, yield* Clock.currentTimeMillis);
+        if (provisionalUsage.usage.status !== "provisional") {
+          return provisionalUsage;
+        }
+        yield* emit(provisionalUsage);
+        const refreshedFallback = yield* request(WS_METHODS.serverGetUsageSummary, {
+          ...fallbackBase,
+          provisional: false,
+          awaitRefresh: true,
+          maxStaleMs,
+        }).pipe(
+          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
+          Effect.orElseSucceed(() => provisionalUsage),
+        );
+        return withElapsed(refreshedFallback, yield* Clock.currentTimeMillis);
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {

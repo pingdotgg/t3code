@@ -377,6 +377,7 @@ export type UsageRoutes = {
     readonly windowKind: "session" | "weekly" | "monthly" | "other";
     readonly environmentIds: readonly string[] | null;
   };
+  Wrapped: undefined;
 };
 
 /** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */

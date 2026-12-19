@@ -6103,6 +6103,7 @@
   "c239ef746faef305": "在其他应用中使用 T3 Code（MCP）",
   "c4a57796810f295b": "打开工作流",
   "cb786d50180baabf": "打开用量",
+  "f870e34a14ad3a3c": "Open Wrapped 2026",
   "43bf8f748f083289": "聚焦下一个工作区区域",
   "b67bb846c01caafa": "聚焦上一个工作区区域",
   "534ca1f3a56c84db": "打开设置",
@@ -7672,7 +7673,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -12617,7 +12622,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -14172,7 +14187,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14198,8 +14220,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14843,7 +14881,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -20060,6 +20106,7 @@
   "2fbd421139ce3c29": "后退",
   "c4828c33d09ed09c": "前进",
   "18600b36873c0a35": "T3 Code 首页",
+  "5afc832c2b411877": "Wrapped 2026",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21330,6 +21377,812 @@
     },
     " 中开启。"
   ],
+  "653087b8533ee7ce": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "runs on your #1 project (",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "projects total)."
+  ],
+  "33a395bd8bc3519d": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads ·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "runs this year."
+  ],
+  "5ea573fd09e96d35": "TOP PR",
+  "085dc5748ce3f10d": "DEEPEST THREAD",
+  "793cbfe40ed347c3": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "blended per merged PR across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "53f1cde973cd866b": [
+    "of API work,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "$",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "per prompt across",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "3bbf79d2260dc97f": [
+    "of API work, for",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens."
+  ],
+  "6f9e5d18bf858ea4": [
+    "tokens processed ·",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "cache hit rate"
+  ],
+  "50e5f5ae4af7b85a": [
+    "tokens processed across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "prompts."
+  ],
+  "5e3b5edcee8a5a7e": [
+    "prompts sent across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads."
+  ],
+  "e4edfa2802407a1c": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "saved by cache"
+  ],
+  "d64527b78e5b618d": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "never billed · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "% cache"
+  ],
+  "7575f288e5ef5059": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "never billed · ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "% cache hits"
+  ],
+  "7c6a9829a5edf628": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "tokens processed · BYO sub"
+  ],
+  "438913543b464370": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "served from prompt cache"
+  ],
+  "f2886d2022553a38": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "个代理在峰值时并行运行"
+    },
+    "（",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "）。"
+  ],
+  "0778baf94aa8bf81": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": "个代理在峰值时并行运行。"
+    },
+    " 全部由你一人驱动。"
+  ],
+  "5476fa76d698965a": "来自单次提示",
+  "6b24057fd23925ad": "独立工作树",
+  "1d027b364552b4e1": "你",
+  "2f5db33632f12784": [
+    "1→",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "（单次提示）"
+  ],
+  "83879504b9095bcd": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "个工作树"
+  ],
+  "06f6ddafa2a56b0f": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "次实时引导"
+  ],
+  "b1a10c2f5d147cbc": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "3640e4b987f56e5d": [
+    "of agent work in ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    ", a full workday in 60 minutes."
+  ],
+  "3e93ea0e9d27d3a6": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one hour"
+    },
+    " (",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ")."
+  ],
+  "a0f4a01b0dea6eb5": [
+    "of agent work compressed into ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "one 60-minute hour"
+    },
+    "."
+  ],
+  "6052393b13f21707": "AGENT TIME ALL YEAR",
+  "1769ce5ff35f915a": "PARALLELISM",
+  "9165be401b962343": [
+    "Longest solo run ·",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "of a day"
+  ],
+  "0bace9dccb575fd0": "Median prompt time",
+  "2b651b96a6a64c2c": "你最常用的模型。",
+  "ffd1c3f2ae2cbb7a": [
+    "你在不同提供商之间交接工作",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        " 次"
+      ]
+    },
+    "."
+  ],
+  "3257c9f6cf909406": "PR merged this year.",
+  "0ffd4d97ac9a53db": [
+    "PRs merged this year (~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/week)."
+  ],
+  "3aa0a1810d399916": "PRs merged this year.",
+  "e06cda182ed8ca68": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "/",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        "−",
+        {
+          "i": 4,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "lines."
+  ],
+  "2038baef6a58224a": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "deleted more code than they added."
+  ],
+  "584f1d4cc4c06c57": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "agent actions per prompt."
+  ],
+  "12c2182dab027aa8": [
+    "lines added,",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": [
+        "−",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    " ",
+    "deleted."
+  ],
+  "1ecc6600d166a73e": [
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "for every prompt."
+  ],
+  "4e214a7ea58b8773": [
+    "agent runs across ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": "1"
+    },
+    " thread."
+  ],
+  "8cb144b6f7591d73": [
+    "agent runs across",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "threads."
+  ],
+  "14b02799ac52c2eb": [["name"], ": ready"],
+  "9182216541e2b1e0": [["name"], ": still loading"],
+  "18c244507f0e3256": [["name"], ": not available"],
+  "f1a1d5bbe0c78854": "Code",
+  "ab13c5c335b86656": [
+    "Wrapped ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c404674ac931b4cd": "Connecting…",
+  "f36ba05ac763cde3": "Connect via T3 Connect",
+  "99893256bc171fd8": "Code Wrapped",
+  "1787dd2b8d4ac56f": "Connect devices",
+  "7a3993309ef1ada6": "Connect all",
+  "c9c21cfe629d90e3": "Pulling data…",
+  "f82c97d018455f9f": "Start Wrapped",
+  "28de21c5967a60ff": "No prompts",
+  "fe8402d57690f680": "yet.",
+  "aed763efb0a6d555": "New thread",
+  "7b8cd686db0b862c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " day"],
+        "other": [["formatted"], " days"]
+      }
+    ]
+  ],
+  "fa1d044cfa2effef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " thread"],
+        "other": [["formatted"], " threads"]
+      }
+    ]
+  ],
+  "a8e582926c060b3c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " subagent"],
+        "other": [["formatted"], " subagents"]
+      }
+    ]
+  ],
+  "af5df4482c837fb2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " prompt"],
+        "other": [["formatted"], " prompts"]
+      }
+    ]
+  ],
+  "76849f77dcd74b79": "Before",
+  "e5c030bda7493a5c": "Class of",
+  "0fe76928984ddf63": "Beta.",
+  "8dcd5584e397cd16": "Alpha.",
+  "c10135774247a3fc": "Early Bird",
+  "ad1c20d8a752b41c": "Morning Person",
+  "f441b552836f6ec6": "Afternoon Ace",
+  "ceb4242ee7f60206": "Sunset Coder",
+  "3d64c0d0d873ab15": "Night Owl",
+  "d1865d9bb397fb7e": "Free Spirit",
+  "c666e8470a905208": "The Orchestrator",
+  "0e66b2fb89d364c1": "The Mobile Commander",
+  "74abd30a30eeb683": "The Polyglot",
+  "ccfad578e71de7fd": "The Solo Shipper",
+  "8a5878bc4a9bfd00": "The Night Owl",
+  "50348003f50fc4fa": "The Early Bird",
+  "9752e9a402cb3438": "The Sunset Shipper",
+  "8117266f67f515b6": "The Builder",
+  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
+  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
+  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
+  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
+  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
+  "543bae80c8a21392": "Up before standup, PRs already waiting.",
+  "a761e7b51234dff7": "Golden hour is your shipping hour.",
+  "64d29515e6b22609": "Steady, relentless progress all year.",
+  "1279628537023cc1": ".",
+  "22eea5d4330d36d6": "No favorite hour. You prompt around the clock.",
+  "c7a89b2968c9a569": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " agent"],
+        "other": [["formatted"], " agents"]
+      }
+    ]
+  ],
+  "a13794e9d4276db3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " pull request"],
+        "other": [["formatted"], " pull requests"]
+      }
+    ]
+  ],
+  "b4cd0298809c0bfc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " command"],
+        "other": [["formatted"], " commands"]
+      }
+    ]
+  ],
+  "b92d66889a7b8bc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " edit"],
+        "other": [["formatted"], " edits"]
+      }
+    ]
+  ],
+  "da9df67e20d80789": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " search"],
+        "other": [["formatted"], " searches"]
+      }
+    ]
+  ],
+  "188a6d239e86929b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " tool"],
+        "other": [["formatted"], " tools"]
+      }
+    ]
+  ],
+  "02f9351bafd1b5c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " run"],
+        "other": [["formatted"], " runs"]
+      }
+    ]
+  ],
+  "8bc53ecb65e679b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " thread at once"],
+        "other": [["formatted"], " threads at once"]
+      }
+    ]
+  ],
+  "beb3cab2623bc251": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], "× handoff"],
+        "other": [["formatted"], "× handoffs"]
+      }
+    ]
+  ],
+  "11e5b3f6b91ff8f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "thread",
+        "other": "threads"
+      }
+    ]
+  ],
+  "00206b6e8a67534b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "prompt",
+        "other": "prompts"
+      }
+    ]
+  ],
+  "7ade99271fdc8029": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "PR merged",
+        "other": "PRs merged"
+      }
+    ]
+  ],
+  "269d72b910ec85d4": "lines",
+  "7eb2e275ef60f487": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "provider handoff",
+        "other": "provider handoffs"
+      }
+    ]
+  ],
+  "790c36e77ba59822": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "agent at a time.",
+        "other": "agents at once."
+      }
+    ]
+  ],
+  "174cbe6ea44d745b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Peak agent",
+        "other": "Peak agents"
+      }
+    ]
+  ],
+  "f4db17bebe1a5c6c": "Connect usage",
+  "87a60ab4fc9c58ae": [["cost"], " API value"],
+  "ec23f43ac3f2e157": "Fresh tokens",
+  "276a7264380ad90b": [["amount"], " uncached footprint"],
+  "40a41cd7d613ae27": "Full token footprint",
+  "a94b2baaa9025704": "BYO subscription",
+  "1628bd36235631f4": "worked autonomously.",
+  "5b610dd2841be3ca": "24-hour days",
+  "72ef40cc4235e7e9": "40-hour workweeks",
+  "ef1be3b69e7ef258": "Longest solo run",
+  "64127954d66f7da9": "Uninterrupted",
+  "7e7bb820a7aae93f": "Stop pressed",
+  "28d16dab7afc30c8": "Peak",
+  "4a9d094778715a8e": ["Peak · ", ["label"]],
+  "23bd6743eba1e267": "No model data.",
+  "e97fa2d9b3f2fcab": "Provider handoffs",
+  "a4f7a35ce8b7c16d": "actions taken by your agents.",
+  "67df94c700e5ffca": "1 prompt",
+  "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
+  "32c51408e08d595e": [["pct"], "% merge rate"],
+  "a453091af40341d5": [["ratio"], "× actions/prompt"],
+  "c8f628c10dd40f1c": "Play",
+  "434e56cd74e98446": "Pause",
+  "3a715cdd915d06c5": "Replay",
+  "41ed7e9c1180fbb8": "Hide $",
+  "f10839f789a22ef5": "Copy",
+  "7b82ecc522028dbb": "Copy Image",
+  "83e7877f7d52c59f": "Save",
+  "d5148430be3f85e7": "Save PNG",
+  "26dd8ea75515ee06": "Card frame",
+  "4bd649d50a5475c7": "Dark",
+  "a9d328cedab978fc": "Light",
+  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"],
+  "30d546152b8e1653": "API-EQUIVALENT VALUE",
+  "a51749cea1fd951f": "WHAT YOU SHIPPED",
+  "12929abfeb7731d4": ["Top project · ", ["name"]],
+  "1d946db9c6290a28": [["saved"], " cached"],
+  "b38b43f1109c4dd2": "BYO value",
+  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
+  "e084bda583ef7e10": "TOKENS PROCESSED",
+  "f1058f927cf9dea0": "PROMPTS SENT",
+  "ae76361885fb1ab2": [["pct"], "% FRESH"],
+  "ad6a086c9ecb501b": [["pct"], "% CACHED"],
+  "dda894b1e18da09c": [["count"], " THREADS"],
+  "50d38d0f650b4d51": [["count"], " RUNS"],
+  "46703a6896878207": [["count"], " threads started"],
+  "c950071a5893b663": [["tokens"], " tokens processed"],
+  "0eec6a9ab4ea405b": "tokens processed",
+  "b09e333b84d74571": [["amount"], " saved"],
+  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
+  "67e21fb1996aee93": [["tokens"], " tokens · BYO sub"],
+  "b7f0a1f7adf3e8a0": [["pct"], "% prompt cache hit rate · BYO sub"],
+  "444bf9a81cb8dce2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["BYO subscription · ", ["formatted"], " day"],
+        "other": ["BYO subscription · ", ["formatted"], " days"]
+      }
+    ]
+  ],
+  "854d4919bc102ea9": [["pct"], "% of tokens"],
+  "906e997a1aabac48": [["pct"], "% of prompts"],
+  "12ec22e19f277bed": "No model data",
+  "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
+  "20b9cec73faace70": [["duration"], " longest solo"],
+  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
+  "a46c3cf64c8b35ae": [["duration"], " peak hr · ", ["ratio"], "× parallel"],
+  "b6b669fc364e18e1": ["· ", ["peak"], " peak"],
   "7196a691b6f6f9c1": ["主环境请求在 ", ["operation"], " 期间失败（HTTP ", ["status"], "）。"],
   "080ef65b235039f8": "配对 token 无效。请检查后重试。",
   "eeb1387135b7fac1": "引导完成后等待登录状态超时。",
@@ -21996,8 +22849,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22012,8 +22881,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22087,8 +22972,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22112,9 +23011,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

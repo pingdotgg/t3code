@@ -1,8 +1,14 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  GiftIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { memo, useEffect } from "react";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -17,6 +23,7 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { prefetchWrapped } from "../../state/wrapped";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -208,16 +215,24 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  onIntent,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  onIntent?: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton
+            aria-label={label}
+            onClick={onClick}
+            onMouseEnter={onIntent}
+            onFocus={onIntent}
+            size="icon"
+          >
             {icon}
           </SidebarMenuButton>
         }
@@ -266,6 +281,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     }
     void navigate({ to: "/usage" });
   };
+
+  const router = useRouter();
+  const handleWrappedIntent = () => {
+    prefetchWrapped();
+    void router.preloadRoute({ to: "/wrapped" }).catch(() => {});
+  };
+  const handleWrappedClick = () => {
+    handleWrappedIntent();
+    closeMobileSidebar();
+    void navigate({ to: "/wrapped" });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warm Wrapped summary cache and route chunk once after app boot so opening Wrapped is instant
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prefetchWrapped();
+      void router.preloadRoute({ to: "/wrapped" }).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [router]);
 
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -322,6 +357,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<GiftIcon />}
+            label={gt`Wrapped 2026`}
+            onClick={handleWrappedClick}
+            onIntent={handleWrappedIntent}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -522,6 +522,14 @@
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"
     },
+    "./wrappedMerge": {
+      "types": "./src/wrappedMerge.ts",
+      "import": "./src/wrappedMerge.ts"
+    },
+    "./wrappedStoryModel": {
+      "types": "./src/wrappedStoryModel.ts",
+      "import": "./src/wrappedStoryModel.ts"
+    },
     "./usageFormat": {
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
