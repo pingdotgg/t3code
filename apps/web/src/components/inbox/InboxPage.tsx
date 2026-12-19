@@ -714,10 +714,14 @@ export function InboxPage() {
                 </section>
               ))}
               {loadMore ? (
-                <div className="self-center">
-                  <Button variant="outline" size="sm" onClick={loadMore} disabled={loading}>
-                    <T>Load more</T>
-                  </Button>
+                <div className="flex h-8 items-center justify-center self-center sm:h-7">
+                  {loading ? (
+                    <Spinner size="md" aria-label={gt`Loading more`} />
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={loadMore}>
+                      <T>Load more</T>
+                    </Button>
+                  )}
                 </div>
               ) : null}
             </WorkspacePageContainer>
