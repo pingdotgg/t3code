@@ -83,8 +83,15 @@ const HTML_OPEN_TAG =
 function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiece[] {
   const literalRuns = underscores ? literalUnderscoreRuns(text) : new Set<number>();
   const root: SourcePiece[] = [];
-  const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
-    [];
+  const stack: {
+    delimiter: string;
+    mark: RichTextMark;
+    start: number;
+    pieces: SourcePiece[];
+    /** Length of the whole delimiter run the opener came from. */
+    run: number;
+    opensAndCloses: boolean;
+  }[] = [];
   const push = (start: number, end: number, marks: RichTextMark[] = []) => {
     if (end <= start) return;
     const pieces = stack.at(-1)?.pieces ?? root;
@@ -170,6 +177,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       (!punctuation(after) || flanksPunctuation(before)) &&
       (char !== "_" || !wordBefore);
     const runStart = index;
+    const run = end - runStart;
     while (index < end) {
       const top = stack.at(-1);
       const below = stack.at(-2);
@@ -183,7 +191,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         below.start + 2 === top.start
       ) {
         stack.length -= 2;
-        stack.push({ delimiter: char, mark: "italic", start: below.start, pieces: [] });
+        stack.push({ ...top, start: below.start, pieces: [] });
         for (const piece of top.pieces) push(piece.start, piece.end, ["bold", ...piece.marks]);
         index += 2;
         continue;
@@ -202,6 +210,18 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         text.startsWith(top.delimiter, index) &&
         index + top.delimiter.length <= end
       ) {
+        // CommonMark's rule of 3: when either run can both open and close, the two runs only pair
+        // if their lengths don't sum to a multiple of 3, so `"src/**/*", "tests/**/*"` keeps its `**`.
+        if (
+          char !== "~" &&
+          (top.opensAndCloses || (canOpen && canClose)) &&
+          (top.run + run) % 3 === 0 &&
+          (top.run % 3 !== 0 || run % 3 !== 0)
+        ) {
+          push(index, end);
+          index = end;
+          continue;
+        }
         stack.pop();
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
@@ -219,7 +239,14 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
           index = end;
           continue;
         }
-        stack.push({ delimiter: char.repeat(length), mark, start: index, pieces: [] });
+        stack.push({
+          delimiter: char.repeat(length),
+          mark,
+          start: index,
+          pieces: [],
+          run,
+          opensAndCloses: canOpen && canClose,
+        });
         index += length;
       } else {
         push(index, end);
