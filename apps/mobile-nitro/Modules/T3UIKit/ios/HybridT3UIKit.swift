@@ -1076,10 +1076,32 @@ final class ComposeTab: UIView, UITabBarDelegate {
     composeButton.configuration = configuration
   }
 
+  static let sidebarTabBottomChanged = Notification.Name("T3SidebarTabBottomChanged")
+  private var alignsChatComposer = false
+  private var sidebarTabBottom: CGFloat? {
+    didSet {
+      if sidebarTabBottom != oldValue {
+        NotificationCenter.default.post(name: Self.sidebarTabBottomChanged, object: self)
+      }
+    }
+  }
+
+  static func sidebarTabBottom(in view: UIView) -> CGFloat? {
+    guard let bar = current, let window = view.window, bar.window === window else { return nil }
+    return bar.sidebarTabBottom
+  }
+
   private func layoutCompose(alongside frame: CGRect) {
-    guard !composeButton.isHidden, frame.height > 0 else { return }
+    guard frame.height > 0 else { return }
     let row = convert(frame, from: tabBar)
     let size = row.height + 8
+    // The glass extends past the tab buttons even when there is no compose circle beside them.
+    if #available(iOS 26.0, *), alignsChatComposer {
+      sidebarTabBottom = max(0, bounds.maxY - row.midY - size / 2)
+    } else {
+      sidebarTabBottom = nil
+    }
+    guard !composeButton.isHidden else { return }
     composeButton.frame = CGRect(x: row.maxX + 16, y: row.midY - size / 2, width: size, height: size)
   }
 
@@ -1283,9 +1305,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let column = sidebarPlacement == nil ? nil : sidebarColumnView(in: controller)
     attach(to: column ?? controller.view)
+    let sidebarHidden = isActiveSplitSidebarHidden(in: controller)
+    alignsChatComposer = posture == "pad" && column != nil && !sidebarHidden
     // Inside the sidebar column the bar leaves with the sidebar; only the window-level bar fades.
-    let hidden =
-      rail || (column == nil && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))
+    let hidden = rail || (column == nil && (Self.pushed || sidebarHidden))
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)
