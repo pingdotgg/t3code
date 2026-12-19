@@ -510,6 +510,65 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it.each(["final", "reading"] as const)(
+    "catches up to a long final reply on turn completion unless the reader scrolled up (%s)",
+    async (position) => {
+      const props = baseProps();
+      const runId = RunId.make("live-run");
+      const container = document.createElement("div");
+      container.style.cssText =
+        "height: 500px; width: min(800px, 100vw); display: flex; flex-direction: column;";
+      const prompt = message("Show all checks.", { runId }, "prompt");
+      const timeline = (length: number, working: boolean) => (
+        <MessagesTimeline
+          {...props}
+          timelineEntries={[
+            prompt,
+            message("Check result.\n\n".repeat(length), { role: "assistant", runId }, "reply"),
+          ]}
+          runningRunId={working ? runId : null}
+          isWorking={working}
+        />
+      );
+      await using screen = await render(timeline(30, true), { container });
+      const viewport = props.listRef.current!.getScrollableNode()!;
+      const gap = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      await vi.waitFor(() => {
+        expect(viewport.querySelector("p")?.checkVisibility({ opacityProperty: true })).toBe(true);
+        expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+        expect(viewport.scrollTop).toBeGreaterThan(0);
+        expect(gap()).toBeLessThan(2);
+      });
+
+      const start = viewport.scrollTop;
+      const moving = Promise.withResolvers<void>();
+      const onScroll = () => {
+        if (viewport.scrollTop <= start) return;
+        viewport.removeEventListener("scroll", onScroll);
+        moving.resolve();
+      };
+      viewport.addEventListener("scroll", onScroll);
+      await screen.rerender(timeline(41, true));
+      await moving.promise;
+      expect(gap()).toBeGreaterThan(2);
+      // Legend may itself pin the last few pixels after the animation.
+      using scrollToEnd = vi.spyOn(props.listRef.current!, "scrollToEnd");
+      if (position === "reading") viewport.scrollTop = 0;
+      // The final chunk arrives with completion, several screens past the end.
+      await screen.rerender(timeline(240, false));
+      if (position === "final") {
+        await vi.waitFor(() => {
+          expect(scrollToEnd).toHaveBeenCalledWith({ animated: false });
+          expect(gap()).toBeLessThan(2);
+        });
+        return;
+      }
+      await expect.element(screen.getByText("Show all checks.")).toBeInViewport();
+      expect(viewport.scrollTop).toBe(0);
+      expect(scrollToEnd).not.toHaveBeenCalled();
+    },
+  );
+
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
