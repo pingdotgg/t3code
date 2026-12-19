@@ -167,6 +167,7 @@ import Migration0145 from "./Migrations/145_LiveRunForkIndex.ts";
 import Migration0146 from "./Migrations/146_ProjectSettledThreadsIndex.ts";
 import Migration0147 from "./Migrations/147_TimelineHistoryReadIndexes.ts";
 import Migration0148 from "./Migrations/148_LegacyCommandReceiptsIndex.ts";
+import Migration0149 from "./Migrations/149_ProviderThreadNativeIdIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -318,6 +319,7 @@ const migrationEntries = [
   [146, "ProjectSettledThreadsIndex", Migration0146],
   [147, "TimelineHistoryReadIndexes", Migration0147],
   [148, "LegacyCommandReceiptsIndex", Migration0148],
+  [149, "ProviderThreadNativeIdIndex", Migration0149],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
