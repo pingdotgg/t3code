@@ -43,6 +43,7 @@ import {
   type ReviewDiffPreviewSource,
   trimAsciiWhitespace,
   type VcsCreateWorktreeInput,
+  type VcsGraphCommit,
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
@@ -179,6 +180,8 @@ const truncateReviewSubject = (subject: string) => {
   return subject.slice(0, end);
 };
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+const VCS_COMMIT_GRAPH_LIMIT = 200;
+const COMMIT_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
@@ -7459,7 +7462,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     sha: string,
   ) {
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+    if (!COMMIT_SHA_PATTERN.test(sha)) {
       return yield* reviewCommitError(cwd, "Selected commit is invalid or no longer available.");
     }
     const object = yield* executeGit(
@@ -7561,12 +7564,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const sha = fields[index];
       const subject = fields[index + 1];
       const committedAt = fields[index + 2];
-      if (
-        !sha ||
-        subject === undefined ||
-        !committedAt ||
-        !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)
-      ) {
+      if (!sha || subject === undefined || !committedAt || !COMMIT_SHA_PATTERN.test(sha)) {
         return yield* reviewCommitError(cwd, "Could not read branch commit metadata.");
       }
       commits.push({ sha, subject: truncateReviewSubject(subject), committedAt });
@@ -7577,6 +7575,78 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return {
       commits: commits.slice(0, REVIEW_BRANCH_COMMIT_LIMIT),
       truncated: result.stdoutTruncated || commits.length > REVIEW_BRANCH_COMMIT_LIMIT,
+    };
+  });
+
+  const listCommitGraph: GitVcsDriver.GitVcsDriver["Service"]["listCommitGraph"] = Effect.fn(
+    "GitVcsDriver.listCommitGraph",
+  )(function* (input) {
+    const fail = (detail = "Could not read commit graph metadata.") =>
+      new GitCommandError({
+        operation: "GitVcsDriver.listCommitGraph",
+        command: "git log",
+        cwd: input.cwd,
+        detail,
+      });
+    // Walk from HEAD so the checkout is always in the window; label only HEAD, branches, remotes and tags.
+    const result = yield* executeGit(
+      "GitVcsDriver.listCommitGraph",
+      input.cwd,
+      [
+        "log",
+        "-z",
+        "--no-notes",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        "--date-order",
+        "--decorate=short",
+        "--decorate-refs=HEAD",
+        "--decorate-refs=refs/heads/",
+        "--decorate-refs=refs/remotes/",
+        "--decorate-refs=refs/tags/",
+        "--decorate-refs-exclude=refs/remotes/*/HEAD",
+        "--format=%H%x00%P%x00%D%x00%s",
+        `--max-count=${VCS_COMMIT_GRAPH_LIMIT + 1}`,
+        "--ignore-missing",
+        "HEAD",
+        "--",
+      ],
+      {
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        maxOutputBytes: 512 * 1024,
+        appendTruncationMarker: true,
+        stopAtOutputLimit: true,
+      },
+    );
+    if (!result.stdoutTruncated && result.stdout.length > 0 && !result.stdout.endsWith("\0")) {
+      return yield* fail();
+    }
+    const fields = result.stdout.split("\0");
+    const commits: VcsGraphCommit[] = [];
+    const count = Math.floor((fields.length - 1) / 4);
+    for (let i = 0; i < Math.min(count, VCS_COMMIT_GRAPH_LIMIT) * 4; i += 4) {
+      const sha = fields[i]!;
+      const parents = fields[i + 1] ? fields[i + 1]!.split(" ") : [];
+      if (
+        !COMMIT_SHA_PATTERN.test(sha) ||
+        parents.some((parent) => !COMMIT_SHA_PATTERN.test(parent))
+      ) {
+        return yield* fail();
+      }
+      commits.push({
+        sha,
+        parents,
+        refs: fields[i + 2] ? fields[i + 2]!.split(", ").filter((ref) => ref !== "grafted") : [],
+        subject: truncateReviewSubject(fields[i + 3]!),
+      });
+    }
+    if (result.stdoutTruncated && commits.length === 0) {
+      return yield* fail("Commit graph metadata exceeds the response limit.");
+    }
+    return {
+      isRepo: true,
+      commits,
+      truncated: result.stdoutTruncated || count > VCS_COMMIT_GRAPH_LIMIT,
     };
   });
 
@@ -11462,6 +11532,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readBranchBase,
     resolveBranchName,
     listRefs,
+    listCommitGraph,
     createWorktree: Effect.fnUntraced(function* (input, options) {
       // Share a successful common-dir lookup across naming, unlock, and invalidation; retry null/errors.
       let cachedCommonDir: string | null = null;
