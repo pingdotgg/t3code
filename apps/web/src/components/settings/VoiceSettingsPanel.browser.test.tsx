@@ -23,24 +23,16 @@ import {
 } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
-const projectScope = vi.hoisted(() => ({ selected: false }));
-vi.mock(import("./SettingsScopeContext"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    useOptionalSettingsScope: () => {
-      const context = actual.useOptionalSettingsScope();
-      return context && projectScope.selected
-        ? { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope }
-        : context;
-    },
-  };
-});
+vi.mock(import("./SettingsScopeContext"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
@@ -721,10 +713,9 @@ it("records from the first connected microphone in the saved order", async () =>
 });
 
 it("keeps device-only voice preferences read-only while a project is selected", async () => {
-  projectScope.selected = true;
-  using cleanup = new DisposableStack();
-  cleanup.defer(() => {
-    projectScope.selected = false;
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
   });
   await using screen = await render(
     <SettingsScopeProvider search={{}} onChange={() => {}}>
