@@ -985,6 +985,37 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("a slow WSL startup is probed a bounded number of times before it is ready", () =>
+    Effect.gen(function* () {
+      const status = yield* Ref.make(503);
+      const probes = yield* Ref.make(0);
+      const ready = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        config: { ...pollingConfig, httpBaseUrl: new URL("http://172.27.0.99:3774") },
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+        ),
+        httpClientLayer: layerHttpClient((request) =>
+          Ref.update(probes, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(status)),
+            Effect.map((code) => responseForRequest(request, code)),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* TestClock.adjust(Duration.seconds(77));
+      const probesWhileStarting = yield* Ref.get(probes);
+      yield* Ref.set(status, 200);
+      yield* TestClock.adjust(Duration.seconds(5));
+      yield* Deferred.await(ready);
+
+      assert.isAtMost(probesWhileStarting, 200);
+      yield* instance.stop();
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("the quit stop keeps waiting for a backend that outlasts its deadline", () =>
     Effect.gen(function* () {
       const spawned = yield* Deferred.make<void>();
