@@ -33,7 +33,7 @@ import {
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { serializeSelectionRangeToMarkdown } from "~/markdown-clipboard";
+import { serializeSelectionRangeToMarkdown } from "@t3tools/shared/markdownClipboard";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
