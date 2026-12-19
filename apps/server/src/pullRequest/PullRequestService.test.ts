@@ -112,37 +112,33 @@ function hostedChangeRequest(body: string) {
   };
 }
 
-it.effect("fails detail on incomplete labels while label-free readers keep their read", () =>
+it.effect("keeps a detail whose labels are incomplete and says so", () =>
   Effect.gen(function* () {
-    let reads = 0;
     const failedCheck = { name: "ci", status: "failure" as const, description: null, url: null };
+    let labelsIncomplete = true;
     const service = yield* makeService({
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
-            Effect.sync(() => {
-              reads += 1;
-              return {
-                ...hostedChangeRequest("Body"),
-                headSha: "a".repeat(40),
-                labels: [{ name: "hold", color: null }],
-                labelsIncomplete: true,
-                checks: [failedCheck],
-              };
-            }),
+            Effect.sync(() => ({
+              ...hostedChangeRequest("Body"),
+              headSha: "a".repeat(40),
+              labelsIncomplete,
+              checks: [failedCheck],
+            })),
         }),
       ],
     });
     const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
 
-    const refused = yield* Effect.flip(service.detail(ref));
-    assert.strictEqual(refused._tag, "PullRequestOperationError");
-    const detail = yield* service.detailWithoutLabels(ref);
+    const detail = yield* service.detail(ref);
+    assert.isTrue(detail.labelsIncomplete);
     assert.deepStrictEqual(detail.checks, [failedCheck]);
     assert.strictEqual(detail.headSha, "a".repeat(40));
-    assert.isFalse("labels" in detail || "labelsIncomplete" in detail);
-    assert.strictEqual(reads, 1);
+    labelsIncomplete = false;
+    yield* service.invalidate({ reference: ref });
+    assert.isFalse("labelsIncomplete" in (yield* service.detail({ ...ref, allowStale: false })));
   }),
 );
 

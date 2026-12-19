@@ -2803,6 +2803,33 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a wait still ends on a pull request whose labels a script's read refuses", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    Object.assign(forge.pullRequest, { labelsIncomplete: true });
+    const refused = yield* Effect.flip(
+      pullRequests
+        .read({ project: PROJECT, url: forge.pullRequest.url })
+        .pipe(Effect.provideService(WorkflowForge, forge.service)),
+    );
+    assert.equal(refused.reason, "Could not read every label on the pull request");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "land",
+          { url: forge.pullRequest.url },
+          { idempotencyKey: "pr-7" },
+        );
+        yield* workflows.waitFor(runId, status("waiting"));
+        forge.pullRequest.checks[0]!.status = "failure";
+        yield* workflows.sweep;
+        assert.equal((yield* workflows.waitFor(runId, status("completed"))).result, "failing");
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a daily schedule written another way after a restart keeps its next time and runs", () =>
   Effect.gen(function* () {
     const { boot, database } = yield* harness();

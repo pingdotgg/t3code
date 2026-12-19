@@ -6,6 +6,7 @@ import {
   PositiveInt,
   type ProviderApprovalPushHooks,
   type PullRequestActivity,
+  type PullRequestDetail,
   PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
@@ -842,7 +843,7 @@ const make = Effect.gen(function* () {
 
   const readArtifacts = Effect.fn("PullRequestsToolkit.readArtifacts")(function* (
     ref: PullRequestRef,
-    detail: PullRequestService.PullRequestDetailWithoutLabels,
+    detail: PullRequestDetail,
     page: number,
     artifact: typeof PullRequestArtifactSelector.Type | undefined,
   ) {
