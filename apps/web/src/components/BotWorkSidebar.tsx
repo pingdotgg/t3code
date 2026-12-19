@@ -1,0 +1,741 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { BotTarget } from "@t3tools/client-runtime/state/bot";
+import {
+  BOT_TODO_FILE,
+  botAgentGroup,
+  botTodoRunsFile,
+  isBotLaunchedThread,
+  parseBotTodoGroups,
+  parseBotTodoRuns,
+  type BotAgentGroup,
+  type BotTodo,
+} from "@t3tools/client-runtime/state/bot-work";
+import {
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  deriveThreadSubagentsOverview,
+  type ThreadSubagentOverviewRow,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { useNavigate } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { T, useGT, useMessages } from "gt-react";
+import {
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleIcon,
+  CirclePauseIcon,
+  CircleXIcon,
+  PanelRightIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { create } from "zustand";
+
+import { closeBotPane, useBotPaneStore } from "../botPane";
+import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
+import { useClientSettings } from "../hooks/useSettings";
+import { cn } from "../lib/utils";
+import { botWorkspaceRootAtom } from "../state/bot";
+import {
+  useDescendantSubagentShells,
+  useProject,
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useQuietThreadShells,
+} from "../state/entities";
+import { useEnvironmentIdentities } from "../state/environments";
+import { useLinkedThreadOpener } from "../state/linkedThreadView";
+import { projectEnvironment } from "../state/projects";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { formatDateTimeTimestamp } from "../timestampFormat";
+import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
+import {
+  RelativeTimeLabel,
+  resolveSidebarThreadStatus,
+  TopStatusIcon,
+  WorkingDuration,
+} from "./sidebar/SidebarThreadRow";
+import { Button } from "./ui/button";
+import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
+import { ScrollArea } from "./ui/scroll-area";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Spinner } from "./ui/spinner";
+import { Toggle } from "./ui/toggle";
+
+const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
+const CLOSED_LIST_LIMIT = 20;
+
+// A narrow window lays the sidebar over the chat, so there it opens only when asked and only
+// for one opening of the pane.
+const useNarrowOpenStore = create(() => ({ open: false }));
+useBotPaneStore.subscribe((pane) => {
+  if (!pane.open) useNarrowOpenStore.setState({ open: false });
+});
+
+function useBotWorkSidebarOpen() {
+  const narrow = useRightPanelSheetLayout();
+  const [wideOpen, setWideOpen] = useLocalStorage(OPEN_STORAGE_KEY, true, Schema.Boolean);
+  const narrowOpen = useNarrowOpenStore((state) => state.open);
+  return {
+    narrow,
+    open: narrow ? narrowOpen : wideOpen,
+    setOpen: (open: boolean) => {
+      if (narrow) useNarrowOpenStore.setState({ open });
+      else setWideOpen(open);
+    },
+  };
+}
+
+export function BotWorkSidebarToggle() {
+  const gt = useGT();
+  const { open, setOpen } = useBotWorkSidebarOpen();
+  return (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0" />}
+      label={gt`Agents and to-dos`}
+      side="bottom"
+    >
+      <Toggle
+        variant="ghost"
+        size="sm"
+        pressed={open}
+        onPressedChange={setOpen}
+        aria-label={gt`Toggle agents and to-dos`}
+      >
+        <PanelRightIcon className="size-4" />
+      </Toggle>
+    </SharedTooltipTrigger>
+  );
+}
+
+/** What the bot has started and what it tracks, beside its conversation. */
+export function BotWorkSidebar({ target }: { readonly target: BotTarget }) {
+  const gt = useGT();
+  const { narrow, open, setOpen } = useBotWorkSidebarOpen();
+  if (!open) return null;
+  return (
+    <aside
+      aria-label={gt`Agents and to-dos`}
+      className={cn(
+        "flex min-h-0 w-80 max-w-full shrink-0 flex-col border-l border-border bg-background",
+        narrow && "absolute inset-y-0 right-0 z-10 shadow-lg",
+      )}
+    >
+      <BotWorkBoard target={target} onClose={narrow ? () => setOpen(false) : null} />
+    </aside>
+  );
+}
+
+type Agent =
+  | {
+      readonly kind: "thread";
+      readonly key: string;
+      readonly group: BotAgentGroup;
+      readonly at: number;
+      readonly shell: EnvironmentThreadShell;
+    }
+  | {
+      readonly kind: "task";
+      readonly key: string;
+      readonly group: BotAgentGroup;
+      readonly at: number;
+      readonly row: ThreadSubagentOverviewRow;
+    };
+
+const timeOf = (value: string | null | undefined) => {
+  const ms = value == null ? Number.NaN : Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
+};
+const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.formatIso(value));
+const modelName = (slug: string | null | undefined) =>
+  slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
+
+function BotWorkBoard({
+  target,
+  onClose,
+}: {
+  readonly target: BotTarget;
+  readonly onClose: (() => void) | null;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const botRef = scopeThreadRef(target.environmentId, target.threadId);
+  const botShell = useQuietThreadShell(botRef);
+  const shells = useQuietThreadShells();
+  const projection = useQuietThreadProjection(botRef)?.projection ?? null;
+  const subagentShells = useDescendantSubagentShells(botRef);
+  const identities = useEnvironmentIdentities();
+  const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
+  // The bot is the only writer of its to-dos, so they are read again when one of its runs ends.
+  const revision = botShell?.latestRun?.completedAt ?? null;
+  const todoFile = useEnvironmentQuery(
+    workspaceRoot === null
+      ? null
+      : revisionedQuery(
+          projectEnvironment.readFile({
+            environmentId: target.environmentId,
+            input: { cwd: workspaceRoot, relativePath: BOT_TODO_FILE, allowMissing: true },
+          }),
+          revision,
+        ),
+  );
+
+  const machineOf = (environmentId: EnvironmentId) =>
+    identities.find((identity) => identity.environmentId === environmentId)?.label ?? null;
+  const botGroupId = botShell?.group?.id ?? null;
+  const agents: Agent[] = [];
+  const threadsById = new Map<string, EnvironmentThreadShell>();
+  for (const shell of shells) {
+    if (!threadsById.has(shell.id)) threadsById.set(shell.id, shell);
+    if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
+    const group = botAgentGroup({
+      status: resolveThreadListRowStatus(shell),
+      openPullRequest:
+        resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
+    });
+    agents.push({
+      kind: "thread",
+      key: `${shell.environmentId}:${shell.id}`,
+      group,
+      at: timeOf(
+        group === "running"
+          ? (resolveThreadWorkingStartedAt(shell) ?? shell.updatedAt)
+          : (shell.latestRun?.completedAt ?? shell.updatedAt),
+      ),
+      shell,
+    });
+  }
+  const tasksById = new Map<string, ThreadSubagentOverviewRow>();
+  const overview = deriveThreadSubagentsOverview({
+    currentThreadId: target.threadId,
+    projection,
+    shells: subagentShells,
+    resolve: m,
+  });
+  for (const row of overview.rows) {
+    if (row.depth !== 0) continue;
+    if (row.subagent !== null) tasksById.set(row.subagent.id, row);
+    if (row.childThreadId !== null) tasksById.set(row.childThreadId, row);
+    const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
+    agents.push({
+      kind: "task",
+      key: row.key,
+      group: asks ? "needsYou" : row.active ? "running" : "finished",
+      at: timeOf(isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt))),
+      row,
+    });
+  }
+  agents.sort((left, right) => right.at - left.at);
+  const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
+
+  const file = todoFile.data;
+  const todos = file === null || file.exists === false ? null : parseBotTodoGroups(file.contents);
+  const renderAgent = (agent: Agent) =>
+    agent.kind === "thread" ? (
+      <ThreadAgentRow
+        key={agent.key}
+        shell={agent.shell}
+        machine={machineOf(agent.shell.environmentId)}
+      />
+    ) : (
+      <TaskAgentRow key={agent.key} row={agent.row} botRef={botRef} machineOf={machineOf} />
+    );
+  const renderTodo = (todo: BotTodo, linked: boolean) => (
+    <TodoRow key={todo.id} todo={todo}>
+      {linked && workspaceRoot !== null ? (
+        <TodoRuns
+          botRef={botRef}
+          workspaceRoot={workspaceRoot}
+          todoId={todo.id}
+          revision={revision}
+          threadsById={threadsById}
+          tasksById={tasksById}
+          machineOf={machineOf}
+        />
+      ) : null}
+    </TodoRow>
+  );
+
+  const needsYou = agentsIn("needsYou");
+  const running = agentsIn("running");
+  const mergeWaiting = agentsIn("mergeWaiting");
+  const finished = agentsIn("finished");
+
+  return (
+    <>
+      <header className="flex h-9 shrink-0 items-center gap-1 border-b border-border/60 pr-1.5 pl-3">
+        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
+          {gt`Agents and to-dos`}
+        </h2>
+        {todoFile.isPending ? <Spinner size="xs" tone="muted" /> : null}
+        <SharedTooltipTrigger
+          label={gt`Read the to-do list again`}
+          side="bottom"
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Read the to-do list again`}
+              onClick={todoFile.refresh}
+            />
+          }
+        >
+          <RefreshCwIcon />
+        </SharedTooltipTrigger>
+        {onClose === null ? null : (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt({ context: "button, closes the panel" })`Close`}
+            onClick={onClose}
+          >
+            <XIcon />
+          </Button>
+        )}
+      </header>
+      <ScrollArea scrollFade className="min-h-0 flex-1">
+        <div className="flex flex-col gap-1 p-1.5">
+          {needsYou.length + (todos?.waiting.length ?? 0) > 0 ? (
+            <Section
+              title={gt`Waiting on you`}
+              count={needsYou.length + (todos?.waiting.length ?? 0)}
+            >
+              {needsYou.map(renderAgent)}
+              {todos?.waiting.map((todo) => renderTodo(todo, true))}
+            </Section>
+          ) : null}
+          {running.length > 0 ? (
+            <Section
+              title={gt({ context: "agents that are working now" })`Running`}
+              count={running.length}
+            >
+              {running.map(renderAgent)}
+            </Section>
+          ) : null}
+          {todos !== null && todos.active.length > 0 ? (
+            <Section title={gt`To-dos in progress`} count={todos.active.length}>
+              {todos.active.map((todo) => renderTodo(todo, true))}
+            </Section>
+          ) : null}
+          {mergeWaiting.length > 0 ? (
+            <Section title={gt`Waiting for merge`} count={mergeWaiting.length}>
+              {mergeWaiting.map(renderAgent)}
+            </Section>
+          ) : null}
+          {finished.length > 0 ? (
+            <CappedSection title={gt`Finished agents`} items={finished} render={renderAgent} />
+          ) : null}
+          {todos !== null && todos.closed.length > 0 ? (
+            <CappedSection
+              title={gt`Closed to-dos`}
+              items={todos.closed}
+              render={(todo) => renderTodo(todo, false)}
+            />
+          ) : null}
+          {botShell === null ? null : botGroupId === null ? (
+            <Note>
+              <T>
+                Threads the bot starts are listed here once it has a thread group. Turn on Thread
+                groups to get one.
+              </T>
+            </Note>
+          ) : agents.length === 0 ? (
+            <Note>
+              <T>The bot has started no agents yet.</T>
+            </Note>
+          ) : null}
+          {todos !== null ? null : file === null ? (
+            todoFile.error === null ? null : (
+              <Note>
+                <T>Could not read the to-do list.</T>
+              </Note>
+            )
+          ) : (
+            <Note>
+              {file.exists === false ? (
+                <T>The bot folder has no to-do list.</T>
+              ) : (
+                <T>The to-do list has a format this version cannot read.</T>
+              )}
+            </Note>
+          )}
+        </div>
+      </ScrollArea>
+    </>
+  );
+}
+
+function Note({ children }: { readonly children: ReactNode }) {
+  return <p className="px-2 py-3 text-xs text-muted-foreground">{children}</p>;
+}
+
+function Section({
+  title,
+  count,
+  defaultExpanded = true,
+  children,
+}: {
+  readonly title: string;
+  readonly count: number;
+  readonly defaultExpanded?: boolean;
+  readonly children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  return (
+    <section>
+      <CollapsibleSectionHeader
+        expanded={expanded}
+        variant="panel"
+        accessory={<span className="shrink-0 text-2xs tabular-nums">{count}</span>}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {title}
+      </CollapsibleSectionHeader>
+      {expanded ? <ul className="m-0 flex list-none flex-col p-0">{children}</ul> : null}
+    </section>
+  );
+}
+
+/** A list that only grows, closed until asked for and shown a page at a time. */
+function CappedSection<A>({
+  title,
+  items,
+  render,
+}: {
+  readonly title: string;
+  readonly items: ReadonlyArray<A>;
+  readonly render: (item: A) => ReactNode;
+}) {
+  const gt = useGT();
+  const [limit, setLimit] = useState(CLOSED_LIST_LIMIT);
+  const hidden = items.length - limit;
+  return (
+    <Section title={title} count={items.length} defaultExpanded={false}>
+      {items.slice(0, limit).map(render)}
+      {hidden > 0 ? (
+        <li className="flex justify-center py-1">
+          <Button size="xs" variant="ghost" onClick={() => setLimit(limit + CLOSED_LIST_LIMIT)}>
+            {gt`Show ${{ count: Math.min(hidden, CLOSED_LIST_LIMIT) }} more`}
+          </Button>
+        </li>
+      ) : null}
+    </Section>
+  );
+}
+
+const ROW_CLASS =
+  "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+const CHIP_CLASS =
+  "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+
+/** One agent, as a row of its group or as a chip under the to-do it was started for. */
+function AgentRow(props: {
+  readonly compact: boolean;
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly meta: ReadonlyArray<string | null>;
+  readonly time: ReactNode;
+  readonly badge?: ReactNode;
+  readonly onOpen: (() => void) | null;
+}) {
+  if (props.compact) {
+    return (
+      <button
+        type="button"
+        className={CHIP_CLASS}
+        disabled={props.onOpen === null}
+        onClick={props.onOpen ?? undefined}
+      >
+        {props.icon}
+        <span className="min-w-0 truncate">{props.title}</span>
+        {props.badge}
+      </button>
+    );
+  }
+  const meta = props.meta.filter((part) => part !== null).join(" · ");
+  return (
+    <li className="list-none">
+      <button
+        type="button"
+        className={ROW_CLASS}
+        disabled={props.onOpen === null}
+        onClick={props.onOpen ?? undefined}
+      >
+        <span className="flex h-5 shrink-0 items-center">{props.icon}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              {props.title}
+            </span>
+            {props.badge}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">{meta}</span>
+            <span className="shrink-0 tabular-nums">{props.time}</span>
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function ThreadAgentRow({
+  shell,
+  machine,
+  compact = false,
+}: {
+  readonly shell: EnvironmentThreadShell;
+  readonly machine: string | null;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
+  const { status, topStatus } = resolveSidebarThreadStatus(
+    shell,
+    shell.lastVisitedAt ?? undefined,
+    null,
+    gt,
+  );
+  const pullRequest = resolveThreadCurrentPullRequestLink(shell.pullRequests);
+  const working = botAgentGroup({ status, openPullRequest: false }) === "running";
+  return (
+    <AgentRow
+      compact={compact}
+      icon={
+        <TopStatusIcon
+          icon={topStatus?.icon ?? "done"}
+          className={topStatus?.className ?? "text-muted-foreground/60"}
+        />
+      }
+      title={shell.title}
+      meta={[project?.title ?? null, machine, modelName(shell.modelSelection.model)]}
+      time={
+        working ? (
+          <WorkingDuration
+            environmentId={shell.environmentId}
+            startedAt={resolveThreadWorkingStartedAt(shell)}
+          />
+        ) : (
+          <RelativeTimeLabel timestamp={shell.latestRun?.completedAt ?? shell.updatedAt} />
+        )
+      }
+      badge={
+        pullRequest === null ? null : (
+          <span className="flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground tabular-nums">
+            {pullRequest.snapshot === null ? null : (
+              <ChangeRequestStatusIcon
+                state={pullRequest.snapshot.state}
+                isDraft={pullRequest.snapshot.isDraft}
+                className="size-3"
+              />
+            )}
+            #{pullRequest.number}
+          </span>
+        )
+      }
+      onOpen={() => {
+        closeBotPane();
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(shell.environmentId, shell.id)),
+        });
+      }}
+    />
+  );
+}
+
+function TaskAgentRow({
+  row,
+  botRef,
+  machineOf,
+  compact = false,
+}: {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly botRef: ScopedThreadRef;
+  readonly machineOf: (environmentId: EnvironmentId) => string | null;
+  readonly compact?: boolean;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { subagent, childShell, childThreadId } = row;
+  const remote = subagent?.remoteChild;
+  const title = childShell?.title.trim() || subagent?.title?.trim() || gt`Subagent`;
+  const remoteOpener = useLinkedThreadOpener(botRef, remote, title);
+  const request = childShell === null ? null : subagentRequest(childShell);
+  const openLocal = (threadId: ThreadId) => () => {
+    closeBotPane();
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(botRef.environmentId, threadId)),
+    });
+  };
+  return (
+    <AgentRow
+      compact={compact}
+      icon={
+        request !== null ? (
+          <TopStatusIcon
+            icon={request === "approval" ? "approval" : "input"}
+            className="text-warning-foreground"
+          />
+        ) : row.active ? (
+          <TopStatusIcon icon="working" className="text-info-foreground" />
+        ) : row.status === "failed" ? (
+          <TopStatusIcon icon="failed" className="text-error-foreground" />
+        ) : (
+          <TopStatusIcon icon="done" className="text-muted-foreground/60" />
+        )
+      }
+      title={title}
+      meta={[
+        remote?.label ?? machineOf(botRef.environmentId),
+        modelName(subagent?.executedModel ?? subagent?.model ?? childShell?.modelSelection.model),
+      ]}
+      time={
+        row.active ? (
+          <WorkingDuration environmentId={botRef.environmentId} startedAt={isoOf(row.startedAt)} />
+        ) : (
+          <RelativeTimeLabel timestamp={isoOf(row.completedAt ?? row.updatedAt)} />
+        )
+      }
+      onOpen={
+        remote !== undefined
+          ? remoteOpener === null
+            ? null
+            : () => {
+                closeBotPane();
+                remoteOpener.open("main");
+              }
+          : childThreadId === null
+            ? null
+            : openLocal(childThreadId)
+      }
+    />
+  );
+}
+
+const TODO_ICONS = {
+  open: CircleIcon,
+  doing: CircleDotIcon,
+  waiting: CirclePauseIcon,
+  done: CircleCheckIcon,
+  cancelled: CircleXIcon,
+} as const;
+
+function TodoRow({ todo, children }: { readonly todo: BotTodo; readonly children: ReactNode }) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const Icon = TODO_ICONS[todo.status];
+  const closed = todo.status === "done" || todo.status === "cancelled";
+  return (
+    <li className={cn("flex list-none items-start gap-2 px-2 py-1.5", todo.depth > 0 && "pl-7")}>
+      <span className="flex h-5 shrink-0 items-center">
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5",
+            todo.status === "waiting"
+              ? "text-warning-foreground"
+              : todo.status === "doing"
+                ? "text-info-foreground"
+                : "text-muted-foreground/60",
+          )}
+        />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1">
+        <span
+          className={cn(
+            "text-sm wrap-anywhere",
+            closed ? "text-muted-foreground" : "text-foreground",
+            todo.status === "cancelled" && "line-through",
+          )}
+        >
+          {todo.text}
+        </span>
+        {todo.dueAt === null ? null : (
+          <time dateTime={todo.dueAt} className="text-2xs text-muted-foreground">
+            {formatDateTimeTimestamp(todo.dueAt, timestampFormat)}
+          </time>
+        )}
+        {children}
+      </span>
+    </li>
+  );
+}
+
+/** The agents the bot started for one to-do, from the record its hooks keep beside the list. */
+function TodoRuns(props: {
+  readonly botRef: ScopedThreadRef;
+  readonly workspaceRoot: string;
+  readonly todoId: string;
+  readonly revision: string | null;
+  readonly threadsById: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly tasksById: ReadonlyMap<string, ThreadSubagentOverviewRow>;
+  readonly machineOf: (environmentId: EnvironmentId) => string | null;
+}) {
+  const file = useEnvironmentQueryData(
+    revisionedQuery(
+      projectEnvironment.readFile({
+        environmentId: props.botRef.environmentId,
+        input: {
+          cwd: props.workspaceRoot,
+          relativePath: botTodoRunsFile(props.todoId),
+          allowMissing: true,
+        },
+      }),
+      props.revision,
+    ),
+  );
+  const gt = useGT();
+  if (file === null || file.exists === false) return null;
+  const runs = parseBotTodoRuns(file.contents).map((run) => ({
+    id: run.id,
+    thread: run.threadId === null ? undefined : props.threadsById.get(run.threadId),
+    task:
+      props.tasksById.get(run.id) ??
+      (run.threadId === null ? undefined : props.tasksById.get(run.threadId)),
+  }));
+  if (runs.length === 0) return null;
+  // An archived thread, or one settled long ago, is not among the loaded threads.
+  const unlisted = runs.filter((run) => run.thread === undefined && run.task === undefined).length;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
+      {runs.map((run) =>
+        run.thread !== undefined ? (
+          <ThreadAgentRow
+            key={run.id}
+            compact
+            shell={run.thread}
+            machine={props.machineOf(run.thread.environmentId)}
+          />
+        ) : run.task !== undefined ? (
+          <TaskAgentRow
+            key={run.id}
+            compact
+            row={run.task}
+            botRef={props.botRef}
+            machineOf={props.machineOf}
+          />
+        ) : null,
+      )}
+      {unlisted > 0 ? (
+        <span className="text-2xs text-muted-foreground">
+          {gt`${{ count: unlisted }} not in the list`}
+        </span>
+      ) : null}
+    </span>
+  );
+}

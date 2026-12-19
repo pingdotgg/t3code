@@ -43,6 +43,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { BotWorkSidebar, BotWorkSidebarToggle } from "./BotWorkSidebar";
 import ChatView from "./ChatView";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -169,7 +170,10 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               )}
             >
               <BotPaneHeader environmentId={target.environmentId} />
-              <BotPaneBody target={target} />
+              <div className="relative flex min-h-0 flex-1">
+                <BotPaneBody target={target} />
+                <BotWorkSidebar target={target} />
+              </div>
             </DialogPrimitive.Popup>
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
@@ -188,7 +192,7 @@ function BotPaneBody({ target }: { readonly target: BotTarget }) {
     routeTarget.threadRef.threadId === target.threadId;
   if (routeShowsBot) return null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
       <BotPaneThread key={scopedThreadKey(threadRef)} target={target} threadRef={threadRef} />
     </div>
   );
@@ -303,6 +307,7 @@ function BotPaneHeader({ environmentId }: { readonly environmentId: EnvironmentI
             displayMode="header"
           />
         ) : null}
+        <BotWorkSidebarToggle />
         <SharedTooltipTrigger
           label={gt`Open floating bot`}
           side="bottom"
