@@ -739,11 +739,14 @@ describe("ThreadContinuityService", () => {
         yield* sink.write({
           events: [runEvent("event:t-p3:user-run", "run.created", userRun, EPOCH)],
         });
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const acquiredAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 120_000));
+        const expiredAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000));
         yield* sql`
           INSERT INTO thread_continuity_workspace_leases (
             canonical_root, thread_id, contract_id, generation, admitted_run_id, acquired_at, expires_at, released_at
           ) VALUES (
-            '/work/t-p3', 't-p3', ${contract.contractId}, 1, NULL, '2020-01-01T00:00:00.000Z', '2020-01-01T00:05:00.000Z', NULL
+            '/work/t-p3', 't-p3', ${contract.contractId}, 1, NULL, ${acquiredAt}, ${expiredAt}, NULL
           )
         `;
 
