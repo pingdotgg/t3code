@@ -302,6 +302,36 @@ gifEditor.onPasteImages = { urls in
   exit(0)
 }
 
+// Documents copied from another app attach as files; text beside a document still pastes as text.
+func pasteFromPasteboard(_ provider: NSItemProvider, into editor: ComposerTextView) -> Bool {
+  UIPasteboard.general.itemProviders = [provider]
+  let offersPaste = editor.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil)
+  editor.paste(nil)
+  return offersPaste
+}
+func dataProvider(_ type: UTType, _ data: Data, name: String) -> NSItemProvider {
+  let provider = NSItemProvider()
+  provider.suggestedName = name
+  provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { completion in
+    completion(data, nil)
+    return nil
+  }
+  return provider
+}
+private func checkFilePastes(_ remaining: [(type: UTType, name: String, expected: String)], then done: @escaping () -> Void) {
+  guard let next = remaining.first else { return done() }
+  let editor = ComposerTextView()
+  let bytes = Data("contents of \(next.name)".utf8)
+  editor.onPasteImages = { urls in
+    let files = urls.compactMap(URL.init(string:))
+    check(files.count == 1 && files[0].lastPathComponent.hasSuffix("-\(next.expected)"), "A pasted file must keep its name: \(urls)")
+    check((try? Data(contentsOf: files[0])) == bytes, "A pasted file must keep its bytes")
+    files.forEach { try? FileManager.default.removeItem(at: $0) }
+    checkFilePastes(Array(remaining.dropFirst()), then: done)
+  }
+  check(pasteFromPasteboard(dataProvider(next.type, bytes, name: next.name), into: editor), "Paste must be offered for \(next.name)")
+}
+
 // A provider that finishes on a later main-queue turn, like a full-size photo still loading.
 private let deferredPNG = image.pngData()!
 private let deferredProvider = NSItemProvider()
@@ -335,7 +365,20 @@ DispatchQueue.main.async {
       check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
       print("Composer paste-preparation checks passed")
       check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+      let savedProviders = UIPasteboard.general.itemProviders
+      let richText = dataProvider(.pdf, Data("pdf".utf8), name: "Cells")
+      richText.registerObject("cells" as NSString, visibility: .all)
+      let textEditor = ComposerTextView()
+      textEditor.onPasteImages = { check(false, "Text with a PDF rendition must paste as text: \($0)") }
+      _ = pasteFromPasteboard(richText, into: textEditor)
+      checkFilePastes([
+        (.pdf, "Q3 report [final]", "Q3 report [final].pdf"),
+        (.mpeg4Audio, "New Recording 3.m4a", "New Recording 3.m4a"),
+      ]) {
+        UIPasteboard.general.itemProviders = savedProviders
+        print("Composer file-paste checks passed")
+        gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+      }
     }
   }
   deferredEditor.paste(itemProviders: [deferredProvider])
