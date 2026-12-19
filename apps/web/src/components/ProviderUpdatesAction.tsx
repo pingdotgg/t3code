@@ -27,8 +27,8 @@ export const providerUpdateCheckFailedAtom = Atom.make(false).pipe(
   Atom.withLabel("provider-update-check-failed"),
 );
 
-// `refreshModels` always drops the server's hour-long latest-version cache. `modelCatalogOnly`
-// drops it only when the model manifest changed.
+// `updatesOnly` drops cached latest versions without spawning session-based model discovery;
+// keeping `refreshModels` ensures older servers that ignore `updatesOnly` still drop that cache.
 export function useCheckProviderUpdates() {
   const m = useMessages();
   const gt = useGT();
@@ -49,7 +49,10 @@ export function useCheckProviderUpdates() {
             manageableIds.has(environment.environmentId),
         )
         .map(async ({ environmentId, label }) => {
-          const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
+          const result = await refreshProviders({
+            environmentId,
+            input: { refreshModels: true, updatesOnly: true },
+          });
           if (result._tag !== "Failure") return [];
           if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
