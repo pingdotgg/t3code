@@ -3121,7 +3121,7 @@ html[data-floating-bot-window="true"] body {
         --floating-bot-island-bg: color-mix(
           in srgb,
           var(--error) 18%,
-          color-mix(in srgb, var(--background) 28%, transparent)
+          color-mix(in srgb, var(--background) var(--floating-bot-glass-tint, 28%), transparent)
         );
         --floating-bot-island-border: color-mix(in srgb, var(--error) 40%, transparent);
 
@@ -3129,7 +3129,7 @@ html[data-floating-bot-window="true"] body {
           --floating-bot-island-bg: color-mix(
             in srgb,
             var(--error) 24%,
-            color-mix(in srgb, var(--card) 26%, transparent)
+            color-mix(in srgb, var(--card) var(--floating-bot-glass-tint, 26%), transparent)
           );
         }
       }
