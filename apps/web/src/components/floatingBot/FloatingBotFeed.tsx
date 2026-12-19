@@ -6,6 +6,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
 import {
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
@@ -772,6 +773,7 @@ export function FloatingBotFeed({
             ? "pointer-events-auto"
             : "pointer-events-none",
         )}
+        style={{ "--floating-bot-feed-dock-inset": `${dockInset}px` } as CSSProperties}
       >
         <div
           className={cn(
@@ -1142,7 +1144,7 @@ function FloatingBotAssistantBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island group relative self-start max-w-[94%] rounded-2xl text-foreground",
+        "floating-bot-glass-island group relative self-start max-w-[min(94%,calc(100%-1.5rem))] rounded-2xl text-foreground",
         pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
       )}
     >
