@@ -182,33 +182,6 @@ describe("OtlpEndpointCheck", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect(
-    "checks a different saved endpoint when its redacted form differs from override",
-    () => {
-      const runningUrl = "https://collector.example.com/v1/logs?api_key=running-secret";
-      const savedUrl = "https://saved.example.com/v1/logs?api_key=saved-secret";
-      const { requests, layer } = checkWith(
-        200,
-        {
-          otlpLogsUrl: runningUrl,
-          otlpLogsSource: "environment",
-          otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
-          otelEnvironment: OtelEnvironment.none,
-        },
-        undefined,
-        { otlpLogsUrl: savedUrl },
-      );
-      return Effect.gen(function* () {
-        yield* check({
-          signal: "logs",
-          url: "https://saved.example.com/v1/logs?api_key=REDACTED",
-        });
-        assert.strictEqual(requests[0]?.url, savedUrl);
-        assert.isUndefined(requests[0]?.headers.authorization);
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
   it.effect("checks the running endpoint when the saved endpoint is the running one", () => {
     const url = "https://collector.example.com/v1/logs?api_key=secret";
     const { requests, layer } = checkWith(

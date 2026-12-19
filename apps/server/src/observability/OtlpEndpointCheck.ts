@@ -45,14 +45,17 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   const running = {
-    traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
-    metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
-    logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
-  } satisfies Record<OtlpSignal, unknown>;
-  const runningSource = {
-    traces: config.otlpTracesSource,
-    metrics: config.otlpMetricsSource,
-    logs: config.otlpLogsSource,
+    traces: {
+      url: config.otlpTracesUrl,
+      export: config.otlpTracesExport,
+      source: config.otlpTracesSource,
+    },
+    metrics: {
+      url: config.otlpMetricsUrl,
+      export: config.otlpMetricsExport,
+      source: config.otlpMetricsSource,
+    },
+    logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport, source: config.otlpLogsSource },
   } satisfies Record<OtlpSignal, unknown>;
   const savedKey = {
     traces: "otlpTracesUrl",
@@ -64,7 +67,7 @@ const make = Effect.gen(function* () {
     signal,
     url,
   }: OtlpEndpointCheckInput) {
-    const { url: runningUrl, export: signalExport } = running[signal];
+    const { url: runningUrl, export: signalExport, source } = running[signal];
     const saved =
       runningUrl !== undefined && url === runningUrl
         ? undefined
@@ -72,9 +75,10 @@ const make = Effect.gen(function* () {
             Effect.map((settings) => settings.observability[savedKey[signal]]),
             Effect.orElseSucceed(() => undefined),
           );
-    // Clients see saved and running endpoints redacted. When credentials change and both redact
-    // alike, check the running endpoint if overridden by env/bootstrap, else the saved one.
-    const source = runningSource[signal];
+    // Clients see endpoints redacted, so a saved endpoint whose credentials changed since startup
+    // can share the running one's redacted form. Under an environment or bootstrap override the
+    // client shows the running endpoint; otherwise it shows the saved one, which is checked
+    // without running headers, as at startup.
     const isOverride = source === "environment" || source === "bootstrap";
     const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
     const isRunning =
