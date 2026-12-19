@@ -161,6 +161,37 @@ export function computeFloatingBotOpenVisuals(
   };
 }
 
+/**
+ * A press that brings the panel into focus fires the window's focus event about 1 ms before its
+ * pointerdown, so that press reads the panel as focused already.
+ */
+const FLOATING_BOT_FOCUSING_PRESS_MS = 200;
+
+/** What lies under a press: the box's air, an island of the feed, or anything else. */
+export type FloatingBotPressTarget = "air" | "message" | "other";
+
+export interface FloatingBotPanelFocus {
+  readonly focused: boolean;
+  readonly msSinceFocus: number;
+  readonly pressedSinceFocus: boolean;
+}
+
+/**
+ * Whether a press moves the panel, which is also where the pointer shows a hand. The air always
+ * does. A message does only while the panel is out of focus and for the press that brings it into
+ * focus, so selecting text takes one click first.
+ */
+export function floatingBotPressMovesPanel(
+  target: FloatingBotPressTarget,
+  focus: FloatingBotPanelFocus,
+): boolean {
+  if (target !== "message") return target === "air";
+  return (
+    !focus.focused ||
+    (!focus.pressedSinceFocus && focus.msSinceFocus < FLOATING_BOT_FOCUSING_PRESS_MS)
+  );
+}
+
 export interface FloatingBotMeasuredElement {
   readonly x: number;
   readonly y: number;
