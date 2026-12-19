@@ -15,10 +15,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo, useId, type ReactNode } from "react";
 
 import { closeBotPane, openBotPane, useBotPaneStore } from "../../botPane";
 import { shortcutLabelForCommand } from "../../keybindings";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { botTargetAtom } from "../../state/bot";
 import {
@@ -46,26 +47,76 @@ export const SidebarBotBand = memo(function SidebarBotBand() {
   return target === null ? null : <BotBand target={target} />;
 });
 
-/** Beside the open pane the button is its tab, which closes it. The mobile sheet only opens it. */
-export function useBotPaneJoined() {
+/** Beside the open pane the capsule bridges to it and closes it. The mobile sheet only opens it. */
+function useBotPaneJoined() {
   const { isMobile, state } = useSidebar();
   const paneOpen = useBotPaneStore((store) => store.open);
   return paneOpen && !isMobile && state === "expanded";
 }
 
-/** The joined pane's left border, concave corner, and shadow cast onto the sidebar. */
-export function SidebarBotPaneShade() {
-  if (!useBotPaneJoined()) return null;
+/** The joined pane's left edge, drawn over the sidebar's border in the bridge's line color. */
+export function SidebarBotPaneEdge() {
+  const joined = useBotPaneJoined();
+  return <div aria-hidden data-slot="sidebar-bot-pane-edge" data-open={joined || undefined} />;
+}
+
+/** The blob under the capsule takes its width, which follows the capsule's live text. */
+function trackCapsuleWidth(capsule: HTMLSpanElement | null) {
+  const band = capsule?.closest<HTMLElement>("[data-bot-band]");
+  if (!capsule || !band) return;
+  return observeResize(capsule, ([entry]) => {
+    const width = entry?.borderBoxSize[0]?.inlineSize;
+    if (width !== undefined) band.style.setProperty("--bot-pill-width", `${width}px`);
+  });
+}
+
+/** A liquid neck from the capsule to the joined pane; the filter merges blob, neck, and pane edge. */
+function BotPaneBridge({ open }: { readonly open: boolean }) {
+  const filterId = `bot-bridge-${useId().replace(/[^\w-]/g, "")}`;
   return (
-    <div
-      aria-hidden
-      data-slot="sidebar-bot-pane-shade"
-      className="pointer-events-none absolute top-[calc(var(--workspace-topbar-height)+var(--bot-tab-height))] -right-px bottom-0 z-[2] w-12 overflow-hidden"
-    >
-      {/* Mirrors the sheet edge so its shadow and border paint onto the sidebar without crossing the joined tab. */}
-      <div className="absolute -top-(--bot-tab-height) left-[calc(100%-1px)] bottom-4 w-16 rounded-bl-xl border-l border-border bg-background shadow-bot-pane" />
-      <div className="absolute top-0 right-0 size-(--radius-xl) bg-bot-pane-corner" />
-    </div>
+    <>
+      <svg
+        aria-hidden
+        data-slot="bot-pane-bridge-filter"
+        className="pointer-events-none absolute size-0"
+      >
+        <filter
+          id={filterId}
+          x="-5%"
+          y="-20%"
+          width="110%"
+          height="150%"
+          colorInterpolationFilters="sRGB"
+        >
+          <feGaussianBlur in="SourceAlpha" stdDeviation="5" />
+          <feColorMatrix
+            type="matrix"
+            values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 24 -11.5"
+            result="shape"
+          />
+          <feMorphology in="shape" operator="dilate" radius="1" result="outline" />
+          <feFlood data-part="line" />
+          <feComposite in2="outline" operator="in" result="line" />
+          <feFlood data-part="fill" />
+          <feComposite in2="shape" operator="in" />
+          <feMerge>
+            <feMergeNode in="line" />
+            <feMergeNode />
+          </feMerge>
+        </filter>
+      </svg>
+      <span
+        aria-hidden
+        data-slot="bot-pane-bridge"
+        data-open={open || undefined}
+        className="max-md:hidden"
+        style={{ filter: `url("#${filterId}")` }}
+      >
+        <span data-part="blob" />
+        <span data-part="neck" />
+        <span data-part="edge" />
+      </span>
+    </>
   );
 }
 
@@ -131,6 +182,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
       >
         <BotStatusCapsule
           state={status}
+          joined={joined}
           tone={tone}
           dotClass={pill.dotClass}
           text={pillLabel}
@@ -145,6 +197,7 @@ export function BotBand({ target }: { readonly target: BotTarget }) {
     <BotBandShell joined={joined} paneOpen={paneOpen} label={label} onPress={onPress}>
       <BotStatusCapsule
         state="idle"
+        joined={joined}
         tone={idleTone}
         dotClass={
           joined
@@ -233,6 +286,7 @@ function WorkingBotBand({
     >
       <BotStatusCapsule
         state={status}
+        joined={joined}
         tone={tone}
         dotClass={dotClass}
         text={displayText}
@@ -273,18 +327,15 @@ function BotBandShell({
 }) {
   return (
     <div
+      data-bot-band=""
       data-bot-pane-joined={joined || undefined}
-      className={cn(
-        "relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)",
-        joined &&
-          "[--join-width:calc(var(--sidebar-content-inset)_+_1px)] -mr-(--join-width) rounded-l-xl bg-background pr-(--join-width) shadow-bot-pane-tab ring-1 ring-border surface-grain",
-      )}
+      className="@container relative mb-1 flex items-center pointer-coarse:mb-4 md:-mt-(--sidebar-content-inset) md:h-(--bot-tab-height)"
     >
+      <BotPaneBridge open={joined} />
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
             variant="pane"
-            isActive={joined}
             aria-label={label}
             aria-expanded={paneOpen}
             onClick={onPress}
@@ -306,6 +357,7 @@ function BotBandShell({
 
 function BotStatusCapsule({
   state,
+  joined,
   tone,
   dotClass,
   iconClassName,
@@ -314,6 +366,7 @@ function BotStatusCapsule({
   trailing,
 }: {
   readonly state: BotCapsuleState;
+  readonly joined: boolean;
   readonly tone: BotCapsuleTone;
   readonly dotClass: string;
   readonly iconClassName?: string;
@@ -323,17 +376,26 @@ function BotStatusCapsule({
 }) {
   return (
     <span
+      ref={trackCapsuleWidth}
       data-bot-capsule={state}
       className={cn(
-        "relative mx-auto inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full text-xs font-normal text-foreground shadow-xs ring-1 ring-inset transform-gpu transition-[transform,background-color,color,box-shadow]",
+        "relative mx-auto inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full text-xs font-normal text-foreground transform-gpu transition-[transform,color]",
         state === "idle" ? "px-3" : "px-2.5",
         CAPSULE_MOTION,
-        "group-hover/bot-band:-translate-y-px group-hover/bot-band:scale-[1.02] group-hover/bot-band:shadow-sm group-active/bot-band:translate-y-0 group-active/bot-band:scale-[0.98] group-active/bot-band:duration-100",
-        tone.surfaceClass,
-        tone.ringClass,
-        tone.hoverRingClass,
+        !joined &&
+          "group-hover/bot-band:-translate-y-px group-hover/bot-band:scale-[1.02] group-active/bot-band:translate-y-0 group-active/bot-band:scale-[0.98] group-active/bot-band:duration-100",
       )}
     >
+      <span
+        aria-hidden
+        data-part="surface"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-full shadow-xs ring-1 ring-inset group-hover/bot-band:shadow-sm",
+          tone.surfaceClass,
+          tone.ringClass,
+          tone.hoverRingClass,
+        )}
+      />
       <span
         aria-hidden
         className={cn(

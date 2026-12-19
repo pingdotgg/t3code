@@ -54,7 +54,6 @@ import { OpenInPicker } from "./chat/OpenInPicker";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { ComposerFooterActionsContext } from "./chat/composerFooterActions";
-import { useBotPaneJoined } from "./sidebar/SidebarBotBand";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import {
@@ -68,6 +67,7 @@ import {
   MenuTrigger,
 } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useSidebar } from "./ui/sidebar";
 import { Spinner } from "./ui/spinner";
 import { Toggle } from "./ui/toggle";
 
@@ -125,7 +125,9 @@ export function BotPane() {
 
 export function BotPaneView({ target }: { readonly target: BotTarget }) {
   const open = useBotPaneStore((state) => state.open);
-  const joined = useBotPaneJoined();
+  const { isMobile, state: sidebarState } = useSidebar();
+  // Not tied to `open`, so a closing pane keeps its place beside the sidebar while it folds away.
+  const besideSidebar = !isMobile && sidebarState === "expanded";
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   return (
@@ -160,7 +162,11 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
           <DialogPrimitive.Portal container={container}>
             <DialogPrimitive.Backdrop
               forceRender
-              className="absolute inset-0 bg-black/5 [-webkit-app-region:no-drag] dark:bg-black/40"
+              className={cn(
+                "absolute inset-0 bg-black/5 [-webkit-app-region:no-drag] dark:bg-black/40",
+                besideSidebar &&
+                  "transition-opacity duration-260 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-180 data-ending-style:ease-linear motion-reduce:duration-120",
+              )}
               onClick={closeBotPane}
             />
             <DialogPrimitive.Popup
@@ -168,9 +174,10 @@ export function BotPaneView({ target }: { readonly target: BotTarget }) {
               initialFocus={popupRef}
               // Composer shortcuts and type-to-focus treat a sheet as a layer the chat may live in.
               data-slot="sheet-popup"
+              data-bot-pane-bridge={besideSidebar || undefined}
               className={cn(
                 "absolute inset-0 flex min-h-0 min-w-0 overflow-clip bg-background surface-grain text-foreground outline-none md:inset-x-4 md:top-(--workspace-topbar-height) md:bottom-4 md:rounded-xl md:shadow-bot-pane md:ring-1 md:ring-border",
-                joined && "md:left-0 md:rounded-tl-none",
+                besideSidebar && "md:left-0 md:ring-(--bot-bridge-line)",
               )}
             >
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">

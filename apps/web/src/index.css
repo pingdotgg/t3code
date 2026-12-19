@@ -134,7 +134,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --bot-tab-height: 2.5rem;
   --bot-pane-shadow:
     0 18px 40px -10px rgb(0 0 0 / 26%), 0 6px 16px -4px rgb(0 0 0 / 16%), 0 2px 4px rgb(0 0 0 / 10%);
-  --bot-pane-tab-shadow: -2px 8px 20px -4px rgb(0 0 0 / 22%), -1px 2px 6px -1px rgb(0 0 0 / 14%);
+  --bot-bridge-line: color-mix(in srgb, var(--contrast-foreground) 18%, var(--sidebar));
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
@@ -172,7 +172,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --bot-pane-shadow:
       0 20px 48px -8px rgb(0 0 0 / 72%), 0 8px 20px -4px rgb(0 0 0 / 52%),
       0 2px 6px rgb(0 0 0 / 38%);
-    --bot-pane-tab-shadow: -2px 10px 24px -4px rgb(0 0 0 / 62%), -1px 3px 8px -1px rgb(0 0 0 / 45%);
+    --bot-bridge-line: color-mix(in srgb, var(--contrast-foreground) 22%, var(--sidebar));
   }
 }
 
@@ -223,14 +223,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
   --shadow-bot-pane: var(--bot-pane-shadow);
-  --shadow-bot-pane-tab: var(--bot-pane-tab-shadow);
-  --background-image-bot-pane-corner: radial-gradient(
-    circle farthest-side at bottom left,
-    transparent calc(100% - 1.25px),
-    var(--contrast-border) calc(100% - 1px),
-    var(--contrast-border) calc(100% - 0.25px),
-    var(--background) 100%
-  );
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of
@@ -1260,6 +1252,170 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    clip, not a transform, so the page keeps its size, measurements and fixed layers. */
 @utility behind-bot-pane {
   clip-path: inset(--spacing(2) --spacing(4) --spacing(4) round var(--radius-xl));
+}
+
+/* The joined bot pane's bridge: a liquid neck from the sidebar's bot capsule to the pane, merged by
+   the SVG filter in SidebarBotBand. Its box runs from the capsule to 24px past the sidebar's edge so
+   the filter works on the bridge alone, and the clip hides what the pane covers. The filter cuts
+   at half alpha, so each part's outline lies just outside its box: the blob's on the capsule's inset
+   ring, the edge's on the sidebar's border. */
+[data-slot="bot-pane-bridge"] {
+  position: absolute;
+  top: -6px;
+  right: calc(-1 * (var(--sidebar-content-inset) + 25px));
+  bottom: -24px;
+  left: calc(50cqw - var(--bot-pill-width, 0px) / 2 - 8px);
+  pointer-events: none;
+  visibility: hidden;
+  clip-path: inset(-12px 24px 0 -12px);
+  transition: visibility 0s linear 300ms;
+
+  & > span {
+    position: absolute;
+    border-radius: 9999px;
+    background: black;
+  }
+  & > [data-part="blob"] {
+    top: 13px;
+    left: 9px;
+    width: calc(var(--bot-pill-width, 0px) - 2px);
+    height: 26px;
+  }
+  & > [data-part="neck"] {
+    top: 18px;
+    right: 0;
+    left: calc(var(--bot-pill-width, 0px) - 8px);
+    height: 16px;
+    transform-origin: left;
+    scale: 0 1;
+    transition: scale 160ms cubic-bezier(0.5, 0, 0.75, 0) 120ms;
+  }
+  & > [data-part="edge"] {
+    top: 16px;
+    right: 0;
+    bottom: -24px;
+    width: 24px;
+    border-radius: 0;
+    transform-origin: 50% 10px;
+    scale: 1 0;
+    transition: scale 140ms ease-in;
+  }
+  &[data-open] {
+    visibility: visible;
+    transition: visibility 0s;
+  }
+  &[data-open] > [data-part="neck"] {
+    scale: 1;
+    transition: scale 220ms cubic-bezier(0.45, 0, 0.2, 1);
+  }
+  &[data-open] > [data-part="edge"] {
+    scale: 1;
+    transition: scale 220ms cubic-bezier(0.32, 0.72, 0, 1) 170ms;
+  }
+}
+
+[data-slot="bot-pane-bridge-filter"] {
+  & [data-part="line"] {
+    flood-color: var(--bot-bridge-line);
+  }
+  & [data-part="fill"] {
+    flood-color: var(--background);
+  }
+}
+
+/* The joined pane's left edge, drawn over the sidebar's border from the bottom of the bot row to the
+   pane's lower corner. Above that the bridge draws the edge itself, so no line crosses its neck. */
+[data-slot="sidebar-bot-pane-edge"] {
+  position: absolute;
+  top: calc(var(--workspace-topbar-height) + var(--bot-tab-height));
+  right: -1px;
+  bottom: calc(1rem + var(--radius-xl));
+  z-index: 2;
+  width: 1px;
+  background: var(--bot-bridge-line);
+  pointer-events: none;
+  clip-path: inset(0 0 100% 0);
+  transition: clip-path 140ms ease-in;
+
+  &[data-open] {
+    clip-path: inset(0);
+    transition: clip-path 220ms cubic-bezier(0.32, 0.72, 0, 1) 170ms;
+  }
+}
+
+/* Beside the sidebar the bot pane spreads from the bridge's joint and folds back into it. */
+[data-bot-pane-bridge] {
+  --bot-bridge-joint: calc(var(--bot-tab-height) / 2);
+  clip-path: circle(150% at 0 var(--bot-bridge-joint));
+  transition: clip-path 300ms cubic-bezier(0.32, 0.72, 0, 1) 170ms;
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    clip-path: circle(0 at 0 var(--bot-bridge-joint));
+  }
+  &[data-ending-style] {
+    transition: clip-path 160ms ease-in;
+  }
+}
+
+/* The capsule's own surface steps aside while the bridge's blob stands in for it. */
+[data-bot-capsule] > [data-part="surface"] {
+  transition:
+    background-color 200ms ease-out,
+    box-shadow 200ms ease-out,
+    visibility 0s linear 300ms;
+}
+[data-bot-pane-joined] [data-bot-capsule] > [data-part="surface"] {
+  visibility: hidden;
+  transition-delay: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="bot-pane-bridge"] {
+    opacity: 0;
+    transition:
+      opacity 120ms linear,
+      visibility 0s linear 120ms;
+
+    & > [data-part="neck"],
+    & > [data-part="edge"],
+    &[data-open] > [data-part="neck"],
+    &[data-open] > [data-part="edge"] {
+      scale: 1;
+      transition: none;
+    }
+    &[data-open] {
+      opacity: 1;
+      transition:
+        opacity 120ms linear,
+        visibility 0s;
+    }
+  }
+  [data-slot="sidebar-bot-pane-edge"],
+  [data-slot="sidebar-bot-pane-edge"][data-open] {
+    clip-path: none;
+    transition: opacity 120ms linear;
+  }
+  [data-slot="sidebar-bot-pane-edge"]:not([data-open]) {
+    opacity: 0;
+  }
+  [data-bot-pane-bridge],
+  [data-bot-pane-bridge][data-starting-style],
+  [data-bot-pane-bridge][data-ending-style] {
+    clip-path: none;
+    transition: opacity 120ms linear;
+  }
+  [data-bot-pane-bridge][data-starting-style],
+  [data-bot-pane-bridge][data-ending-style] {
+    opacity: 0;
+  }
+  [data-bot-capsule] > [data-part="surface"] {
+    transition: opacity 120ms linear;
+  }
+  [data-bot-pane-joined] [data-bot-capsule] > [data-part="surface"] {
+    visibility: visible;
+    opacity: 0;
+  }
 }
 
 /* Suppress all transitions during theme changes */

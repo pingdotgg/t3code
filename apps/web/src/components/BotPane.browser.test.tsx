@@ -76,7 +76,7 @@ describe("BotPaneView", () => {
 
     useBotPaneStore.setState({ open: true });
     await expect.element(pane).toBeVisible();
-    await expect.element(botButton).toHaveAttribute("data-active", "true");
+    await expect.element(botButton).toHaveAttribute("aria-expanded", "true");
     // No machine is connected, so creating the missing bot thread fails visibly.
     await expect.element(page.getByText("Could not start the bot")).toBeVisible();
 
@@ -130,7 +130,7 @@ describe("BotPaneView", () => {
     await expect.element(pane).not.toBeInTheDocument();
     await expect
       .element(page.getByRole("button", { name: /^Open bot/ }))
-      .toHaveAttribute("data-active", "false");
+      .toHaveAttribute("aria-expanded", "false");
 
     expect(useBotPaneStore.getState().open).toBe(false);
     expect(screen.router!.state.location.href).toBe("/pull-requests?state=open");
