@@ -327,6 +327,59 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
     },
   );
 
+  it.effect(
+    "coalesces idle pings across staggered environments without losing suppression or timeout timing",
+    () => {
+      const hostA = Rpc.box("rpc-coalesce-a");
+      const hostB = Rpc.box("rpc-coalesce-b");
+      const hostC = Rpc.box("rpc-coalesce-c");
+
+      return Story.make({
+        name: "rpc-coalesced-pings",
+        hosts: [hostA, hostB, hostC],
+        connection: { pingInterval: "10 seconds" },
+      })(
+        Story.Client.registerBearer(hostA, { bearerToken: "token-a" }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+
+        Story.advance("4 seconds"),
+        Story.Client.registerBearer(hostB, { bearerToken: "token-b" }),
+        Story.Client.awaitConnected(hostB, { minGeneration: 1 }),
+
+        Story.advance("5500 millis"),
+        Story.Client.registerBearer(hostC, { bearerToken: "token-c" }),
+        Story.Client.awaitConnected(hostC, { minGeneration: 1 }),
+
+        Rpc.expectPings(hostA, 0),
+        Rpc.expectPings(hostB, 0),
+        Rpc.expectPings(hostC, 0),
+
+        Story.advance("500 millis"),
+        Rpc.expectPings(hostA, 1),
+        Rpc.expectPings(hostB, 1),
+        Rpc.expectPings(hostC, 0),
+
+        Story.advance("9500 millis"),
+        Rpc.expectPings(hostA, 2),
+        Rpc.expectPings(hostB, 2),
+        Rpc.expectPings(hostC, 1),
+
+        Story.advance("10 seconds"),
+        Rpc.expectPings(hostA, 3),
+        Rpc.expectPings(hostB, 3),
+        Rpc.expectPings(hostC, 2),
+
+        Story.Host.configure(hostB, "suppress automatic Pong", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
+        }),
+        Story.advance("14999 millis"),
+        Story.Client.awaitPhase(hostB, "connected"),
+        Story.advance("1 millis"),
+        Story.Client.awaitPhase(hostB, "backoff"),
+      );
+    },
+  );
+
   it.effect("closes the underlying WebSocket cleanly when the direct session scope closes", () => {
     const host = Rpc.box("rpc-scope-close-host");
 
