@@ -2076,7 +2076,13 @@ export class GhosttyTerminalSurface {
       this.wheelRemainder,
     );
     this.wheelRemainder = delta.remainder;
-    this.scrollRows(delta.rows, event);
+    if (event.currentTarget === this.scrollbar && !this.scrollbar.hidden) {
+      // The visible scrollbar is a local scrollback control, not part of the
+      // application's mouse-reporting grid.
+      this.scrollViewport(delta.rows);
+    } else {
+      this.scrollRows(delta.rows, event);
+    }
   };
 
   private scrollRows(rows: number, event: MouseEvent): void {
