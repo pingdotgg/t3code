@@ -186,9 +186,9 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  addBareNames(table, table);
+  addBareNames(table);
 
-  // Aliases come after priced entries so they cannot void a bare name a priced entry already supplies.
+  // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
   const aliases = new Map<string, ModelRate>();
   for (const [key, target] of aliasTargets) {
     if (table.has(key)) continue;
@@ -204,14 +204,14 @@ export function parseRateTable(document: unknown): RateTable {
     }
   }
   for (const [key, rate] of aliases) table.set(key, rate);
-  addBareNames(table, aliases);
+  addBareNames(table);
 
   return table;
 }
 
-function addBareNames(table: Map<string, ModelRate>, entries: ReadonlyMap<string, ModelRate>) {
+function addBareNames(table: Map<string, ModelRate>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
-  for (const [key, rate] of entries) {
+  for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key || table.has(alias)) continue;

@@ -295,6 +295,19 @@ describe("usage pricing", () => {
     expect(lookupRate(table, "gemini-4-helium")).toEqual(target);
   });
 
+  it("leaves a bare name unpriced when an alias points at one of its conflicting entries", () => {
+    const table = parseRateTable({
+      "provider-a/example-model": rate(1),
+      "provider-b/example-model": rate(2),
+      "provider-c/example-model": { alias_of: "provider-a/example-model" },
+    });
+
+    expect(lookupRate(table, "provider-c/example-model")).toEqual(
+      lookupRate(table, "provider-a/example-model"),
+    );
+    expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
   it("keeps a priced entry's bare name when aliases of it point at other prices", () => {
     const table = parseRateTable({
       "fireworks_ai/routers/kimi-latest": rate(2e-6),
