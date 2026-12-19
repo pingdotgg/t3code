@@ -325,6 +325,7 @@ interface ExecuteGitOptions {
   maxOutputBytes?: number | undefined;
   appendTruncationMarker?: boolean | undefined;
   keepLineCallbacksAfterTruncation?: boolean | undefined;
+  stdoutLinesEndAtLf?: boolean | undefined;
   stopAtOutputLimit?: boolean | undefined;
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
@@ -1317,6 +1318,7 @@ const collectOutput = Effect.fnUntraced(function* (
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
   onTruncated?: Effect.Effect<void>,
+  lineSeparator = OUTPUT_LINE_SEPARATOR,
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
   const lineDecoder =
     keepLineCallbacksAfterTruncation && onLine
@@ -1332,14 +1334,14 @@ const collectOutput = Effect.fnUntraced(function* (
 
   // Git redraws progress with bare CR; treat it as a line break.
   const emitCompleteLines = Effect.fnUntraced(function* (flush: boolean) {
-    let separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
+    let separator = lineSeparator.exec(lineBuffer);
     while (separator) {
       const line = lineBuffer.slice(0, separator.index);
       lineBuffer = lineBuffer.slice(separator.index + separator[0].length);
       if (line.length > 0 && onLine) {
         yield* onLine(line);
       }
-      separator = OUTPUT_LINE_SEPARATOR.exec(lineBuffer);
+      separator = lineSeparator.exec(lineBuffer);
     }
 
     if (flush) {
@@ -1834,6 +1836,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.progress?.onStdoutLine,
                 input.keepLineCallbacksAfterTruncation,
                 stopAtLimit,
+                input.stdoutLinesEndAtLf ? /\n/ : OUTPUT_LINE_SEPARATOR,
               ),
             ),
             endGitOnError(
@@ -2019,6 +2022,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? { keepLineCallbacksAfterTruncation: true }
         : {}),
       ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
+      ...(options.stdoutLinesEndAtLf ? { stdoutLinesEndAtLf: true } : {}),
       ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
@@ -5363,97 +5367,64 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .split("\0")
         .filter((file) => file.length > 0);
       if (unmergedPaths.length > 0) {
-        const check = yield* executeGit(
-          "GitVcsDriver.commit.conflictMarkers",
-          cwd,
-          [
-            "-c",
-            "diff.relative=false",
-            "diff",
-            "--check",
-            "--no-color",
-            "--",
-            ...unmergedPaths.map((file) => `:(top,literal)${file}`),
-          ],
-          {
-            ...(env ? { env } : {}),
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            appendTruncationMarker: true,
-          },
-        );
-        const markerLinesByFile = new Map<string, Set<number>>();
-        for (const report of check.stdout.split("\n")) {
-          const match = /^(.*):(\d+): leftover conflict marker$/s.exec(report);
-          if (match === null) continue;
-          const lines = markerLinesByFile.get(match[1]!) ?? new Set<number>();
-          lines.add(Number(match[2]) - 1);
-          markerLinesByFile.set(match[1]!, lines);
+        const operation = "GitVcsDriver.commit.conflictMarkers";
+        const root = (yield* runGitStdout(operation, cwd, [
+          "rev-parse",
+          "--show-toplevel",
+        ])).replace(/\n$/, "");
+        const attributes = (yield* runGitStdoutWithOptions(
+          operation,
+          root,
+          ["check-attr", "-z", "--stdin", "conflict-marker-size"],
+          { env, stdin: `${unmergedPaths.join("\0")}\0` },
+        )).split("\0");
+        const markerSizes = new Map<string, number>();
+        for (let i = 0; i + 2 < attributes.length; i += 3) {
+          const value = attributes[i + 2]!;
+          const size = /^\+?\d+$/u.test(value) ? Number(value) : 0;
+          markerSizes.set(attributes[i]!, size > 0 ? size : 7);
         }
+
+        // Git merges text even under -diff, but diff --check skips it. Read additions against
+        // stage 2 after Git's encoding and clean filters. Lines end at LF only: a bare CR in a
+        // removed line must not start a record that reads as an added marker.
         const conflicted: string[] = [];
-        let emptyTree: string | undefined;
         for (const file of unmergedPaths) {
-          const markerLines = markerLinesByFile.get(file);
-          if (markerLines === undefined) continue;
-          emptyTree ??= yield* readEmptyTreeHash(cwd);
-          // --check numbers lines after working-tree-encoding and clean filters; a diff from the
-          // empty tree prints that view. Read it in full so large resolved files can still commit.
-          const fileDiff = yield* runGitStdoutWithOptions(
-            "GitVcsDriver.commit.conflictMarkers",
-            cwd,
-            [
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--text",
-              emptyTree,
-              "--",
-              `:(top,literal)${file}`,
-            ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation: "GitVcsDriver.commit.conflictMarkers",
-                  command: "git commit",
-                  cwd,
-                  detail: `Could not check ${file} for conflict markers.`,
-                  cause,
-                }),
-            ),
-          );
-          // Git also reports a lone "=======", which is valid content such as a heading underline.
-          let maxMarkerLine = -1;
-          for (const lineIndex of markerLines) {
-            if (lineIndex > maxMarkerLine) maxMarkerLine = lineIndex;
-          }
+          const markerSize = markerSizes.get(file) ?? 7;
           let hasOpen = false;
           let hasClose = false;
-          const hunkStart = fileDiff.startsWith("@@") ? 0 : fileDiff.indexOf("\n@@");
-          const afterHunk = hunkStart === -1 ? 0 : fileDiff.indexOf("\n", hunkStart + 1) + 1;
-          if (hunkStart === -1 || afterHunk > 0) {
-            let addedIndex = 0;
-            for (let cursor = afterHunk; cursor <= fileDiff.length;) {
-              const nextNl = fileDiff.indexOf("\n", cursor);
-              const lineEnd = nextNl === -1 ? fileDiff.length : nextNl;
-              if (cursor < lineEnd && fileDiff[cursor] === "+") {
-                if (markerLines.has(addedIndex) && cursor + 1 < lineEnd) {
-                  const marker = fileDiff[cursor + 1];
-                  if (marker === "<") hasOpen = true;
-                  else if (marker === ">") hasClose = true;
-                  if (hasOpen && hasClose) break;
-                }
-                addedIndex += 1;
-                if (addedIndex > maxMarkerLine) break;
-              }
-              if (nextNl === -1) break;
-              cursor = nextNl + 1;
-            }
-          }
+          yield* runGit(
+            operation,
+            root,
+            [
+              "diff",
+              "--ours",
+              "--text",
+              "--no-ext-diff",
+              "--no-textconv",
+              "--no-color",
+              "--unified=0",
+              "--output-indicator-new=~",
+              "--",
+              `:(literal)${file}`,
+            ],
+            {
+              env,
+              progress: {
+                onStdoutLine: (line) =>
+                  Effect.sync(() => {
+                    const marker = /^~(<+|>+)(?:[ \t]|\r?$)/u.exec(line)?.[1];
+                    if (marker?.length !== markerSize) return;
+                    if (marker[0] === "<") hasOpen = true;
+                    else hasClose = true;
+                  }),
+              },
+              maxOutputBytes: 64 * 1024,
+              appendTruncationMarker: true,
+              keepLineCallbacksAfterTruncation: true,
+              stdoutLinesEndAtLf: true,
+            },
+          );
           if (hasOpen && hasClose) conflicted.push(file);
         }
         if (conflicted.length > 0) {

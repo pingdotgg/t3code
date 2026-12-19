@@ -9476,6 +9476,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           let cwd = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(cwd);
+          if (location === "nested" && conflict) {
+            yield* writeTextFile(
+              cwd,
+              ".git/info/attributes",
+              "README.md -diff conflict-marker-size=10\n",
+            );
+          }
           const writeReadme = (text: string) =>
             Effect.sync(() =>
               NodeFS.writeFileSync(
@@ -9504,7 +9511,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
           yield* git(cwd, ["checkout", initialBranch]);
           yield* writeTextFile(cwd, "main.txt", "main\n");
-          if (conflict) yield* writeReadme("main version\n");
+          // Resolving removes these lines; a bare CR in them must not read as an added marker.
+          if (conflict) yield* writeReadme("main\r~<<<<<<< label\nversion\r~>>>>>>> label\n");
           yield* git(cwd, ["add", "."]);
           yield* git(cwd, ["commit", "-m", "Main"]);
           const mainHead = yield* git(cwd, ["rev-parse", "HEAD"]);
@@ -9752,6 +9760,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             error.detail,
             `Cannot commit with unresolved merge conflicts in ${file}. Resolve them, then commit.`,
           );
+
+          // A bare CR in content must not read as a diff header that resets the scan.
+          yield* writeTextFile(
+            cwd,
+            file,
+            "<<<<<<< Updated upstream\nx\r+++ other.txt\n=======\ny\n>>>>>>> Stashed changes\n",
+          );
+          const forged = yield* driver.prepareCommitContext(cwd).pipe(Effect.flip);
+          assert.equal(forged.detail, error.detail);
         }),
     );
 
