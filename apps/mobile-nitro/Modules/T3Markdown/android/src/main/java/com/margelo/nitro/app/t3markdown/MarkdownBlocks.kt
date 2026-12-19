@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Layout
+import android.text.Selection
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -207,13 +208,18 @@ internal class TableGrid(
   }
 }
 
+internal class ListMarkerSpan
+
 // Inline code has padding for its background. Images occupy one replacement character.
-private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
-  if (this !is Spanned) return toString().trim().ifEmpty { null }
+private fun CharSequence.plainText(includeImageAlt: Boolean, selection: TextView? = null): CharSequence {
+  if (this !is Spanned) return this
   val images = getSpans(0, length, MarkdownImageSpan::class.java)
   val codes = getSpans(0, length, BackgroundColorSpan::class.java)
-  if (images.isEmpty() && codes.isEmpty()) return toString().trim().ifEmpty { null }
+  val markers = getSpans(0, length, ListMarkerSpan::class.java)
+  if (images.isEmpty() && codes.isEmpty() && markers.isEmpty()) return this
   val label = SpannableStringBuilder(this)
+  if (selection != null) Selection.setSelection(label, selection.selectionStart, selection.selectionEnd)
+  for (marker in markers) label.delete(label.getSpanStart(marker), label.getSpanEnd(marker))
   for (image in images) {
     val alt = if (includeImageAlt) image.alt.trim().ifEmpty { "image" } else ""
     label.replace(label.getSpanStart(image), label.getSpanEnd(image), alt)
@@ -225,7 +231,11 @@ private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
       label.delete(end - 1, end).delete(start, start + 1)
     }
   }
-  return label.toString().trim().ifEmpty { null }
+  return label
+}
+
+private fun CharSequence.cellLabel(includeImageAlt: Boolean = true): String? {
+  return plainText(includeImageAlt).toString().trim().ifEmpty { null }
 }
 
 internal class TableSegment(
@@ -789,16 +799,21 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     callbacks.onTextLongClick = { view, segment, style, x, y -> beginSelection(view, segment, style, x, y) }
   }
 
-  fun citationText(selected: View? = null, onOffset: (Int) -> Unit = {}): String = buildString {
+  fun citationText(selected: View? = null, selection: TextView? = null, onRange: (Int, Int) -> Unit = { _, _ -> }): String = buildString {
     segments.forEachIndexed { index, segment ->
+      val active = if (selected != null && getChildAt(index) === selected) selection else null
       val part = when (segment) {
-        is TextSegment -> segment.text
+        is TextSegment -> segment.text.plainText(includeImageAlt = false, selection = active)
         is CodeSegment -> segment.code
         is TableSegment -> segment.citationText()
       }
       if (part.isEmpty()) return@forEachIndexed
       if (isNotEmpty()) append('\n')
-      if (selected != null && getChildAt(index) === selected) onOffset(length)
+      if (active != null) {
+        val start = Selection.getSelectionStart(part).takeIf { it >= 0 } ?: active.selectionStart
+        val end = Selection.getSelectionEnd(part).takeIf { it >= 0 } ?: active.selectionEnd
+        onRange(length + start, length + end)
+      }
       append(part)
     }
   }
@@ -829,9 +844,13 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         if (callbacks.onCite != null) {
           menu.add(callbacks.citeLabel).setOnMenuItemClickListener {
             if (view.hasSelection()) {
-              var offset = -1
-              val text = citationText(host) { offset = it }
-              if (offset >= 0) callbacks.onCite?.invoke(text, offset + view.selectionStart, offset + view.selectionEnd)
+              var start = -1
+              var end = -1
+              val text = citationText(host, view) { from, to ->
+                start = from
+                end = to
+              }
+              if (start != end) callbacks.onCite?.invoke(text, start, end)
             }
             mode.finish()
             true
