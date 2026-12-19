@@ -9392,6 +9392,11 @@
   "984c25ffcae69300": "Añadir backend",
   "08570ee0982df89d": "Emparejando...",
   "3bbae7c96b6cbfc3": "Abrir app",
+  "43e339ae2aca0323": "Uso de tokens en las últimas 24 horas. Abre la pestaña Tokens para ver el desglose.",
+  "185d528ed0bc588c": "24 h",
+  "f40cc84709a16b01": ["Por encargo ", ["tokens"]],
+  "c2b6ea32c17cc5da": ["Por su cuenta ", ["tokens"]],
+  "b77fde4fe8577490": [["title"], ", contexto ", ["tokens"]],
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -10741,6 +10746,16 @@
   "1cbc8b5db51b4c77": "Fusionar",
   "9f6da3c4955bdd3a": "Sin empezar",
   "8e87a705b94895b2": "En curso",
+  "311e5d0b7f459a5f": ["contexto ", ["tokens"]],
+  "a11fa822d8a1c7f4": "se cuenta al terminar el turno",
+  "fc934bd22f76b206": [["tokens"], " hasta ahora"],
+  "5e386a786e68737b": [
+    "Compactación y subagentes integrados: ",
+    ["input"],
+    " de entrada, ",
+    ["output"],
+    " de salida. No se incluye en los totales."
+  ],
   "923f23c203c37117": "Tareas",
   "4cfac1a091aae90a": "Todo listo",
   "89ff0ce41685e2e8": ["Contraer tareas, ", ["done"], " de ", ["total"], " completadas"],
@@ -10798,6 +10813,9 @@
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "54aa046892677e0e": "Volver a intentar",
+  "bee99468b8256bd6": "Estimación según los precios de lista de la API. Un plan de suscripción se factura de otra forma.",
+  "0e01074cc43f8d7d": "Coste estimado",
+  "8a7787e36d302109": "Desconocido",
   "ad21c43bec138cbf": ["No se pudo mover el hilo a ", ["machine"]],
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
   "36b67972144524cb": "Vincula una en Ajustes",
@@ -22275,6 +22293,17 @@
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",
+  "eda926d112e4fc91": "Tipos de tokens",
+  "0f80253bfc75844a": "Desglose",
+  "473a3fb834df2705": "Agrupar uso de tokens",
+  "e5467fb4980cf026": "Por origen",
+  "15294ac278cffd4c": "Por elemento",
+  "341fb96f3b34be88": ["Hoy a las ", ["hour"]],
+  "5f147898039c1cbb": ["Ayer a las ", ["hour"]],
+  "4a18e3d53d2836f1": "Por hora",
+  "9bad67e184936fd6": "Por día",
+  "e90736fcd3436054": "Todo el periodo",
+  "0907deddd0c8ba6a": "En ejecución",
   "ccc3d1ee721610e0": "Por 1 M de tokens",
   "d2ab31a194e6bdba": "Acierto de caché",
   "b8edb943bfbbf168": [["share"], " del coste"],
@@ -22462,6 +22491,47 @@
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
   "0d0ebe731397aaf5": "Salida",
+  "4a26d04eef35d67b": "Este proveedor no informa de las escrituras de caché.",
+  "3e40132babfe79bd": "N/D",
+  "43152c9559d7130e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno no informó del recuento de tokens."],
+        "other": [["count"], " turnos no informaron del recuento de tokens."]
+      }
+    ]
+  ],
+  "fd77d497cc6746b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " turno no tiene precio para su modelo y queda fuera del coste."],
+        "other": [["count"], " turnos no tienen precio para su modelo y quedan fuera del coste."]
+      }
+    ]
+  ],
+  "58c42d18c2c73966": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tarea delegada se ejecutó en otra máquina. Su uso queda allí."],
+        "other": [
+          ["count"],
+          " tareas delegadas se ejecutaron en otras máquinas. Su uso queda allí."
+        ]
+      }
+    ]
+  ],
+  "0e03c68fcddc00fc": [
+    "Fuera de los totales: ",
+    ["tokens"],
+    " tokens de compactación y subagentes integrados."
+  ],
+  "0d7bc4a6b90d1832": "No se cuentan los hilos que inició el bot.",
   "df402692553d8fd4": "Otra salida",
   "d1d1a52cef61e4ec": "Estándar",
   "713e62905a105d79": "Rápida",
@@ -22574,6 +22644,17 @@
       }
     ]
   ],
+  "dd47d3df97fd884f": "No se pudo leer el uso de tokens.",
+  "fc54abde6d3c42ba": "No hay uso de tokens en este periodo.",
+  "6382e57e6c65d60a": "Principal",
+  "58f90f8d734c4452": "Rutinas",
+  "59d87b787ed2f50c": "Delegaciones",
+  "7cf8eee0d8aa5446": "Últimas 24 horas",
+  "1de9032a5496f9c2": "Últimos 7 días",
+  "41489e7d485c3042": "Últimos 30 días",
+  "54720b2f4c11daea": "Conversación principal",
+  "971989dd105acb00": "Rutina eliminada",
+  "a6e9aa910cd9c428": "Tarea delegada",
   "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
   "eea200a1bede92b3": [["count"], " en espera"],
   "417e75621733422e": [["count"], " respondidas"],
@@ -24126,6 +24207,7 @@
   "8bbc0210d9603d41": "Agentes y tareas",
   "8b6dfae345964cea": "Mostrar u ocultar agentes y tareas",
   "35d7078e0edb4728": "Tareas",
+  "9a021cc460a0ed6e": "Tokens",
   "7f7d1bafd540ad32": "Código",
   "042d313b37e0381f": "Volver a leer la lista de tareas",
   "8d7f717587d4fea0": "Abrir el bot",

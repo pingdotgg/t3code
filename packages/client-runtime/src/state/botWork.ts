@@ -99,8 +99,8 @@ export function parseBotTodoRuns(contents: string): ReadonlyArray<BotTodoRun> {
   });
 }
 
-/** The bot's work panel shows its to-do list or the agents it started, one tab at a time. */
-export const BotWorkTab = Schema.Literals(["todos", "coding"]);
+/** The bot's work panel shows its to-do list, the agents it started, or its token usage. */
+export const BotWorkTab = Schema.Literals(["todos", "coding", "tokens"]);
 export type BotWorkTab = typeof BotWorkTab.Type;
 
 export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished";

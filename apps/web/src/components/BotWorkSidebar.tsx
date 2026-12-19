@@ -44,7 +44,7 @@ import { create } from "zustand";
 
 import { closeBotPane, useBotPaneStore } from "../botPane";
 import { isElectron } from "../env";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { setLocalStorageItem, useLocalStorage } from "../hooks/useLocalStorage";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
@@ -60,9 +60,11 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { useLinkedThreadOpener } from "../state/linkedThreadView";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../state/query";
+import { serverEnvironment } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
+import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
 import {
   RelativeTimeLabel,
   resolveThreadStatusPresentation,
@@ -99,6 +101,15 @@ function useBotWorkSidebarOpen() {
       if (narrow) useNarrowOpenStore.setState({ open });
       else setWideOpen(open);
     },
+  };
+}
+
+/** Opens the sidebar on `tab`, from outside it. */
+export function useShowBotWorkTab() {
+  const { setOpen } = useBotWorkSidebarOpen();
+  return (tab: BotWorkTab) => {
+    setLocalStorageItem(TAB_STORAGE_KEY, tab, BotWorkTab);
+    setOpen(true);
   };
 }
 
@@ -271,7 +282,11 @@ function BotWorkBoard({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const [tab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
+  const [storedTab, setTab] = useLocalStorage(TAB_STORAGE_KEY, "coding", BotWorkTab);
+  const tokensSupported =
+    useAtomValue(serverEnvironment.configValueAtom(target.environmentId))?.environment.capabilities
+      .botTokenUsage === true;
+  const tab = storedTab === "tokens" && !tokensSupported ? "coding" : storedTab;
   const { botRef, botShell, botGroupId, agents, threadsById, tasksById } = useBotAgents(target);
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
@@ -344,7 +359,7 @@ function BotWorkBoard({
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
-            if (value === "todos" || value === "coding") setTab(value);
+            if (value === "todos" || value === "coding" || value === "tokens") setTab(value);
           }}
         >
           <ToggleGroupItem value="coding">
@@ -354,6 +369,11 @@ function BotWorkBoard({
           <ToggleGroupItem value="todos">
             {gt({ context: "tab, the bot's to-do list" })`To-dos`}
           </ToggleGroupItem>
+          {tokensSupported ? (
+            <ToggleGroupItem value="tokens">
+              {gt({ context: "tab, the tokens the bot room used" })`Tokens`}
+            </ToggleGroupItem>
+          ) : null}
         </ToggleGroup>
         {tab === "todos" ? (
           <>
@@ -397,8 +417,9 @@ function BotWorkBoard({
       <div className="min-h-0 flex-1 overflow-hidden">
         <div
           className={cn(
-            "flex h-full w-[200%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
-            tab === "todos" && "-translate-x-1/2",
+            "flex h-full w-[300%] transition-[translate] duration-300 ease-out motion-reduce:transition-none",
+            tab === "todos" && "-translate-x-1/3",
+            tab === "tokens" && "-translate-x-2/3",
           )}
         >
           <BoardTab shown={tab === "coding"}>
@@ -481,16 +502,19 @@ function BotWorkBoard({
               </Note>
             )}
           </BoardTab>
+          <BoardTab shown={tab === "tokens"}>
+            {tokensSupported ? <BotTokenUsageTab target={target} /> : null}
+          </BoardTab>
         </div>
       </div>
     </>
   );
 }
 
-/** One tab's list. Both stay mounted, so each keeps its scroll and its open sections. */
+/** One tab's list. All stay mounted, so each keeps its scroll and its open sections. */
 function BoardTab({ shown, children }: { readonly shown: boolean; readonly children: ReactNode }) {
   return (
-    <div inert={!shown} className="h-full w-1/2">
+    <div inert={!shown} className="h-full w-1/3">
       <ScrollArea scrollFade>
         <div className="flex flex-col gap-1 p-1.5">{children}</div>
       </ScrollArea>

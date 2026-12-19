@@ -200,6 +200,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // Readers pass a revision that changes as runs end, so reopening the pane shows the last read.
+    botTokenUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:bot-token-usage",
+      tag: ORCHESTRATION_V2_WS_METHODS.getBotTokenUsage,
+      staleTimeMs: 0,
+      idleTtlMs: 60_000,
+    }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,

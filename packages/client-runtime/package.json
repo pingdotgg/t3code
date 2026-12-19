@@ -336,6 +336,10 @@
       "types": "./src/state/botWork.ts",
       "default": "./src/state/botWork.ts"
     },
+    "./state/bot-token-usage": {
+      "types": "./src/state/botTokenUsage.ts",
+      "default": "./src/state/botTokenUsage.ts"
+    },
     "./state/connections": {
       "types": "./src/state/connections.ts",
       "default": "./src/state/connections.ts"
