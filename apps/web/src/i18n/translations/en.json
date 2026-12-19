@@ -15646,6 +15646,7 @@
   "409e93ab18470e6c": "Adjust the contrast of colors and borders across the interface.",
   "08e2a3703f431839": "Reset contrast to default",
   "8f3d078ad0b3d58a": "Contrast",
+  "1da3428ca78fdbac": [["value"], " percent"],
   "1ec7e7bb272d81c4": "Higher values make menus, dialogs, and the composer more solid.",
   "2fa3191da06ef7ad": "Reset glass opacity to default",
   "0652b727552bc684": "Glass opacity",

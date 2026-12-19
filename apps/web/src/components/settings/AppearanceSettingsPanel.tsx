@@ -201,6 +201,9 @@ export function AppearanceSettingsPanel() {
               </output>
               <input
                 aria-label={gt`Contrast`}
+                aria-valuetext={gt({
+                  context: "percentage value spoken by screen readers",
+                })`${{ value: settings.appearanceContrast }} percent`}
                 className="settings-slider min-w-0 flex-1"
                 id="appearance-contrast"
                 max={MAX_APPEARANCE_CONTRAST}
@@ -247,6 +250,9 @@ export function AppearanceSettingsPanel() {
               </output>
               <input
                 aria-label={gt`Glass opacity`}
+                aria-valuetext={gt({
+                  context: "percentage value spoken by screen readers",
+                })`${{ value: settings.glassOpacity }} percent`}
                 className="settings-slider min-w-0 flex-1"
                 id="glass-opacity"
                 max={MAX_GLASS_OPACITY}
