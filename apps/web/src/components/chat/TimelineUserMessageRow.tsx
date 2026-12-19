@@ -90,6 +90,7 @@ import {
 } from "@t3tools/shared/composerContextClipboard";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -583,30 +584,41 @@ export function useScheduledTaskTitle(
 export function FoldedMessageHeader(props: {
   icon: LucideIcon;
   label: string;
+  onOpenLabel?: (() => void) | undefined;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const gt = useGT();
+  const [cutOffLabel, setCutOffLabel] = useState<string | null>(null);
   const Icon = props.icon;
-  return (
+  const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
+  const buttonClassName =
+    "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring";
+  const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
+      aria-label={props.summary ? undefined : props.label}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(buttonClassName, props.onOpenLabel ? "flex-1 ps-1.5 pe-3" : "w-full px-3")}
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      <span
-        className={cn(
-          "shrink-0 text-muted-foreground",
-          props.fitLabel !== true && "max-w-1/2 truncate",
-        )}
-      >
-        {props.label}
-      </span>
+      {props.onOpenLabel ? null : (
+        <>
+          {icon}
+          <span
+            className={cn(
+              "shrink-0 text-muted-foreground",
+              props.fitLabel !== true && "max-w-1/2 truncate",
+            )}
+          >
+            {props.label}
+          </span>
+        </>
+      )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
       <ChevronDownIcon
@@ -616,6 +628,44 @@ export function FoldedMessageHeader(props: {
         )}
       />
     </button>
+  );
+  if (!props.onOpenLabel) return toggle;
+  return (
+    <div className="flex w-full min-w-0">
+      <SharedTooltipTrigger
+        label={props.label}
+        disabled={props.fitLabel || cutOffLabel !== props.label}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Open ${{ title: props.label }}`}
+            data-scroll-anchor-ignore
+            onClick={props.onOpenLabel}
+            className={cn(
+              buttonClassName,
+              "relative isolate shrink-0 cursor-pointer ps-3 pe-1.5 text-muted-foreground",
+              "before:absolute before:inset-y-1 before:start-[5px] before:end-0 before:-z-10 before:rounded-xl hover:before:bg-black/5 dark:hover:before:bg-white/[0.095]",
+              // Allow half the inner width for the title, plus the icon, gap and end padding.
+              !props.fitLabel && "max-w-[calc(50%+--spacing(7))]",
+            )}
+          />
+        }
+      >
+        {icon}
+        <span
+          ref={(label) => {
+            if (!label || props.fitLabel) return;
+            return observeResize(label, () =>
+              setCutOffLabel(label.scrollWidth > label.clientWidth ? props.label : null),
+            );
+          }}
+          className="truncate"
+        >
+          {props.label}
+        </span>
+      </SharedTooltipTrigger>
+      {toggle}
+    </div>
   );
 }
 
@@ -698,6 +748,10 @@ function UserTimelineRow({
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+  const openSender =
+    folded && canOpenSender
+      ? () => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)
+      : undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
@@ -1072,11 +1126,8 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {folded && senderRef && canOpenSender ? (
-        <InlineButton
-          onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
-          tone="muted"
-        >
+      {openSender ? (
+        <InlineButton onClick={openSender} tone="muted">
           <T>Open thread</T>
         </InlineButton>
       ) : null}
@@ -1208,6 +1259,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
+            onOpenLabel={openSender}
             fitLabel={!senderTitle}
             summary={foldSummary}
             expanded={expanded}
