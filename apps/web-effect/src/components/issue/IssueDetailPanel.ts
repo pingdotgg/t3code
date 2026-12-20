@@ -17,6 +17,7 @@ import {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -86,7 +87,7 @@ import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueR
 import { commentDraftKey, commentDrafts } from "./issueCommentDrafts.ts";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+import { formatRelativeTimeLabel, msUntilRelativeTimeChange } from "../../lib/time.ts";
 import { readableFailure } from "../pullRequest/quickActions.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 
@@ -220,6 +221,8 @@ export const IssueDetailPanelModel = Schema.Struct({
   reactionPickerFor: Schema.NullOr(Schema.String),
   stateMenuOpen: Schema.Boolean,
   collapsedSections: Schema.Array(Schema.String),
+  /** When an age label last changed; the view re-reads the clock on each change. */
+  nowMs: Schema.Number,
 });
 export type IssueDetailPanelModel = typeof IssueDetailPanelModel.Type;
 
@@ -237,6 +240,7 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   FailedLoadCandidates: { message: Schema.String },
   PressedRefresh: {},
   PressedRetry: {},
+  Ticked: { nowMs: Schema.Number },
   PressedLoadOlder: {},
   DismissedNotice: {},
   SelectedIssueState: { state: Schema.String },
@@ -636,6 +640,7 @@ export const IssueDetailPanel = Html.component({
         stateMenuOpen: false,
         collapsedSections: [],
         threadPicker: null,
+        nowMs: Date.now(),
       }).run(
         ReadIssueCommentDraft.make({ key: draftKeyOf($.props.reference) }).pipe(
           Command.map((draft) => IssueDetailPanelMessage.RestoredCommentDraft({ draft })),
@@ -739,6 +744,7 @@ export const IssueDetailPanel = Html.component({
       PressedRefresh: ($) =>
         $.evolve({ notice: null, writeError: null }).run(reload($.props.reference)),
       PressedRetry: ($) => $.run(reload($.props.reference)),
+      Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedLoadOlder: ($) => {
         const detail = issueOf($.queries.issue);
         const cursor = detail === null ? null : olderOf($.model.older, detail).cursor;
@@ -932,7 +938,29 @@ export const IssueDetailPanel = Html.component({
         );
       },
     },
-    subscriptions: ({ props }) => [
+    subscriptions: ({ props, model, queries }) => [
+      (() => {
+        const detail = issueOf(queries.issue);
+        if (detail === null) return null;
+        const times = [
+          detail.createdAt,
+          ...(detail.closedAt ? [detail.closedAt] : []),
+          ...(model.older?.comments ?? []).map((comment) => comment.createdAt),
+          ...detail.comments.map((comment) => comment.createdAt),
+          ...detail.events.map((event) => event.createdAt),
+        ];
+        return Subscription.make(
+          `issue-ages:${times.length}:${detail.createdAt}`,
+          Stream.fromEffectRepeat(
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const waits = times.flatMap((time) => msUntilRelativeTimeChange(time, now) ?? []);
+              yield* Effect.sleep(waits.length === 0 ? 86_400_000 : Math.min(...waits));
+              return IssueDetailPanelMessage.Ticked({ nowMs: yield* Clock.currentTimeMillis });
+            }),
+          ),
+        );
+      })(),
       props.copyRequest !== undefined &&
         Subscription.make(
           `copy-reference:${props.copyRequest}`,
