@@ -657,6 +657,10 @@ export const make = Effect.gen(function* () {
     awaitPricing = false,
   ) {
     yield* loadSavedRates;
+    if (awaitPricing && ratesFetchInFlight !== null) {
+      yield* Deferred.await(ratesFetchInFlight.done);
+      return;
+    }
     const now = yield* Clock.currentTimeMillis;
     const maxAgeMs = force ? RATES_REFRESH_FLOOR_MS : RATES_TTL_MS;
     if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs < maxAgeMs) return;
@@ -1945,7 +1949,8 @@ export const make = Effect.gen(function* () {
     yield* ensureScanCacheLoaded;
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
-      yield* loadSavedRates;
+      // A read that waits for pricing must not reuse the scan that was priced before it landed.
+      yield* input.awaitPricing === true ? ensureRates(false, true) : loadSavedRates;
       const cachedSummary = summaryCache.get(
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
@@ -2210,7 +2215,15 @@ export const make = Effect.gen(function* () {
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
     const scanRollupRatesVersion = rollupRatesVersion;
-    const summaryPricing = pricing();
+    // A read that stopped waiting for the fetch in flight says so, and the client asks again.
+    const pricingPending =
+      !awaitPricing &&
+      rateModels.size > 0 &&
+      ratesFetchInFlight !== null &&
+      (yield* Clock.currentTimeMillis) >= ratesFetchInFlight.waitUntilMs;
+    const summaryPricing: UsagePricing = pricingPending
+      ? { ...pricing(), refreshing: true }
+      : pricing();
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 

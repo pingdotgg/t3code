@@ -3333,10 +3333,12 @@ describe("UsageService", () => {
       yield* Deferred.await(primaryStarted);
       yield* TestClock.adjust("2500 millis");
       assert.strictEqual((yield* Fiber.join(refreshFiber)).status, "unavailable");
-      // The read a Refresh makes next joins that retry and does not wait a second time.
-      assert.strictEqual((yield* service.readSummary(WINDOW)).pricing.status, "unavailable");
+      // The read a Refresh makes next joins that retry, does not wait a second time, and says so.
+      const pending = yield* service.readSummary(WINDOW);
+      assert.strictEqual(pending.pricing.status, "unavailable");
+      assert.strictEqual(pending.pricing.refreshing, true);
 
-      // A one-shot report asks with awaitPricing and is held until that same retry lands.
+      // A read with awaitPricing (a client's follow-up, a one-shot report) is held until it lands.
       const pricedFiber = yield* service
         .readSummary({ ...WINDOW, awaitPricing: true })
         .pipe(Effect.forkChild);
@@ -3344,6 +3346,7 @@ describe("UsageService", () => {
       yield* Deferred.succeed(releaseFallback, undefined);
       const priced = yield* Fiber.join(pricedFiber);
       assert.strictEqual(priced.pricing.status, "fresh");
+      assert.strictEqual(priced.pricing.refreshing, undefined);
       assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
     }),
   );

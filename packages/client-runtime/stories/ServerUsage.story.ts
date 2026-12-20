@@ -88,7 +88,13 @@ describe("Spec: Server Usage Summary", () => {
             expect(requests).toEqual([
               { ...revInput, provisional: true },
               { ...revInput, maxStaleMs: 60_000, ifRevision: "rev-1" },
-              { ...revInput, awaitRefresh: true, maxStaleMs: 60_000, ifRevision: "rev-1" },
+              {
+                ...revInput,
+                awaitRefresh: true,
+                awaitPricing: true,
+                maxStaleMs: 60_000,
+                ifRevision: "rev-1",
+              },
             ]);
             expect(settled.revision).toBe("rev-1");
             expect(settled.notModified).toBeUndefined();
@@ -128,6 +134,46 @@ describe("Spec: Server Usage Summary", () => {
       );
     },
   );
+
+  it.effect("a manual refresh answered before pricing landed shows the prices once they do", () => {
+    const host = Server.host("env-usage-pending-pricing", {
+      label: "Usage Pending Pricing Host",
+      httpBaseUrl: "https://usage-pending-pricing.example.test",
+    });
+    const input = Server.usageInput();
+    const unavailable: UsagePricing = { ...FRESH_PRICING, status: "unavailable", fetchedAt: null };
+    const unpriced = Server.usageSummary(input, 0, { pricing: unavailable, revision: "unpriced" });
+    const priced = Server.usageSummary(input, 0.01, { pricing: FRESH_PRICING, revision: "priced" });
+
+    return Story.make({ name: "usage-pending-pricing", hosts: [host] })(
+      Server.connect(host),
+      Server.mountUsageSummary(host, input, {
+        respond: (request, requestIndex) =>
+          request.awaitPricing === true
+            ? priced
+            : requestIndex === 1
+              ? unpriced
+              : { ...unpriced, pricing: { ...unavailable, refreshing: true } },
+      }),
+      Server.expectUsageSummary(host, "mounts unpriced", (summary) => {
+        expect(summary.pricing.status).toBe("unavailable");
+      }),
+      Server.refreshUsageSummary(host, { refreshRates: unavailable }),
+      Server.expectUsageSummary(
+        host,
+        "the same refresh follows up for the prices",
+        (summary, { newRequests }) => {
+          expect(newRequests).toEqual([
+            { ...input, ifRevision: "unpriced" },
+            { ...input, awaitRefresh: true, awaitPricing: true, ifRevision: "unpriced" },
+          ]);
+          expect(summary.pricing).toEqual(FRESH_PRICING);
+          expect(summary.buckets).toEqual(priced.buckets);
+        },
+        { awaitPredicate: (summary) => summary.pricing.refreshing !== true },
+      ),
+    );
+  });
 
   it.effect(
     "a rolled-over window mounted during a manual refresh reads once, after new rates, without touching other windows",

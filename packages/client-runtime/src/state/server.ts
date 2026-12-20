@@ -1759,13 +1759,15 @@ export function createServerEnvironmentAtoms<R, E>(
           ? baseInput
           : { ...baseInput, maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS };
         const followUpBaseInput: UsageSummaryInput = forced
-          ? { ...baseInput, awaitRefresh: true }
+          ? { ...baseInput, awaitRefresh: true, awaitPricing: true }
           : {
               ...baseInput,
               awaitRefresh: true,
+              awaitPricing: true,
               maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS,
             };
         const settled = (summary: UsageSummary) =>
+          summary.pricing.refreshing !== true &&
           !summary.sources.some((source) => source.refreshing === true);
         let base: UsageSummary | null = Option.getOrNull(previous);
         if (base === null && !forced) {

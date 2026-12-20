@@ -121,6 +121,8 @@ export const UsagePricing = Schema.Struct({
   source: TrimmedNonEmptyString,
   fetchedAt: Schema.NullOr(Schema.String),
   knownModels: NonNegativeInt,
+  /** Answered before a pricing fetch in flight landed; repeat with awaitPricing for its prices. */
+  refreshing: Schema.optionalKey(Schema.Literal(true)),
 });
 export type UsagePricing = typeof UsagePricing.Type;
 
@@ -150,7 +152,7 @@ export const UsageSummaryInput = Schema.Struct({
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   untilTime: Schema.optional(TrimmedNonEmptyString),
   awaitRefresh: Schema.optional(Schema.Boolean),
-  /** Hold the answer for a pricing fetch in flight; a caller that will not ask again sets this. */
+  /** Hold the answer for a pricing fetch in flight. */
   awaitPricing: Schema.optional(Schema.Boolean),
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),
