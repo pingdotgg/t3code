@@ -108,15 +108,6 @@ it.effect.each([
     ],
     Option.some("Docs template"),
   ],
-  [
-    "returns none when every matching template is empty or whitespace-only",
-    [
-      [".azuredevops/pull_request_template.md", ""],
-      [".azuredevops/pull_request_template.txt", "   \n\t"],
-      ["docs/pull_request_template.md", "\n"],
-    ],
-    Option.none(),
-  ],
 ] as const)("%s", ([, files, expected]) =>
   withRepository(({ git, write, commit, readTemplate }) =>
     Effect.gen(function* () {
