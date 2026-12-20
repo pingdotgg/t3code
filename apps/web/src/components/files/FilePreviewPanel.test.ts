@@ -221,6 +221,25 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows RTF runs that star their character style unless the style hides them", () => {
+    const html = (source: string) => {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html;
+    };
+    // OpenOffice and StarWriter write `\*\csN` inside a text run, not only in the stylesheet.
+    expect(
+      html(
+        String.raw`{\rtf1\ansi{\stylesheet{\*\cs7\b Strong;}}\pard\plain Payment due {\loch\i0\b0\*\cs7\cf0 within 14 days}.{\*\csother skipped}\par}`,
+      ),
+    ).toBe("<p data-rtf-whitespace>Payment due within 14 days.<br></p>");
+    expect(
+      html(
+        String.raw`{\rtf1\ansi{\stylesheet{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}{\*\cs10\sbasedon8 Based;}{\*\cs11\sbasedon8\v0 Shown;}}Total: {\*\cs8 draft }{\*\cs9 $500 }{\*\cs10 note }{\cs8\v0 $700}{\*\cs11  net}\cs8{ gone}\cs7 .}`,
+      ),
+    ).toBe("<p data-rtf-whitespace>Total: $700 net.</p>");
+  });
+
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
     const macCyrillic = String.raw`\'8f\'f0\'e8 \'a2\'b6\'ff`;
     for (const source of [
