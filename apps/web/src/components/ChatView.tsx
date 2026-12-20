@@ -412,6 +412,8 @@ import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
+  type PanelShortcutId,
+  PanelShortcutsFloatingDock,
   RightPanelMaximizeControl,
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
@@ -526,6 +528,17 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
+const SURFACE_KIND_TO_PANEL_SHORTCUT: Readonly<Record<string, PanelShortcutId>> = {
+  preview: "browser",
+  terminal: "terminal",
+  files: "files",
+  file: "files",
+  diff: "diff",
+  "pull-request": "pull-request",
+  "pull-requests": "linked-items",
+  device: "device",
+  thread: "side-chat",
+};
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -4368,9 +4381,12 @@ export default function ChatView(props: ChatViewProps) {
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
   } satisfies PanelLayoutControlsProps;
-  // The chat header owns the pinned tools, thread-details toggle, and split-panel toggle in normal
-  // flow so the split toggle stays anchored beside thread details; the fixed overlay only appears
-  // while the split is open (for maximize, plus a fallback split toggle when maximized hides chat).
+  // Pinned panel shortcuts float in the right-edge capsule on wide chat columns; the header keeps
+  // thread details, split toggle, and a narrow-width overflow menu fallback.
+  const activePanelShortcutId: PanelShortcutId | null =
+    rightPanelOpen && renderedRightPanelSurface !== null
+      ? (SURFACE_KIND_TO_PANEL_SHORTCUT[renderedRightPanelSurface.kind] ?? null)
+      : null;
   const chatHeaderPanelControls = (
     <PanelLayoutControls {...panelToggleControlProps} showTerminalControl={false} />
   );
@@ -4461,7 +4477,7 @@ export default function ChatView(props: ChatViewProps) {
       {!rightPanelControlsInPanel && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          "@container/chat-column flex min-h-0 min-w-0 flex-col overflow-x-hidden",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
@@ -4614,6 +4630,13 @@ export default function ChatView(props: ChatViewProps) {
             onDrop={workspaceFileDropHandlers.onDrop}
           >
             <ThreadFind onClose={focusComposerStable} />
+            {!embedded && !botPage ? (
+              <PanelShortcutsFloatingDock
+                shortcuts={panelToggleControlProps.shortcuts}
+                activeShortcutId={activePanelShortcutId}
+                inlineDetailsPanelOpen={inlineDetailsPanelOpen}
+              />
+            ) : null}
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}

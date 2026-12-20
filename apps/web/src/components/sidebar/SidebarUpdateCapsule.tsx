@@ -132,7 +132,7 @@ export function SidebarUpdateCapsule({
     <Popover>
       <div
         className={cn(
-          "relative flex h-7 w-7 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none",
+          "relative flex h-8 w-8 shrink-0 items-center justify-end rounded-(--control-radius) bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none",
           restartSeconds === null
             ? "@min-[5rem]/sidebar-update:w-full"
             : "@min-[12rem]/sidebar-update:w-full",
@@ -147,7 +147,7 @@ export function SidebarUpdateCapsule({
               aria-label={
                 view.slow ? `${view.label} ${view.slow.status} ${view.slow.elapsed}` : view.label
               }
-              className="absolute inset-0 cursor-pointer rounded-full outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+              className="absolute inset-0 cursor-pointer rounded-(--control-radius) outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
             />
           }
         />
@@ -176,13 +176,13 @@ export function SidebarUpdateCapsule({
         ) : null}
         <span
           className={cn(
-            "pointer-events-none relative grid size-7 shrink-0 place-items-center",
+            "pointer-events-none relative grid size-8 shrink-0 place-items-center",
             view.action !== null &&
               (restartSeconds === null
                 ? "@min-[5rem]/sidebar-update:hidden"
                 : "@min-[12rem]/sidebar-update:hidden"),
             restartSeconds !== null &&
-              "rounded-full text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
+              "rounded-(--control-radius) text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
           )}
         >
           {restartSeconds !== null ? m(msg`${{ seconds: restartSeconds }}s`) : icon}

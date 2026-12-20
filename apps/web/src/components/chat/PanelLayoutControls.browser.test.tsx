@@ -8,10 +8,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "../../lib/workspaceFocus";
+import { ChatCanvasContext } from "./ChatCanvasContext";
 import {
   CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY,
   PanelLayoutControls,
   type PanelLayoutControlsProps,
+  type PanelShortcutAction,
+  PanelShortcutsFloatingDock,
   type PanelShortcutId,
 } from "./PanelLayoutControls";
 
@@ -74,17 +77,11 @@ function defaultShortcuts(overrides: { onClick?: (name: string) => void } = {}) 
   ]);
 }
 
-/** A chat header's container so the pinned tools answer its container queries. */
-function chatHeaderContainer(width: string): HTMLDivElement {
+/** A chat column container so the floating dock and compact header fallback answer its container queries. */
+function chatColumnContainer(width: string, height = "24rem"): HTMLDivElement {
   const container = document.createElement("div");
-  container.className = "@container/chat-header";
-  Object.assign(container.style, {
-    display: "flex",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    width,
-    height: "52px",
-  });
+  container.className = "@container/chat-column relative";
+  Object.assign(container.style, { width, height });
   return container;
 }
 
@@ -109,19 +106,14 @@ function prepareTest(): Disposable {
   };
 }
 
-describe("chat header panel shortcuts", () => {
+describe("panel shortcuts floating dock and header controls", () => {
   it("pins browser, terminal and side chat as one-click tools by default", async () => {
     using _prepare = prepareTest();
     const clicked: string[] = [];
     const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
-    await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({ shortcuts })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
-      />,
-      { container: chatHeaderContainer("40rem") },
-    );
+    await using screen = await render(<PanelShortcutsFloatingDock shortcuts={shortcuts} />, {
+      container: chatColumnContainer("40rem"),
+    });
 
     await expect.element(screen.getByRole("button", { name: "Browser" })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Terminal" })).toBeVisible();
@@ -136,14 +128,9 @@ describe("chat header panel shortcuts", () => {
     using _prepare = prepareTest();
     const clicked: string[] = [];
     const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
-    await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({ shortcuts })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
-      />,
-      { container: chatHeaderContainer("40rem") },
-    );
+    await using screen = await render(<PanelShortcutsFloatingDock shortcuts={shortcuts} />, {
+      container: chatColumnContainer("40rem"),
+    });
 
     const trigger = screen.getByRole("button", { name: "More panel tools" });
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
@@ -175,14 +162,9 @@ describe("chat header panel shortcuts", () => {
     using _prepare = prepareTest();
     const clicked: string[] = [];
     const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
-    await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({ shortcuts })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
-      />,
-      { container: chatHeaderContainer("40rem") },
-    );
+    await using screen = await render(<PanelShortcutsFloatingDock shortcuts={shortcuts} />, {
+      container: chatColumnContainer("40rem"),
+    });
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
     const menu = page.getByRole("menu").element();
@@ -204,12 +186,10 @@ describe("chat header panel shortcuts", () => {
   it("pins and unpins tools from the menu and remembers the choice", async () => {
     using _prepare = prepareTest();
     await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({ shortcuts: defaultShortcuts() })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
-      />,
-      { container: chatHeaderContainer("40rem") },
+      <PanelShortcutsFloatingDock shortcuts={defaultShortcuts()} />,
+      {
+        container: chatColumnContainer("40rem"),
+      },
     );
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
@@ -225,48 +205,21 @@ describe("chat header panel shortcuts", () => {
     await expect.element(screen.getByRole("button", { name: "Files" })).toBeVisible();
   });
 
-  it("keeps a pinned tool out of the header when the session does not offer it", async () => {
+  it("keeps a pinned tool out of the dock when the session does not offer it", async () => {
     using _prepare = prepareTest();
     localStorage.setItem(
       CHAT_HEADER_PINNED_SHORTCUTS_STORAGE_KEY,
       JSON.stringify(["browser", "side-chat"]),
     );
     await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({
-          shortcuts: shortcutsFixture([{ id: "browser", label: "Browser", shortcut: "B" }]),
-        })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
+      <PanelShortcutsFloatingDock
+        shortcuts={shortcutsFixture([{ id: "browser", label: "Browser", shortcut: "B" }])}
       />,
-      { container: chatHeaderContainer("40rem") },
+      { container: chatColumnContainer("40rem") },
     );
 
     await expect.element(screen.getByRole("button", { name: "Browser" })).toBeVisible();
     expect(readPinnedShortcuts()).toEqual(["browser", "side-chat"]);
-  });
-
-  it("drops the inline tools on a very narrow header but keeps the menu", async () => {
-    using _prepare = prepareTest();
-    await using screen = await render(
-      <PanelLayoutControls
-        {...baseProps({ shortcuts: defaultShortcuts() })}
-        showRightPanelControl={false}
-        showTerminalControl={false}
-      />,
-      { container: chatHeaderContainer("20rem") },
-    );
-
-    // The buttons stay mounted for the wider layout; the container query hides them here.
-    const browser = screen.container.querySelector<HTMLElement>('[data-panel-shortcut="browser"]');
-    const terminal = screen.container.querySelector<HTMLElement>(
-      '[data-panel-shortcut="terminal"]',
-    );
-    expect(browser).not.toBeNull();
-    expect(terminal).not.toBeNull();
-    expect(getComputedStyle(browser!.parentElement!).display).toBe("none");
-    expect(getComputedStyle(terminal!.parentElement!).display).toBe("none");
-    await expect.element(screen.getByRole("button", { name: "More panel tools" })).toBeVisible();
   });
 
   it("keeps the split panel's top bar free of chat shortcuts", async () => {
@@ -285,6 +238,162 @@ describe("chat header panel shortcuts", () => {
       .element(screen.getByRole("button", { name: "More panel tools" }))
       .not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Browser" })).not.toBeInTheDocument();
+  });
+
+  it("floats pinned panel tools on the right edge on wide columns and keeps only split controls in the header", async () => {
+    using _prepare = prepareTest();
+    const clicked: string[] = [];
+    const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
+
+    await using screen = await render(
+      <div>
+        <div className="flex justify-end">
+          <PanelLayoutControls
+            {...baseProps({ shortcuts, rightPanelOpen: true })}
+            showTerminalControl={false}
+          />
+        </div>
+        <PanelShortcutsFloatingDock shortcuts={shortcuts} activeShortcutId="browser" />
+      </div>,
+      { container: chatColumnContainer("40rem") },
+    );
+
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]");
+    expect(dock).not.toBeNull();
+    expect(getComputedStyle(dock!).display).toBe("flex");
+    await expect.element(screen.getByRole("button", { name: "Toggle right panel" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Toggle thread details panel" }))
+      .toBeVisible();
+
+    const browser = screen.getByRole("button", { name: "Browser" });
+    await expect.element(browser).toBeVisible();
+    await expect.element(browser).toHaveAttribute("aria-current", "true");
+    await browser.click();
+    expect(clicked).toEqual(["browser"]);
+
+    // Compact header overflow stays hidden while the wide floating dock is visible.
+    const headerControls = screen.container.querySelector<HTMLElement>(
+      "[data-panel-layout-controls]",
+    );
+    const compactTrigger = headerControls?.querySelector<HTMLElement>(
+      'button[aria-label="More panel tools"]',
+    );
+    expect(compactTrigger).not.toBeNull();
+    expect(getComputedStyle(compactTrigger!.parentElement!).display).toBe("none");
+  });
+
+  it("falls back to the compact header overflow menu when the chat column is narrow", async () => {
+    using _prepare = prepareTest();
+    const shortcuts = defaultShortcuts();
+
+    await using screen = await render(
+      <div>
+        <div className="flex justify-end">
+          <PanelLayoutControls {...baseProps({ shortcuts })} showTerminalControl={false} />
+        </div>
+        <PanelShortcutsFloatingDock shortcuts={shortcuts} />
+      </div>,
+      { container: chatColumnContainer("22rem") },
+    );
+
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]");
+    expect(dock).not.toBeNull();
+    expect(getComputedStyle(dock!).display).toBe("none");
+
+    const headerControls = screen.container.querySelector<HTMLElement>(
+      "[data-panel-layout-controls]",
+    );
+    const compactTrigger = headerControls?.querySelector<HTMLElement>(
+      'button[aria-label="More panel tools"]',
+    );
+    expect(compactTrigger).not.toBeNull();
+    expect(getComputedStyle(compactTrigger!.parentElement!).display).toBe("flex");
+  });
+
+  it("tracks late-mounted and resizing inline details cards along the right edge before shifting left", async () => {
+    using _prepare = prepareTest();
+    const shortcuts = defaultShortcuts();
+
+    function Harness({
+      detailsHeight,
+      detailsTop = 12,
+      activeShortcuts = shortcuts,
+    }: {
+      readonly detailsHeight: number | null;
+      readonly detailsTop?: number;
+      readonly activeShortcuts?: readonly PanelShortcutAction[];
+    }) {
+      const detailsPlacement = {
+        x: 608,
+        right: 12,
+        width: 280,
+        y: detailsTop,
+        height: 600 - detailsTop - 12,
+      } as const;
+      const canvasContextValue = {
+        container: { width: 900, height: 600 },
+        lane: { padding: 48, minChatWidth: 640 },
+        layout: {} as never,
+        previewKey: null,
+        measureDetailsCard: vi.fn(),
+        detailsCardTopInset: detailsTop - 12,
+        preferredDetailsCard: detailsPlacement,
+        detailsCardPlacement: detailsPlacement,
+      };
+      return (
+        <ChatCanvasContext value={canvasContextValue}>
+          <div data-chat-canvas className="relative" style={{ width: "900px", height: "600px" }}>
+            <PanelShortcutsFloatingDock shortcuts={activeShortcuts} inlineDetailsPanelOpen />
+            {detailsHeight !== null ? (
+              <aside
+                data-thread-details-panel="inline"
+                style={{
+                  position: "absolute",
+                  top: `${detailsTop}px`,
+                  right: "12px",
+                  width: "280px",
+                  height: `${detailsHeight}px`,
+                }}
+              />
+            ) : null}
+          </div>
+        </ChatCanvasContext>
+      );
+    }
+
+    await using screen = await render(<Harness detailsHeight={null} activeShortcuts={[]} />, {
+      container: chatColumnContainer("900px", "600px"),
+    });
+
+    // Populate shortcuts and mount the inline details card after the initial empty render.
+    await screen.rerender(<Harness detailsHeight={260} activeShortcuts={shortcuts} />);
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-shortcuts-dock]")!;
+    await vi.waitFor(() => {
+      expect(Number.parseInt(dock.style.top, 10)).toBeGreaterThanOrEqual(284);
+      expect(dock.style.right).toBe("");
+    });
+
+    // Shifting detailsPlacement.y down (e.g. opening Cmd+F thread find) pushes the dock down too.
+    await screen.rerender(<Harness detailsHeight={260} detailsTop={56} />);
+    await vi.waitFor(() => {
+      expect(Number.parseInt(dock.style.top, 10)).toBeGreaterThanOrEqual(328);
+      expect(dock.style.right).toBe("");
+    });
+
+    // Expanding the details card keeps pushing the dock cleanly below it along the right edge.
+    await screen.rerender(<Harness detailsHeight={350} detailsTop={12} />);
+    await vi.waitFor(() => {
+      expect(Number.parseInt(dock.style.top, 10)).toBeGreaterThanOrEqual(374);
+      expect(dock.style.right).toBe("");
+    });
+
+    // When the details card fills the canvas height, the dock shifts left of the card.
+    await screen.rerender(<Harness detailsHeight={540} detailsTop={12} />);
+    await vi.waitFor(() => {
+      expect(dock.style.top).toBe("");
+      expect(dock.style.right).toBe("304px");
+    });
   });
 });
 

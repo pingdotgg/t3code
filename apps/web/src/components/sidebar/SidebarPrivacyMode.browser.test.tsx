@@ -10,7 +10,7 @@ import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { isPrivacyModeEnabled, setPrivacyModeEnabled } from "../../privacy/privacyMode";
 import { ProjectLabel } from "../ProjectLabel";
 import { SidebarChromeFooter } from "./SidebarChrome";
-import { SIDEBAR_PREFERENCES_KEY } from "./sidebarPreferences";
+import { computeVisibleSidebarShortcutCount, SIDEBAR_PREFERENCES_KEY } from "./sidebarPreferences";
 import { SidebarProvider } from "../ui/sidebar";
 
 vi.mock("../../state/environments", async (original) => ({
@@ -26,11 +26,11 @@ vi.mock("./SidebarUpdatePill", () => ({
   SidebarUpdatePill: () => null,
 }));
 
-async function renderFooter() {
+async function renderFooter(widthClassName = "w-64") {
   return render(
     <AppAtomRegistryProvider>
       <SidebarProvider>
-        <div className="w-64">
+        <div className={widthClassName}>
           <SidebarChromeFooter />
         </div>
       </SidebarProvider>
@@ -44,8 +44,8 @@ function cleanup() {
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 }
 
-/** Opens the ellipsis menu from the keyboard, as a keyboard-only user would. */
-async function openShortcutsMenu(name = "Sidebar shortcuts", item = "Settings") {
+/** Opens the overflow ellipsis menu from the keyboard, as a keyboard-only user would. */
+async function openShortcutsMenu(name = "Sidebar shortcuts", item = "Archived") {
   const trigger = page.getByRole("button", { name });
   trigger.element().focus();
   await userEvent.keyboard("{ArrowDown}");
@@ -57,29 +57,65 @@ async function closeMenu() {
   await userEvent.keyboard("{Escape}");
 }
 
-it("omits privacy mode from the shortcuts menu and shows an active exit icon when enabled", async () => {
+it("shows every shortcut directly when they fit, overflows excess shortcuts into the menu, and keeps privacy mode out of it", async () => {
   using _cleanup = { [Symbol.dispose]: cleanup };
-  await using screen = await renderFooter();
+  // Wide footer: every available shortcut renders directly with no ellipsis button.
+  await using wideScreen = await renderFooter("w-64");
+  for (const name of ["Settings", "Pull requests", "Requirements board", "Usage", "Archived"]) {
+    await expect.element(wideScreen.getByRole("button", { name })).toBeVisible();
+  }
+  expect(wideScreen.container.querySelector('button[aria-label="Sidebar shortcuts"]')).toBeNull();
+  expect(
+    wideScreen.container.querySelector('button[aria-label="Turn off privacy mode"]'),
+  ).toBeNull();
 
-  // Off by default: no standalone eye button and no entry inside the shortcuts menu.
+  // Turning privacy mode on mounts the active exit icon and exiting keeps focus in the footer.
+  await act(() => setPrivacyModeEnabled(true));
+  const wideExit = wideScreen.getByRole("button", { name: "Turn off privacy mode" });
+  await expect.element(wideExit).toBeVisible();
+  await expect.element(wideExit).toHaveAttribute("aria-pressed", "true");
+  expect(document.documentElement.dataset.privacyMode).toBe("on");
+
+  await wideExit.click();
+  expect(
+    wideScreen.container.querySelector('button[aria-label="Turn off privacy mode"]'),
+  ).toBeNull();
+  expect(document.documentElement.dataset.privacyMode).toBeUndefined();
+  await expect.element(wideScreen.getByRole("button", { name: "Settings" })).toHaveFocus();
+});
+
+it("overflows shortcuts into the ellipsis menu on narrow sidebars and returns privacy exit focus there", async () => {
+  using _cleanup = { [Symbol.dispose]: cleanup };
+  await using screen = await renderFooter("w-36");
+
+  // Off by default: no standalone eye button and no entry inside the overflow shortcuts menu.
   expect(screen.container.querySelector('button[aria-label="Turn off privacy mode"]')).toBeNull();
   const trigger = await openShortcutsMenu();
   expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
   await closeMenu();
 
-  // Turning privacy mode on (e.g. via the command palette) mounts the active exit icon.
   await act(() => setPrivacyModeEnabled(true));
   const active = screen.getByRole("button", { name: "Turn off privacy mode" });
   await expect.element(active).toBeVisible();
-  await expect.element(active).toHaveAttribute("aria-pressed", "true");
-  // The CSS mask keys off the root attribute, not React state.
-  expect(document.documentElement.dataset.privacyMode).toBe("on");
-
-  // Exiting from the icon removes it and returns focus to the shortcuts menu trigger.
   await active.click();
   expect(screen.container.querySelector('button[aria-label="Turn off privacy mode"]')).toBeNull();
-  expect(document.documentElement.dataset.privacyMode).toBeUndefined();
   await expect.element(trigger).toHaveFocus();
+});
+
+it("computes sidebar shortcut overflow accurately at default and scaled interface font sizes", () => {
+  expect(computeVisibleSidebarShortcutCount({ totalCount: 5, availableWidth: 176 })).toBe(5);
+  expect(computeVisibleSidebarShortcutCount({ totalCount: 5, availableWidth: 175 })).toBe(3);
+  expect(computeVisibleSidebarShortcutCount({ totalCount: 5, availableWidth: 60 })).toBe(0);
+  expect(computeVisibleSidebarShortcutCount({ totalCount: 5, availableWidth: 0 })).toBe(0);
+  // At 20px root font size (40px slots, 5px gaps), 5 icons need 220px and must overflow at 204px.
+  expect(
+    computeVisibleSidebarShortcutCount({
+      totalCount: 5,
+      availableWidth: 204,
+      slotWidth: 40,
+      gap: 5,
+    }),
+  ).toBe(3);
 });
 
 it("localizes the accessible exit label when privacy mode is active", async () => {

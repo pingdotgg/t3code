@@ -331,7 +331,7 @@ function ManualUpdateNotice({
           render={
             <Button
               variant="warning-outline"
-              size="icon-sm-pill"
+              size="icon-sm"
               aria-label={gt`Manual update required`}
             />
           }
@@ -656,7 +656,9 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
             : { status: "waiting" };
       control = (
         <div
+          key="capsule"
           data-sidebar-update=""
+          data-sidebar-update-capsule=""
           className="@container/sidebar-update ml-auto flex min-w-8 flex-1"
         >
           <SidebarUpdateCapsule
@@ -746,7 +748,11 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
       );
 
       control = (
-        <div data-sidebar-update="" className="ml-auto shrink-0">
+        <div
+          key="button"
+          data-sidebar-update=""
+          className="ml-auto shrink-0 [[data-sidebar-update]+&]:ml-0"
+        >
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}
