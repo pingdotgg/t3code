@@ -209,13 +209,13 @@ export function RequirementsPage() {
   }, [redirect, redirectSearch]);
   if (redirectsToBot) {
     return (
-      <SidebarInset className="flex h-dvh items-center justify-center overflow-hidden">
+      <SidebarInset className="flex h-(--app-viewport-height) items-center justify-center overflow-hidden">
         <Spinner />
       </SidebarInset>
     );
   }
   return environmentId ? (
-    <SidebarInset className="h-dvh overflow-hidden">
+    <SidebarInset className="h-(--app-viewport-height) overflow-hidden">
       <RequirementBoard
         environmentId={environmentId}
         search={search}
@@ -227,7 +227,7 @@ export function RequirementsPage() {
       />
     </SidebarInset>
   ) : (
-    <SidebarInset className="flex h-dvh overflow-hidden">
+    <SidebarInset className="flex h-(--app-viewport-height) overflow-hidden">
       <Empty size="compact">
         <EmptyHeader>
           <EmptyMedia variant="icon">

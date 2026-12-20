@@ -128,7 +128,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
   --workspace-topbar-height: 52px;
-  --workspace-controls-top: 0px;
+  --workspace-controls-top: max(env(safe-area-inset-top), 0px);
+  --app-viewport-height: calc(100dvh - max(env(safe-area-inset-top), 0px));
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
   /* Center the 1rem trigger glyph on the sidebar's 1.5rem icon column (Search and footer). */
@@ -1937,7 +1938,7 @@ body {
 
 html,
 body {
-  min-height: calc(100svh + env(safe-area-inset-top));
+  min-height: 100svh;
   overscroll-behavior: none;
 }
 
