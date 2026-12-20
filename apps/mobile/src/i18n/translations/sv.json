@@ -12363,10 +12363,10 @@
   "ce40c21be0818962": "Kopierar spårnings-id:t",
   "c084c4ddc415080e": ["Kopiera spårnings-id ", ["traceId"]],
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     "Skapa en parkopplingskod på ",
     ["environment"],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    ", i dess Inställningar → Delning och åtkomst eller med `mn auth pairing create`, och ange den här."
   ],
   "5aecefdf7630f733": "Tryck för att skanna",
   "230a7de3117292db": "Eller använd det hanterade reläet",

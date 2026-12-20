@@ -24,9 +24,9 @@
   "d53a7074ae423b9b": "本次启动 mncode 将使用 Windows 后端，并在下次启动应用时重试 WSL。",
   "1d2cdba7f33a334f": "WSL 后端无法启动",
   "6d213dec810a3789": "正在回退到 Windows 后端，以便打开 mncode。修复 WSL 发行版后，请在“设置 > 共享与访问”中重新启用 WSL 后端。",
-  "79527743bf9d359a": "另一个 mncode 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 mncode 主目录。然后重新打开 mncode。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
-  "82118468cea9cd50": [
-    "另一个 mncode 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `t3 update`。如果旧版启动器无法更新，请运行 `t3 service uninstall`，并可使用当前 CLI 运行 `t3 service install` 重新安装。如果 `t3` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中传入 `",
+  "d96f89ee0f97e87c": "另一个 mncode 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `mn update`。如果旧版启动器无法更新，请运行 `mn service uninstall`，并可使用当前 CLI 运行 `mn service install` 重新安装。如果 `mn` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中通过 `--base-dir` 指定该服务的 mncode 主目录。然后重新打开 mncode。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。",
+  "2adca8f75ff0e731": [
+    "另一个 mncode 服务器（例如后台服务）正在使用此数据目录，或此目录已配置旧版后台服务。请停止该服务器，或尝试 `mn update`。如果旧版启动器无法更新，请运行 `mn service uninstall`，并可使用当前 CLI 运行 `mn service install` 重新安装。如果 `mn` 缺失或过旧，请使用 `npx t3@latest`，并在每条命令中传入 `",
     ["flag"],
     "`。然后重新打开 mncode。你也可以设置单独的 T3CODE_HOME，并与正在运行的服务器配对。"
   ],
@@ -50,8 +50,8 @@
     ["command"],
     "` 停止它，然后重新打开 mncode。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
   ],
-  "d23a4429ed01dd93": [
-    "另一个 mncode 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 mncode 主目录（PID ",
+  "a0323fc11a1bdebc": [
+    "另一个 mncode 服务器（例如 `mn serve`，或通过 SSH 启动的服务器）正在使用此 mncode 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],
@@ -59,8 +59,8 @@
     ["version"],
     "）。如果是另一台机器上的 mncode 应用通过 SSH 启动了它，该应用会重新启动它：请在那里移除或断开该 SSH 环境，或退出该应用。然后停止该服务器，并重新打开 mncode。你也可以设置单独的 T3CODE_HOME 并与正在运行的服务器配对。"
   ],
-  "f31e8448432229f1": [
-    "另一个 mncode 服务器（例如 `t3 serve`，或通过 SSH 启动的服务器）正在使用此 mncode 主目录（PID ",
+  "3dbf02c9772a4ebd": [
+    "另一个 mncode 服务器（例如 `mn serve`，或通过 SSH 启动的服务器）正在使用此 mncode 主目录（PID ",
     ["pid"],
     "，端口 ",
     ["port"],

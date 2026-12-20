@@ -685,14 +685,15 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
-T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
-  # A matching host-provided runtime supports platforms such as musl Linux,
-  # where the portable release archive cannot run.
-  exec "$T3_SYSTEM_EXECUTABLE" "$@"
-fi
+for T3_SYSTEM_EXECUTABLE in "$(command -v mn 2>/dev/null || true)" "$(command -v t3 2>/dev/null || true)"; do
+  if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && { [ "$T3_SYSTEM_VERSION" = "mn v$T3_ARCHIVE_VERSION" ] || [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; }; then
+    # A matching host-provided runtime supports platforms such as musl Linux,
+    # where the portable release archive cannot run.
+    exec "$T3_SYSTEM_EXECUTABLE" "$@"
+  fi
+done
 # Self-contained release archive: no Node, npm, or compiler on the remote.
-# Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
+# Unpacked into the pinned-runtime layout so \`mn service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"

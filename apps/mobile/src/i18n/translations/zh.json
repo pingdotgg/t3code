@@ -11431,10 +11431,10 @@
   "ce40c21be0818962": "复制追踪 ID",
   "c084c4ddc415080e": ["复制追踪 ID ", ["traceId"]],
   "5cfe84c84ebab779": ["连接到 ", ["environment"]],
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     "在 ",
     ["environment"],
-    " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
+    " 的设置 → 共享与访问中或使用 `mn auth pairing create` 创建配对码，然后在此输入。"
   ],
   "5aecefdf7630f733": "轻点以扫描",
   "230a7de3117292db": "或使用托管中继",

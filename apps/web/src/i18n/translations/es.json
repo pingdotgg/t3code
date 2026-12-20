@@ -8053,19 +8053,19 @@
   "bc8ab792af1d656f": "Ejecuta en tu equipo:",
   "0ba14e4e920cfa00": "O descarga la app de escritorio",
   "0e79b7a6508a6286": "Después",
-  "363b9991fa23d36b": [
+  "c8a74c98c38d62ff": [
     "Omite la instalación si ya tienes ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     ". Si no se encuentra",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " después de instalarlo, añade a tu PATH la carpeta que indique el instalador."
   ],
@@ -8506,7 +8506,7 @@
   "ec8df24926ead85a": ["Falló la actualización de ", ["serverLabel"]],
   "29a18fcd5f9d57b0": [["serverLabel"], " actualizado"],
   "4b827101f8a6eebf": ["La app de escritorio se reinició con la versión ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconectado con t3@", ["version"], "."],
+  "e60ea5f3d292d744": ["Reconectado con mn@", ["version"], "."],
   "90d7f42565532a9d": "La API del portapapeles no está disponible al copiar el comando de actualización.",
   "a44c52a5872e5f6a": "No se pudo copiar el comando de actualización al portapapeles.",
   "d301890d58e8e79d": "La API del portapapeles no está disponible al copiar el comando de reinicio.",
@@ -8518,19 +8518,19 @@
   ],
   "fcd997c4fbc229c5": "Comando de actualización copiado",
   "8b21f11b7c0996f8": "Comando de reinicio copiado",
-  "9aebed060b7e8b35": [
+  "54bb84bbf1dfbcc7": [
     "Ejecuta `",
     ["command"],
     "` en ",
     ["serverLabel"],
-    " y reinicia t3 con tus opciones habituales."
+    " y reinicia mn con tus opciones habituales."
   ],
-  "966bdcf0e0beaf09": [
-    "Detén t3 en ",
+  "56a61249460785c9": [
+    "Detén mn en ",
     ["serverLabel"],
     " y vuelve a iniciarlo con `",
     ["command"],
-    "` usando el mismo subcomando y las mismas opciones. Esto no actualiza un comando t3 instalado."
+    "` usando el mismo subcomando y las mismas opciones. Esto no actualiza un comando mn instalado."
   ],
   "bb3c0629dd10fa7b": "No se pudo copiar el comando de actualización",
   "218fe49ba13e97fe": [
@@ -10029,8 +10029,8 @@
   "1b97c33e42a717f1": "El entorno del borrador no está disponible para limpiar la transcripción.",
   "1db011556ef33d67": "Se añadió la transcripción original.",
   "6efe47ed9a984825": "Falló la limpieza de la transcripción",
-  "148bdf408bc16284": "El comando t3 no está disponible.",
-  "1fd1fd941607f813": "No se pudo cargar el estado del comando t3.",
+  "039f232677df2484": "El comando mn no está disponible.",
+  "a1cd6eb298233683": "No se pudo cargar el estado del comando mn.",
   "9b0bc9933df21dd0": "El acceso a la red del escritorio no está disponible.",
   "cd762e21e23327b2": "No se pudo cargar el estado de exposición del servidor de escritorio.",
   "fdc822182cb2f080": "No se pudieron cargar los endpoints anunciados del escritorio.",
@@ -10166,13 +10166,13 @@
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
   "e9f4b93c4ec30453": "Código de inicio de sesión",
-  "d53fc597040684e4": [
+  "3872d09d0827e7b1": [
     "Obtén uno en Usar mncode en otra app (MCP), Ajustes → Compartir y acceso, o con",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "mn auth pairing create"
     },
     " en esta máquina."
   ],
@@ -13132,7 +13132,7 @@
   "c246e33dafd359cc": "Añadir",
   "6e9c8c936d00accd": "Solicitud de autorización",
   "574d77de110f6229": "Este enlace de conexión está incompleto",
-  "44a4ac4b96c80f53": "Al enlace le falta su solicitud de autorización. Vuelve a ejecutar `t3 connect` en tu terminal y abre la URL que se acaba de imprimir.",
+  "db7ccb6462601a71": "Al enlace le falta su solicitud de autorización. Vuelve a ejecutar `mn connect` en tu terminal y abre la URL que se acaba de imprimir.",
   "07f8d431b51259fc": "Autorización del navegador",
   "4875506ed308b0d1": "Conectando tu terminal",
   "6084be29b65f4722": "Redirigiendo para autorizar OpenConnect para tu CLI…",
@@ -14836,7 +14836,7 @@
     "en esta terminal."
   ],
   "9d9b9624c7bd95df": "Otras carpetas",
-  "cf0f6af764c149e2": [
+  "c7f774677a1bd143": [
     "Añadido a ",
     {
       "i": 1,
@@ -14847,16 +14847,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     "."
   ],
-  "aa11fcec9c893353": [
+  "55e91c2dc2e5eed9": [
     "Usa ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " desde cualquier terminal. Añade una línea a",
     " ",
@@ -17250,10 +17250,10 @@
   "5cfe84c84ebab779": ["Conectar con ", ["environment"]],
   "92d06a062c5b5236": "Añadir entorno",
   "57523972fdd8efe5": "Vuelve a emparejar esta máquina con otra dirección, como su nombre de Tailscale. Se une a las rutas existentes en lugar de añadir una segunda máquina.",
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     "Crea un código de emparejamiento en ",
     ["environment"],
-    ", en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí."
+    ", en sus Ajustes → Compartir y acceso o con `mn auth pairing create`, e introdúcelo aquí."
   ],
   "b8202934a70c3f04": "Empareja otro entorno con este cliente.",
   "6376c778fad07067": "Introduce un host de backend y un código de emparejamiento.",
@@ -17891,16 +17891,16 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "No se pudo instalar t3",
-  "53d25c6a8148e181": "No se pudo quitar t3",
-  "c5e4d388ae5d901d": "No se pudo añadir t3 al PATH",
-  "0cc61951e16d9d0e": [
-    "Otro t3 en ",
+  "58ee71f99fae7ae3": "No se pudo instalar mn",
+  "e57d235973320574": "No se pudo quitar mn",
+  "5b4fc2498f9667aa": "No se pudo añadir mn al PATH",
+  "00bdc6245073adbf": [
+    "Otro mn en ",
     ["path"],
     " se ejecuta primero en una terminal nueva. Quítalo para usar el de mncode."
   ],
-  "f1a78ae0c6c6f842": [
-    "Ejecuta la CLI de mncode como `t3` desde cualquier terminal en WSL (",
+  "9136a6746261b6ca": [
+    "Ejecuta la CLI de mncode como `mn` desde cualquier terminal en WSL (",
     ["distro"],
     ")."
   ],
@@ -17911,14 +17911,14 @@
     ["path"],
     ". Abre una terminal de WSL nueva para usarlo."
   ],
-  "b5de56eab5cea1d8": [
+  "60cc3e8e2b6f3917": [
     "Instalado en WSL (",
     ["distro"],
     ") en ",
     ["path"],
-    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t3`."
+    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `mn`."
   ],
-  "57d1e00825b488bd": "Ejecuta la CLI de mncode como `t3` desde cualquier terminal.",
+  "8a6edc9fc7b48ae4": "Ejecuta la CLI de mncode como `mn` desde cualquier terminal.",
   "497204e7b2dfae2d": ["Instalado en ", ["path"], ". Abre una terminal nueva para usarlo."],
   "08a21c563e58a6e1": [
     "Instalado en ",
@@ -17928,13 +17928,13 @@
     ". Abre una terminal nueva para usarlo."
   ],
   "0f4950bf5da43e32": ["Instalado en ", ["path"], ", que aún no está en tu PATH."],
-  "06d1d1d6663b2bf2": [
+  "2fd5faa643b7a67d": [
     "Instalado en ",
     ["path"],
-    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t3`."
+    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `mn`."
   ],
-  "9fcba6ab75be131d": "Quitar",
-  "5a7141d30e272792": "Instalar",
+  "179eb87a664faa88": "Quitar",
+  "ebb86622a119cb9c": "Instalar",
   "73076e4b1abe7154": "Modelo de OpenRouter",
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "d6a83a50104ff552": "No se pudo guardar este cambio. Comprueba tu conexión y vuelve a intentarlo.",
@@ -19729,7 +19729,7 @@
     ["target"],
     " con acceso total, así que obtiene el código de emparejamiento. No hay que pegar ningún código."
   ],
-  "d7417ba9f3a49bf5": "Desde Compartir y acceso allí, o t3 pair",
+  "f9ae95236b1bf0d7": "Desde Compartir y acceso allí, o mn pair",
   "6cb06b0b48367329": ["Vincular también ", ["target"], " de vuelta a ", ["source"]],
   "0af6c0790a164197": [
     "Los agentes de ",
@@ -20900,8 +20900,8 @@
   "9a6cce72a8ab8efe": "OpenConnect está activado, pero otros dispositivos no pueden llegar a este entorno.",
   "93bd20f6adbe1eb1": "OpenConnect está activado. Aún no se ha comprobado la accesibilidad.",
   "6258f445341b5006": "OpenConnect no está sincronizado. Este entorno solo está vinculado para publicar la actividad de agentes, así que otros dispositivos no pueden conectarse. Activa OpenConnect para repararlo.",
-  "ffdff97aced3efa4": "Este entorno se quitó de OpenConnect. Ejecuta `t3 connect link` en el host para volver a vincularlo.",
-  "c5c3ae0cea944007": "Ejecuta `t3 connect link` en el host y después reinicia mncode allí.",
+  "f79849df15cdffea": "Este entorno se quitó de OpenConnect. Ejecuta `mn connect link` en el host para volver a vincularlo.",
+  "1b066c5327644289": "Ejecuta `mn connect link` en el host y después reinicia mncode allí.",
   "6e2e0ba1e1976ebf": "Inicia sesión para enviar la actividad a las notificaciones móviles y a las Actividades en directo.",
   "2b6e798036f18b77": "Envía la actividad a las notificaciones móviles y a las Actividades en directo sin OpenConnect.",
   "d7034d415686736e": "Publicar la actividad de agentes en los clientes móviles",
@@ -24162,7 +24162,7 @@
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
-  "88a0f175a2ee5030": "beta compartir invitado invitar enlace compañero ver t3 connect túnel",
+  "9beb9df6969209b4": "beta compartir invitado invitar enlace compañero ver mn connect t3 túnel",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
   "ab8f35e31aabf233": "beta compactar compactación contexto ventana de contexto resumir pausa codex claude pi opencode",
@@ -24236,8 +24236,8 @@
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",
   "44d8a71d6a8af6ff": "canal de versiones estable latest nightly preliminar",
-  "57e546f4a6e5972e": "Comando t3",
-  "53950e7deed2d40e": "cli terminal shell ruta instalar línea de comandos",
+  "e5accaa201a33bf8": "Comando mn",
+  "f270d7d47aec9571": "cli terminal shell ruta instalar línea de comandos t3",
   "91b2507cf21becbe": "App móvil",
   "9fd00997254ee3c0": "teléfono tableta iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Página de bienvenida",
@@ -24326,7 +24326,7 @@
   "c9830652a255727f": "conexiones servidor backend local remoto acceso administrativo permisos ámbito enlaces de emparejamiento código qr clientes autorizados sesiones revocar endpoint",
   "1c1929d5704758d3": "Entornos vinculados",
   "7a08bf5ecf7df3eb": "vincular par otra máquina vps agentes trabajar allí traspaso código de emparejamiento",
-  "e20f0878193be8ee": "añadir emparejar backend host código ssh config agente túnel guardado t3 connect",
+  "9021e818fe6e89b9": "añadir emparejar backend host código ssh config agente túnel guardado mn connect t3",
   "4bfcc5874edbfbc4": "Equilibrio de carga",
   "71d313d6073a3f20": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",
   "27c0cd860622936f": "Compartir pull requests",

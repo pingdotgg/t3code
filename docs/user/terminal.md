@@ -19,7 +19,7 @@ Example for Git Bash on Windows (PowerShell, then fully quit and reopen T3 Code)
 When a command in a terminal on a Linux host opens a web page, such as `gh auth login --web` or a dev server's `--open`:
 
 - **Desktop app on that host**: the page follows **Open links in** (**Settings → Browser**), which picks your default browser (the default) or a new tab in the thread's built-in browser.
-- **Other hosts**, such as a server started with `t3` on a headless or remote machine: the page opens as a new tab in the thread's built-in browser, so you see it on web and mobile.
+- **Other hosts**, such as a server started with `mn` on a headless or remote machine: the page opens as a new tab in the thread's built-in browser, so you see it on web and mobile.
 
 Pages that aren't `http` or `https`, such as local files, open in the host's default browser. T3 Code also prints the URL in the terminal, unless the command hides that output, so you can open it yourself if no page appears.
 

@@ -33,9 +33,9 @@
   "d53a7074ae423b9b": "mncode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "6d213dec810a3789": "Faller tillbaka på Windows-backend så att mncode kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "79527743bf9d359a": "En annan mncode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan mncode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "82118468cea9cd50": [
-    "En annan mncode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `",
+  "d96f89ee0f97e87c": "En annan mncode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `mn update`. Om den äldre startaren inte kan uppdatera kör du `mn service uninstall` och installerar eventuellt om med `mn service install` från ett aktuellt CLI. Använd `npx t3@latest` om `mn` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan mncode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
+  "2adca8f75ff0e731": [
+    "En annan mncode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `mn update`. Om den äldre startaren inte kan uppdatera kör du `mn service uninstall` och installerar eventuellt om med `mn service install` från ett aktuellt CLI. Använd `npx t3@latest` om `mn` saknas eller är inaktuellt, och skicka med `",
     ["flag"],
     "` till varje kommando. Öppna sedan mncode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
@@ -59,8 +59,8 @@
     ["command"],
     "` och öppna mncode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "d23a4429ed01dd93": [
-    "En annan mncode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "a0323fc11a1bdebc": [
+    "En annan mncode-server (till exempel `mn serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -68,8 +68,8 @@
     ["version"],
     "). Om en mncode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna mncode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "f31e8448432229f1": [
-    "En annan mncode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "3dbf02c9772a4ebd": [
+    "En annan mncode-server (till exempel `mn serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],

@@ -176,7 +176,7 @@ export function useServerUpdate() {
         description:
           selfUpdate === "desktop-managed"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+            : m(msg`Reconnected on mn@${{ version: result.value.targetVersion }}.`),
       });
     }
     return { status: "updated" };
@@ -318,8 +318,8 @@ export function ServerUpdateAction({
         type: "success",
         title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
         description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
-          : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart mn with your usual options.`
+          : gt`Stop mn on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed mn command.`,
       });
     },
     onError: (error) => {
@@ -471,7 +471,7 @@ export function OutdatedServerUpdateAction({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
       ...(switchedOn
-        ? { description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`) }
+        ? { description: m(msg`Reconnected on mn@${{ version: result.value.targetVersion }}.`) }
         : {}),
     });
   };

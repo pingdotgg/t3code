@@ -309,7 +309,7 @@ describe("t3 pair", () => {
           readonly scopes: ReadonlyArray<string>;
         }>;
         assert.equal(credentials.length, 1);
-        assert.equal(credentials[0]?.label, "t3 pair");
+        assert.equal(credentials[0]?.label, "mn pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
       }),
     ).pipe(
@@ -519,7 +519,7 @@ describe("t3 pair", () => {
               "https://raw.githubusercontent.com/mneves75/mncode/main/scripts/install.sh",
             );
             assert.include(message, "T3CODE_VERSION=0.1.17-pr.16076.71");
-            assert.include(message, "~/.local/bin/t3 pair --base-dir");
+            assert.include(message, "~/.local/bin/mn pair --base-dir");
             assert.notInclude(message, "npx t3@0.1.17-pr.16076.71");
           }
         }),

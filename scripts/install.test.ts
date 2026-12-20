@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-/** The launcher install.sh, `t3 install`, and `t3 update` write; exec by absolute path. */
+/** The launcher install.sh, `mn install`, and `mn update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
@@ -203,7 +203,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   });
 });
 
-/** Runs an installer for a version that is already unpacked, so only the t3 command step runs. */
+/** Runs an installer for a version that is already unpacked, so only the mn command step runs. */
 async function installOver(input: {
   readonly script: "install.sh" | "install.ps1";
   readonly home: string;
@@ -237,19 +237,19 @@ async function installOver(input: {
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 command", () => {
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh mn command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
-      const link = NodePath.join(binDir, "t3");
+      const link = NodePath.join(binDir, "mn");
       await NodeFSP.mkdir(binDir, { recursive: true });
 
       await NodeFSP.writeFile(link, "#!/bin/sh\necho mine\n");
       const foreign = await installOver({ script: "install.sh", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain(`another t3 is already at ${link}`);
+      expect(foreign.output).toContain(`another mn is already at ${link}`);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
       // Not even from inside the versions folder, where `.` would resolve into it.
       const fromVersions = await installOver({
@@ -307,7 +307,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
 
-      // Its folder on PATH with a trailing slash is still this t3, not another one.
+      // Its folder on PATH with a trailing slash is still this mn, not another one.
       const slashed = await installOver({
         script: "install.sh",
         home,
@@ -315,7 +315,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         env: { HOME: root, PATH: `${binDir}/:/usr/bin:/bin` },
       });
       expect(slashed.code, slashed.output).toBe(0);
-      expect(slashed.output).toContain("Run t3 to use mncode here");
+      expect(slashed.output).toContain("Run mn to use mncode here");
 
       // A relative folder is made absolute, so the PATH command never follows the working directory.
       const relative = await installOver({
@@ -347,7 +347,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3")),
       );
 
-      // Fresh install when t3 is missing while an owned mncode alias symlink points through a symlinked home to an existing version directory must not hit unbound real_versions_dir under set -u.
+      // Fresh install when mn is missing while an owned mncode alias symlink points through a symlinked home to an existing version directory must not hit unbound real_versions_dir under set -u.
       const existingVersionTarget = NodePath.join(home, "runtime/versions/1.2.3/t3");
       await NodeFSP.writeFile(existingVersionTarget, "#!/bin/sh\n", { mode: 0o755 });
       const freshAliasDir = NodePath.join(root, "fresh-alias-bin");
@@ -362,13 +362,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         binDir: freshAliasDir,
       });
       expect(freshWithAlias.code, freshWithAlias.output).toBe(0);
-      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "t3"), "utf8")).toBe(
+      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mn"), "utf8")).toBe(
         launcherScript(existingVersionTarget),
       );
       expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mncode"), "utf8")).toBe(
         launcherScript(existingVersionTarget),
       );
-      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "mn"), "utf8")).toBe(
+      expect(await NodeFSP.readFile(NodePath.join(freshAliasDir, "t3"), "utf8")).toBe(
         launcherScript(existingVersionTarget),
       );
     } finally {
@@ -377,21 +377,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
-  it("replaces only its own t3.cmd, also in non-ASCII and bracketed paths", async () => {
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 mn command", () => {
+  it("replaces only its own mn.cmd, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
     try {
       // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
       const home = NodePath.join(root, "José", ".t3");
       const binDir = NodePath.join(root, "bin[t3]");
-      const shim = NodePath.join(binDir, "t3.cmd");
+      const shim = NodePath.join(binDir, "mn.cmd");
       await NodeFSP.mkdir(binDir, { recursive: true });
 
       const desktopShim = '@echo off\r\n"C:\\Program Files\\T3 Code\\T3 Code.exe" "x" %*\r\n';
       await NodeFSP.writeFile(shim, desktopShim);
       const foreign = await installOver({ script: "install.ps1", home, binDir });
       expect(foreign.code).not.toBe(0);
-      expect(foreign.output).toContain("another t3 is already at");
+      expect(foreign.output).toContain("another mn is already at");
       expect(await NodeFSP.readFile(shim, "utf8")).toBe(desktopShim);
 
       // A hand-edited wrapper may set its own environment; replacing it would drop that.
@@ -414,13 +414,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
       expect(await NodeFSP.readFile(shim, "utf8")).toContain(
         NodePath.join(upgrade.target, "t3.exe"),
       );
-      for (const aliasCmd of ["mncode.cmd", "mn.cmd"]) {
+      for (const aliasCmd of ["mncode.cmd", "t3.cmd"]) {
         expect(await NodeFSP.readFile(NodePath.join(binDir, aliasCmd), "utf8")).toContain(
           NodePath.join(upgrade.target, "t3.exe"),
         );
       }
 
-      // A foreign alias shim is preserved without breaking t3.cmd upgrades.
+      // A foreign alias shim is preserved without breaking mn.cmd upgrades.
       const foreignAlias = NodePath.join(binDir, "mncode.cmd");
       await NodeFSP.writeFile(foreignAlias, "@echo off\r\necho custom-mncode\r\n", "utf8");
       const again = await installOver({ script: "install.ps1", home, binDir });
@@ -429,10 +429,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
         "@echo off\r\necho custom-mncode\r\n",
       );
 
-      // Another t3 first on PATH still runs, so the installer names this one in full.
+      // Another mn first on PATH still runs, so the installer names this one in full.
       const otherBin = NodePath.join(root, "other");
       await NodeFSP.mkdir(otherBin);
-      await NodeFSP.writeFile(NodePath.join(otherBin, "t3.cmd"), "@echo off\r\n");
+      await NodeFSP.writeFile(NodePath.join(otherBin, "mn.cmd"), "@echo off\r\n");
       // Windows spells it Path; a second PATH key would be ambiguous.
       const pathKey =
         Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
@@ -444,7 +444,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
       });
       expect(shadowed.code, shadowed.output).toBe(0);
       expect(shadowed.output).toContain(
-        `Another t3 at ${NodePath.join(otherBin, "t3.cmd")} runs first`,
+        `Another mn at ${NodePath.join(otherBin, "mn.cmd")} runs first`,
       );
 
       // Its own folder on PATH with a trailing separator is already on PATH.
@@ -524,7 +524,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
           await NodeFSP.mkdir(NodePath.join(root, stem));
           await NodeFSP.writeFile(
             NodePath.join(root, stem, "t3"),
-            "#!/bin/sh\necho 't3 v1.2.3'\n",
+            "#!/bin/sh\necho 'mn v1.2.3'\n",
             { mode: 0o755 },
           );
           if (cache !== "empty") {
@@ -581,10 +581,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
               await NodeFSP.readFile(NodePath.join(versions, version, ".install-complete"), "utf8"),
             ).toBe("1.2.3\n");
             expect(
-              NodeChildProcess.execFileSync(NodePath.join(root, "bin/t3"), ["--version"], {
+              NodeChildProcess.execFileSync(NodePath.join(root, "bin/mn"), ["--version"], {
                 encoding: "utf8",
               }).trim(),
-            ).toBe("t3 v1.2.3");
+            ).toBe("mn v1.2.3");
           } else {
             expect(code).not.toBe(0);
             expect(output).toContain("checksum mismatch");
