@@ -518,7 +518,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           VcsProcess.VcsProcess,
           VcsProcess.VcsProcess.of({
             run: (input) => {
-              if (input.operation === "WorkspaceEntries.listWorktrees") listedIn.push(input.cwd);
+              // Count only the first `-z` call; pre-2.36 Git retries without it.
+              if (
+                input.operation === "WorkspaceEntries.listWorktrees" &&
+                input.args.includes("-z")
+              ) {
+                listedIn.push(input.cwd);
+              }
               return vcsProcess.run(input);
             },
           }),
@@ -549,7 +555,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(listedIn).toEqual([cwd]);
 
         // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
-        const inner = `${cwd}/sub`;
+        const inner = (yield* Path.Path).join(cwd, "sub");
         yield* writeTextFile(inner, ".gitignore", "wt/\n");
         yield* writeTextFile(inner, ".git/refs/heads/main");
         yield* git(cwd, ["worktree", "add", "sub/wt"]);
