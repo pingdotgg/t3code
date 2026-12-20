@@ -2171,6 +2171,7 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  readsTerminal?: (processIds: ReadonlyArray<number>, device: string) => Effect.Effect<boolean>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2496,12 +2497,44 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             queryElapsedMs,
           }),
         );
+  // Whether any of the processes has the terminal as stdin. Without job control, as in a bash
+  // rc file, a background job gets /dev/null instead, so only a foreground program counts.
+  const readsTerminal =
+    options.readsTerminal ??
+    ((processIds: ReadonlyArray<number>, device: string) =>
+      platform === "linux"
+        ? Effect.forEach(processIds, (pid) =>
+            fileSystem.readLink(`/proc/${pid}/fd/0`).pipe(Effect.orElseSucceed(() => null)),
+          ).pipe(Effect.map((stdins) => stdins.includes(device)))
+        : processRunner
+            .run({
+              command: "lsof",
+              args: ["-a", "-d", "0", "-Fn", "-p", processIds.join(",")],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            })
+            .pipe(
+              Effect.map(
+                (result) =>
+                  result.timedOut ||
+                  result.stdout.length === 0 ||
+                  result.stdout.split("\n").includes(`n${device}`),
+              ),
+              Effect.orElseSucceed(() => true),
+            ));
   // A silent startup child can appear between polls. Only a fresh, successful check rules it out.
-  const startupShellBusy = (pid: number, shell: string | null) =>
+  const startupShellBusy = (process: PtyAdapter.PtyProcess, shell: string | null) =>
     acquireSubprocessInspector(PROCESS_TABLE_QUERY_TIMEOUT).pipe(
       Effect.flatMap(({ inspector }) => Effect.fromResult(inspector)),
-      Effect.flatMap((inspect) => inspect(pid, shell)),
-      Effect.map((result) => result.hasRunningSubprocess),
+      Effect.flatMap((inspect) => inspect(process.pid, shell)),
+      Effect.flatMap((result) => {
+        const device = process.device;
+        if (!result.hasRunningSubprocess || platform === "win32" || device === undefined) {
+          return Effect.succeed(result.hasRunningSubprocess);
+        }
+        const children = result.processIds.filter((pid) => pid !== process.pid);
+        return children.length === 0 ? Effect.succeed(true) : readsTerminal(children, device);
+      }),
       Effect.orElseSucceed(() => true),
     );
   const subprocessPollIntervalMs =
@@ -4848,7 +4881,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         startup.waiting++ === 0
           ? waitForShellQuiet(
               () => terminalActivityMark(session),
-              startupShellBusy(process.pid, session.shell),
+              startupShellBusy(process, session.shell),
             ).pipe(
               Effect.raceFirst(ready),
               Effect.map((result) => {

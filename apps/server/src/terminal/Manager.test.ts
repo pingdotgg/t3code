@@ -94,6 +94,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   readonly resizeCalls: Array<{ cols: number; rows: number }> = [];
   readonly killSignals: Array<string | undefined> = [];
   readonly pid: number;
+  device: string | undefined = undefined;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
   killed = false;
@@ -247,6 +248,7 @@ interface CreateManagerOptions {
   > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  readsTerminal?: (processIds: ReadonlyArray<number>, device: string) => Effect.Effect<boolean>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -302,6 +304,7 @@ const createManager = (
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
+        ...(options.readsTerminal !== undefined ? { readsTerminal: options.readsTerminal } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -1014,6 +1017,7 @@ it.layer(
   const startupCases = [
     "prompt",
     "quiet",
+    "background",
     "busy",
     "close",
     { interrupt: "\x03" },
@@ -1026,16 +1030,24 @@ it.layer(
       Effect.gen(function* () {
         let busy = false;
         const { manager, ptyAdapter } = yield* createManager(5, {
-          shellResolver: () => (outcome === "quiet" ? "/bin/bash" : "/bin/fish"),
+          shellResolver: () =>
+            outcome === "quiet" || outcome === "background" ? "/bin/bash" : "/bin/fish",
           canonicalInput: () => Effect.succeed(true),
           subprocessPollIntervalMs: 60_000,
           processTable: Effect.sync(() =>
-            busy ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }] : [],
+            busy
+              ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }]
+              : outcome === "background"
+                ? [{ pid: 9002, ppid: 9000, name: "sleep" }]
+                : [],
           ),
+          // A foreground startup program reads the terminal; a background job has /dev/null.
+          readsTerminal: () => Effect.sync(() => busy),
         });
         yield* manager.open(openInput());
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
         const shell = ptyAdapter.processes[0]!;
+        shell.device = "/dev/pts/7";
         shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
         const script = manager.write({ ...target, data: "dev\r", afterShellStartup: true });
         const pending = yield* script.pipe(Effect.forkScoped({ startImmediately: true }));
@@ -1068,7 +1080,7 @@ it.layer(
           shell.emitData("ready> ");
           yield* TestClock.adjust("6 seconds");
           expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
-        } else if (outcome === "quiet") {
+        } else if (outcome === "quiet" || outcome === "background") {
           yield* TestClock.adjust("2 seconds");
           shell.emitData("custom> ");
           yield* TestClock.adjust("2 seconds");
