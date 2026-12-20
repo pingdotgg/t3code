@@ -298,6 +298,42 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("drains a buffered wake without reverting a same-instance model pick", () => {
+    const story = Story.make({
+      name: "queue-buffered-wake-model",
+      defaultModel: { ...claudeModel, model: "claude-fable-5" },
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const { claude } = story.providers;
+    const t1 = Thread.ref("buffered-wake-model");
+    const picked = {
+      ...claudeModel,
+      model: "claude-opus-5-5",
+      options: [{ id: "effort", value: "medium" }],
+    };
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "Background task completed.", bufferedWake)),
+      Story.when(Thread.setModel(t1, picked)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(claude.applyModelSelection, { threadId: t1 }),
+      Story.succeed(claude.applyModelSelection),
+      Story.turnStarts(t1, undefined, { model: picked.model }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ thread, runs }) => {
+        assert.deepEqual(thread.modelSelection, picked);
+        assert.deepEqual(runs[1]?.modelSelection, picked);
+        assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+      Story.when(Thread.send(t1, "Continue")),
+      Story.turnStarts(t1, "Continue", { model: picked.model }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ runs }) => {
+        assert.deepEqual(runs[2]?.modelSelection, picked);
+      }),
+    );
+  });
+
   describe("buffered wakes after a provider usage limit", () => {
     const story = Story.make({
       name: "queue-buffered-wake",

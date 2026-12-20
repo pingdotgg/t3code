@@ -1260,7 +1260,12 @@ function queuedRunModelSelection(
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return followsCurrentConversation(message)
+  // Drain the original provider thread without restoring the model and options from queue time.
+  const sameInstanceWake =
+    run.providerInstanceId === projection.thread.modelSelection.instanceId &&
+    message !== undefined &&
+    isBufferedProviderNotification(message);
+  return followsCurrentConversation(message) || sameInstanceWake
     ? projection.thread.modelSelection
     : run.modelSelection;
 }
