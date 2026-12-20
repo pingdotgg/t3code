@@ -2938,6 +2938,30 @@ it.effect("an unrepresentable workflow interval does not block a healthy schedul
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an interval workflow that starts late keeps its later times", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    const swept = boot(
+      Effect.gen(function* () {
+        yield* (yield* Workflows.Workflows).sweep;
+        const sql = yield* SqlClient.SqlClient;
+        const [row] = yield* sql<{ next_at: string }>`SELECT next_at FROM workflow_triggers`;
+        return Date.parse(row!.next_at);
+      }).pipe(Effect.provide(database)),
+      [
+        workflow(
+          "tick",
+          { version: 1, payload: Tick, triggers: [every("10 minutes")] },
+          () => Effect.void,
+        ),
+      ] as never,
+    );
+    const first = yield* swept;
+    yield* TestClock.setTime(first + 3 * 60_000);
+    assert.equal((yield* swept) - first, 10 * 60_000);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a pull request in a temporarily unreadable repository still starts a run", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();

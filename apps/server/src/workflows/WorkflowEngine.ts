@@ -483,6 +483,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const id = stateId(definition, trigger);
         const due = yield* store.triggerNext(id);
         let nextAfter: DateTime.DateTime = now;
+        let intervalDueAt: DateTime.DateTime | undefined;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           const corrected = slotCorrections.correct(
@@ -531,8 +532,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             // Not moved past a time it has not started: the next sweep tries that one again.
             if (!started) continue;
           }
+          if (!missed) intervalDueAt = dueAt;
         }
-        const next = nextScheduledRunAt(trigger.schedule, nextAfter);
+        const next = nextScheduledRunAt(trigger.schedule, nextAfter, intervalDueAt);
         if (next === null) continue;
         const nextAt = DateTime.toDateUtc(next);
         if (Number.isNaN(nextAt.getTime())) {
