@@ -843,7 +843,7 @@ export function FloatingBotComposer({
           ariaLabel={gt`Message Bot`}
           placeholder={isWorking ? gt`Steer or follow up…` : gt`Ask Bot anything…`}
           containerClassName="shrink-0 px-1.5 py-1.5 text-xs"
-          className="max-h-27 min-h-6 leading-4"
+          className="max-h-27 min-h-6 cursor-auto leading-4"
           placeholderClassName="leading-4"
           onChange={handlePromptChange}
           onCommandKeyDown={handleCommandKey}
