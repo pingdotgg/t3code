@@ -722,13 +722,15 @@ export function createConfirmedBackgroundTasksAtom(
         const projection = state.data.value;
         const active = resolveActiveThreadRun(projection);
         if (active && active.id !== shell.source.activeRunId) return null;
-        const latest = projection.runs.at(-1);
-        if (
-          latest &&
-          latest.id !== shell.source.latestRunId &&
-          state.sequence > snapshot.snapshotSequence
-        ) {
-          return null;
+        if (state.sequence > snapshot.snapshotSequence) {
+          const latest = projection.runs.at(-1);
+          if (latest && latest.id !== shell.source.latestRunId) return null;
+          // Replacing a watch does not start a run, but Stop cancels every current watch.
+          for (const { url, watch } of projection.thread.pullRequests ?? []) {
+            if (!watch) continue;
+            const current = shell.pullRequests.find((pr) => pr.url === url)?.watch;
+            if (current?.startedAt !== watch.startedAt) return null;
+          }
         }
       }
       return shell.pendingBackgroundTasks;

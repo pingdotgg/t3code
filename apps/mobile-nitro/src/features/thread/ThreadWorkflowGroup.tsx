@@ -52,6 +52,7 @@ const RAIL_ICON: Record<WorkflowRailTone, string> = {
 
 /** apps/mobile's ThreadWorkflowGroup: collapsible workflow card with horizontal phase rail and member rows. */
 export function ThreadWorkflowGroup(props: {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
@@ -69,7 +70,8 @@ export function ThreadWorkflowGroup(props: {
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
-  const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const { statusLabel, tone, live } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const stale = live && !props.live;
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (
@@ -81,16 +83,16 @@ export function ThreadWorkflowGroup(props: {
         meta={
           <>
             <MetaText medium color={toneColor(theme, tone)}>
-              {statusLabel}
+              {stale ? m(msg("Syncing messages…")) : statusLabel}
             </MetaText>
-            <MetaElapsed timing={group.workflow} />
+            {stale ? null : <MetaElapsed timing={group.workflow} />}
           </>
         }
         onPress={
           rail.length === 0 ? undefined : () => setSelected(nextWorkflowSelection(rail, selected))
         }
         disclosure={open ? "chevron.up" : "chevron.down"}
-        stop={stop}
+        stop={props.live ? stop : null}
       />
 
       {rail.length > 0 ? (
@@ -177,6 +179,7 @@ export function ThreadWorkflowGroup(props: {
             <View key={member.id}>
               <View layout={{ height: 1 }} style={{ background: theme.separator }} />
               <WorkflowMemberRow
+                live={props.live}
                 environmentId={props.environmentId}
                 member={member}
                 provider={provider}
@@ -197,6 +200,7 @@ export function ThreadWorkflowGroup(props: {
 }
 
 function WorkflowMemberRow(props: {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly member: RuntimeSubagent;
   readonly provider: SubagentProvider;
@@ -223,6 +227,7 @@ function WorkflowMemberRow(props: {
     false,
     m,
   );
+  const stale = presentation.live && !props.live;
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
@@ -233,14 +238,14 @@ function WorkflowMemberRow(props: {
     <TreeRow
       level={0}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} />}
+      leading={stale ? null : <SubagentStatusDot tone={presentation.tone} />}
       title={presentation.title}
       meta={
         <>
           <MetaText medium color={toneColor(theme, presentation.tone)}>
-            {presentation.statusLabel}
+            {stale ? m(msg("Syncing messages…")) : presentation.statusLabel}
           </MetaText>
-          {member.cached ? (
+          {stale ? null : member.cached ? (
             <>
               <MetaSeparator />
               <MetaText>{workflowMemberCachedLabel(m)}</MetaText>

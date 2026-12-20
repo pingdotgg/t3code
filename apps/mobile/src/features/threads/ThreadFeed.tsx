@@ -2362,7 +2362,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const active = !entry.expanded && entry.agents?.active;
+    const active = props.detailLive && !entry.expanded && entry.agents?.active;
     const count = !entry.expanded && (active || entry.agents?.total);
     const agentsLabel = entry.agentsOnly
       ? entry.label
@@ -3096,6 +3096,7 @@ function renderFeedEntry(
   if (entry.activities[0]?.projectedItem.item.type === "subagent") {
     return (
       <ThreadSubagentGroup
+        detailLive={props.detailLive === true}
         entry={entry}
         environmentId={props.environmentId}
         onToggle={props.onToggleWorkGroup}

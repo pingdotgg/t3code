@@ -39,6 +39,7 @@ function AgentElapsed({ agent }: { agent: SubagentItem }) {
 }
 
 export function ThreadSubagentGroup(props: {
+  readonly detailLive: boolean;
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
   readonly onToggle: (groupId: string, anchorKey: string) => void;
   readonly environmentId: EnvironmentId;
@@ -131,9 +132,13 @@ export function ThreadSubagentGroup(props: {
             >
               {presentation.title}
             </Text>
-            <AgentElapsed agent={agent} />
-            <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
-            <SubagentStatusDot tone={presentation.tone} placement="sheet" />
+            {props.detailLive || !presentation.live ? (
+              <>
+                <AgentElapsed agent={agent} />
+                <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
+                <SubagentStatusDot tone={presentation.tone} placement="sheet" />
+              </>
+            ) : null}
           </WorkLogPressable>
         );
       })}

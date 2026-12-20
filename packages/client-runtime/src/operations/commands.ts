@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
+  isOrchestrationV2WorkActive,
   type ThreadLinkedPullRequest,
   CommandId,
   CheckpointId,
@@ -1035,6 +1036,8 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     });
     const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
     if (subagent?.origin === "app_owned" && subagent.childThreadId !== null) {
+      // A follow-up can reuse this child after the task in the confirmation ended.
+      if (!isOrchestrationV2WorkActive(subagent.status)) return { sequence: 0 };
       // The parent ends the task even when its child lost track of it. Older
       // servers reject this for app-owned tasks, so the child stop below still runs.
       if (subagent.runId !== null) {

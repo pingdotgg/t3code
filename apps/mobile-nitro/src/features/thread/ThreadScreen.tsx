@@ -494,13 +494,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const stopRunId = sync.live
     ? runControls.interruptibleRunId
     : sync.shellLive && threadRuntimeHasInterruptibleRun(shell?.runtime)
       ? (shell?.runtime?.activeRunId ?? null)
       : null;
+  const userInput =
+    !sync.live && stopRunId !== null && stopRunId !== runControls.interruptibleRunId
+      ? null
+      : (requests?.userInputs[0] ?? null);
   const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
@@ -1309,8 +1312,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
-        <ThreadInlineWorkflowCards threadRef={threadRef} />
+        <ThreadInlineWorkflowCards threadRef={threadRef} live={sync.live} />
         <ThreadStatusPills
+          live={sync.live}
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
           hasSubagents={hasSubagents}
@@ -1342,6 +1346,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls.queuedCount,
       shell,
       sideChatsShown,
+      sync.live,
       threadRef,
       toggleAgentsInspector,
     ],
@@ -2071,8 +2076,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   // The list can retain its rows during a scroll. Their live indicators must update immediately.
   const liveRunId = detailLive && threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
   const activity = useMemo(
-    () => ({ workingSince: activeWorkStartedAt, liveRunId, dimMessages, setupLive }),
-    [activeWorkStartedAt, liveRunId, dimMessages, setupLive],
+    () => ({ workingSince: activeWorkStartedAt, liveRunId, detailLive, dimMessages, setupLive }),
+    [activeWorkStartedAt, liveRunId, detailLive, dimMessages, setupLive],
   );
 
   const timeline = useMemo(

@@ -1708,7 +1708,11 @@ function ThreadRouteContent(
         activePendingApproval={requests.activePendingApproval}
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
-        activePendingUserInput={requests.activePendingUserInput}
+        activePendingUserInput={
+          !detailLive && stopRunId !== null && stopRunId !== composer.interruptibleRunId
+            ? null
+            : requests.activePendingUserInput
+        }
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}

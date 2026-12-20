@@ -28,18 +28,20 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   environmentProjects,
+  confirmedSnapshotAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
@@ -225,6 +227,7 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
 }
 
 type AgentTreeContext = {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
@@ -291,7 +294,7 @@ function AgentRow(props: {
   readonly stem: TreeRowProps["stem"];
   readonly tree: AgentTreeContext;
 }) {
-  if (props.row.stopTarget !== null) {
+  if (props.tree.live && props.row.stopTarget !== null) {
     return <StoppableAgentRow {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
@@ -351,6 +354,7 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId, threadId: row.childThreadId }
         : null;
+  const stale = row.active && !tree.live;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
 
   return (
@@ -358,17 +362,17 @@ function AgentRowBody(props: {
       level={props.level}
       branch={props.branch}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} />}
+      leading={stale ? null : <SubagentStatusDot tone={presentation.tone} />}
       title={presentation.title}
       meta={
         <>
           <MetaText medium color={toneColor(theme, presentation.tone)}>
-            {presentation.statusLabel}
+            {stale ? m(msg("Syncing messages…")) : presentation.statusLabel}
           </MetaText>
           <MetaElapsed
             timing={{
               status: row.status,
-              startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
+              startedAt: stale || row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
               completedAt: row.completedAt === null ? null : DateTime.formatIso(row.completedAt),
             }}
           />
@@ -434,6 +438,13 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
   );
 
+  const detailLive = useAtomValue(
+    environmentThreadDetails.stateAtom(threadRef),
+    (state) => state.status === "live" && !state.resuming,
+  );
+  const shellLive = useAtomValue(confirmedSnapshotAtom(environmentId), Boolean);
+  const active = useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
+  const live = active && detailLive && shellLive;
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   const parentShell =
@@ -540,6 +551,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const tree: AgentTreeContext = {
+    live,
     environmentId: threadRef.environmentId,
     reach,
     providerLookup,
@@ -548,7 +560,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
-  const running = overview.liveCount;
+  const running = live ? overview.liveCount : 0;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -579,6 +591,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
           sections.map((section) =>
             section.kind === "workflow" ? (
               <ThreadWorkflowGroup
+                live={live}
                 key={section.node.row.key}
                 environmentId={threadRef.environmentId}
                 subagent={section.subagent}
@@ -615,6 +628,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
  * agents screen) beside the queue.
  */
 export function ThreadStatusPills(props: {
+  readonly live: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
   readonly hasSubagents: boolean;
@@ -625,7 +639,10 @@ export function ThreadStatusPills(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
   // The turn still names an archived child; the agents screen leaves it out.
-  const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
+  const agents =
+    props.hasSubagents && (props.live || !turn?.liveCount)
+      ? resolveSubagentPillSegment(turn, m)
+      : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
@@ -660,7 +677,10 @@ export function ThreadStatusPills(props: {
 }
 
 /** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
-export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
+export function ThreadInlineWorkflowCards(props: {
+  readonly live: boolean;
+  readonly threadRef: ScopedThreadRef;
+}) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
@@ -685,6 +705,7 @@ export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThr
       {workflowEntries.map(({ subagent, group }) => (
         <ThreadWorkflowGroup
           key={subagent.id}
+          live={props.live}
           environmentId={props.threadRef.environmentId}
           subagent={subagent}
           group={group}

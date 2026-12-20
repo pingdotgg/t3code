@@ -44,6 +44,7 @@ const RAIL_ICON = {
 } as const satisfies Record<WorkflowRailTone, AppSymbolName>;
 
 export function ThreadWorkflowGroup(props: {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
@@ -69,7 +70,8 @@ export function ThreadWorkflowGroup(props: {
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
-  const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const { statusLabel, tone, live } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const stale = live && !props.live;
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (
@@ -91,9 +93,9 @@ export function ThreadWorkflowGroup(props: {
               textRole="label"
               className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
             >
-              {statusLabel}
+              {stale ? gt`Syncing messages…` : statusLabel}
             </Text>
-            <WorkflowElapsed timing={group.workflow} />
+            {stale ? null : <WorkflowElapsed timing={group.workflow} />}
           </>
         }
         onPress={
@@ -101,10 +103,10 @@ export function ThreadWorkflowGroup(props: {
         }
         disclosure={open ? "chevron.up" : "chevron.down"}
         accessibilityRole="button"
-        accessibilityLabel={gt`${{ label }} workflow, ${{ status: statusLabel }}`}
+        accessibilityLabel={stale ? label : gt`${{ label }} workflow, ${{ status: statusLabel }}`}
         accessibilityHint={open ? gt`Collapses the workflow` : gt`Opens the current phase`}
         accessibilityState={{ expanded: open !== undefined }}
-        stop={stop}
+        stop={props.live ? stop : null}
       />
       {rail.length > 0 ? (
         <ScrollView
@@ -176,6 +178,7 @@ export function ThreadWorkflowGroup(props: {
               style={{ borderTopWidth: StyleSheet.hairlineWidth }}
             >
               <WorkflowMemberRow
+                live={props.live}
                 environmentId={props.environmentId}
                 member={member}
                 provider={provider}
@@ -196,6 +199,7 @@ export function ThreadWorkflowGroup(props: {
 }
 
 function WorkflowMemberRow(props: {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly member: RuntimeSubagent;
   readonly provider: SubagentProvider;
@@ -220,6 +224,7 @@ function WorkflowMemberRow(props: {
     false,
     m,
   );
+  const stale = presentation.live && !props.live;
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
@@ -231,7 +236,7 @@ function WorkflowMemberRow(props: {
     <TreeRow
       level={0}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
+      leading={stale ? null : <SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
       title={presentation.title}
       meta={
         <>
@@ -239,9 +244,9 @@ function WorkflowMemberRow(props: {
             textRole="label"
             className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
           >
-            {presentation.statusLabel}
+            {stale ? gt`Syncing messages…` : presentation.statusLabel}
           </Text>
-          {cached === null ? (
+          {stale ? null : cached === null ? (
             <WorkflowElapsed timing={member} />
           ) : (
             <>
@@ -295,7 +300,7 @@ function WorkflowMemberRow(props: {
       onPress={threadId !== null && shell !== null ? () => props.onOpen(threadId) : undefined}
       accessibilityLabel={[
         presentation.title,
-        presentation.statusLabel,
+        ...(stale ? [] : [presentation.statusLabel]),
         ...(cached === null ? [] : [cached]),
         ...(providerName === null ? [] : [providerName]),
         ...labels,

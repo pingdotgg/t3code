@@ -150,6 +150,7 @@ export const TimelineContext = createContext<TimelineActions | null>(null);
 export const TimelineActivityContext = createContext({
   workingSince: null as string | null,
   liveRunId: null as RunId | null,
+  detailLive: false,
   dimMessages: false,
   setupLive: false,
 });
@@ -972,7 +973,8 @@ const RunFold = memo(function RunFold(props: {
   const m = useMessages();
   const { toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const active = !entry.expanded && entry.agents?.active;
+  const activity = useContext(TimelineActivityContext);
+  const active = activity.detailLive && !entry.expanded && entry.agents?.active;
   const count = !entry.expanded && (active || entry.agents?.total);
   const agentsLabel = entry.agentsOnly
     ? entry.label
@@ -987,7 +989,7 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const current = useContext(TimelineActivityContext).workingSince === workingSince;
+  const current = activity.workingSince === workingSince;
   const nowMs = useSecondClock(working && current);
   if (working && !current) return null;
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
@@ -1823,6 +1825,7 @@ function Subagents({
   const m = useMessages();
   const { threadRef, toggleGroup } = useActions();
   const openAgentThread = useOpenAgentThread();
+  const { detailLive } = useContext(TimelineActivityContext);
   const toggle = entry.agentToggle;
   const agents = entry.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
@@ -1859,10 +1862,14 @@ function Subagents({
             >
               {presentation.title}
             </Text>
-            <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
-              {presentation.statusLabel}
-            </Text>
-            <SubagentStatusDot tone={presentation.tone} />
+            {detailLive || !presentation.live ? (
+              <>
+                <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                  {presentation.statusLabel}
+                </Text>
+                <SubagentStatusDot tone={presentation.tone} />
+              </>
+            ) : null}
           </Pressable>
         );
       })}
