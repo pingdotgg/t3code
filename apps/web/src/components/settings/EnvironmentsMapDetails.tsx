@@ -63,16 +63,20 @@ export function healthLabel(health: PeerLinkHealth, gt: GT): string {
       return gt`Not answering`;
     case "failing":
       return gt({ context: "status of a link between two machines" })`Failing`;
-    case "reachable":
-      return health.expiresInDays === null
-        ? gt`Reachable`
-        : gt`${plural(
-            { days: health.expiresInDays },
-            {
-              one: part`Expires in ${{ days: health.expiresInDays }} day`,
-              other: part`Expires in ${{ days: health.expiresInDays }} days`,
-            },
-          )}`;
+    case "reachable": {
+      const status =
+        health.expiresInDays === null
+          ? gt`Reachable`
+          : gt`${plural(
+              { days: health.expiresInDays },
+              {
+                one: part`Expires in ${{ days: health.expiresInDays }} day`,
+                other: part`Expires in ${{ days: health.expiresInDays }} days`,
+              },
+            )}`;
+      const warning = health.sessionWarning?.replace(/\.$/, "");
+      return warning ? `${status} · ${warning}` : status;
+    }
   }
 }
 
@@ -340,7 +344,7 @@ function LinkButton({
         </span>
         <span
           className={cn(
-            "flex shrink-0 items-center gap-1.5",
+            "flex shrink-0 items-center gap-1.5 max-lg:max-w-48",
             attention ? healthTone(edge.health) : "text-muted-foreground",
           )}
         >
@@ -583,12 +587,12 @@ function MemberButton({
       ) : (
         <span
           className={cn(
-            "flex shrink-0 items-center gap-1.5",
+            "flex shrink-0 items-center gap-1.5 max-lg:max-w-48",
             attention ? healthTone(worst.health) : "text-muted-foreground",
           )}
         >
           <HealthGlyph health={worst.health} />
-          {healthLabel(worst.health, gt)}
+          <span className="truncate">{healthLabel(worst.health, gt)}</span>
         </span>
       )}
     </button>
