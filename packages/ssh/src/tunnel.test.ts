@@ -1768,18 +1768,15 @@ describe("SSH launch during desktop update", () => {
     ["dead owner", "99999999\n", 0],
     ["empty file", "", 4_000],
   ] as const)(
-    "fails fast without deleting an abandoned recovery lock (%s)",
+    "launches without deleting an abandoned recovery lock (%s)",
     ([, breakLock, expectedNow]) =>
       Effect.gen(function* () {
         const result = runLauncher(yield* captureLauncher, {
           launchLocks: { lock: "99999999\n", breakLock },
-          allowFailure: true,
         });
-        assert.equal(result.status, 1);
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
         assert.equal(result.now, expectedNow);
         assert.isTrue(result.breakLockExists);
-        assert.include(result.stderr, "A T3 server launch stopped while recovering");
-        assert.include(result.stderr, ".launch.lock.break");
       }),
   );
 
