@@ -2671,7 +2671,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          openAddSecret();
+          openAddSecret(trigger.rangeStart);
         }
         return;
       }
@@ -3571,7 +3571,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertComposerText = (
     text: string,
-    position: "cursor" | "end",
+    /** A number is an expanded prompt offset. */
+    position: "cursor" | "end" | number,
     options?: {
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
@@ -3592,7 +3593,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       text = importPastedComposerText(options.clipboardPaste, importContextFragment);
     }
     const prompt = promptRef.current;
-    const cursor = position === "cursor" ? readLiveComposerSelection().start : prompt.length;
+    const cursor =
+      position === "cursor"
+        ? readLiveComposerSelection().start
+        : position === "end"
+          ? prompt.length
+          : position;
     const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
@@ -4032,7 +4038,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (original && original.id !== id) removeKey(original.id);
     }
   });
-  const saveKeys = async (pending: typeof keys) => {
+  /** `insertAt` places the references where the dialog opened, while the draft is unchanged. */
+  const saveKeys = async (
+    pending: typeof keys,
+    insertAt?: { readonly prompt: string; readonly at: number },
+  ) => {
     try {
       const saved = [];
       for (const key of pending) {
@@ -4060,12 +4070,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       const ready = saved.filter(({ key }) => !liveNames.has(key.name));
       const references = ready.map(({ key, file }) => pastedSecretReference(key.name, file));
+      const insertOptions = { ensureLeadingBoundary: true, reservedDraftKey: attachmentTargetKey };
+      const text = references.join(" ") + " ";
       if (
         references.length &&
-        insertComposerTextAtEndStable(references.join(" ") + " ", {
-          ensureLeadingBoundary: true,
-          reservedDraftKey: attachmentTargetKey,
-        })
+        (insertAt?.prompt === promptRef.current
+          ? insertComposerTextStable(text, insertAt.at, insertOptions)
+          : insertComposerTextAtEndStable(text, insertOptions))
       ) {
         const inserted = new Set(ready.map(({ key }) => key));
         setPendingKeys((current) => current.filter((key) => !inserted.has(key)));
@@ -4074,29 +4085,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
     }
   };
-  const secureKeys = (pending = keys) => {
+  const secureKeys = (pending = keys, insertAt?: Parameters<typeof saveKeys>[1]) => {
     if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
     savingRef.current = true;
     setSavingKeys(true);
     pendingDraftWork.begin(attachmentTargetKey);
-    void saveKeys(pending).finally(() => {
+    void saveKeys(pending, insertAt).finally(() => {
       pendingDraftWork.end(attachmentTargetKey);
       savingRef.current = false;
       setSavingKeys(false);
     });
   };
   const secureKeysStable = useStableCallback(secureKeys);
-  const [addSecretNames, setAddSecretNames] = useState<readonly string[] | null>(null);
-  const openAddSecret = useStableCallback(() =>
-    setAddSecretNames([
-      ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
-      ...keys.map((key) => key.name),
-    ]),
+  const [addingSecret, setAddingSecret] = useState<{
+    readonly takenNames: readonly string[];
+    readonly insertAt: { readonly prompt: string; readonly at: number };
+  } | null>(null);
+  /** `at` is where `/secret` was typed; otherwise the key goes at the caret. */
+  const openAddSecret = useStableCallback((at?: number) =>
+    setAddingSecret({
+      takenNames: [
+        ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
+        ...keys.map((key) => key.name),
+      ],
+      insertAt: { prompt: promptRef.current, at: at ?? readLiveComposerSelection().start },
+    }),
   );
   // An explicitly added key is secured right away, with any keys already waiting beside it.
   const addSecret = (name: string, value: string) => {
+    const insertAt = addingSecret?.insertAt;
     setPendingKeys((current) => appendPendingKeys(current, [{ name, value, text: value }]));
-    secureKeys(getPendingKeys(attachmentTargetKey));
+    secureKeys(getPendingKeys(attachmentTargetKey), insertAt);
   };
 
   /** Handles files and keys for focused and unfocused pastes; `handled` means nothing is left to insert as text. */
@@ -4862,7 +4881,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerAttachButton
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-        onAddSecret={canStorePastedSecrets && !requiresSelections ? openAddSecret : undefined}
+        onAddSecret={
+          canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
+        }
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
@@ -5456,11 +5477,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   return (
     <>
       {composerForm}
-      {addSecretNames ? (
+      {addingSecret ? (
         <AddSecretDialog
-          takenNames={addSecretNames}
+          takenNames={addingSecret.takenNames}
           onAdd={addSecret}
-          close={() => setAddSecretNames(null)}
+          close={() => setAddingSecret(null)}
         />
       ) : null}
       {addProviderRequest ? (
