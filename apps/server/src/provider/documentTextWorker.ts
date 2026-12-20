@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -1683,7 +1684,7 @@ function xml(
         const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        if (/^[\d+−\s-]+$/u.test(number))
           node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
@@ -2413,7 +2414,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
       );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
     const number = value.trim();
-    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^[\d+−\s-]+$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
@@ -2996,10 +2997,14 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
-// Node leaves the intermediate and final bytes of controls such as CSI Ps SP q (cursor style).
-const NOTEBOOK_INTERMEDIATE_CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]+[@-~]/gu;
+// Node's stripper eats the text after a charset switch such as ESC ( 0, so strip ESC
+// sequences as the preview does first. That helper skips C1 CSI, which Node leaves the
+// intermediate and final bytes of (CSI Ps SP q, cursor style).
+const NOTEBOOK_C1_INTERMEDIATE_CSI = /\u009b[0-?]*[ -/]+[@-~]/gu;
 const stripNotebookControls = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text.replace(NOTEBOOK_INTERMEDIATE_CSI, ""));
+  NodeUtil.stripVTControlCharacters(
+    terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
+  );
 
 function* notebook(source: string): Generator<TextPart, void> {
   const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));

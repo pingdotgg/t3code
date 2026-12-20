@@ -64,6 +64,24 @@ describe("composer list continuation", () => {
       expect(value).toBe(expected);
     }
   });
+
+  it.each([
+    [
+      "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
+      "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
+    ],
+    ["1. Plan\n   1) First\n   2) \n   3) Third", "1. Plan\n   1) First\n2. \n   1) Third"],
+    [
+      "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
+      "9. Plan\n   1. First\n10. \n    1. Third\n       - Deep",
+    ],
+  ])(
+    "restarts the items an empty nested item adopts when Enter lifts it in %j",
+    (value, expected) => {
+      const cursor = value.indexOf(" \n   3") + 1;
+      expect(applyEdit(value, listContinuationForEnter(value, cursor)!)).toBe(expected);
+    },
+  );
 });
 
 describe("composer list indentation", () => {
