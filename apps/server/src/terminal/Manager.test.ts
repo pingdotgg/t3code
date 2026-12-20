@@ -2590,6 +2590,20 @@ it.layer(
     }),
   );
 
+  it.effect("starts zsh as a login shell on macOS so ~/.zprofile is read", () =>
+    Effect.gen(function* () {
+      for (const shell of ["/bin/zsh", "/opt/homebrew/bin/zsh"]) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => shell,
+        }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
+        yield* manager.open(openInput());
+        const args = ptyAdapter.spawnInputs[0]?.args ?? [];
+        expect.soft(args, shell).toContain("-l");
+        expect.soft(args, shell).toEqual(expect.arrayContaining(["-o", "nopromptsp"]));
+      }
+    }),
+  );
+
   it.effect("finishes shell startup when its creating attachment is cancelled", () =>
     Effect.gen(function* () {
       const ptyAdapter = new GatedPtyAdapter();
