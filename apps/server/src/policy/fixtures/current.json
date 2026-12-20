@@ -64,6 +64,7 @@
     "mcpServers": { "value": {}, "locked": true },
     "newWorktreesStartFromOrigin": { "value": true, "locked": true },
     "offeredSourceControlProviders": { "value": {}, "locked": true },
+    "preferExternalBrowser": { "value": false, "locked": true },
     "previousWorktreesDirectories": { "value": [], "locked": true },
     "projectSettingsFolded": { "value": false, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
