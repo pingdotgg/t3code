@@ -168,6 +168,12 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](t3-thread://v2/local/prose)",
     );
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const unclosed = `Open \`tick${eol}${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(unclosed, local)).toEqual([ref("local", "t1")]);
+      const closed = `Open \`tick${eol}See <t3-thread://v2/local/t1> \``;
+      expect(threadLinkRefs(closed, local)).toEqual([]);
+    }
     // Code spans and autolinks bind tighter than link brackets.
     for (const literal of [
       "See [label `](t3-thread://v2/local/t1)`",
@@ -182,6 +188,24 @@ describe("thread links", () => {
         () => "New",
       ),
     ).toBe("Note [x `a](b)` see [New](t3-thread://v2/local/t1) in `src/app.ts`");
+  });
+
+  it("reads fences next to lists as Markdown does", () => {
+    const link = (id: string) => `<t3-thread://v2/local/${id}>`;
+    const refs = (lines: string[]) =>
+      threadLinkRefs(lines.join("\n"), local).map(({ threadId }) => threadId);
+    expect(refs(["- See " + link("item"), "```", link("code"), "```", link("after")])).toEqual([
+      "item",
+      "after",
+    ]);
+    // A list item's own fence ends with the item, so the next column-one fence opens new code.
+    expect(refs(["- ```", "  " + link("code"), link("prose"), "```", link("late")])).toEqual([
+      "prose",
+    ]);
+    // An HTML block runs to the next blank line and takes the first fence marker with it.
+    expect(refs(["<div>", "```", "</div>", "", "- " + link("item"), "```", link("code")])).toEqual([
+      "item",
+    ]);
   });
 
   it("lists the threads a message's links can name, outside code", () => {
