@@ -37,7 +37,11 @@ export function resolvePendingHandoff(
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
   // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
   // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
-  const latest = projection.runs.findLast((run) => run.status !== "rolled_back");
+  let latest: ThreadStructure["runs"][number] | undefined;
+  for (const run of projection.runs) {
+    if (run.status !== "rolled_back" && (latest === undefined || run.ordinal > latest.ordinal))
+      latest = run;
+  }
   if (
     latest?.freshContext === true &&
     latest.startedAt === null &&
