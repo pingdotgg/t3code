@@ -7,6 +7,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
+import { hideWhitespaceChanges } from "@t3tools/client-runtime/review-diff-whitespace";
 import { mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -534,9 +535,9 @@ function completePatchSource(file: FileDiffMetadata, rawPatch: string | null | u
   };
 }
 
-function mapRenderableFile(
+export function mapRenderableFile(
   file: FileDiffMetadata,
-  id: string,
+  id: string = file.name,
   rawPatch?: string | null,
 ): ReviewRenderableFile {
   const path = file.name || file.prevName || "";
@@ -665,9 +666,10 @@ export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-tur
 
 export function getDefaultReviewSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
-  preferred: ReviewDefaultSection = "branch-range",
+  preferred?: ReviewDefaultSection,
 ): string | null {
-  const kind = preferred === "latest-turn" ? "turn" : preferred;
+  // Without a remembered pick, Git opens on uncommitted changes.
+  const kind = preferred === "latest-turn" ? "turn" : (preferred ?? "working-tree");
   return (
     (
       sections.find((section) => section.kind === kind) ??
@@ -708,6 +710,7 @@ export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
   resolve: MessageResolver = mSource,
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   if (!diff?.trim()) {
     return { kind: "empty" };
@@ -740,7 +743,7 @@ export function buildReviewParsedDiff(
       Arr.flatMap((patch) => patch.files),
       Arr.map((file, index) =>
         mapRenderableFile(
-          file,
+          ignoreWhitespace ? hideWhitespaceChanges(file) : file,
           `${patchId}:f${index.toString(36)}`,
           rawFiles.get(
             `diff --git ${quoteGitPatchPath(`a/${file.name}`)} ${quoteGitPatchPath(`b/${file.name}`)}`,

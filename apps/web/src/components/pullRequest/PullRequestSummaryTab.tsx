@@ -1,3 +1,4 @@
+import { PullRequestCommentActions } from "./PullRequestCommentActions";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
@@ -98,7 +99,7 @@ import {
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
-} from "@t3tools/client-runtime/pull-request-editing";
+} from "@t3tools/client-runtime/review-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
@@ -109,7 +110,7 @@ import {
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { PullRequestReactionBar } from "./PullRequestReactions";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { canReactPullRequestComment } from "@t3tools/client-runtime/review-reactions";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
@@ -376,6 +377,7 @@ function CollapsedComment({
             </CollapsibleTrigger>
             {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
             {reactionBar}
+            <PullRequestCommentActions body={comment.body} url={comment.url} />
           </div>
           <CommentLocation comment={comment} thread={thread} />
           {!open && body ? (
@@ -917,6 +919,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <AddToChatButton onClick={() => onAddToChat(chat)} />
           ) : null}
           {reactionBarFor(comment)}
+          <PullRequestCommentActions body={comment.body} url={comment.url} />
         </div>
         {reply ? null : (
           <div className="px-3">

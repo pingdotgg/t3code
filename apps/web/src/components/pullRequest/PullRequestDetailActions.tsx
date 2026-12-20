@@ -18,7 +18,6 @@ import { useMessages, msg, Select, T, useGT } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { AnimatedWidth } from "~/components/AnimatedWidth";
-
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -45,14 +44,15 @@ import {
   usePendingReviewComments,
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
-import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";
+import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 export type PerformPullRequestAction = (
   action: PullRequestAction,
   method?: PullRequestMergeMethod,
   updateMethod?: PullRequestUpdateMethod,
+  adminOverride?: boolean,
 ) => Promise<boolean>;
 
 export function ActOnEnvironmentPicker({
@@ -218,36 +218,27 @@ export function PullRequestResolveConflictsButton({
 
 /** The header's one prominent control, which depends on where the pull request stands. */
 export function PullRequestPrimaryAction({
-  pullRequestKey,
   primaryAction,
-  mergeBlockedReason,
   autoMergeArmed,
   armedAutoMergeLabel,
-  pendingAutoMergeLabel,
-  selectedMergeMethod,
-  selectedMergeMethodLabel,
   statePresentation,
   pendingAction,
   perform,
   resolveConflicts,
+  mergeControl,
 }: {
-  pullRequestKey: string;
   primaryAction: ReturnType<typeof resolvePullRequestPrimaryControl> | null;
-  mergeBlockedReason: string | null;
   autoMergeArmed: boolean;
   armedAutoMergeLabel: string;
-  pendingAutoMergeLabel: string;
-  selectedMergeMethod: PullRequestMergeMethod;
-  selectedMergeMethodLabel: string;
   statePresentation: ReturnType<typeof resolvePullRequestState> | null;
   pendingAction: PullRequestAction | null;
   perform: PerformPullRequestAction;
   resolveConflicts: ReactNode;
+  /** The merge button, with its confirmation and any admin override; armed for auto-merge or not. */
+  mergeControl: (autoMerge: boolean) => ReactNode;
 }) {
   const gt = useGT();
-  const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
-  const autoMergeButtonLabel = gt`Auto-merge`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -288,60 +279,7 @@ export function PullRequestPrimaryAction({
           }
         />
       ) : primaryAction === "enable-auto-merge" ? (
-        <SharedTooltipTrigger
-          render={
-            <span className="inline-flex shrink-0">
-              <Button
-                size="xs"
-                variant="default"
-                disabled={actionPending}
-                aria-disabled={mergeBlockedReason !== null || undefined}
-                aria-description={mergeBlockedReason ?? undefined}
-                {...(mergeBlockedReason === null
-                  ? inlineConfirm.props(
-                      "enable-auto-merge",
-                      () => void perform("enable-auto-merge", selectedMergeMethod),
-                    )
-                  : {})}
-                aria-label={
-                  pendingAction === "enable-auto-merge"
-                    ? gt`Enabling...`
-                    : inlineConfirm.isArmed("enable-auto-merge")
-                      ? gt`Confirm auto-merge?`
-                      : pendingAutoMergeLabel
-                }
-              >
-                {inlineConfirm.isArmed("enable-auto-merge") ? (
-                  <CheckIcon aria-hidden className="size-3.5" />
-                ) : (
-                  <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                )}
-                <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
-                  <span className="grid">
-                    <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {autoMergeButtonLabel}
-                    </span>
-                    <span className="col-start-1 row-start-1">
-                      {pendingAction === "enable-auto-merge"
-                        ? gt`Enabling...`
-                        : inlineConfirm.isArmed("enable-auto-merge")
-                          ? gt`Confirm auto-merge?`
-                          : autoMergeButtonLabel}
-                    </span>
-                  </span>
-                </AnimatedWidth>
-              </Button>
-            </span>
-          }
-          label={
-            mergeBlockedReason ??
-            (pendingAction === "enable-auto-merge"
-              ? gt`Enabling...`
-              : inlineConfirm.isArmed("enable-auto-merge")
-                ? gt`Confirm auto-merge?`
-                : pendingAutoMergeLabel)
-          }
-        />
+        mergeControl(true)
       ) : primaryAction === "auto-merge-armed" ? (
         <SharedTooltipTrigger
           render={
@@ -353,57 +291,7 @@ export function PullRequestPrimaryAction({
           label={gt`${{ label: armedAutoMergeLabel }}: the host will merge this on its own once its requirements are met`}
         />
       ) : primaryAction === "merge" ? (
-        <SharedTooltipTrigger
-          render={
-            <span className="inline-flex shrink-0">
-              <Button
-                size="xs"
-                variant="default"
-                disabled={actionPending}
-                aria-disabled={mergeBlockedReason !== null || undefined}
-                aria-description={mergeBlockedReason ?? undefined}
-                {...(mergeBlockedReason === null
-                  ? inlineConfirm.props("merge", () => void perform("merge", selectedMergeMethod))
-                  : {})}
-                aria-label={
-                  pendingAction === "merge"
-                    ? gt`Merging...`
-                    : inlineConfirm.isArmed("merge")
-                      ? gt`Confirm merge?`
-                      : selectedMergeMethodLabel
-                }
-              >
-                {inlineConfirm.isArmed("merge") ? (
-                  <CheckIcon aria-hidden className="size-3.5" />
-                ) : (
-                  <PullRequestGlyph.merged aria-hidden className="size-3.5" />
-                )}
-                <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
-                  <span className="grid">
-                    <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {selectedMergeMethodLabel}
-                    </span>
-                    <span className="col-start-1 row-start-1">
-                      {pendingAction === "merge"
-                        ? gt`Merging...`
-                        : inlineConfirm.isArmed("merge")
-                          ? gt`Confirm merge?`
-                          : selectedMergeMethodLabel}
-                    </span>
-                  </span>
-                </AnimatedWidth>
-              </Button>
-            </span>
-          }
-          label={
-            mergeBlockedReason ??
-            (pendingAction === "merge"
-              ? gt`Merging...`
-              : inlineConfirm.isArmed("merge")
-                ? gt`Confirm merge?`
-                : selectedMergeMethodLabel)
-          }
-        />
+        mergeControl(false)
       ) : (primaryAction === "merged" || primaryAction === "closed") &&
         statePresentation !== null ? (
         <Badge size="control" variant="outline">
@@ -519,8 +407,8 @@ export function PullRequestApproveAction({
       setApprovedHead(null);
     }
   }
-  const pendingComments = usePendingReviewComments(reference);
   const reviewKey = pullRequestReviewKey(reference);
+  const pendingComments = usePendingReviewComments(reviewKey);
   const summaryStarted = usePullRequestReviewStore(
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );

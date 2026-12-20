@@ -1472,6 +1472,25 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         ),
     );
 
+    it.effect("keeps private review activity separate when the viewer changes", () =>
+      Story.make({
+        name: "pr-activity-per-viewer",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin(),
+        PullRequests.openClient({ clearCache: true }),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "activity", as: "alice", input: ref1, viewer: "alice" },
+          { kind: "activity", as: "bob", input: ref1, viewer: "bob" },
+        ]),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "activity", as: "alice-again", input: ref1, viewer: " Alice " },
+        ]),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+      ),
+    );
+
     it.effect("filters scoped turn, turn-pushed, mutation, and legacy refresh signals", () =>
       Story.make({
         name: "pr-scoped-refresh-filtering",

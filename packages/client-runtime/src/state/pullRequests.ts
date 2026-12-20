@@ -42,6 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { createOptimisticPullRequestResolution } from "./pullRequestResolution.ts";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import * as Option from "effect/Option";
@@ -1566,16 +1567,28 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     mode: "serial",
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   } as const;
-  const activity = writableQueryFamily(
-    createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:pull-requests:activity",
-      persistence: persistQuery(PullRequestActivity),
-      tag: WS_METHODS.pullRequestsActivity,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsActivity, input),
-      staleTimeMs: PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
-      refreshTrigger: refRefreshTrigger,
-    }),
+  const activityForViewer = Atom.family((viewer: string) =>
+    writableQueryFamily(
+      createEnvironmentRpcQueryAtomFamily(runtime, {
+        label: viewer
+          ? `environment-data:pull-requests:activity:viewer:${viewer}`
+          : "environment-data:pull-requests:activity",
+        persistence: persistQuery(PullRequestActivity),
+        tag: WS_METHODS.pullRequestsActivity,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsActivity, input),
+        staleTimeMs: PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+        refreshTrigger: refRefreshTrigger,
+      }),
+    ),
   );
+  const activity = ({
+    viewer,
+    ...target
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly input: PullRequestRef;
+    readonly viewer?: string;
+  }) => activityForViewer(viewer?.trim().toLowerCase() ?? "")(target);
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1803,7 +1816,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     const prepared = yield* SubscriptionRef.get(supervisor.prepared);
     if (Option.isNone(prepared)) {
       return yield* new EnvironmentHttpConnectionNotReadyError({
-        ...translatableMessage(msg("The environment HTTP connection is not ready.")),
+        ...translatableMessage(msg`The environment HTTP connection is not ready.`),
       });
     }
     return yield* loader.load(prepared.value, input);
@@ -1934,6 +1947,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const listLabel = "environment-data:pull-requests:list";
   const listPersistence = persistQuery(PullRequestListResult);
 
+  const resolution = createOptimisticPullRequestResolution(activity);
+  const setThreadResolution = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:pull-requests:set-thread-resolution",
+    tag: WS_METHODS.pullRequestsSetThreadResolution,
+    execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
+    scheduler: commandScheduler,
+    concurrency: serialPerEnvironment,
+  });
   return {
     refreshes,
     refreshesForRef,
@@ -2010,7 +2031,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     preview,
     previewCard,
     checks,
-    activity,
+    activity: resolution.activity,
     artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:artifacts",
       tag: WS_METHODS.pullRequestsArtifacts,
@@ -2073,6 +2094,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         tag: WS_METHODS.pullRequestsFilesViewed,
         execute: (input) => routedRequest(WS_METHODS.pullRequestsFilesViewed, input),
         staleTimeMs: 15_000,
+        idleTtlMs: 0,
+        refreshIntervalMs: 60_000,
       }),
     ),
     changeBreakdown: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -2152,6 +2175,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       }),
       (_registry, { input }) => updateEdit(input),
     ),
+    uploadAttachment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:upload-attachment",
+      tag: WS_METHODS.pullRequestsUploadAttachment,
+    }),
     comment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:comment",
       tag: WS_METHODS.pullRequestsComment,
@@ -2174,6 +2201,20 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             }),
           ),
         ),
+    }),
+    saveDraftComment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:save-draft-comment",
+      tag: WS_METHODS.pullRequestsSaveDraftComment,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsSaveDraftComment, input),
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+    }),
+    discardDraftComment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:discard-draft-comment",
+      tag: WS_METHODS.pullRequestsDiscardDraftComment,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsDiscardDraftComment, input),
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
     }),
     submitReview: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:submit-review",
@@ -2304,13 +2345,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       }),
       labelEdit,
     ),
-    setThreadResolution: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:set-thread-resolution",
-      tag: WS_METHODS.pullRequestsSetThreadResolution,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-    }),
+    setThreadResolution: {
+      ...setThreadResolution,
+      run: resolution.wrap(setThreadResolution).run,
+    },
     setReaction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:set-reaction",
       tag: WS_METHODS.pullRequestsSetReaction,

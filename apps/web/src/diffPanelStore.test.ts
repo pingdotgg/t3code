@@ -1,6 +1,6 @@
 import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -10,6 +10,8 @@ import {
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
+
+const THREAD_REF = scopeThreadRef(EnvironmentId.make("environment-1"), ThreadId.make("thread-1"));
 
 describe("diffPanelStore", () => {
   const previousTurnId = RunId.make("previous");
@@ -202,5 +204,50 @@ describe("diffPanelStore", () => {
     store.setDefaultScope("branch");
     store.selectDefaultScope(ref);
     expect(selection(ref)).toEqual({ kind: "branch", baseRef: "origin/dev" });
+  });
+
+  it("opens new threads to Uncommitted when there are local changes", () => {
+    useDiffPanelStore.getState().initializeGitScope(THREAD_REF, true);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "unstaged",
+    });
+  });
+
+  it("keeps the unsaved Uncommitted snapshot stable until initialization", () => {
+    const state = useDiffPanelStore.getState();
+    const { initializeGitScope } = state;
+    const initial = selectThreadDiffPanelSelection(state, THREAD_REF, true);
+    expect(initial).toEqual({ kind: "unstaged" });
+    expect(selectThreadDiffPanelSelection(state, THREAD_REF, true)).toBe(initial);
+
+    initializeGitScope(THREAD_REF, true);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF, true)).toBe(
+      initial,
+    );
+  });
+
+  it("opens clean threads to Changes and keeps the initial choice after status changes", () => {
+    const store = useDiffPanelStore.getState();
+    store.initializeGitScope(THREAD_REF, false);
+    store.initializeGitScope(THREAD_REF, true);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "branch",
+      baseRef: null,
+    });
+  });
+
+  it("preserves explicit selections when returning to a thread with local changes", () => {
+    const store = useDiffPanelStore.getState();
+    store.selectBranchBaseRef(THREAD_REF, "origin/release");
+    store.initializeGitScope(THREAD_REF, true);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF)).toEqual({
+      kind: "branch",
+      baseRef: "origin/release",
+    });
+    store.selectTurn(THREAD_REF, RunId.make("turn-1"));
+    store.initializeGitScope(THREAD_REF, true);
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), THREAD_REF).kind).toBe(
+      "turn",
+    );
   });
 });

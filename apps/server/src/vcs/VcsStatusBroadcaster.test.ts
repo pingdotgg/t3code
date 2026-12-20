@@ -82,6 +82,7 @@ function makeTestWorkflowService(
   const unimplemented = (method: string) => Effect.die(`unexpected GitWorkflowService.${method}`);
   return GitWorkflowService.GitWorkflowService.of({
     repositoryRoot: () => Effect.succeed("/repo"),
+    generateStagedCommitMessage: () => unimplemented("generateStagedCommitMessage"),
     hasCommit: () => unimplemented("hasCommit"),
     hasRefNamed: () => unimplemented("hasRefNamed"),
     status: () => unimplemented("status"),
@@ -131,6 +132,7 @@ function makeTestGitManager(
   return GitManager.GitManager.of({
     createWorktree: () => unimplemented("createWorktree"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
+    generateStagedCommitMessage: () => unimplemented("generateStagedCommitMessage"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
     remoteStatus: () => unimplemented("remoteStatus"),

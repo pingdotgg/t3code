@@ -84,3 +84,11 @@ export function toFileViewedBatch(
     revision === undefined ? { path, viewed } : { path, viewed, revision },
   );
 }
+
+export function countViewedPaths(
+  paths: readonly string[],
+  states: FileViewedStates | null,
+  overlay: FileViewedOverlay,
+): number {
+  return paths.filter((path) => isFileViewed(path, states, overlay)).length;
+}

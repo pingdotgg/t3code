@@ -1005,7 +1005,13 @@ type RefAtomKind =
   | "linkedThreads";
 
 type MountAtomSpec =
-  | { readonly kind: RefAtomKind; readonly as: string; readonly input: PullRequestRef }
+  | {
+      readonly kind: RefAtomKind;
+      readonly as: string;
+      readonly input: PullRequestRef;
+      /** Activity only: private review drafts are cached per signed-in viewer. */
+      readonly viewer?: string;
+    }
   | {
       readonly kind: "linkedSummary";
       readonly as: string;
@@ -1076,9 +1082,11 @@ const mountSpecEntry = (
       };
     }
     default: {
-      const atom = atoms[spec.kind]({ environmentId, input: spec.input } as never) as Atom.Atom<
-        AsyncResult.AsyncResult<unknown, unknown>
-      >;
+      const atom = atoms[spec.kind]({
+        environmentId,
+        input: spec.input,
+        ...("viewer" in spec && spec.viewer !== undefined ? { viewer: spec.viewer } : {}),
+      } as never) as Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
       return makeMountedEntry(registry, atom);
     }
   }

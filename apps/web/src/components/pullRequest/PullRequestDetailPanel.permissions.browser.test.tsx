@@ -1,5 +1,5 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
@@ -9,7 +9,9 @@ import {
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
+  type PullRequestActivity,
   type PullRequestDetailView,
+  type PullRequestRef,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -38,6 +40,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
 }));
+const activityAtom = Atom.make<AsyncResult.AsyncResult<PullRequestActivity>>(AsyncResult.initial());
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
@@ -65,6 +68,18 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+vi.mock(import("./usePullRequestReviewKey"), async () => {
+  const { pullRequestReviewKey } = await import("./pullRequestReviewStore");
+  const scope = (environmentId: EnvironmentId, reference: PullRequestRef) => ({
+    key: pullRequestReviewKey(reference, { environmentId, viewer: shown.detail?.viewer }),
+    ready: Boolean(shown.detail?.viewer),
+  });
+  return {
+    usePullRequestReviewScope: scope,
+    usePullRequestReviewKey: (environmentId: EnvironmentId, reference: PullRequestRef) =>
+      scope(environmentId, reference).key,
+  };
+});
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
   usePullRequestStack: (() => ({
@@ -81,6 +96,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      activity: () => activityAtom,
       diff: ((target: unknown) => {
         reads.diff.push(target);
         return actual.pullRequestEnvironment.diff(target as never);
@@ -94,7 +110,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 }));
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 
@@ -178,19 +193,16 @@ const panel = (
   />
 );
 
-function setup() {
+function setup(nextDetail: PullRequestDetailView = detail) {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
-  shown.detail = detail;
+  shown.detail = nextDetail;
   command.mockReset();
   executeQuery.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
-  appAtomRegistry.set(
-    pullRequestEnvironment.activity({ environmentId, input: detail }),
-    AsyncResult.initial(false),
-  );
+  appAtomRegistry.set(activityAtom, AsyncResult.initial(false));
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
@@ -231,7 +243,7 @@ it("keeps a merge and a review on the head the reader was shown until they load 
     );
   const merge = async () => {
     await screen.getByRole("button", { name: "Squash and merge" }).click();
-    await screen.getByRole("button", { name: "Confirm merge?" }).click();
+    await screen.getByRole("button", { name: "Confirm squash and merge" }).click();
   };
   shown.detail = at("shown-head");
   await using screen = await render(panel());
@@ -263,6 +275,31 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   await vi.waitFor(() =>
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
+});
+
+it("binds an admin bypass merge to the displayed head", async () => {
+  setup({
+    ...detail,
+    mergeability: "mergeable",
+    headSha: "displayed-head",
+    autoMergeEnabled: false,
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    capabilities: { ...detail.capabilities, actions: ["merge"], mergeMethods: ["squash"] },
+    viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"], adminMerge: true },
+  });
+  command.mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await render(panel());
+  await screen.getByRole("button", { name: "Squash and merge" }).click();
+  await page.getByText("Merge with admin permissions").click();
+  await page.getByRole("button", { name: "Bypass rules and merge" }).click();
+  expect(command).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({
+      action: "merge",
+      adminOverride: true,
+      expectedHeadSha: "displayed-head",
+    }),
+  });
 });
 
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
@@ -354,9 +391,9 @@ it("does not request a host refresh for a missing reveal anchor while the thread
 
 it("surfaces activity load failure on Fix findings, refreshes expired cached activity, and keeps retries working", async () => {
   setup();
+  using _activity = { [Symbol.dispose]: appAtomRegistry.mount(activityAtom) };
   const now = 100_000;
   using _now = vi.spyOn(Date, "now").mockReturnValue(now);
-  const activityAtom = pullRequestEnvironment.activity({ environmentId, input: detail });
   const freshFindingActivity = {
     comments: [],
     commentCount: 1,

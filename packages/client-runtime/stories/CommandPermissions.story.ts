@@ -187,6 +187,73 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
     },
   );
 
+  it.effect(
+    "requires source-control write access for review commits, reverts, and draft comments",
+    () => {
+      const target = Commands.host("target", { label: "Target Host" });
+      const methods = [
+        WS_METHODS.reviewCommit,
+        WS_METHODS.reviewRevert,
+        WS_METHODS.pullRequestsSaveDraftComment,
+        WS_METHODS.pullRequestsDiscardDraftComment,
+      ] as const;
+
+      return Story.make({ name: "permissions-review-write-actions", hosts: [target] })(
+        Commands.connect(target),
+        ...methods.flatMap((method) => [
+          Commands.grant(target, [AuthOrchestrationOperateScope]),
+          Commands.expectDenied(target, method, {
+            requiredPermission: AuthSourceControlWriteScope,
+          }),
+          Commands.grant(target, [AuthSourceControlWriteScope]),
+          Commands.expectAllowed(target, method),
+        ]),
+      );
+    },
+  );
+
+  it.effect(
+    "requires orchestration permission for provider-backed commit message generation",
+    () => {
+      const target = Commands.host("target", { label: "Target Host" });
+      const actions = ["commit", "commit-push"] as const;
+
+      return Story.make({ name: "permissions-review-commit-message", hosts: [target] })(
+        Commands.connect(target),
+        Commands.grant(target, [AuthSourceControlWriteScope]),
+        Commands.expectDenied(target, WS_METHODS.reviewGenerateCommitMessage, {
+          requiredPermission: AuthOrchestrationOperateScope,
+        }),
+        ...actions.flatMap((action) => [
+          Commands.expectDenied(target, WS_METHODS.reviewCommit, {
+            input: { cwd: "/repo", message: " \n", action },
+            requiredPermission: AuthOrchestrationOperateScope,
+          }),
+          Commands.expectAllowed(target, WS_METHODS.reviewCommit, {
+            input: { cwd: "/repo", message: "Provided message", action },
+          }),
+        ]),
+        Commands.expectAllowed(target, WS_METHODS.reviewCommit, {
+          input: { cwd: "/repo", message: "", action: "amend" },
+        }),
+
+        Commands.grant(target, [AuthOrchestrationOperateScope]),
+        Commands.expectAllowed(target, WS_METHODS.reviewGenerateCommitMessage),
+        Commands.expectDenied(target, WS_METHODS.reviewCommit, {
+          input: { cwd: "/repo", message: "", action: "commit" },
+          requiredPermission: AuthSourceControlWriteScope,
+        }),
+
+        Commands.grant(target, [AuthSourceControlWriteScope, AuthOrchestrationOperateScope]),
+        ...actions.map((action) =>
+          Commands.expectAllowed(target, WS_METHODS.reviewCommit, {
+            input: { cwd: "/repo", message: "", action },
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("suspends authorize while initial /api/auth/session is still in flight", () => {
     const target = Commands.host("target", { label: "Target Host" });
 

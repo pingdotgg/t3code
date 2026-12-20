@@ -2,7 +2,112 @@ import type {
   PullRequestComment,
   PullRequestDetail,
   PullRequestReviewThread,
+  PullRequestReviewCommentDraft,
 } from "@t3tools/contracts";
+
+/** A resolved thread's compact label uses the host's total and distinct participant names. */
+export function resolvedReviewCommentsLabel(count: number, participants: ReadonlyArray<string>) {
+  const names = [...new Set(participants)].join(" and ");
+  return `${count} resolved ${count === 1 ? "comment" : "comments"}${names ? ` from ${names}` : ""}`;
+}
+
+/** Read private host drafts without replacing the identity of a locally saved draft. */
+export function pendingReviewCommentsFromThreads(threads: ReadonlyArray<PullRequestReviewThread>) {
+  return threads.flatMap((thread) => {
+    const line = thread.line;
+    if (line === null) return [];
+    return thread.comments.flatMap(
+      (comment): (PullRequestReviewCommentDraft & { id: string })[] => {
+        if (!comment.pendingReviewId || !comment.url) return [];
+        const start = thread.startLine;
+        return [
+          {
+            id: comment.id,
+            path: thread.path,
+            position:
+              thread.side === "left"
+                ? { kind: "deleted", oldLine: line }
+                : { kind: "added", newLine: line },
+            ...(start === undefined
+              ? {}
+              : {
+                  startPosition:
+                    (thread.startSide ?? thread.side) === "left"
+                      ? { kind: "deleted" as const, oldLine: start }
+                      : { kind: "added" as const, newLine: start },
+                }),
+            body: comment.body,
+            hostedComment: {
+              reviewId: comment.pendingReviewId,
+              commentId: comment.id,
+              url: comment.url,
+            },
+          },
+        ];
+      },
+    );
+  });
+}
+
+/** Existing private comments retain their identity after their diff lines become outdated. */
+export function pendingReviewIdentityFromThreads(
+  threads: ReadonlyArray<PullRequestReviewThread>,
+  removedIds: ReadonlyArray<string> = [],
+) {
+  const removed = new Set(removedIds);
+  const comments = threads.flatMap((thread) =>
+    thread.comments
+      .filter((comment) => comment.pendingReviewId && !removed.has(comment.id))
+      .map((comment) => ({ comment, outdated: thread.line === null })),
+  );
+  return {
+    pendingReviewId: comments[0]?.comment.pendingReviewId,
+    outdatedComments: comments
+      .filter((entry) => entry.outdated)
+      .map(({ comment }) => ({ id: comment.id, body: comment.body })),
+  };
+}
+
+export function groupPendingReviewComments<T extends PullRequestReviewCommentDraft>(
+  threads: ReadonlyArray<PullRequestReviewThread>,
+  pendingComments: ReadonlyArray<T>,
+) {
+  const pendingIds = new Set(
+    pendingComments.flatMap((comment) =>
+      comment.hostedComment ? [comment.hostedComment.commentId] : [],
+    ),
+  );
+  const represented = new Set<string>();
+  const conversations = threads.flatMap((thread) => {
+    const comments = thread.comments.filter(
+      (comment) => !comment.pendingReviewId || thread.line === null || pendingIds.has(comment.id),
+    );
+    if (comments.length === 0) return [];
+    for (const comment of comments) represented.add(comment.id);
+    return [
+      comments.length === thread.comments.length
+        ? thread
+        : {
+            ...thread,
+            comments,
+            ...(thread.commentCount === undefined
+              ? {}
+              : {
+                  commentCount: Math.max(
+                    comments.length,
+                    thread.commentCount - (thread.comments.length - comments.length),
+                  ),
+                }),
+          },
+    ];
+  });
+  return {
+    threads: conversations,
+    pendingComments: pendingComments.filter(
+      (comment) => !comment.hostedComment || !represented.has(comment.hostedComment.commentId),
+    ),
+  };
+}
 
 type EditingSubject = Pick<
   PullRequestDetail,
@@ -117,4 +222,12 @@ export function canResolvePullRequestThread(
   thread: Pick<PullRequestReviewThread, "canResolve">,
 ): boolean {
   return detail.viewerPermissions.resolve && thread.canResolve !== false;
+}
+
+/** A reply to a private thread must stay in the same pending review. */
+export function reviewThreadReplyTarget(thread: PullRequestReviewThread) {
+  const pendingReviewId = thread.comments.find(
+    (comment) => comment.pendingReviewId,
+  )?.pendingReviewId;
+  return { threadId: thread.id, ...(pendingReviewId ? { pendingReviewId } : {}) };
 }

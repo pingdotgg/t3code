@@ -29,7 +29,10 @@ function isVerdict(reviewState: string | null) {
   return state === "APPROVED" || state === "CHANGES_REQUESTED";
 }
 
-export function filterPullRequestActivity(activity: PullRequestActivity, filter: ActivityFilter) {
+export function filterPullRequestActivity<T extends PullRequestActivity>(
+  activity: T,
+  filter: ActivityFilter,
+) {
   const shown = (thread: PullRequestConversationThread) =>
     filter.kind !== "commits" &&
     (filter.resolved || !thread.isResolved) &&

@@ -1,6 +1,6 @@
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
-import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
+import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideChapterScreen";
 import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
 import { PullRequestDiscussionScreen } from "./features/pull-requests/PullRequestDiscussionScreen";
 import { createWorkspaceStackNavigator } from "./features/layout/createWorkspaceStackNavigator";
@@ -54,13 +54,17 @@ import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRo
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
+import {
+  ThreadFilesWorkspaceScreen,
+  ThreadGitWorkspaceScreen,
+  ThreadFileWorkspaceScreen,
+} from "./features/layout/workspace/ThreadWorkspaceScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
 import {
   HardwareKeyboardCommandOverlay,
   HardwareKeyboardCommandProvider,
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
-import { ReviewSheet } from "./features/review/ReviewSheet";
 import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
@@ -179,24 +183,24 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 // Resolved in the rendered Navigator's screenOptions so each header title follows the UI language;
 // route options stay plain objects because registerPresentedRoutes reads them at load.
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
-  Settings: msg("Settings"),
-  SettingsEnvironments: msg("Environments"),
-  SettingsEnvironmentDetail: msg("Environment"),
-  SettingsEnvironmentNewThreads: msg("Threads"),
-  SettingsEnvironmentSourceControl: msg("Source control & issues"),
+  Settings: msg`Settings`,
+  SettingsEnvironments: msg`Environments`,
+  SettingsEnvironmentDetail: msg`Environment`,
+  SettingsEnvironmentNewThreads: msg`Threads`,
+  SettingsEnvironmentSourceControl: msg`Source control & issues`,
   SettingsSourceControlProvider: msg({
     context: "settings page of one source control provider",
   })`Provider`,
-  SettingsIssueTracker: msg("Issue tracker"),
-  SettingsEnvironmentAgentBehavior: msg("Threads"),
-  SettingsWorktrees: msg("Worktrees"),
-  SettingsLabs: msg("Labs"),
-  SettingsProviderAccounts: msg("Providers"),
-  SettingsEnvironmentMaintenance: msg("Maintenance"),
-  SettingsNotifications: msg("Notifications"),
-  SettingsThreads: msg("Threads"),
-  SettingsAbout: msg("About"),
-  SettingsEnvironmentNew: msg("Add Environment"),
+  SettingsIssueTracker: msg`Issue tracker`,
+  SettingsEnvironmentAgentBehavior: msg`Threads`,
+  SettingsWorktrees: msg`Worktrees`,
+  SettingsLabs: msg`Labs`,
+  SettingsProviderAccounts: msg`Providers`,
+  SettingsEnvironmentMaintenance: msg`Maintenance`,
+  SettingsNotifications: msg`Notifications`,
+  SettingsThreads: msg`Threads`,
+  SettingsAbout: msg`About`,
+  SettingsEnvironmentNew: msg`Add Environment`,
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
@@ -209,29 +213,29 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
-  SettingsScheduledTasks: msg("Scheduled tasks"),
-  SettingsScheduledTaskNew: msg("New scheduled task"),
-  SettingsScheduledTaskEdit: msg("Edit scheduled task"),
-  SettingsScheduledTaskBranch: msg("Base branch"),
-  SettingsScheduledTaskThread: msg("Destination"),
-  SettingsClientStorage: msg("Client Storage"),
-  SettingsDiagnostics: msg("Diagnostics"),
-  SettingsUsageAccount: msg("Account"),
-  SettingsOpenSourceLicenses: msg("Open source licenses"),
-  SettingsOpenSourceLicense: msg("License notice"),
-  SettingsUsage: msg("Usage"),
-  ComponentCatalog: msg("UI components"),
-  NewTaskProject: msg("Choose project"),
-  NewTaskEnvironment: msg("Environment"),
-  NewTaskBranch: msg("Branch"),
-  NewTaskRepositories: msg("Repositories"),
-  AddProject: msg("Add project"),
-  ThreadFiles: msg("Files"),
+  SettingsScheduledTasks: msg`Scheduled tasks`,
+  SettingsScheduledTaskNew: msg`New scheduled task`,
+  SettingsScheduledTaskEdit: msg`Edit scheduled task`,
+  SettingsScheduledTaskBranch: msg`Base branch`,
+  SettingsScheduledTaskThread: msg`Destination`,
+  SettingsClientStorage: msg`Client Storage`,
+  SettingsDiagnostics: msg`Diagnostics`,
+  SettingsUsageAccount: msg`Account`,
+  SettingsOpenSourceLicenses: msg`Open source licenses`,
+  SettingsOpenSourceLicense: msg`License notice`,
+  SettingsUsage: msg`Usage`,
+  ComponentCatalog: msg`UI components`,
+  NewTaskProject: msg`Choose project`,
+  NewTaskEnvironment: msg`Environment`,
+  NewTaskBranch: msg`Branch`,
+  NewTaskRepositories: msg`Repositories`,
+  AddProject: msg`Add project`,
+  ThreadFiles: msg`Files`,
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
-  SettingsLegal: msg("Legal"),
+  SettingsLegal: msg`Legal`,
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
-  Connections: msg("Environments"),
-  ConnectionsNew: msg("Add Environment"),
+  Connections: msg`Environments`,
+  ConnectionsNew: msg`Add Environment`,
 };
 
 // Native stack takes a fraction of the safe height. Nitro keeps at least 620pt for the list and options.
@@ -779,8 +783,13 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({
-      screen: ReviewSheet,
+      screen: ThreadGitWorkspaceScreen,
       linking: `${THREAD_LINKING_PREFIX}/review`,
+      options: pageRoute(),
+    }),
+    ThreadReviewFile: createNativeStackScreen({
+      screen: ThreadGitWorkspaceScreen,
+      linking: `${THREAD_LINKING_PREFIX}/review/file`,
       options: pageRoute(),
     }),
     ThreadReviewComment: createNativeStackScreen({
@@ -789,12 +798,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.55, android: "fullScreen" }),
     }),
     ThreadFiles: createNativeStackScreen({
-      screen: ThreadFilesTreeScreen,
+      screen: ThreadFilesWorkspaceScreen,
       linking: `${THREAD_LINKING_PREFIX}/files`,
       options: pageRoute(),
     }),
     ThreadFile: createNativeStackScreen({
-      screen: ThreadFileScreen,
+      screen: ThreadFileWorkspaceScreen,
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),

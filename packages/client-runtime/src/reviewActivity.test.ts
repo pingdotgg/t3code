@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { IsoDateTime, type PullRequestActivity, type PullRequestActor } from "@t3tools/contracts";
-import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity } from "./pullRequestActivityFilter.ts";
+import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity } from "./reviewActivity.ts";
 
 const date = IsoDateTime.make("2026-10-11T00:00:00.000Z");
 const human: PullRequestActor = { login: "reader", name: null, avatarUrl: null };
@@ -39,6 +39,25 @@ const activity: PullRequestActivity = {
 };
 
 describe("mobile activity filters", () => {
+  it("keeps partially loaded bot discussions visible", () => {
+    const thread = {
+      ...activity.reviewThreads[0]!,
+      isResolved: false,
+      comments: [comment("bot-reply", bot)],
+    };
+    for (const incomplete of [{ commentCount: 2 }, { nextCommentsCursor: "next" }]) {
+      const result = filterPullRequestActivity(
+        { ...activity, reviewThreads: [{ ...thread, ...incomplete }] },
+        DEFAULT_ACTIVITY_FILTER,
+      );
+      expect(result.activity.reviewThreads).toHaveLength(1);
+    }
+    expect(
+      filterPullRequestActivity({ ...activity, reviewThreads: [thread] }, DEFAULT_ACTIVITY_FILTER)
+        .activity.reviewThreads,
+    ).toEqual([]);
+  });
+
   it("keeps bot review verdicts when bot comments are hidden", () => {
     const result = filterPullRequestActivity(
       {

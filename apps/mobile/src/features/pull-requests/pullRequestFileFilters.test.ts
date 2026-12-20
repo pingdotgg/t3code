@@ -1,3 +1,4 @@
+import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { describe, expect, it } from "vite-plus/test";
 import { buildNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../review/reviewModel";
@@ -13,6 +14,42 @@ function patch(path: string) {
 }
 
 describe("mobile PR test file filter", () => {
+  it("recognizes test and mock paths while preserving Git’s path separators", () => {
+    const paths = [
+      "src/app.test.ts",
+      "src/app.spec.tsx",
+      "src/__tests__/app.ts",
+      "test/app.js",
+      "e2e/login.ts",
+      "test_app.py",
+      "app_test.py",
+      "internal/app_test.go",
+      "app_test.cpp",
+      "spec/app_spec.rb",
+      "AppTests.swift",
+      "AppTest.kt",
+      "AppSpec.java",
+      "AppTests.cs",
+      "src/app.test.ts.snap",
+      "src/__snapshots__/app.snap",
+      "tests/helpers/fixtures.json",
+    ];
+    expect(paths.filter(isTestChangedFile)).toEqual(paths);
+    expect(
+      [
+        "src/testing.ts",
+        "src/contest.ts",
+        "src/testUtils.ts",
+        "latest/app.ts",
+        "tests.ts",
+        "specification.md",
+        "AppTest.ts",
+        "pnpm-lock.yaml",
+        "src\\__tests__\\app.ts",
+      ].filter(isTestChangedFile),
+    ).toEqual([]);
+  });
+
   it("removes whole files from the native diff while retaining source order and line anchors", () => {
     const parsed = buildReviewParsedDiff(
       ["src/first.test.ts", "src/first.ts", "src/__tests__/second.ts", "src/second.ts"]

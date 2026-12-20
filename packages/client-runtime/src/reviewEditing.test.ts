@@ -8,13 +8,17 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  reviewThreadReplyTarget,
+  pendingReviewIdentityFromThreads,
+  pendingReviewCommentsFromThreads,
+  groupPendingReviewComments,
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
-} from "./pullRequestEditing.ts";
+} from "./reviewEditing.ts";
 
 type Subject = Pick<PullRequestDetail, "author" | "capabilities" | "viewer" | "viewerPermissions">;
 
@@ -180,5 +184,88 @@ describe("description drafts", () => {
     expect(descriptionDraftInForce(draft, other, 1)).toBeNull();
     expect(settleDescriptionSave(draft, other, false)).toBe(draft);
     expect(startDescriptionSave(draft, { url: other, observedAt: 5 }, unticked).saves).toBe(1);
+  });
+});
+
+describe("reviewThreadReplyTarget", () => {
+  it("carries private ownership while leaving published replies immediate", () => {
+    const thread = {
+      id: "t1",
+      path: "a.ts",
+      line: 2,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [],
+    };
+    expect(reviewThreadReplyTarget(thread)).toEqual({ threadId: "t1" });
+    expect(
+      reviewThreadReplyTarget({
+        ...thread,
+        comments: [
+          {
+            id: "c1",
+            body: "Draft",
+            url: null,
+            author: null,
+            createdAt: "2026-10-20T00:00:00Z",
+            pendingReviewId: "private-review",
+          },
+        ],
+      }),
+    ).toEqual({ threadId: "t1", pendingReviewId: "private-review" });
+    const privateThread = {
+      ...thread,
+      commentCount: 2,
+      comments: ["root", "reply"].map((id) => ({
+        id,
+        body: id,
+        url: `https://github.com/example/repo/pull/1#discussion_${id}`,
+        author: null,
+        createdAt: "2026-10-20T00:00:00Z",
+        pendingReviewId: "private-review",
+      })),
+    };
+    const outdatedThread = { ...privateThread, line: null, isOutdated: true };
+    expect(pendingReviewCommentsFromThreads([outdatedThread])).toEqual([]);
+    expect(groupPendingReviewComments([outdatedThread], []).threads).toEqual([outdatedThread]);
+    expect(pendingReviewIdentityFromThreads([outdatedThread])).toEqual({
+      pendingReviewId: "private-review",
+      outdatedComments: [
+        { id: "root", body: "root" },
+        { id: "reply", body: "reply" },
+      ],
+    });
+    expect(pendingReviewIdentityFromThreads([outdatedThread], ["root", "reply"])).toEqual({
+      pendingReviewId: undefined,
+      outdatedComments: [],
+    });
+    const pending = pendingReviewCommentsFromThreads([privateThread]);
+    const local = {
+      id: "local",
+      path: "a.ts",
+      position: { kind: "added" as const, newLine: 3 },
+      body: "Unsaved",
+    };
+    expect(pending).toHaveLength(2);
+    expect(groupPendingReviewComments([privateThread], [...pending, local])).toEqual({
+      threads: [privateThread],
+      pendingComments: [local],
+    });
+    expect(groupPendingReviewComments([privateThread], pending.slice(0, 1)).threads).toEqual([
+      { ...privateThread, comments: privateThread.comments.slice(0, 1), commentCount: 1 },
+    ]);
+    const publishedRoot = {
+      ...privateThread,
+      comments: [
+        { ...privateThread.comments[0]!, pendingReviewId: undefined },
+        privateThread.comments[1]!,
+      ],
+    };
+    expect(groupPendingReviewComments([publishedRoot], pending.slice(1))).toEqual({
+      threads: [publishedRoot],
+      pendingComments: [],
+    });
+    expect(groupPendingReviewComments([], pending).pendingComments).toEqual(pending);
   });
 });

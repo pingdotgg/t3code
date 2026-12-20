@@ -1,9 +1,14 @@
 import {
-  parsePullRequestAnchor,
-  pullRequestAnchorMatchesUrl,
-} from "@t3tools/shared/pullRequestAnchor";
+  groupReviewTimelineConversations,
+  pullRequestReviewVerdict,
+  reviewParticipantsLabel,
+  visibleCommentBody,
+  type PullRequestReviewVerdict,
+} from "@t3tools/client-runtime/review-threads";
+import { PullRequestCommentItem, PullRequestThreadCard } from "./PullRequestCommentCard";
+import { discussionCommentCountLabel } from "./pullRequestDiffComments";
+import { PullRequestPendingBadge } from "./PullRequestPendingComment";
 import { PullRequestEntryRow } from "./PullRequestEntryRow";
-import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
 import {
@@ -12,20 +17,13 @@ import {
   type PullRequestComment,
 } from "@t3tools/contracts";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { mSource, msg, T, useMessages, type Msg, Var } from "gt-react-native";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
-import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { byTimestamp, relativeTime } from "../../lib/time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
-import { PullRequestMarkdown } from "./PullRequestMarkdown";
-import { PullRequestCommentFooter } from "./PullRequestReactions";
-import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
-import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
-import { discussionCommentCountLabel } from "./pullRequestDiffComments";
-import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -66,118 +64,104 @@ function TimelineEvent(props: {
         </>
       }
     >
-      <View className="gap-2 pt-1 pb-6">{props.children}</View>
+      <View className="gap-1.5 pt-1 pb-5">{props.children}</View>
     </PullRequestEntryRow>
   );
 }
 
-type CommentActions = {
-  readonly permissions: ComponentProps<typeof PullRequestCommentFooter>["permissions"];
-  readonly onChanged: () => void;
+const VERDICT_PRESENTATION: Record<
+  PullRequestReviewVerdict,
+  { icon: AppSymbolName; tone?: "success" | "danger"; title: string | Msg }
+> = {
+  approved: { icon: "checkmark", tone: "success", title: msg`approved` },
+  "changes-requested": { icon: "doc.text", tone: "danger", title: msg`requested changes` },
+  dismissed: { icon: "xmark", title: msg`review dismissed` },
 };
 
+/** A top-level remark or review summary in the same dense card the review threads use. */
 function TimelineComment({
   comment,
   params,
-  actions,
+  verdict,
 }: {
   comment: PullRequestComment;
   params: PullRequestParams;
-  actions: CommentActions;
+  verdict?: PullRequestReviewVerdict | null;
 }) {
-  const target = parsePullRequestAnchor(params.navigationUrl);
-  const linked =
-    target?.kind === "timeline" && pullRequestAnchorMatchesUrl(target.anchor, comment.url);
-  const [expanded, setExpanded] = useState(linked);
-  const gt = useGT();
   const messages = useMessages();
-  const { themeVariables: colors } = useAppearancePreferences();
-  const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
-  const content = useMemo(
-    () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
-    [comment.body, messages],
-  );
-  const preview = content.preview;
-  const hasBody = Boolean(preview.trim() || content.attachments.length);
-  const collapsed = hasBody && long && !expanded;
-  const toggle =
-    hasBody && long ? (
-      <PullRequestBodyToggle
-        expanded={expanded}
-        fadeColor={colors["--color-grouped-card"]}
-        onPress={() => setExpanded(!expanded)}
-      />
-    ) : null;
-  const state = normalizedReviewState(comment.reviewState);
-  const approved = state === "APPROVED";
-  const changes = state === "CHANGES_REQUESTED";
   return (
-    <TimelineEvent
-      icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      tone={approved ? "success" : changes ? "danger" : undefined}
-    >
-      <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-        <PullRequestAvatar actor={comment.author} size={22} />
-        <View className="min-w-0 flex-1">
-          <Text className="text-sm">
-            {approved ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> approved</Text>
-              </T>
-            ) : changes ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> requested changes</Text>
-              </T>
-            ) : (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> commented</Text>
-              </T>
-            )}
-          </Text>
-        </View>
-        <Text className="text-2xs text-foreground-tertiary">
-          {relativeTime(comment.createdAt, undefined, messages)}
-        </Text>
-      </View>
-      {comment.path ? (
-        <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={2}>
-          {comment.path}
-        </Text>
-      ) : null}
-      {hasBody ? (
-        <View
-          className={
-            linked
-              ? "gap-2 overflow-hidden rounded-2xl border border-primary bg-primary/10 p-3"
-              : "gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3"
-          }
-        >
-          <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
-            <PullRequestMarkdown
-              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
-              imageGroupMarkdown={comment.body}
-            />
-          </View>
-          {collapsed ? toggle : null}
-        </View>
-      ) : null}
-      <PullRequestCommentFooter
-        collapsed={collapsed}
+    <View className="overflow-hidden rounded-xl border border-border-subtle bg-grouped-card">
+      <PullRequestCommentItem
         params={params}
-        comment={comment}
-        permissions={actions.permissions}
-        onChanged={actions.onChanged}
+        comment={{ ...comment, url: comment.url ?? null }}
+        title={
+          verdict
+            ? messages(VERDICT_PRESENTATION[verdict].title)
+            : comment.kind === "review"
+              ? messages(msg`reviewed`)
+              : messages(msg`commented`)
+        }
+        badges={comment.pendingReviewId ? <PullRequestPendingBadge /> : null}
+        meta={
+          comment.path ? (
+            <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+              {comment.path}
+            </Text>
+          ) : null
+        }
       />
-      {expanded ? toggle : null}
+    </View>
+  );
+}
+
+/**
+ * Consecutive remarks between two commits or discussions read as one conversation, as on
+ * desktop. A lone remark needs no section header; a longer run can be folded to its summary.
+ */
+function TimelineConversation({
+  comments,
+  params,
+}: {
+  comments: ReadonlyArray<PullRequestComment>;
+  params: PullRequestParams;
+}) {
+  const messages = useMessages();
+  const [open, setOpen] = useState(true);
+  const first = comments[0];
+  if (!first) return null;
+  return (
+    <TimelineEvent icon="bubble.left.and.bubble.right">
+      {comments.length > 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen(!open)}
+          className="-mt-1 min-h-9 flex-row items-center gap-2 active:opacity-70"
+        >
+          <View className="min-w-0 flex-1">
+            <Text className="text-xs font-t3-semibold">
+              {discussionCommentCountLabel(comments.length, messages)}
+            </Text>
+            <Text className="text-2xs text-foreground-tertiary" numberOfLines={1}>
+              {reviewParticipantsLabel(
+                comments.map((comment) => comment.author),
+                messages,
+              )}{" "}
+              · {relativeTime(first.createdAt, undefined, messages)}
+            </Text>
+          </View>
+          <SymbolView
+            name={open ? "chevron.up" : "chevron.down"}
+            size={11}
+            tintColorClassName="accent-icon-muted"
+          />
+        </Pressable>
+      ) : null}
+      {open || comments.length === 1
+        ? comments.map((comment) => (
+            <TimelineComment key={comment.id} comment={comment} params={params} />
+          ))
+        : null}
     </TimelineEvent>
   );
 }
@@ -186,99 +170,101 @@ export function pullRequestTimelineRows(
   activity: PullRequestActivity,
   params: PullRequestParams,
   navigation: Pick<NavigationProp<ReactNavigation.RootParamList>, "navigate" | "dispatch">,
-  actions: CommentActions,
   newestFirst: boolean,
-  resolve: MessageResolver,
+  resolve: MessageResolver = mSource,
 ) {
-  const linkTarget = parsePullRequestAnchor(params.navigationUrl);
   const threads = pullRequestConversationThreads(activity);
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
-  const events = [
+  type Entry = {
+    key: string;
+    date: string;
+    content?: ReactNode;
+    remark?: PullRequestComment;
+  };
+  const entries: Entry[] = [
+    // A remark with nothing to read, typically the summary GitHub files for a batch of inline
+    // comments, says nothing its discussions do not, so it is left out rather than drawn empty.
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
-      .map((comment) => ({
-        key: `comment:${comment.id}`,
-        date: comment.createdAt,
-        content: (
-          <TimelineComment
-            key={
-              linkTarget?.kind === "timeline" &&
-              pullRequestAnchorMatchesUrl(linkTarget.anchor, comment.url)
-                ? `${comment.id}:${params.navigationId ?? params.navigationUrl}`
-                : comment.id
-            }
-            comment={comment}
-            params={params}
-            actions={actions}
-          />
-        ),
-      })),
+      .flatMap((comment): Entry[] => {
+        const verdict = pullRequestReviewVerdict(comment.reviewState);
+        if (verdict === null && visibleCommentBody(comment.body) === null) return [];
+        const key = `comment:${comment.id}`;
+        if (verdict === null) return [{ key, date: comment.createdAt, remark: comment }];
+        const presentation = VERDICT_PRESENTATION[verdict];
+        return [
+          {
+            key,
+            date: comment.createdAt,
+            content: (
+              <TimelineEvent icon={presentation.icon} tone={presentation.tone}>
+                <TimelineComment comment={comment} params={params} verdict={verdict} />
+              </TimelineEvent>
+            ),
+          },
+        ];
+      }),
     ...threads.map((thread) => ({
       key: `discussion:${thread.id}`,
-      date: thread.comments[0]?.createdAt ?? "",
+      date: thread.comments.at(-1)?.createdAt ?? "",
       content: (
         <TimelineEvent icon="text.bubble" tone={thread.isResolved ? "success" : undefined}>
-          <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-            <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
-            <Text className="flex-1 text-sm">
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}</Var>
+          {thread.path === null ? (
+            <>
+              <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
+                <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
+                <Text className="flex-1 text-sm">
+                  <T>
+                    <Text className="font-t3-medium">
+                      <Var>{thread.comments[0]?.author?.login ?? resolve(msg`Unknown author`)}</Var>
+                    </Text>
+                    <Text className="text-foreground-muted"> started a discussion</Text>
+                  </T>
                 </Text>
-                <Text className="text-foreground-muted"> started a discussion</Text>
-              </T>
-            </Text>
-            {thread.comments[0] ? (
-              <Text className="text-2xs text-foreground-tertiary">
-                {relativeTime(thread.comments[0].createdAt, undefined, resolve)}
-              </Text>
-            ) : null}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              thread.path === null
-                ? thread.isResolved
-                  ? resolve(msg("Open resolved discussion in the overview"))
-                  : resolve(msg("Open unresolved discussion in the overview"))
-                : thread.isResolved
-                  ? resolve(msg`Open resolved discussion in ${{ path: thread.path }}`)
-                  : resolve(msg`Open unresolved discussion in ${{ path: thread.path }}`)
-            }
-            onPress={() =>
-              navigation.navigate("PullRequestDiscussion", { ...params, discussionId: thread.id })
-            }
-            className="gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <View className="flex-row items-center gap-2">
-              {thread.path === null ? (
-                <Text className="flex-1 text-xs">
+                {thread.comments[0] ? (
+                  <Text className="text-2xs text-foreground-tertiary">
+                    {relativeTime(thread.comments[0].createdAt, undefined, resolve)}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  thread.isResolved
+                    ? resolve(msg`Open resolved discussion in the overview`)
+                    : resolve(msg`Open unresolved discussion in the overview`)
+                }
+                onPress={() =>
+                  navigation.navigate("PullRequestDiscussion", {
+                    ...params,
+                    discussionId: thread.id,
+                  })
+                }
+                className="gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+              >
+                <Text className="text-xs">
                   <T>Overview</T>
                 </Text>
-              ) : (
-                <>
-                  <SymbolView name="doc.text" size={14} tintColorClassName="accent-icon-muted" />
-                  <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
-                    {thread.path}
-                    {thread.line ? `:${thread.line}` : ""}
-                  </Text>
-                </>
-              )}
-              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-            </View>
-            <Text className="text-xs text-foreground-muted">
-              {thread.isResolved
-                ? resolve(msg({ context: "review thread state" })`Resolved`)
-                : resolve(msg({ context: "review thread state" })`Unresolved`)}
-              {thread.isOutdated
-                ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
-                : ""}{" "}
-              ·{" "}
-              {discussionCommentCountLabel(thread.commentCount ?? thread.comments.length, resolve)}
-            </Text>
-          </Pressable>
+                <Text className="text-xs text-foreground-muted">
+                  {thread.isResolved
+                    ? resolve(msg({ context: "review thread state" })`Resolved`)
+                    : resolve(msg({ context: "review thread state" })`Unresolved`)}
+                  {thread.isOutdated
+                    ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
+                    : ""}{" "}
+                  ·{" "}
+                  {discussionCommentCountLabel(
+                    thread.commentCount ?? thread.comments.length,
+                    resolve,
+                  )}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <PullRequestThreadCard params={params} thread={thread} />
+          )}
         </TimelineEvent>
       ),
     })),
@@ -310,7 +296,30 @@ export function pullRequestTimelineRows(
         </TimelineEvent>
       ),
     })),
-  ].sort(byTimestamp(newestFirst));
+  ].sort(byTimestamp(false));
+  const events = groupReviewTimelineConversations(
+    entries,
+    (entry) => entry.remark !== undefined,
+  ).map(
+    (row): { key: string; memberKeys?: readonly string[]; date: string; content: ReactNode } => {
+      if (row.kind === "event")
+        return { key: row.event.key, date: row.event.date, content: row.event.content };
+      const remarks = row.events.flatMap((entry) => (entry.remark ? [entry.remark] : []));
+      const first = row.events[0];
+      return {
+        key: `conversation:${first?.key ?? ""}`,
+        memberKeys: row.events.map((entry) => entry.key),
+        date: first?.date ?? "",
+        content: (
+          <TimelineConversation
+            comments={newestFirst ? [...remarks].reverse() : remarks}
+            params={params}
+          />
+        ),
+      };
+    },
+  );
+  if (newestFirst) events.reverse();
   if (activity.commentsTruncated || activity.reviewThreadsTruncated)
     events.push({
       key: "truncated",

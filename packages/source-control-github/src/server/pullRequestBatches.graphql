@@ -8,6 +8,7 @@ fragment PullRequestSummaryFields on PullRequest {
   state
   isDraft
   mergeable
+  mergeStateStatus
   reviewDecision
   additions
   deletions
@@ -121,6 +122,7 @@ query PullRequestWatchFingerprint(
     pullRequest(number: $number) {
       state
       mergeable
+      mergeStateStatus
       headRefOid
       comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
         totalCount

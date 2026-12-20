@@ -118,6 +118,17 @@ export function buildMenuItems(
   ];
 }
 
+export function secondaryGitMenuItems(
+  items: ReadonlyArray<GitActionMenuItem>,
+  quickAction: GitQuickAction,
+): GitActionMenuItem[] {
+  return items.filter((item) =>
+    item.kind === "open_pr"
+      ? quickAction.kind !== "open_pr"
+      : item.dialogAction !== quickAction.action,
+  );
+}
+
 export function resolveQuickAction(
   gitStatus: VcsStatusResult | null,
   isBusy: boolean,
@@ -130,7 +141,7 @@ export function resolveQuickAction(
       label: resolve(msg({ context: "verb, git action" })`Commit`),
       disabled: true,
       kind: "show_hint",
-      hint: resolve(msg("Git action in progress.")),
+      hint: resolve(msg`Git action in progress.`),
     };
   }
 
@@ -139,7 +150,7 @@ export function resolveQuickAction(
       label: resolve(msg({ context: "verb, git action" })`Commit`),
       disabled: true,
       kind: "show_hint",
-      hint: resolve(msg("Git status is unavailable.")),
+      hint: resolve(msg`Git status is unavailable.`),
     };
   }
 
@@ -182,7 +193,7 @@ export function resolveQuickAction(
     }
     if (hasOpenPr || isDefaultBranch) {
       return {
-        label: resolve(msg("Commit & push")),
+        label: resolve(msg`Commit & push`),
         disabled: false,
         kind: "run_action",
         action: "commit_push",
@@ -234,7 +245,7 @@ export function resolveQuickAction(
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: true,
         kind: "show_hint",
-        hint: resolve(msg("No local commits to push.")),
+        hint: resolve(msg`No local commits to push.`),
       };
     }
     if (hasOpenPr || isDefaultBranch) {
@@ -255,10 +266,10 @@ export function resolveQuickAction(
 
   if (isDiverged) {
     return {
-      label: resolve(msg("Sync branch")),
+      label: resolve(msg`Sync branch`),
       disabled: true,
       kind: "show_hint",
-      hint: resolve(msg("Branch has diverged from upstream. Rebase/merge first.")),
+      hint: resolve(msg`Branch has diverged from upstream. Rebase/merge first.`),
     };
   }
 
@@ -308,7 +319,7 @@ export function resolveQuickAction(
     label: resolve(msg({ context: "verb, git action" })`Commit`),
     disabled: true,
     kind: "show_hint",
-    hint: resolve(msg("Branch is up to date. No action needed.")),
+    hint: resolve(msg`Branch is up to date. No action needed.`),
   };
 }
 
@@ -323,8 +334,8 @@ export function getGitActionDisabledReason(
 ): string | null {
   const { item, gitStatus, isBusy, hasOriginRemote } = input;
   if (!item.disabled) return null;
-  if (isBusy) return resolve(msg("Git action in progress."));
-  if (!gitStatus) return resolve(msg("Git status is unavailable."));
+  if (isBusy) return resolve(msg`Git action in progress.`);
+  if (!gitStatus) return resolve(msg`Git status is unavailable.`);
 
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
@@ -335,28 +346,28 @@ export function getGitActionDisabledReason(
 
   if (item.id === "commit") {
     if (!hasChanges) {
-      return resolve(msg("Worktree is clean. Make changes before committing."));
+      return resolve(msg`Worktree is clean. Make changes before committing.`);
     }
-    return resolve(msg("Commit is currently unavailable."));
+    return resolve(msg`Commit is currently unavailable.`);
   }
 
   if (item.id === "push") {
     if (!hasBranch) {
-      return resolve(msg("Detached HEAD: checkout a branch before pushing."));
+      return resolve(msg`Detached HEAD: checkout a branch before pushing.`);
     }
     if (hasChanges) {
-      return resolve(msg("Commit or stash local changes before pushing."));
+      return resolve(msg`Commit or stash local changes before pushing.`);
     }
     if (isBehind) {
-      return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
+      return resolve(msg`Branch is behind upstream. Pull/rebase before pushing.`);
     }
     if (!gitStatus.hasUpstream && !hasOriginRemote) {
-      return resolve(msg('Add an "origin" remote before pushing.'));
+      return resolve(msg`Add an "origin" remote before pushing.`);
     }
     if (!isAhead) {
-      return resolve(msg("No local commits to push."));
+      return resolve(msg`No local commits to push.`);
     }
-    return resolve(msg("Push is currently unavailable."));
+    return resolve(msg`Push is currently unavailable.`);
   }
 
   if (hasOpenPr) {
@@ -461,7 +472,7 @@ export function resolveDefaultBranchActionDialogCopy(
   if (input.action === "push" || input.action === "commit_push") {
     if (input.includesCommit) {
       return {
-        title: resolve(msg("Commit & push to default branch?")),
+        title: resolve(msg`Commit & push to default branch?`),
         description: resolve(
           msg`This action will commit and push changes on "${{ branch: branchLabel }}". You can continue on this branch or create a feature branch and run the same action there.`,
         ),
@@ -469,7 +480,7 @@ export function resolveDefaultBranchActionDialogCopy(
       };
     }
     return {
-      title: resolve(msg("Push to default branch?")),
+      title: resolve(msg`Push to default branch?`),
       description: resolve(
         msg`This action will push local commits on "${{ branch: branchLabel }}". You can continue on this branch or create a feature branch and run the same action there.`,
       ),
