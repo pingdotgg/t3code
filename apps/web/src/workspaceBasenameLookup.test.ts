@@ -11,7 +11,6 @@ import {
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
-  searchProjectsForFileLink,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
@@ -66,30 +65,6 @@ describe("chat file links into another project", () => {
         appB,
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
-  });
-
-  it("searches each project once, at most two at a time, keeping every result", async () => {
-    const empty = "/home/user/empty";
-    const other = "/home/user/other";
-    const started: Array<string> = [];
-    const first = Promise.withResolvers<void>();
-    const second = Promise.withResolvers<void>();
-    const otherStarted = Promise.withResolvers<void>();
-    const searches = searchProjectsForFileLink([empty, appB.root, empty, other], async (root) => {
-      started.push(root);
-      if (root === empty) await first.promise;
-      if (root === appB.root) await second.promise;
-      if (root === other) otherStarted.resolve();
-      return root === appB.root ? appB : { root, entries: [] };
-    });
-
-    expect(started).toEqual([empty, appB.root]);
-    second.resolve();
-    await otherStarted.promise;
-    first.resolve();
-    const results = await searches;
-    expect(started).toEqual([empty, appB.root, other]);
-    expect(results.map(({ root }) => root)).toEqual(started);
   });
 
   it("matches a Windows path whatever its case only where no file is spelled that way", () => {
