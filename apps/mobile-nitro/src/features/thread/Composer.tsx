@@ -139,6 +139,7 @@ import {
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
+  readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -1215,6 +1216,7 @@ export const Composer = memo(function Composer(props: {
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         attachments: references,
+        draftAttachments: sending,
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
@@ -1226,7 +1228,6 @@ export const Composer = memo(function Composer(props: {
       }
       reviewComments.commit();
       settle(null);
-      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
@@ -1559,7 +1560,14 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId, source })}
+      onPick={(source) =>
+        void pickDraftAttachments({
+          key: draftKey,
+          environmentId,
+          source,
+          readExistingCount: () => readQueuedEditAttachmentCount(props.threadRef, draftKey),
+        })
+      }
     />
   );
   const compactControl =
