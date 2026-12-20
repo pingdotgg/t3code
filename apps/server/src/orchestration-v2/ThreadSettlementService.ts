@@ -857,6 +857,8 @@ export const make = Effect.gen(function* () {
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
+      // A covering shell may still fail to write. Keep the held retry until it succeeds.
+      if (settleActionRunAt.get(threadId) === DateTime.toEpochMillis(queuedAt)) return;
       // Leaving the script queued instead runs it again after a restart.
       const dequeue = pendingSettleScripts.settle(threadId, queuedAt);
       const held = heldSettleScripts.get(threadId);
@@ -925,6 +927,8 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
+      // A link can be barred from running a script that another thread may run.
+      if (run.status !== "started") return yield* pendingSettleScripts.settle(threadId, settledAt);
       const covered = [{ id: threadId, settledAt }];
       // The snapshot can include a committed settlement before its event reaches the queue.
       // Claim those exact settlements while holding the slot, even if the shell is still starting.
@@ -934,24 +938,19 @@ export const make = Effect.gen(function* () {
         if (settleActionRunAt.get(other.id) === at) continue;
         settleActionRunAt.set(other.id, at);
         covered.push({ id: other.id, settledAt: other.settledAt });
-        if (toMillis(heldSettleScripts.get(other.id)?.settledAt) === at) {
-          heldSettleScripts.delete(other.id);
-        }
       }
-      yield* (
-        run.status === "started"
-          ? (run.commandWritten ?? Effect.succeed(true))
-          : Effect.succeed(true)
-      ).pipe(
-        // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
+      yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
         Effect.flatMap((written) =>
           Effect.forEach(
             covered,
             ({ id, settledAt }) => {
-              if (written) return pendingSettleScripts.settle(id, settledAt);
-              if (settleActionRunAt.get(id) === DateTime.toEpochMillis(settledAt)) {
-                settleActionRunAt.delete(id);
+              const at = DateTime.toEpochMillis(settledAt);
+              if (written) {
+                if (toMillis(heldSettleScripts.get(id)?.settledAt) === at)
+                  heldSettleScripts.delete(id);
+                return pendingSettleScripts.settle(id, settledAt);
               }
+              if (settleActionRunAt.get(id) === at) settleActionRunAt.delete(id);
               return Effect.void;
             },
             { discard: true },
@@ -959,7 +958,7 @@ export const make = Effect.gen(function* () {
         ),
         FiberSet.run(settleScriptRuns),
       );
-      if (run.status === "started" && run.completion) {
+      if (run.completion) {
         // Interrupting the completion closes the script's terminal, so only the wait is bounded:
         // a script that never finishes keeps running but stops holding back later settlements.
         const completion = yield* run.completion.pipe(Effect.forkDetach);
