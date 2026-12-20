@@ -52,26 +52,36 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
 
 // Real inherited pipe: an fs read would hold a threadpool thread and keep the process alive.
 it.live("times out and lets the process exit while the bootstrap pipe stays open", () =>
-  Effect.promise(async () => {
-    const child = NodeChildProcess.spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import * as Effect from "effect/Effect";
+  Effect.gen(function* () {
+    const child = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        NodeChildProcess.spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import * as Effect from "effect/Effect";
            import * as Schema from "effect/Schema";
            import { readBootstrapEnvelope } from "./src/bootstrap.ts";
            const exit = await Effect.runPromiseExit(
              readBootstrapEnvelope(Schema.String, 3, { timeoutMs: 50 }).pipe(Effect.flip),
            );
            console.log(exit._tag === "Success" ? exit.value._tag : "unexpected success");`,
-      ],
-      { cwd: `${import.meta.dirname}/..`, stdio: ["ignore", "pipe", "inherit", "pipe"] },
+          ],
+          { cwd: `${import.meta.dirname}/..`, stdio: ["ignore", "pipe", "inherit", "pipe"] },
+        ),
+      ),
+      (proc) =>
+        Effect.sync(() => {
+          proc.stdio[3]?.destroy();
+          proc.kill();
+        }),
     );
     let stdout = "";
     child.stdout?.on("data", (chunk) => (stdout += chunk));
-    const code = await new Promise((resolve) => child.once("exit", resolve));
-    child.stdio[3]?.destroy();
+    const code = yield* Effect.callback<number | null>((resume) => {
+      child.once("exit", (exitCode) => resume(Effect.succeed(exitCode)));
+    });
 
     assert.equal(stdout.trim(), "BootstrapEnvelopeTimeoutError");
     assert.equal(code, 0);
