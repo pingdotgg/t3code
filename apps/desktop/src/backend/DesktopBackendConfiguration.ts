@@ -429,6 +429,13 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         stagedProbe.t3Home,
       );
       if (runtime.ok) {
+        // Prune now, not only once the backend is ready: a WSL boot service owning this home
+        // makes the backend exit before readiness, and every update would leave another copy.
+        yield* wslEnv.pruneRuntimes(
+          runningDistro,
+          input.runtimeArchive.runtimeId,
+          stagedProbe.t3Home,
+        );
         yield* wslServerTree.cleanupLegacy;
         return {
           _tag: "Ready",

@@ -353,6 +353,7 @@ describe("DesktopBackendConfiguration", () => {
     }> = [];
     let probeCount = 0;
     let legacyCleanupCount = 0;
+    const observedPrunes: Array<{ runtimeId: string; t3Home: string | null }> = [];
     const t3Home = "/home/test/.config/t3";
     const linuxAppRoot = `${t3Home}/wsl-runtime/1.2.3-x64`;
     const resolvedPath = "/home/test/.local/bin:/usr/bin:/bin";
@@ -378,6 +379,10 @@ describe("DesktopBackendConfiguration", () => {
             probeCount += 1;
             return { ok: true, resolvedPath, t3Home };
           },
+          pruneRuntimes: (_distro, runtimeId, pruneT3Home) =>
+            Effect.sync(() => {
+              observedPrunes.push({ runtimeId, t3Home: pruneT3Home });
+            }),
           ensureNodePty: () => {
             throw new Error("the staged runtime must not probe for node-pty");
           },
@@ -419,6 +424,8 @@ describe("DesktopBackendConfiguration", () => {
           assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
           assert.equal(config.wslT3Home, t3Home);
           assert.equal(legacyCleanupCount, 1);
+          // Pruned before launch, so a backend that never becomes ready still prunes.
+          assert.deepEqual(observedPrunes, [{ runtimeId: `sha256-${archiveHash}`, t3Home }]);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),
     );
