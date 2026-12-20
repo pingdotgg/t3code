@@ -22,6 +22,12 @@ const REPOSITORY_FILE_PATTERN = /^\/([^/]+)\/([^/]+)\/(?:raw|blob)\/(.*[^/])$/u;
 /** GitHub rejects 40-hex branch and tag names, and serves no SHA-256 repositories. */
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 
+export {
+  COMMIT_SHA_PATTERN as GITHUB_COMMIT_SHA_PATTERN,
+  LFS_HOST as GITHUB_LFS_MEDIA_HOST,
+  RAW_HOST as GITHUB_RAW_MEDIA_HOST,
+};
+
 function fileName(fetchUrl: string): string {
   const segment = new URL(fetchUrl).pathname.split("/").pop() ?? "";
   let decoded: string;
