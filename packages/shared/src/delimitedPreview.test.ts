@@ -92,6 +92,11 @@ describe("delimited file previews", () => {
       ["Tea", "2"],
       ["Coffee", "1", "hot"],
     ]);
+    expect(parseDelimitedPreview("Item;Qty;Price\nTea;2,50\nCoffee;1;3,10", ",").rows).toEqual([
+      ["Item", "Qty", "Price"],
+      ["Tea", "2,50"],
+      ["Coffee", "1", "3,10"],
+    ]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
