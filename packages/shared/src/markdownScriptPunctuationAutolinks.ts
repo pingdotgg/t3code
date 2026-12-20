@@ -149,7 +149,7 @@ function reparseAtScriptPunctuation(
         } else return false;
       } else if (node.type !== "text" && added !== 0) {
         const field = "value" in node ? node.value : "url" in node ? node.url : undefined;
-        if (field !== undefined && (added > 0 || field.includes("\t"))) return false;
+        if (field?.includes("\t")) return false;
       }
       if (!("children" in node)) return true;
       const children = node.children as RootContent[];
