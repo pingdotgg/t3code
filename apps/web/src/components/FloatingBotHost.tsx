@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   FLOATING_BOT_CONTENT_INSETS,
   FLOATING_BOT_DEFAULT_CONTENT_SIZE,
@@ -10,14 +13,16 @@ import {
   type FloatingBotGlassFrame,
   type FloatingBotInteractiveRect,
   type FloatingBotResizeEdge,
+  type FloatingBotStash,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { AlertCircleIcon, XIcon } from "lucide-react";
+import { AlertCircleIcon, BotIcon, XIcon } from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -36,7 +41,9 @@ import {
   markFloatingBotClosed,
   readFloatingBotContentSize,
   setFloatingBotExpanded,
+  stashFloatingBot,
   toggleFloatingBot,
+  unstashFloatingBot,
   useFloatingBotStore,
   type FloatingBotSurface,
 } from "../floatingBotStore";
@@ -47,6 +54,7 @@ import {
   botToggleAcceleratorFromKeybindings,
   buildFloatingBotGlassFrame,
   computeFloatingBotOpenVisuals,
+  computeFloatingBotStashVisuals,
   emptyFloatingBotGlassFrame,
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
@@ -80,6 +88,7 @@ import {
   FloatingBotCloseButton,
   FloatingBotDockBar,
   FloatingBotMenu,
+  resolveStatusDotClass,
   type FloatingBotDockDragHandlers,
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
@@ -134,6 +143,18 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { edge: "sw", className: "-bottom-2 -left-2 size-4.5 cursor-nesw-resize" },
   { edge: "se", className: "-right-2 -bottom-2 size-4.5 cursor-nwse-resize" },
 ];
+const STASH_BUTTON_SIZE_PX = 40;
+// Between the stash button and the screen edge the islands' box landed against.
+const STASH_EDGE_GAP_PX = 6;
+
+/** The stash button's center in the islands' box, as CSS lengths. */
+function stashButtonCenter(stash: FloatingBotStash): { readonly x: string; readonly y: string } {
+  const offset = `${STASH_EDGE_GAP_PX + STASH_BUTTON_SIZE_PX / 2}px`;
+  return {
+    x: stash.x === "left" ? offset : stash.x === "right" ? `calc(100% - ${offset})` : "50%",
+    y: stash.y === "top" ? offset : stash.y === "bottom" ? `calc(100% - ${offset})` : "50%",
+  };
+}
 
 function isNonEmptyEditableElement(el: Element | null): boolean {
   if (el === null) return false;
@@ -226,8 +247,15 @@ export function FloatingBotHost() {
   useEffect(() => {
     if (!isElectron) return;
     const stopToggle = window.desktopBridge?.onBotShortcut?.((shortcutTarget) => {
-      if (shortcutTarget === "floating") {
-        if (useFloatingBotStore.getState().open && focusedFloatingBotWindow() === undefined) {
+      if (shortcutTarget === "floating" || shortcutTarget === "floating-elsewhere") {
+        const { open, stash } = useFloatingBotStore.getState();
+        if (
+          open &&
+          (stash !== null ||
+            shortcutTarget === "floating-elsewhere" ||
+            focusedFloatingBotWindow() === undefined)
+        ) {
+          unstashFloatingBot();
           void window.desktopBridge?.showFloatingBot?.();
           return;
         }
@@ -357,6 +385,8 @@ interface PanelDragSession {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
+  /** The press began on the stash button, which opens the panel by a click or by a drag. */
+  readonly onStashButton: boolean;
   dragging: boolean;
 }
 
@@ -378,6 +408,11 @@ function FloatingBotAirFloatShell({
   const open = useFloatingBotStore((state) => state.open);
   const expanded = useFloatingBotStore((state) => state.expanded);
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
+  const stash = useFloatingBotStore((state) => state.stash);
+  // What the stash spring last settled on. Both the panel and the button stay mounted between.
+  const [stashView, setStashView] = useState<FloatingBotStash | null>(null);
+  const buttonStash = stash ?? stashView;
+  const panelMounted = stash === null || stashView === null;
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const threadKey = scopedThreadKey(threadRef);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
@@ -386,6 +421,8 @@ function FloatingBotAirFloatShell({
 
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const stashButtonRef = useRef<HTMLButtonElement>(null);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const pressedSinceFocusRef = useRef(false);
   const pressMovesPanelAt = useStableCallback((target: Element, clientX: number, clientY: number) =>
@@ -408,6 +445,7 @@ function FloatingBotAirFloatShell({
   const optimisticMessagesRef = useRef<ReadonlyArray<FloatingBotOptimisticMessage>>([]);
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
+  const stashSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
   const rafIdRef = useRef<number | null>(null);
   const geometryRafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
@@ -421,6 +459,8 @@ function FloatingBotAirFloatShell({
   const feedFadeRef = useRef<FloatingBotFeedFade>(NO_FLOATING_BOT_FEED_FADE);
   const pointerSessionRef = useRef<PanelDragSession | null>(null);
   const gestureRef = useRef<FloatingBotGesture | null>(null);
+  // Where the main process landed a throw while this page still held its move.
+  const landedStashRef = useRef<FloatingBotStash | null>(null);
   const resizeStartSizeRef = useRef<ReturnType<typeof readFloatingBotContentSize>>(
     Promise.resolve(null),
   );
@@ -458,6 +498,9 @@ function FloatingBotAirFloatShell({
     stackRef.current?.removeAttribute("data-moving");
     window.desktopBridge?.setFloatingBotGesture?.(null);
     if (gesture !== "move") void commitFloatingBotResize(resizeStartSizeRef.current);
+    const landed = landedStashRef.current;
+    landedStashRef.current = null;
+    if (landed !== null) stashFloatingBot(landed);
   });
 
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
@@ -482,6 +525,18 @@ function FloatingBotAirFloatShell({
     stack.style.transform = `translate3d(0, ${visuals.translateY.toFixed(2)}px, 0) scale(${visuals.scale.toFixed(4)})`;
     stack.style.opacity = visuals.opacity.toFixed(4);
     stack.style.pointerEvents = desktopPanel && visuals.opacity > 0.05 ? "auto" : "none";
+    const stashVisuals = computeFloatingBotStashVisuals(stashSpringRef.current.x);
+    const panel = panelRef.current;
+    if (panel !== null) {
+      const whole = stashVisuals.panelScale === 1;
+      panel.style.transform = whole ? "" : `scale(${stashVisuals.panelScale.toFixed(4)})`;
+      panel.style.opacity = whole ? "" : stashVisuals.panelOpacity.toFixed(4);
+    }
+    const stashButton = stashButtonRef.current;
+    if (stashButton !== null) {
+      stashButton.style.transform = `scale(${stashVisuals.buttonScale.toFixed(4)})`;
+      stashButton.style.opacity = stashVisuals.buttonOpacity.toFixed(4);
+    }
 
     if (!desktopPanel) return;
 
@@ -516,6 +571,7 @@ function FloatingBotAirFloatShell({
         width: rect.width,
         height: rect.height,
         cornerRadius,
+        opacity: node === stashButton ? stashVisuals.buttonOpacity : stashVisuals.panelOpacity,
       });
     }
 
@@ -532,7 +588,9 @@ function FloatingBotAirFloatShell({
         : null;
 
     const boxElement = boxRef.current;
-    const box = boxElement?.getBoundingClientRect();
+    // A stashed panel takes the mouse on its button alone; the rest of its window lets clicks through.
+    const stashed = useFloatingBotStore.getState().stash !== null && stashButton !== null;
+    const box = (stashed ? stashButton : boxElement)?.getBoundingClientRect();
     const pointer = pointerRef.current;
     // A scroll, a new bubble or a height toggle moves the content under a resting pointer, and
     // that sends no pointermove.
@@ -565,7 +623,9 @@ function FloatingBotAirFloatShell({
           ? null
           : { x: box.left, y: box.top, width: box.width, height: box.height },
       backdrop:
-        box === undefined || boxElement?.hasAttribute("data-pointer-inside") !== true
+        box === undefined ||
+        stashSpringRef.current.x > 0 ||
+        boxElement?.hasAttribute("data-pointer-inside") !== true
           ? null
           : {
               x: box.left - BOX_OUTLINE_INSET_PX,
@@ -621,20 +681,25 @@ function FloatingBotAirFloatShell({
       lastFrameTimeRef.current = timestamp;
       const dt = prev === null ? 1 / 120 : (timestamp - prev) / 1000;
       const spring = openSpringRef.current;
+      const stashSpring = stashSpringRef.current;
 
       let settled = false;
       if (readReducedMotion()) {
         spring.x = spring.target;
         spring.v = 0;
+        stashSpring.x = stashSpring.target;
+        stashSpring.v = 0;
         settled = true;
       } else {
-        settled = stepSpring(spring, dt, 1.0, 0.22);
+        const openSettled = stepSpring(spring, dt, 1.0, 0.22);
+        settled = stepSpring(stashSpring, dt, 1.0, 0.3) && openSettled;
       }
 
       syncGlassFrameNow(spring.x);
 
       if (settled) {
         rafIdRef.current = null;
+        setStashView(stashSpring.target === 1 ? useFloatingBotStore.getState().stash : null);
         if (spring.target === 0 && spring.x === 0 && !useFloatingBotStore.getState().open) {
           pointerSessionRef.current = null;
           endGesture();
@@ -672,6 +737,25 @@ function FloatingBotAirFloatShell({
     }
     return undefined;
   }, [open, ownerWindow, kickSpringLoop, endGesture, setPointerInside]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the interruptible spring between the panel and its stash button, and hands the keys back to the composer when the panel returns
+  useEffect(() => {
+    stashSpringRef.current.target = stash === null ? 0 : 1;
+    kickSpringLoop();
+    if (stash !== null) return undefined;
+    const focusTimer = ownerWindow.setTimeout(() => editorRef.current?.focus(), 32);
+    return () => ownerWindow.clearTimeout(focusTimer);
+  }, [stash, ownerWindow, kickSpringLoop]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the main process landing a thrown panel against a screen edge
+  useEffect(() => {
+    if (!desktopPanel) return undefined;
+    return window.desktopBridge?.onFloatingBotStash?.((edges) => {
+      // The main process saw the button go up before this page's pointerup, which ends the throw.
+      if (gestureRef.current === null) stashFloatingBot(edges);
+      else landedStashRef.current = edges;
+    });
+  }, [desktopPanel]);
 
   const shellReady = shell !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer once a freshly bootstrapped bot thread mounts its textarea
@@ -790,7 +874,8 @@ function FloatingBotAirFloatShell({
       if (isBotToggleEvent(event)) {
         event.preventDefault();
         event.stopPropagation();
-        closeFloatingBot();
+        if (useFloatingBotStore.getState().stash !== null) unstashFloatingBot();
+        else closeFloatingBot();
         return;
       }
 
@@ -948,8 +1033,10 @@ function FloatingBotAirFloatShell({
     event.currentTarget.contains(event.target) &&
     pressMovesPanelAt(event.target, event.clientX, event.clientY);
 
-  const startPanelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const startPanelDrag = (event: ReactPointerEvent<HTMLDivElement>, onStashButton = false) => {
     event.preventDefault();
+    // A press that catches the panel as it lands keeps it whole.
+    landedStashRef.current = null;
     if (desktopPanel && lastIgnoreMouseRef.current !== false) {
       lastIgnoreMouseRef.current = false;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
@@ -958,6 +1045,7 @@ function FloatingBotAirFloatShell({
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      onStashButton,
       dragging: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -968,6 +1056,11 @@ function FloatingBotAirFloatShell({
   };
 
   const handleStackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    // The capture stays on the stack, which outlives the button as the panel grows back.
+    if (isElementOfAnyWindow(event.target) && stashButtonRef.current?.contains(event.target)) {
+      if (event.button === 0) startPanelDrag(event, true);
+      return;
+    }
     const moves = pressMovesPanel(event);
     pressedSinceFocusRef.current = true;
     // A hand set before the focus can still show over the text this press selects.
@@ -996,6 +1089,7 @@ function FloatingBotAirFloatShell({
     gestureRef.current = "move";
     stackRef.current?.setAttribute("data-moving", "");
     window.desktopBridge?.setFloatingBotGesture?.("move");
+    if (session.onStashButton) unstashFloatingBot();
   };
 
   const finishPanelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1006,6 +1100,14 @@ function FloatingBotAirFloatShell({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     if (session.dragging) endGesture();
+  };
+
+  const handleStackPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const session = pointerSessionRef.current;
+    finishPanelDrag(event);
+    if (session?.pointerId === event.pointerId && session.onStashButton && !session.dragging) {
+      unstashFloatingBot();
+    }
   };
 
   const handleResizePointerDown =
@@ -1155,7 +1257,7 @@ function FloatingBotAirFloatShell({
         data-native-glass={nativeGlassKind}
         onPointerDown={handleStackPointerDown}
         onPointerMove={handlePanelDragMove}
-        onPointerUp={finishPanelDrag}
+        onPointerUp={handleStackPointerUp}
         onPointerCancel={finishPanelDrag}
         onLostPointerCapture={finishPanelDrag}
         className={cn(
@@ -1171,21 +1273,25 @@ function FloatingBotAirFloatShell({
             className="pointer-events-none absolute"
             style={{ inset: PANEL_PADDING }}
           >
-            <div className="floating-bot-box-outline" />
-            {RESIZE_HANDLES.map(({ edge, className }) => (
-              <div
-                key={className}
-                data-floating-bot-resize={edge}
-                onPointerDown={handleResizePointerDown(edge)}
-                onPointerUp={finishResizePointer}
-                onPointerCancel={finishResizePointer}
-                onLostPointerCapture={finishResizePointer}
-                className={cn("pointer-events-auto absolute z-10", className)}
-              />
-            ))}
+            {buttonStash === null ? (
+              <>
+                <div className="floating-bot-box-outline" />
+                {RESIZE_HANDLES.map(({ edge, className }) => (
+                  <div
+                    key={className}
+                    data-floating-bot-resize={edge}
+                    onPointerDown={handleResizePointerDown(edge)}
+                    onPointerUp={finishResizePointer}
+                    onPointerCancel={finishResizePointer}
+                    onLostPointerCapture={finishResizePointer}
+                    className={cn("pointer-events-auto absolute z-10", className)}
+                  />
+                ))}
+              </>
+            ) : null}
           </div>
         ) : null}
-        {desktopPanel ? (
+        {desktopPanel && buttonStash === null ? (
           // Its surface is the box's air, so the stack's press handler moves the panel from it.
           <div
             data-slot="floating-bot-drag-bar"
@@ -1204,79 +1310,104 @@ function FloatingBotAirFloatShell({
             />
           </div>
         ) : null}
-        {poppedOut ? (
-          <>
-            <div
-              data-floating-glass-rect="bubble"
-              data-floating-glass-radius="16"
-              className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
-            >
-              <PoppedOutThreadState threadRef={threadRef} />
-            </div>
-            {dockBar}
-          </>
-        ) : shell === null ? (
-          <>
-            <FloatingBotBootstrapState target={target} threadRef={threadRef} />
-            {dockBar}
-          </>
-        ) : (
-          <FloatingBotFeed
-            key={`feed:${threadKey}`}
-            threadRef={threadRef}
-            open={open}
-            desktopPanel={desktopPanel}
-            keepPlace
-            optimisticMessages={optimisticMessages}
-            working={status === "working" || status === "preparing"}
-            onPruneOptimisticMessages={pruneOptimisticMessages}
-            onExpandImage={setExpandedImage}
-            onOpenFile={setOpenedFile}
-            fadeRef={feedFadeRef}
-            onGeometryChange={scheduleGeometrySync}
-            onGeometryFrame={syncGeometryNow}
-            startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
-            dock={
-              <>
-                {hudError !== null ? (
-                  <div
-                    role="alert"
-                    data-floating-glass-rect="pending"
-                    data-floating-glass-radius="12"
-                    className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
-                  >
-                    <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
-                    <button
-                      type="button"
-                      aria-label={gt`Dismiss error`}
-                      onClick={clearHudError}
-                      className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </div>
-                ) : null}
-                <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
-                <FloatingBotComposer
-                  threadRef={threadRef}
-                  status={status}
-                  editorRef={editorRef}
-                  draggable={desktopPanel}
-                  dragHandlers={dockDragHandlers}
-                  menu={menu}
-                  closeButton={closeButton}
-                  onOptimisticMessage={addOptimisticMessage}
-                  onRemoveOptimisticMessage={removeOptimisticMessage}
-                  onExpandImage={setExpandedImage}
-                  onOpenFile={setOpenedFile}
-                  onError={showHudError}
-                  onGeometryChange={scheduleGeometrySync}
-                />
-              </>
+        {buttonStash !== null ? (
+          <div className="pointer-events-none absolute" style={{ inset: PANEL_PADDING }}>
+            <FloatingBotStashButton
+              stash={buttonStash}
+              status={status}
+              leaving={stash === null}
+              buttonRef={stashButtonRef}
+            />
+          </div>
+        ) : null}
+        {panelMounted ? (
+          <div
+            ref={panelRef}
+            inert={stash !== null || undefined}
+            className="flex min-h-0 flex-1 flex-col gap-1.5"
+            style={
+              buttonStash === null
+                ? undefined
+                : {
+                    transformOrigin: `${stashButtonCenter(buttonStash).x} ${stashButtonCenter(buttonStash).y}`,
+                  }
             }
-          />
-        )}
+          >
+            {poppedOut ? (
+              <>
+                <div
+                  data-floating-glass-rect="bubble"
+                  data-floating-glass-radius="16"
+                  className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
+                >
+                  <PoppedOutThreadState threadRef={threadRef} />
+                </div>
+                {dockBar}
+              </>
+            ) : shell === null ? (
+              <>
+                <FloatingBotBootstrapState target={target} threadRef={threadRef} />
+                {dockBar}
+              </>
+            ) : (
+              <FloatingBotFeed
+                key={`feed:${threadKey}`}
+                threadRef={threadRef}
+                open={open}
+                desktopPanel={desktopPanel}
+                keepPlace
+                optimisticMessages={optimisticMessages}
+                working={status === "working" || status === "preparing"}
+                onPruneOptimisticMessages={pruneOptimisticMessages}
+                onExpandImage={setExpandedImage}
+                onOpenFile={setOpenedFile}
+                fadeRef={feedFadeRef}
+                onGeometryChange={scheduleGeometrySync}
+                onGeometryFrame={syncGeometryNow}
+                startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
+                dock={
+                  <>
+                    {hudError !== null ? (
+                      <div
+                        role="alert"
+                        data-floating-glass-rect="pending"
+                        data-floating-glass-radius="12"
+                        className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+                      >
+                        <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
+                        <button
+                          type="button"
+                          aria-label={gt`Dismiss error`}
+                          onClick={clearHudError}
+                          className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 hover:bg-foreground/10 hover:opacity-100"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </div>
+                    ) : null}
+                    <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                    <FloatingBotComposer
+                      threadRef={threadRef}
+                      status={status}
+                      editorRef={editorRef}
+                      draggable={desktopPanel}
+                      dragHandlers={dockDragHandlers}
+                      menu={menu}
+                      closeButton={closeButton}
+                      onOptimisticMessage={addOptimisticMessage}
+                      onRemoveOptimisticMessage={removeOptimisticMessage}
+                      onExpandImage={setExpandedImage}
+                      onOpenFile={setOpenedFile}
+                      onError={showHudError}
+                      onGeometryChange={scheduleGeometrySync}
+                    />
+                  </>
+                }
+              />
+            )}
+          </div>
+        ) : null}
       </div>
       {expandedImage !== null ? (
         <ExpandedImageDialog
@@ -1296,6 +1427,49 @@ function FloatingBotAirFloatShell({
         />
       ) : null}
     </div>
+  );
+}
+
+/** A thrown panel's button at the screen edge; a click or a drag brings the whole panel back. */
+function FloatingBotStashButton({
+  stash,
+  status,
+  leaving,
+  buttonRef,
+}: {
+  readonly stash: FloatingBotStash;
+  readonly status: ThreadListStatus | null;
+  readonly leaving: boolean;
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const gt = useGT();
+  const center = stashButtonCenter(stash);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={gt`Open floating bot`}
+      inert={leaving || undefined}
+      data-floating-glass-rect="pending"
+      data-floating-glass-radius={STASH_BUTTON_SIZE_PX / 2}
+      onClick={unstashFloatingBot}
+      className="floating-bot-glass-island pointer-events-auto absolute flex cursor-pointer items-center justify-center rounded-full"
+      style={{
+        left: `calc(${center.x} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
+        top: `calc(${center.y} - ${STASH_BUTTON_SIZE_PX / 2}px)`,
+        width: STASH_BUTTON_SIZE_PX,
+        height: STASH_BUTTON_SIZE_PX,
+      }}
+    >
+      <BotIcon aria-hidden className="size-4.5" />
+      <span
+        aria-hidden
+        className={cn(
+          "absolute top-2 right-2 size-1.5 rounded-full",
+          resolveStatusDotClass(status),
+        )}
+      />
+    </button>
   );
 }
 

@@ -11,6 +11,37 @@
   initial-value: 0px;
 }
 
+/* FloatingBotFeed moves its fade stops as it scrolls. The masks built from them are read where
+   they are set, so none inherits: each move would otherwise restyle every message. */
+@property --floating-bot-fade-in-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-fade-in-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-fade-out-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-fade-out-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --floating-bot-feed-mask {
+  syntax: "*";
+  inherits: false;
+}
+@property --virtualized-scroll-fade-mask {
+  syntax: "*";
+  inherits: false;
+}
+
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */

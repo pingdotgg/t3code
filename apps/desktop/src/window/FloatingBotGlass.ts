@@ -9,6 +9,7 @@ import {
   type FloatingBotInteractiveRect,
   type FloatingBotNativeGlassKind,
   type FloatingBotResizeEdge,
+  type FloatingBotStash,
 } from "@t3tools/contracts";
 import type * as Electron from "electron";
 
@@ -27,6 +28,7 @@ export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
+  readonly isOnActiveSpace: () => boolean | null;
   readonly dispose: () => void;
 }
 
@@ -278,6 +280,201 @@ export function computeFloatingBotEdgeResizedBounds(input: {
   return { x, y, width: Math.round(right) - x, height: Math.round(bottom) - y };
 }
 
+export interface FloatingBotCursorSample {
+  /** Milliseconds on a monotonic clock. */
+  readonly t: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Releasing a move at least this fast, in points per second, throws the panel. A hand that places
+ * the panel slows down to aim, so its release stays well below this.
+ */
+export const FLOATING_BOT_THROW_SPEED = 1400;
+const RELEASE_VELOCITY_WINDOW_MS = 50;
+const RELEASE_VELOCITY_MIN_SPAN_MS = 24;
+/** A smaller step between samples is a resting hand's jitter, or a cursor a screen edge holds. */
+const RELEASE_MOVING_STEP = 2;
+/** A cursor that rested this long before the release was put down, not thrown. */
+const RELEASE_RESTING_MS = 40;
+/** A screen edge stops the cursor while the hand still throws; holding it there longer is a rest. */
+const RELEASE_HELD_BY_EDGE_MS = 150;
+const THROW_PROBE_STEP = 2;
+const THROW_RESPONSE_SECONDS = 0.35;
+/** A flight this close to its end has landed. */
+const THROW_LANDED_POINTS = 1;
+
+/** Whether the cursor lies on the outer edge of the screens, where it cannot follow the hand. */
+export function isCursorOnScreenEdge(
+  cursor: FloatingBotPoint,
+  displays: ReadonlyArray<FloatingBotRect>,
+): boolean {
+  const onScreen = (x: number, y: number) =>
+    displays.some(
+      (bounds) =>
+        x >= bounds.x &&
+        x < bounds.x + bounds.width &&
+        y >= bounds.y &&
+        y < bounds.y + bounds.height,
+    );
+  return (
+    !onScreen(cursor.x + 1, cursor.y) ||
+    !onScreen(cursor.x - 1, cursor.y) ||
+    !onScreen(cursor.x, cursor.y + 1) ||
+    !onScreen(cursor.x, cursor.y - 1)
+  );
+}
+
+/**
+ * The cursor's velocity, in points per second, over the last 50 ms before the release. A hand that
+ * places the panel slows down to aim, and a longer window would reach back into its fast middle. A
+ * screen edge that stopped the cursor mid-throw ends the window where it stopped it, whatever the
+ * hand jitters along the edge.
+ */
+export function computeFloatingBotReleaseVelocity(
+  samples: ReadonlyArray<FloatingBotCursorSample>,
+  releasedAt: number,
+  heldByScreenEdge: boolean,
+): FloatingBotPoint {
+  let moved = samples.length - 1;
+  while (
+    moved > 0 &&
+    Math.hypot(
+      samples[moved]!.x - samples[moved - 1]!.x,
+      samples[moved]!.y - samples[moved - 1]!.y,
+    ) < RELEASE_MOVING_STEP
+  ) {
+    moved -= 1;
+  }
+  const lastMove = samples[moved];
+  const restLimit = heldByScreenEdge ? RELEASE_HELD_BY_EDGE_MS : RELEASE_RESTING_MS;
+  if (moved <= 0 || lastMove === undefined || releasedAt - lastMove.t > restLimit) {
+    return { x: 0, y: 0 };
+  }
+  const end = heldByScreenEdge ? moved : samples.length - 1;
+  const last = samples[end]!;
+  let start = end;
+  while (start > 0 && last.t - samples[start - 1]!.t <= RELEASE_VELOCITY_WINDOW_MS) start -= 1;
+  const first = samples[start]!;
+  const span = last.t - first.t;
+  if (span < RELEASE_VELOCITY_MIN_SPAN_MS) return { x: 0, y: 0 };
+  return { x: ((last.x - first.x) / span) * 1000, y: ((last.y - first.y) / span) * 1000 };
+}
+
+/** A thrown panel's flight to the screen edge it heads for, where it shows as a button. */
+export interface FloatingBotThrow {
+  readonly from: FloatingBotRect;
+  /** Where the flight turns to slide along the edge it met, or `to` when it does not slide. */
+  readonly via: FloatingBotRect;
+  readonly to: FloatingBotRect;
+  readonly stash: FloatingBotStash;
+  readonly seconds: number;
+  /** The release speed in points per second, which the flight leaves with. */
+  readonly startSpeed: number;
+  /** The path's length in points, through `via`. */
+  readonly distance: number;
+}
+
+const THROW_OMEGA = (2 * Math.PI) / THROW_RESPONSE_SECONDS;
+
+/**
+ * How far along its path a thrown panel is: a critically damped spring toward the path's end that
+ * leaves at the release speed. A spring that would pass the end has met the screen's edge there.
+ */
+function floatingBotThrowTravel(distance: number, startSpeed: number, t: number): number {
+  const offset =
+    (-distance + (startSpeed - THROW_OMEGA * distance) * t) * Math.exp(-THROW_OMEGA * t);
+  return Math.min(distance, distance + offset);
+}
+
+function floatingBotThrowSeconds(distance: number, startSpeed: number): number {
+  let t = 0;
+  while (distance - floatingBotThrowTravel(distance, startSpeed, t) > THROW_LANDED_POINTS) {
+    t += 0.004;
+  }
+  return t;
+}
+
+/**
+ * Where a panel released at `velocity` lands: where the drag's own limits first hold it on its
+ * path, across seams to other screens. If its speed along the edge it met is still a throw's, it
+ * slides along that edge into the corner. A release below the throw speed is no throw.
+ */
+export function planFloatingBotThrow(input: {
+  readonly box: FloatingBotRect;
+  readonly velocity: FloatingBotPoint;
+  readonly activeArea: FloatingBotRect;
+  readonly allAreas: ReadonlyArray<FloatingBotRect>;
+}): FloatingBotThrow | null {
+  const { box, velocity, activeArea } = input;
+  const speed = Math.hypot(velocity.x, velocity.y);
+  if (!(speed >= FLOATING_BOT_THROW_SPEED)) return null;
+  const areas = input.allAreas.length > 0 ? input.allAreas : [activeArea];
+  const left = Math.min(...areas.map((area) => area.x));
+  const top = Math.min(...areas.map((area) => area.y));
+  const right = Math.max(...areas.map((area) => area.x + area.width));
+  const bottom = Math.max(...areas.map((area) => area.y + area.height));
+  const reach = Math.hypot(right - left, bottom - top) + THROW_PROBE_STEP;
+  const origin = { x: 0, y: 0 };
+  const stash: { x: FloatingBotStash["x"]; y: FloatingBotStash["y"] } = { x: null, y: null };
+  // Moves the box from `start` along `direction` until the drag's limits first hold it.
+  const flyUntilHeld = (start: FloatingBotRect, direction: FloatingBotPoint) => {
+    for (let travel = THROW_PROBE_STEP; travel <= reach; travel += THROW_PROBE_STEP) {
+      const shift = { x: direction.x * travel, y: direction.y * travel };
+      const free = { x: Math.round(start.x + shift.x), y: Math.round(start.y + shift.y) };
+      const held = computeFloatingBotDraggedPosition(origin, shift, start, activeArea, areas);
+      if (held.x === free.x && held.y === free.y) continue;
+      if (held.x !== free.x) stash.x = held.x < free.x ? "right" : "left";
+      if (held.y !== free.y) stash.y = held.y < free.y ? "bottom" : "top";
+      return { ...start, ...held };
+    }
+    return null;
+  };
+  const via = flyUntilHeld(box, { x: velocity.x / speed, y: velocity.y / speed });
+  if (via === null) return null;
+  let to = via;
+  let slideSpeed = speed;
+  if (stash.x === null && Math.abs(velocity.x) >= FLOATING_BOT_THROW_SPEED) {
+    to = flyUntilHeld(via, { x: Math.sign(velocity.x), y: 0 }) ?? via;
+    slideSpeed = Math.abs(velocity.x);
+  } else if (stash.y === null && Math.abs(velocity.y) >= FLOATING_BOT_THROW_SPEED) {
+    to = flyUntilHeld(via, { x: 0, y: Math.sign(velocity.y) }) ?? via;
+    slideSpeed = Math.abs(velocity.y);
+  }
+  const toWall = Math.hypot(via.x - box.x, via.y - box.y);
+  const distance = toWall + Math.hypot(to.x - via.x, to.y - via.y);
+  // A panel already against the edge loses the speed into it and slides with the rest. Rounding
+  // can leave a first leg of a few points to that edge.
+  const startSpeed = toWall > 2 * THROW_PROBE_STEP ? speed : slideSpeed;
+  return {
+    from: box,
+    via,
+    to,
+    stash,
+    seconds: floatingBotThrowSeconds(distance, startSpeed),
+    startSpeed,
+    distance,
+  };
+}
+
+/** Where a thrown panel is `elapsed` seconds into its flight. */
+export function floatingBotThrowBoxAt(flight: FloatingBotThrow, elapsed: number): FloatingBotRect {
+  const { from, via, to } = flight;
+  if (!(elapsed < flight.seconds)) return to;
+  const travel = floatingBotThrowTravel(flight.distance, flight.startSpeed, Math.max(0, elapsed));
+  const toWall = Math.hypot(via.x - from.x, via.y - from.y);
+  const [start, end, along] =
+    travel < toWall
+      ? [from, via, travel / toWall]
+      : [via, to, Math.min(1, (travel - toWall) / Math.hypot(to.x - via.x, to.y - via.y))];
+  return {
+    ...from,
+    x: Math.round(start.x + (end.x - start.x) * along),
+    y: Math.round(start.y + (end.y - start.y) * along),
+  };
+}
+
 function pointInsideRect(
   localX: number,
   localY: number,
@@ -498,6 +695,7 @@ interface MacObjcRuntime {
   ) => void;
   readonly decodeViewPointer: (handle: Buffer) => unknown;
   readonly setCursorInBackground: ((on: boolean) => void) | null;
+  readonly usePlainCollectionBehaviorSetter: (nsWindow: unknown) => boolean;
 }
 
 const NS_WINDOW_ABOVE = 1;
@@ -507,7 +705,20 @@ const NS_WINDOW_BELOW = -1;
 // for the feed container.
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
-const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
+// IgnoresCycle | FullScreenAuxiliary.
+const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
+const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
+
+/**
+ * The panel stays on the Space it was shown on; MoveToActiveSpace brings it to the Space it is shown
+ * from. AppKit throws when that bit meets CanJoinAllSpaces, which Electron's panel setter adds.
+ */
+export function floatingBotCollectionBehavior(plainSetter: boolean): bigint {
+  return plainSetter
+    ? NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING | NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE
+    : NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING;
+}
+
 const NS_VISUAL_EFFECT_MATERIAL_POPOVER = 6;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
@@ -596,6 +807,35 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         }
       };
 
+      const classGetInstanceMethod = objc.func(
+        "void* class_getInstanceMethod(void* cls, void* name)",
+      );
+      const methodGetImplementation = objc.func("void* method_getImplementation(void* method)");
+      const methodSetImplementation = objc.func(
+        "void* method_setImplementation(void* method, void* imp)",
+      );
+      const objectGetClass = objc.func("void* object_getClass(void* obj)");
+      const classGetSuperclass = objc.func("void* class_getSuperclass(void* cls)");
+      // ElectronNSPanel adds CanJoinAllSpaces to every collection behavior it is given
+      // (shell/browser/ui/cocoa/electron_ns_panel.mm). The class gets its superclass's setter back
+      // for the whole process; the picture-in-picture panel asks for every Space itself.
+      const usePlainCollectionBehaviorSetter = (nsWindow: unknown) => {
+        const setter = sel("setCollectionBehavior:");
+        const panelClass = objcGetClass("ElectronNSPanel");
+        if (!panelClass) return false;
+        const panelMethod = classGetInstanceMethod(panelClass, setter);
+        const superMethod = classGetInstanceMethod(classGetSuperclass(panelClass), setter);
+        if (!panelMethod || !superMethod) return false;
+        const plainSetter = methodGetImplementation(superMethod);
+        methodSetImplementation(panelMethod, plainSetter);
+        // The window's own class, a KVO subclass, could still put another setter in front.
+        const ownMethod = classGetInstanceMethod(objectGetClass(nsWindow), setter);
+        return (
+          !!ownMethod &&
+          koffi.address(methodGetImplementation(ownMethod)) === koffi.address(plainSetter)
+        );
+      };
+
       return {
         objcGetClass,
         sel,
@@ -626,6 +866,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         ),
         decodeViewPointer: (handle: Buffer) => koffi.decode(handle, "void*"),
         setCursorInBackground: bindCursorInBackground(),
+        usePlainCollectionBehaviorSetter,
       } satisfies MacObjcRuntime;
     })
     .catch(() => null);
@@ -637,6 +878,7 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
     kind,
     updateFrame: () => {},
     isPrimaryMouseButtonDown: () => null,
+    isOnActiveSpace: () => null,
     dispose: () => {},
   };
 }
@@ -756,7 +998,7 @@ export async function attachFloatingBotNativeGlass(
     rt.msgSendVoidUInt64(
       nsWindow,
       rt.sel("setCollectionBehavior:"),
-      NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING,
+      floatingBotCollectionBehavior(rt.usePlainCollectionBehaviorSetter(nsWindow)),
     );
     if (nsColorClass) {
       const clearColor = rt.msgSendPtr(nsColorClass, rt.sel("clearColor"));
@@ -1135,6 +1377,8 @@ export async function attachFloatingBotNativeGlass(
           return null;
         }
       },
+      isOnActiveSpace: () =>
+        disposed ? null : rt.msgSendBool(nsWindow, rt.sel("isOnActiveSpace")),
       dispose: () => {
         if (disposed) return;
         disposed = true;

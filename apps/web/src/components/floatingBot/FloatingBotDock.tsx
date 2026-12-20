@@ -52,7 +52,7 @@ export const FLOATING_BOT_DOCK_DRAG_CLASS = "cursor-grab active:cursor-grabbing"
 /** A dock control's menu opens above the whole dock, so it never covers the text field. */
 export const FLOATING_BOT_DOCK_SELECTOR = "[data-floating-glass-rect='composer']";
 
-function resolveStatusDotClass(status: ThreadListStatus | null): string {
+export function resolveStatusDotClass(status: ThreadListStatus | null): string {
   switch (status) {
     case "offline":
       return "bg-muted-foreground/50";

@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  FloatingBotStash,
 } from "@t3tools/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
@@ -23,6 +24,13 @@ const SNAP_SHOT_EVENT_TYPES = new Set([
   "failed",
   "shortcut-changed",
 ]);
+function isFloatingBotStash(value: unknown): value is FloatingBotStash {
+  if (typeof value !== "object" || value === null) return false;
+  const { x, y } = value as { x?: unknown; y?: unknown };
+  return (
+    (x === "left" || x === "right" || x === null) && (y === "top" || y === "bottom" || y === null)
+  );
+}
 function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   if (typeof value !== "object" || value === null) return false;
   const { type, id } = value as { type?: unknown; id?: unknown };
@@ -173,11 +181,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.FLOATING_BOT_HEADROOM_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_HEADROOM_CHANNEL, handler);
   },
+  onFloatingBotStash: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, stash: unknown) => {
+      if (isFloatingBotStash(stash)) listener(stash);
+    };
+    ipcRenderer.on(IpcChannels.FLOATING_BOT_STASH_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_STASH_CHANNEL, handler);
+  },
   setFloatingBotShortcut: (accelerator) =>
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
   onBotShortcut: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
-      if (target === "pane" || target === "floating") listener(target);
+      if (target === "pane" || target === "floating" || target === "floating-elsewhere") {
+        listener(target);
+      }
     };
     ipcRenderer.on(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
