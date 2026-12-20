@@ -242,6 +242,7 @@ export function AssistantCitationChip({
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [scrolledSource, setScrolledSource] = useState<AssistantCitationSourceAnchor>();
   const [pencil, setPencil] = useState<{
     source: AssistantCitationSourceAnchor | null;
     contextElement: HTMLButtonElement;
@@ -253,12 +254,13 @@ export function AssistantCitationChip({
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
-  const activeSourceAnchor = pencil ? undefined : sourceAnchor;
+  const activeSourceAnchor = pencil ? undefined : (scrolledSource ?? sourceAnchor);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
     if (!commentOpen) return;
     return () => {
       draftCommentRef.current = null;
+      setScrolledSource(undefined);
       setPencil(undefined);
     };
   }, [commentOpen]);
@@ -301,7 +303,7 @@ export function AssistantCitationChip({
     if (!source) {
       const reconnect = () => {
         const anchor = findAssistantCitationSourceAnchor(view.document, citation);
-        if (anchor) setPencil({ ...fallback, source: anchor });
+        if (anchor || source === undefined) setPencil({ ...fallback, source: anchor });
       };
       reconnect();
       const viewport = view.document.querySelector(
@@ -321,16 +323,22 @@ export function AssistantCitationChip({
     // Base UI tracks the pencil's scroll parents. The quote moves independently in the timeline.
     let previous = range.getBoundingClientRect();
     const updatePosition = () => {
+      const quote = range.getBoundingClientRect();
       if (source === sourceAnchor) {
         const rect = resolveCommentAnchorRect(source);
         const bounds = viewport.getBoundingClientRect();
         if (rect.bottom > bounds.top && rect.top < bounds.bottom) {
+          // The click stays still when a code block scrolls underneath it.
+          const moved = quote.left !== previous.left || quote.right !== previous.right;
+          if (source.clickedAt && moved) {
+            setScrolledSource({ ...source });
+          }
+          previous = quote;
           setPencil(undefined);
           return;
         }
       }
       const popup = commentPopupRef.current?.getBoundingClientRect();
-      const quote = range.getBoundingClientRect();
       const bottom = fallback.getBoundingClientRect().top - 4;
       const overlaps = (rect: DOMRect) =>
         popup && rect.top < bottom && rect.bottom > bottom - popup.height;
@@ -441,7 +449,10 @@ export function AssistantCitationChip({
                 if (!offset) return Math.max(4, clearance);
                 // If the popup would shift sideways, keep the entire row clear of the pointer.
                 const right = anchor.right + offset.x;
-                const shifts = right > view.innerWidth - 8 || right - positioner.width < 8;
+                const left = right - positioner.width;
+                const shifts = right > view.innerWidth - 8 || left < 8;
+                if (!shifts && (quote.right + 4 <= left || quote.left >= right + 4))
+                  return -offset.y;
                 return Math.max(shifts ? 4 : -offset.y, clearance);
               }}
               anchor={popupAnchor}
