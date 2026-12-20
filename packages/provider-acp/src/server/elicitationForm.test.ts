@@ -227,6 +227,28 @@ describe("parseElicitationForm", () => {
     );
     assert.isUndefined(form.content({ extras: "true", tier: "pro" }));
   });
+
+  it("prefills number and text fields with their schema default", () => {
+    // OMP sends an HTML form input's `value` as the field's `default`.
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          workers: { type: "number", title: "Workers", default: 4 },
+          name: { type: "string", title: "Name", default: "api" },
+        },
+      },
+      "Fill in the form",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => [question.id, question.initialAnswer]),
+      [
+        ["workers", "4"],
+        ["name", "api"],
+      ],
+    );
+  });
 });
 
 describe("withOptionalChoices", () => {
