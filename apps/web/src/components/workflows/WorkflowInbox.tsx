@@ -319,8 +319,6 @@ export function WorkflowInbox({
   // Old runs fall out of the live window. Only their own server can fill them back in.
   const wanted = linkedRun ?? picked;
   const source = live.find((entry) => entry.environmentId === wanted?.environmentId);
-  // While its server is away, pin a pick like a link instead of offering another server's answer.
-  const named = source?.result._tag === "Success" ? linkedRun : wanted;
   const lookUp =
     wanted !== null &&
     source?.result._tag === "Success" &&
@@ -334,6 +332,9 @@ export function WorkflowInbox({
       : null,
   );
   const lookupPending = lookUp && unlisted.data === null && unlisted.error === null;
+  const unlistedError = isWorkflowRequestError(unlisted.failure) ? null : unlisted.error;
+  // A failed read pins the pick like a link until its server can tell us what happened.
+  const named = source?.result._tag === "Success" && unlistedError === null ? linkedRun : wanted;
   const extraEnvironmentId = unlisted.data === null ? null : wanted?.environmentId;
   const sources = live.flatMap(({ environmentId, result }) => {
     if (result._tag !== "Success") return [];
@@ -371,6 +372,8 @@ export function WorkflowInbox({
     .filter((row) => labels.has(row.environmentId));
   const closedElsewhere =
     !allRuns &&
+    !lookupPending &&
+    unlistedError === null &&
     picked !== null &&
     picked.ask !== null &&
     live.find((entry) => entry.environmentId === picked.environmentId)?.result._tag === "Success" &&
@@ -638,7 +641,9 @@ export function WorkflowInbox({
 
   // While a linked item is open, moving on shows the next row's own.
   const follow = (row: WorkflowInboxRow | null) => {
-    if (shownTab === null || row === null || row.key === current?.key) return;
+    if (shownTab === null) return;
+    if (row === null) return closeLinked();
+    if (row.key === current?.key) return;
     const primary = workflowInboxPrimaryLink(row);
     if (primary === null) return closeLinked();
     // The opener belonged to the row being left.
@@ -1038,7 +1043,7 @@ export function WorkflowInbox({
   const lookupError =
     (named !== null && source === undefined ? environmentError?.(named.environmentId) : null) ??
     errorsByServer.find((entry) => entry.environmentId === named?.environmentId)?.error ??
-    (isWorkflowRequestError(unlisted.failure) ? null : unlisted.error);
+    unlistedError;
   const runProblem = namedMissing
     ? (lookupError ?? gt`This run is not here`)
     : selectedRun === null
