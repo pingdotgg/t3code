@@ -15797,24 +15797,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerTurnId: command.providerTurnId,
         })
         .pipe(mapDispatchError(command));
-      const { runs } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"])
-        .pipe(mapDispatchError(command));
-      const run = runs.find(
-        (candidate) =>
-          providerTurn !== undefined && candidate.activeAttemptId === providerTurn.runAttemptId,
-      );
-      // A settled run still counts: Stop may have targeted its background work.
-      if (run === undefined) return;
+      // A steering restart may already have superseded the attempt whose children we stopped.
+      if (providerTurn?.runAttemptId == null) return;
+      const { attempts } = yield* loadProjectionForCommand(command, ["attempts"], {
+        attemptIds: [providerTurn.runAttemptId],
+      });
+      const attempt = attempts[0];
+      if (attempt === undefined) return;
       const { turnItems } = yield* projectionStore
         .getThreadRecords(command.threadId, ["turnItems"], {
           turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
           turnItemStatuses: ["completed", "interrupted"],
-          turnItemRunIds: [run.id],
+          turnItemRunIds: [attempt.runId],
         })
         .pipe(mapDispatchError(command));
-      // A provider that stopped late already wrote the result; it needs no Force stop.
-      if (turnItems.some((item) => item.type === "run_interrupt_result")) return;
+      // A pre-start result confirms only the replacement was cancelled, not its predecessor's children.
+      const result = turnItems.find((item) => item.type === "run_interrupt_result");
+      if (
+        result !== undefined &&
+        (attempt.status !== "superseded" || result.providerTurnId !== null)
+      )
+        return;
       const request = turnItems.find((item) => item.type === "run_interrupt_request");
       if (request?.type !== "run_interrupt_request" || request.unresponsiveAt !== undefined) return;
       const now = yield* DateTime.now;
@@ -15824,11 +15827,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )({
         type: "turn-item.updated",
         threadId: command.threadId,
-        runId: run.id,
+        runId: attempt.runId,
         ...(request.nodeId === null ? {} : { nodeId: request.nodeId }),
-        providerInstanceId: run.providerInstanceId,
+        providerInstanceId: attempt.providerInstanceId,
         occurredAt: now,
-        payload: { ...request, unresponsiveAt: now, updatedAt: now },
+        payload:
+          result === undefined
+            ? { ...request, unresponsiveAt: now, updatedAt: now }
+            : {
+                ...result,
+                message:
+                  "The agent did not confirm that it stopped. Background work may still be running.",
+                updatedAt: now,
+              },
       });
     },
   );
@@ -16403,7 +16414,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop cancels a pending restart, so it must end the turn that restart could not stop.
       const supersededTurn = providerTurns.findLast(
         (candidate) =>
-          candidate.status === "running" &&
+          (candidate.status === "running" ||
+            (candidate.status === "interrupted" && attempt.reason === "steering_restart")) &&
           projection.attempts.some(
             (attempt) => attempt.id === candidate.runAttemptId && attempt.runId === run.id,
           ),
@@ -16414,15 +16426,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.providerThreads.find(
               (candidate) => candidate.id === supersededTurn.providerThreadId,
             );
+      const ownerSession =
+        supersededOwner?.providerSessionId == null
+          ? Option.none()
+          : yield* providerSessions
+              .get(supersededOwner.providerSessionId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
       if (
         supersededTurn !== undefined &&
-        supersededOwner !== undefined &&
-        supersededOwner.providerSessionId !== null &&
-        Option.isSome(
-          yield* providerSessions
-            .get(supersededOwner.providerSessionId)
-            .pipe(Effect.orElseSucceed(() => Option.none())),
-        )
+        supersededOwner?.providerSessionId != null &&
+        Option.isSome(ownerSession) &&
+        (supersededTurn.status === "running" ||
+          (yield* (
+            ownerSession.value.hasPendingBackgroundWorkForThread?.(supersededOwner, {
+              includeSubagents: true,
+            }) ?? Effect.succeed(false)
+          )))
       ) {
         const id = `effect:${command.commandId}:provider-turn.interrupt:${supersededTurn.id}`;
         if (!otherProviderInterrupts.some((effect) => effect.id === id)) {

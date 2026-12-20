@@ -665,6 +665,7 @@ export interface AcpAdapterFlavor {
     cwd: string,
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
+  readonly checkSubagentsAfterCancel?: boolean;
   /**
    * Subagents that outlive the prompt with no end update; asked when a prompt or reply ends. `atWork`
    * holds the turn open, `parked` are idle but alive and polled (`parkedChildrenOnly`) until they wake
@@ -3104,7 +3105,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return created;
         };
         // A steering interrupt can replace the prompt without ending the session's children.
-        let closeSessionOnStop = false;
+        let sessionToClose: string | null = null;
         let pendingStopCloseTurn: ActiveAcpTurn | null = null;
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
@@ -3198,7 +3199,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
-          closeSessionOnStop = false;
+          sessionToClose = null;
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
@@ -7131,7 +7132,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : extractSubagentUpdate(toolCall);
           if (subagentUpdate !== undefined) {
-            if (subagentUpdate.closeSessionOnStop) closeSessionOnStop = true;
+            if (subagentUpdate.closeSessionOnStop) sessionToClose = context.nativeThreadId;
             const existingSubagent =
               context.subagents.get(subagentUpdate.nativeTaskId) ??
               (subagentUpdate.childSessionId !== null
@@ -11597,7 +11598,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           if (flavor.subagentsIdleOnTurnCompletion === true) {
-            if (settledStatus === "completed") closeSessionOnStop = false;
+            if (settledStatus === "completed") sessionToClose = null;
             for (const subagent of context.subagents.values()) {
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) continue;
               yield* emitSubagent(context, {
@@ -13916,7 +13917,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true
-              ? sessionHasPendingBackgroundWork
+              ? sessionToClose === providerThread.nativeThreadRef?.nativeId
+                ? Effect.succeed(true)
+                : sessionHasPendingBackgroundWork
               : Effect.sync(() =>
                   [...trailingTranscriptDrains].some(
                     (subagent) =>
@@ -14257,10 +14260,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const transitionFiber = yield* Effect.gen(function* () {
                     const transition = yield* Effect.gen(function* () {
                       const interruptContext = yield* Ref.get(activeTurn);
+                      const stopSessionId =
+                        interruptContext?.nativeThreadId ??
+                        turnInput.providerThread.nativeThreadRef?.nativeId;
+                      // fx waits for the prompt and drains tool updates on cancel. The first
+                      // child can launch during that wait, so hold settlement until we recheck.
                       if (
                         turnInput.requestRuntimeRestart === true &&
-                        (followsAgentWorkState ||
-                          (closeSessionOnStop && interruptContext !== null)) &&
+                        flavor.checkSubagentsAfterCancel === true &&
+                        sessionToClose === null &&
+                        interruptContext?.providerTurnId === turnInput.providerTurnId
+                      ) {
+                        pendingStopCloseTurn = interruptContext;
+                        yield* quarantineStoppedRun();
+                        yield* cancelPendingRuntimeRequests();
+                        yield* restore(runtime.cancel);
+                        if (
+                          sessionToClose === null &&
+                          (yield* Deferred.isDone(interruptContext.promptWireSettled))
+                        ) {
+                          yield* runtimeCallbackPermit.withPermit(
+                            finalizeTurn(interruptContext, "interrupted"),
+                          );
+                          return undefined;
+                        }
+                      }
+                      if (
+                        turnInput.requestRuntimeRestart === true &&
+                        (followsAgentWorkState || sessionToClose === stopSessionId) &&
                         (interruptContext === null ||
                           interruptContext.providerTurnId === turnInput.providerTurnId)
                       ) {
@@ -14269,7 +14296,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         // Interruptible, or neither this timeout nor the caller's could end a hung close.
                         const closed = yield* restore(
                           runtime
-                            .closeSession(interruptContext?.nativeThreadId)
+                            .closeSession(sessionToClose ?? interruptContext?.nativeThreadId)
                             .pipe(Effect.timeoutOption(ACP_STOP_CONFIRM_TIMEOUT_MS)),
                         ).pipe(
                           Effect.mapError(
@@ -14297,6 +14324,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             const carryover = yield* Ref.get(carryoverSubagents);
                             yield* Ref.set(stoppedRunQuarantine, true);
                             yield* requireRuntimeRestart;
+                            sessionToClose = null;
                             agentWork = null;
                             agentRequests.clear();
                             nativeChildren.clear();
@@ -14481,9 +14509,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       Effect.onExit((exit) => {
                         const closing = pendingStopCloseTurn;
                         pendingStopCloseTurn = null;
-                        if (Exit.isSuccess(exit) || closing === null || followsAgentWorkState) {
-                          return Effect.void;
-                        }
+                        if (Exit.isSuccess(exit) || followsAgentWorkState) return Effect.void;
+                        if (closing === null)
+                          return sessionToClose === null ? Effect.void : requireRuntimeRestart;
                         // A late close can invalidate the session even after the caller times out.
                         return runtimeCallbackPermit.withPermit(
                           Effect.gen(function* () {
