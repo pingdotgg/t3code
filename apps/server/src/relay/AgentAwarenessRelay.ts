@@ -683,17 +683,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         .pipe(
           Effect.timeout("10 seconds"),
           Effect.tapErrorTag("TimeoutError", () => {
-            // The relay may have applied the change before its response stalled.
-            if (heartbeatDue) return Effect.void;
-            // A clear can hide working or waiting threads. Keep a finished run's
-            // identity so undoing settlement cannot announce the same result again.
-            if (
+            // Resync uncertain changes, but don't replay a finished run on undoing settlement.
+            const clearingResult =
               input.state === null &&
               !heartbeatDueByWorkingThread.has(threadId) &&
-              !publishedWaitByThread.has(threadId)
-            ) {
-              return Effect.void;
-            }
+              !publishedWaitByThread.has(threadId);
+            if (heartbeatDue || clearingResult) return Effect.void;
             return Ref.update(publishedStateByThreadRef, (publishedStates) =>
               new Map(publishedStates).set(threadId, UNCONFIRMED_PUBLISH_IDENTITY),
             );
@@ -863,7 +858,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
             publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
+            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId) &&
+            (snapshot.waitRequestId !== null ||
+              !threadShell?.pendingBackgroundTasks?.some(
+                (task) =>
+                  task.needsUserAction && (task.needsUserActionAt ?? "") > publishedWait.updatedAt,
+              ))
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.

@@ -147,9 +147,8 @@ const make = Effect.gen(function* () {
                 and ${relayAgentActivityRows.stateJson} ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
                 then jsonb_build_object('waitBeforeRunning', ${latestWait})
               when ${relayAgentActivityRows.stateJson} ? 'waitBeforeRunning'
-                and (excluded.state_json ->> 'phase' in ('starting', 'running')
-                  or (excluded.state_json ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
-                    and excluded.updated_at > ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning'))
+                and (excluded.state_json ->> 'phase' not in ('waiting_for_approval', 'waiting_for_input')
+                  or excluded.updated_at > ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning')
                 then jsonb_build_object('waitBeforeRunning', ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning')
               else '{}'::jsonb end || case
               when excluded.state_json ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')

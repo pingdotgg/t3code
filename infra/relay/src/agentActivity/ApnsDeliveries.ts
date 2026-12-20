@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha2";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -10,11 +11,13 @@ import {
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -572,8 +575,10 @@ const make = Effect.gen(function* () {
 
   const currentAggregateStates = Effect.fnUntraced(function* (input: {
     readonly userId: string;
-    readonly aggregate: RelayAgentActivityAggregateState;
+    readonly aggregate: RelayAgentActivityAggregateState | null;
   }) {
+    if (!input.aggregate) return [];
+    const { aggregate } = input;
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
         const currentByThread = new Map(
@@ -582,7 +587,7 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        const valid = input.aggregate.activities.every((row) => {
+        const valid = aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -693,20 +698,7 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    const activeStates =
-      aggregate === null
-        ? []
-        : yield* currentAggregateStates({
-            userId: input.target.user_id,
-            aggregate,
-          });
-    if (activeStates === null) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
+    const activeStates = yield* currentAggregateStates({ userId: input.target.user_id, aggregate });
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
@@ -726,6 +718,13 @@ const make = Effect.gen(function* () {
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
             }));
+    }
+    if (activeStates === null) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Stale agent activity state skipped.",
+      });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
@@ -993,7 +992,7 @@ const make = Effect.gen(function* () {
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
           });
-        case "push_notification":
+        case "push_notification": {
           if (payload.notification === null) {
             return Effect.fail(
               new ApnsDeliveryJobPushNotificationMissing({
@@ -1003,6 +1002,15 @@ const make = Effect.gen(function* () {
               }),
             );
           }
+          // A timed-out publish can restore a sibling wait under a new queue job.
+          const { userId, deviceId } = payload.target;
+          const { environmentId, threadId, phase, updatedAt } = payload.notification;
+          let sourceJobId = payload.jobId;
+          if (updatedAt && (phase === "waiting_for_approval" || phase === "waiting_for_input")) {
+            const wait = [userId, deviceId, environmentId, threadId, phase, updatedAt];
+            const key = stableStringify(wait);
+            sourceJobId = "wait:" + Base64Url.encode(sha256(new TextEncoder().encode(key)));
+          }
           return sendPushNotification({
             target: {
               user_id: payload.target.userId,
@@ -1011,9 +1019,10 @@ const make = Effect.gen(function* () {
               aps_environment: payload.target.apsEnvironment ?? null,
             },
             token: payload.target.token,
-            sourceJobId: payload.jobId,
+            sourceJobId,
             notification: payload.notification,
           });
+        }
       }
     }).pipe(withSpanAttributes({ "user.id": payload.target.userId }));
   });

@@ -195,10 +195,13 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      // A skipped or failed push must not consume a later attempt for the same wait.
+      const delivered =
+        input.apnsStatus !== undefined && input.apnsStatus >= 200 && input.apnsStatus < 300;
       yield* db
         .update(relayDeliveryAttempts)
         .set({
+          ...(input.sourceJobId.startsWith("wait:") && !delivered ? { sourceJobId: null } : {}),
           apnsStatus: input.apnsStatus ?? null,
           apnsReason: input.apnsReason ?? null,
           apnsId: input.apnsId ?? null,

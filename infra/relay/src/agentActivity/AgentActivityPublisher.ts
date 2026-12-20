@@ -90,13 +90,14 @@ const make = Effect.gen(function* () {
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
         ? yield* rows.listForUser({ userId: input.deliveryUser.userId })
         : null;
-    const liveActivityAggregate = activeStates
-      ? makeAggregateState({
-          activeStates,
-          terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
-          nowMs: input.nowMs,
-        })
-      : null;
+    const liveActivityAggregate =
+      activeStates !== null
+        ? makeAggregateState({
+            activeStates,
+            terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
+            nowMs: input.nowMs,
+          })
+        : null;
     return yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
